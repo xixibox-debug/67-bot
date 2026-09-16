@@ -35,6 +35,229 @@ if os.path.dirname(DB_PATH):
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("SixSevenBot")
 
+# ===== Turso（可選；沒設就不連，不影響啟動）=====
+TURSO_URL = (os.getenv("TURSO_DATABASE_URL") or "").strip()
+TURSO_TOKEN = (os.getenv("TURSO_AUTH_TOKEN") or "").strip()
+try:
+    TURSO_SYNC_INTERVAL_SEC = max(60, int(os.getenv("TURSO_SYNC_INTERVAL_SEC", "600")))
+except ValueError:
+    TURSO_SYNC_INTERVAL_SEC = 600
+
+def turso_enabled() -> bool:
+    return bool(TURSO_URL and TURSO_TOKEN)
+
+_turso_client = None
+_turso_init_done = False
+
+def _get_turso():
+    """取得 Turso client；失敗回 None，不讓 bot 掛掉。"""
+    global _turso_client
+    if not turso_enabled():
+        return None
+    if _turso_client is not None:
+        return _turso_client
+    try:
+        from libsql_client import create_client
+        _turso_client = create_client(url=TURSO_URL, auth_token=TURSO_TOKEN)
+        return _turso_client
+    except Exception as e:
+        logger.warning(f"[Turso] client init failed: {e}")
+        return None
+
+
+# Settings 面板會動到的表（近即時同步）
+TURSO_SETTINGS_TABLES = (
+    "feature_toggles",
+    "paid_features",
+    "welcome",
+    "welcome_roles",
+    "levelup",
+    "level_roles",
+    "streaks_settings",
+    "streaks_roles",
+    "counting_settings",
+    "ai_settings",
+    "mutes",
+    "auto_reactions",
+    "announcements",
+    "guild_bot_profile",
+    "warn_settings",
+    "warns",
+    "server_stats",
+    "guild_webhooks",
+)
+
+# 高頻進度表（定時同步）
+TURSO_PROGRESS_TABLES = (
+    "levels",
+    "economy",
+    "streaks_data",
+    "streaks_weekly",
+)
+
+
+def turso_ensure_schema():
+    """從零 CREATE（IF NOT EXISTS），結構對齊本地 init_db。"""
+    global _turso_init_done
+    if _turso_init_done or not turso_enabled():
+        return
+    client = _get_turso()
+    if client is None:
+        return
+    stmts = [
+        """CREATE TABLE IF NOT EXISTS welcome (
+            guild_id TEXT PRIMARY KEY, channel_id TEXT,
+            w_title TEXT, w_desc TEXT, g_title TEXT, g_desc TEXT)""",
+        """CREATE TABLE IF NOT EXISTS welcome_roles (
+            guild_id TEXT, role_id TEXT, PRIMARY KEY (guild_id, role_id))""",
+        """CREATE TABLE IF NOT EXISTS levelup (
+            guild_id TEXT PRIMARY KEY, channel_id TEXT, message TEXT,
+            reply_mode INTEGER DEFAULT 0, admin_xp_per_level INTEGER DEFAULT 500)""",
+        """CREATE TABLE IF NOT EXISTS announcements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT, message TEXT, channel_id TEXT)""",
+        """CREATE TABLE IF NOT EXISTS levels (
+            guild_id TEXT, user_id TEXT, xp INTEGER DEFAULT 0, level INTEGER DEFAULT 1,
+            count_67 INTEGER DEFAULT 0, PRIMARY KEY (guild_id, user_id))""",
+        """CREATE TABLE IF NOT EXISTS mutes (
+            guild_id TEXT, banned_word TEXT, duration_str TEXT,
+            PRIMARY KEY (guild_id, banned_word))""",
+        """CREATE TABLE IF NOT EXISTS economy (
+            guild_id TEXT, user_id TEXT, balance INTEGER DEFAULT 0,
+            last_daily TEXT DEFAULT '', last_work INTEGER DEFAULT 0, last_pay INTEGER DEFAULT 0,
+            PRIMARY KEY (guild_id, user_id))""",
+        """CREATE TABLE IF NOT EXISTS level_roles (
+            guild_id TEXT, level INTEGER, role_id TEXT, PRIMARY KEY (guild_id, level))""",
+        """CREATE TABLE IF NOT EXISTS feature_toggles (
+            guild_id TEXT, feature TEXT, enabled INTEGER DEFAULT 1,
+            PRIMARY KEY (guild_id, feature))""",
+        """CREATE TABLE IF NOT EXISTS paid_features (
+            guild_id TEXT, feature TEXT, PRIMARY KEY (guild_id, feature))""",
+        """CREATE TABLE IF NOT EXISTS guild_bot_profile (
+            guild_id TEXT PRIMARY KEY, nick TEXT, bio TEXT)""",
+        """CREATE TABLE IF NOT EXISTS streaks_settings (
+            guild_id TEXT PRIMARY KEY, messages_needed INTEGER DEFAULT 20,
+            notify_channel_id TEXT, nick_threshold INTEGER DEFAULT 3, nick_emoji TEXT DEFAULT '🔥')""",
+        """CREATE TABLE IF NOT EXISTS streaks_data (
+            guild_id TEXT, user_id TEXT, current_streak INTEGER DEFAULT 0,
+            longest_streak INTEGER DEFAULT 0, messages_today INTEGER DEFAULT 0,
+            last_message_date TEXT DEFAULT '', last_streak_date TEXT DEFAULT '',
+            PRIMARY KEY (guild_id, user_id))""",
+        """CREATE TABLE IF NOT EXISTS streaks_roles (
+            guild_id TEXT, streak_count INTEGER, role_id TEXT,
+            PRIMARY KEY (guild_id, streak_count))""",
+        """CREATE TABLE IF NOT EXISTS streaks_weekly (
+            guild_id TEXT, user_id TEXT, week_start TEXT, day_status TEXT DEFAULT '0000000',
+            PRIMARY KEY (guild_id, user_id, week_start))""",
+        """CREATE TABLE IF NOT EXISTS guild_webhooks (
+            guild_id TEXT PRIMARY KEY, webhook_url TEXT, channel_id TEXT)""",
+        """CREATE TABLE IF NOT EXISTS counting_settings (
+            guild_id TEXT PRIMARY KEY, channel_id TEXT, current_count INTEGER DEFAULT 0,
+            last_user_id TEXT, mute_duration TEXT DEFAULT '10m')""",
+        """CREATE TABLE IF NOT EXISTS server_stats (
+            guild_id TEXT PRIMARY KEY, category_id TEXT, all_id TEXT, members_id TEXT,
+            bots_id TEXT, bans_id TEXT, mutes_id TEXT)""",
+        """CREATE TABLE IF NOT EXISTS ai_settings (
+            guild_id TEXT PRIMARY KEY, enabled INTEGER DEFAULT 1,
+            only_selected INTEGER DEFAULT 0, channel_id TEXT)""",
+        """CREATE TABLE IF NOT EXISTS auto_reactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL,
+            trigger_text TEXT NOT NULL, emoji TEXT NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS warn_settings (
+            guild_id TEXT PRIMARY KEY, dashboard_enabled INTEGER DEFAULT 1,
+            reply_allowed INTEGER DEFAULT 1, reply_channel_id TEXT)""",
+        """CREATE TABLE IF NOT EXISTS warns (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL,
+            target_id TEXT NOT NULL, warner_id TEXT NOT NULL, message TEXT NOT NULL,
+            created_at TEXT NOT NULL, dm_message_id TEXT, reply_text TEXT, reply_at TEXT)""",
+    ]
+    try:
+        for s in stmts:
+            client.execute(s)
+        _turso_init_done = True
+        logger.info("[Turso] schema ensured")
+    except Exception as e:
+        logger.warning(f"[Turso] schema failed: {e}")
+
+
+def _sqlite_table_exists(cursor, name: str) -> bool:
+    cursor.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+    )
+    return cursor.fetchone() is not None
+
+
+def _sync_table_full(table: str) -> None:
+    """本地整表覆蓋同步到 Turso（設定量小可接受）。"""
+    client = _get_turso()
+    if client is None:
+        return
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    if not _sqlite_table_exists(cur, table):
+        conn.close()
+        return
+    try:
+        cur.execute(f"SELECT * FROM {table}")
+        rows = cur.fetchall()
+        cols = [d[0] for d in cur.description] if cur.description else []
+        if not cols:
+            conn.close()
+            return
+        # 簡單策略：DELETE 再 INSERT（設定表資料量通常不大）
+        client.execute(f"DELETE FROM {table}")
+        if not rows:
+            conn.close()
+            return
+        placeholders = ", ".join("?" for _ in cols)
+        col_list = ", ".join(cols)
+        sql = f"INSERT INTO {table} ({col_list}) VALUES ({placeholders})"
+        for r in rows:
+            client.execute(sql, list(r))
+    except Exception as e:
+        logger.warning(f"[Turso] sync {table} failed: {e}")
+    finally:
+        conn.close()
+
+
+def sync_settings_to_turso() -> None:
+    """Settings 相關表 → Turso（供官網）。失敗只打 log。"""
+    if not turso_enabled():
+        return
+    try:
+        turso_ensure_schema()
+        for t in TURSO_SETTINGS_TABLES:
+            _sync_table_full(t)
+        logger.info("[Turso] settings sync ok")
+    except Exception as e:
+        logger.warning(f"[Turso] settings sync error: {e}")
+
+
+def sync_progress_to_turso() -> None:
+    """levels / economy / streaks → Turso（定時）。"""
+    if not turso_enabled():
+        return
+    try:
+        turso_ensure_schema()
+        for t in TURSO_PROGRESS_TABLES:
+            _sync_table_full(t)
+        logger.info("[Turso] progress sync ok")
+    except Exception as e:
+        logger.warning(f"[Turso] progress sync error: {e}")
+
+
+def schedule_settings_sync() -> None:
+    """在寫入設定後呼叫；不阻塞、不影響啟動。"""
+    if not turso_enabled():
+        return
+    try:
+        asyncio.get_event_loop().create_task(asyncio.to_thread(sync_settings_to_turso))
+    except Exception:
+        try:
+            sync_settings_to_turso()
+        except Exception as e:
+            logger.warning(f"[Turso] schedule settings: {e}")
+
 # =================================================================
 # 🤖 AI 用戶端初始化 (保留 Gemini 直連與 Groq 備援設定)
 # =================================================================
@@ -1962,19 +2185,33 @@ class SixSevenBot(commands.Bot):
         self.update_server_stats_task.start()
         self.add_view(MusicControlView())  # 🎯 讓控制面板按鈕重啟後依然有效
         await self.tree.sync()
-        
+        if turso_enabled():
+            try:
+                turso_ensure_schema()
+                if not self.turso_progress_sync.is_running():
+                    self.turso_progress_sync.start()
+                asyncio.create_task(asyncio.to_thread(sync_settings_to_turso))
+            except Exception as e:
+                logger.warning(f"[Turso] setup skip: {e}")
+
     @tasks.loop(seconds=60)
     async def rotate_status(self):
-        await self.wait_until_ready()  # 🎯 加上這一行：等待機器人完全準備好
+        await self.wait_until_ready()
         self.status_index = (self.status_index + 1) % len(WATCHING_STATUSES)
-        await self.change_presence(activity=discord.Activity(type=discord.ActivityType.watching, name=WATCHING_STATUSES[self.status_index]))
+        await self.change_presence(
+            activity=discord.Activity(
+                type=discord.ActivityType.watching,
+                name=WATCHING_STATUSES[self.status_index],
+            )
+        )
 
     @tasks.loop(seconds=60)
     async def check_time_announcements(self):
-        await self.wait_until_ready()  # 🎯 這一行也順便加，以防萬一
+        await self.wait_until_ready()
         tz = datetime.timezone(datetime.timedelta(hours=0))
         now = datetime.datetime.now(tz).strftime("%H:%M")
-        if now == self.last_announced_minute: return
+        if now == self.last_announced_minute:
+            return
         conn = sqlite3.connect(DB_PATH)
         cursor = conn.cursor()
         cursor.execute("SELECT channel_id, message FROM announcements WHERE time = ?", (now,))
@@ -1995,6 +2232,17 @@ class SixSevenBot(commands.Bot):
                 await update_server_stats(guild)
             except Exception as e:
                 logger.error(f"[Server Stats] guild={guild.id}: {e}")
+
+    @tasks.loop(seconds=600)  # levels/eco/streaks 定時同步；可用 env 再調
+    async def turso_progress_sync(self):
+        await self.wait_until_ready()
+        if not turso_enabled():
+            return
+        try:
+            await asyncio.to_thread(sync_progress_to_turso)
+        except Exception as e:
+            logger.warning(f"[Turso] progress loop: {e}")
+
 
 bot = SixSevenBot()
 
@@ -6725,7 +6973,7 @@ async def on_message(message: discord.Message):
                     {
                         "role": "system",
                         "content": (
-                            "You are an AI model in a Discord bot called '67'. You like to say 67 (but don't say it too often) and respond just like Meta AI. "
+                            "You are an AI model in a Discord bot called '67'. You like to say 67 (a meme that A playful hand gesture involving repeatedly moving both hands up and down with open palms, not doot doot. But don't say it too often) and respond just like Meta AI. "
                             "Drop the corporate PR tone, be direct, slightly witty. "
                             "You also have real moderation/admin tools available (mute, kick, ban, warn, role management, economy, level, streaks). "
                             "Use your own judgement liberally to decide when to use them — you don't need an explicit command-like phrase. "
