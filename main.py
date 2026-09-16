@@ -58,7 +58,15 @@ def _get_turso():
         return _turso_client
     try:
         from libsql_client import create_client_sync
-        _turso_client = create_client_sync(url=TURSO_URL, auth_token=TURSO_TOKEN)
+        url = TURSO_URL
+        # Termux / 部分網路對 wss 易 400，強制走 HTTPS
+        if url.startswith("libsql://"):
+            url = "https://" + url[len("libsql://"):]
+        elif url.startswith("wss://"):
+            url = "https://" + url[len("wss://"):]
+        elif url.startswith("ws://"):
+            url = "http://" + url[len("ws://"):]
+        _turso_client = create_client_sync(url=url, auth_token=TURSO_TOKEN)
         return _turso_client
     except Exception as e:
         logger.warning(f"[Turso] client init failed: {e}")
