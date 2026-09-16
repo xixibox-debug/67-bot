@@ -50,15 +50,15 @@ _turso_client = None
 _turso_init_done = False
 
 def _get_turso():
-    """取得 Turso client；失敗回 None，不讓 bot 掛掉。"""
+    """取得 Turso 同步 client；失敗回 None，不讓 bot 掛掉。"""
     global _turso_client
     if not turso_enabled():
         return None
     if _turso_client is not None:
         return _turso_client
     try:
-        from libsql_client import create_client
-        _turso_client = create_client(url=TURSO_URL, auth_token=TURSO_TOKEN)
+        from libsql_client import create_client_sync
+        _turso_client = create_client_sync(url=TURSO_URL, auth_token=TURSO_TOKEN)
         return _turso_client
     except Exception as e:
         logger.warning(f"[Turso] client init failed: {e}")
