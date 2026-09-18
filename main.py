@@ -612,18 +612,24 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
         )
         embed.set_footer(text=f"{guild.name}｜67")
         dm_id = None
-        try:
-            dm_msg = await target.send(
-                view=build_warn_dm_view(guild.name, invoker, warn_msg)
-            )
-            dm_id = str(dm_msg.id)
-        except discord.Forbidden:
-            pass
-        cfg = ensure_warn_settings(guild)
-        if cfg["dashboard_enabled"] and target.id != invoker.id:
-            insert_warn(
-                guild.id, target.id, invoker.id, warn_msg, dm_message_id=dm_id
-            )
+cfg = ensure_warn_settings(guild)
+show_reply = bool(cfg["dashboard_enabled"] and cfg["reply_allowed"])
+
+dm_id = None
+try:
+    dm_msg = await target.send(
+        view=build_warn_dm_view(
+            guild.name, invoker, warn_msg, show_reply_hint=show_reply
+        )
+    )
+    dm_id = str(dm_msg.id)
+except discord.Forbidden:
+    pass
+
+if cfg["dashboard_enabled"] and target.id != invoker.id:
+    insert_warn(
+        guild.id, target.id, invoker.id, warn_msg, dm_message_id=dm_id
+    )
         return embed, None
 
     elif tool_name == "add_role":
@@ -3433,28 +3439,30 @@ def build_warn_dm_view(
     guild_name: str,
     warner: discord.abc.User,
     warn_msg: str,
+    show_reply_hint: bool = False,
 ) -> ui.LayoutView:
-    """使用者收到的警告私訊（Components V2 Container）。"""
-    # 長文用 > 做成引用區塊（與示意圖一致）
-    quoted = "\n".join(f"> {line}" if line else ">" for line in (warn_msg or "").splitlines())
-    if not quoted.strip():
-        quoted = "> (no message)"
+    quoted = "\n".join(
+        f"> {line}" if line else ">"
+        for line in (warn_msg or "").splitlines()
+    ) or "> (no message)"
+
+    children = [
+        ui.TextDisplay("<:warn_yellow:1549249358006976613> **Warn**"),
+        ui.Separator(),
+        ui.TextDisplay(
+            f"You have received a warn from `{guild_name}` by {warner.mention}."
+        ),
+        ui.TextDisplay("Warn message:"),
+        ui.TextDisplay(quoted),
+    ]
+    if show_reply_hint:
+        children.append(ui.Separator())
+        children.append(
+            ui.TextDisplay("To reply this warn, just reply this message directly.")
+        )
 
     view = ui.LayoutView(timeout=None)
-    view.add_item(
-        ui.Container(
-            ui.TextDisplay("<:warn_yellow:1549249358006976613> **Warn**"),
-            ui.Separator(),
-            ui.TextDisplay(
-                f"You have received a warn from `{guild_name}` by {warner.mention}."
-            ),
-            ui.TextDisplay("Warn message:"),
-            ui.TextDisplay(quoted),
-            ui.Separator(),
-            ui.TextDisplay("To reply this run, just reply this message directly."),
-            accent_color=0xFFFD00,
-        )
-    )
+    view.add_item(ui.Container(*children, accent_color=0xFFFD00))
     return view
 
 WARN_EMOJI = "<:warn_grey:1547901810415505419>"
@@ -3758,32 +3766,6 @@ class WarnReplyChannelPickView(ui.View):
         sel.callback = on_pick
         self.add_item(sel)
 
-def build_warn_dm_view(
-    guild_name: str,
-    warner: discord.abc.User,
-    warn_msg: str,
-) -> ui.LayoutView:
-    quoted = "\n".join(
-        f"> {line}" if line else ">"
-        for line in (warn_msg or "").splitlines()
-    ) or "> (no message)"
-    view = ui.LayoutView(timeout=None)
-    view.add_item(
-        ui.Container(
-            ui.TextDisplay("<:warn_yellow:1549249358006976613> **Warn**"),
-            ui.Separator(),
-            ui.TextDisplay(
-                f"You have received a warn from `{guild_name}` by {warner.mention}."
-            ),
-            ui.TextDisplay("Warn message:"),
-            ui.TextDisplay(quoted),
-            ui.Separator(),
-            ui.TextDisplay("To reply this run, just reply this message directly."),
-            accent_color=0xFFFD00,
-        )
-    )
-    return view
-
 
 def build_warn_reply_channel_view(
     warner_id: int,
@@ -3837,19 +3819,22 @@ class WarnModal(ui.Modal, title="Send a Warning"):
         target = self.target
         guild = interaction.guild
 
-        dm_id = None
-        try:
-            dm_msg = await target.send(
-                view=build_warn_dm_view(guild.name, invoker, warn_msg)
-            )
-            dm_id = str(dm_msg.id)
-        except discord.Forbidden:
-            pass
+cfg = ensure_warn_settings(guild)
+show_reply = bool(cfg["dashboard_enabled"] and cfg["reply_allowed"])
 
-        # Dashboard off 或警告自己 → 不記錄、不算次數
-        cfg = ensure_warn_settings(guild)
-        if cfg["dashboard_enabled"] and target.id != invoker.id:
-            insert_warn(guild.id, target.id, invoker.id, warn_msg, dm_message_id=dm_id)
+dm_id = None
+try:
+    dm_msg = await target.send(
+        view=build_warn_dm_view(
+            guild.name, invoker, warn_msg, show_reply_hint=show_reply
+        )
+    )
+    dm_id = str(dm_msg.id)
+except discord.Forbidden:
+    pass
+
+if cfg["dashboard_enabled"] and target.id != invoker.id:
+    insert_warn(guild.id, target.id, invoker.id, warn_msg, dm_message_id=dm_id)
 
 
 @bot.tree.command(name="warn", description="Warn a member (and sent via DM)")
@@ -6743,38 +6728,66 @@ async def on_message(message: discord.Message):
     if message.author.bot:
         return
 
-    # --- Warn DM reply → 轉到 Reply 頻道，不進 67+AI ---
-    if isinstance(message.channel, discord.DMChannel):
-        if message.reference and message.reference.message_id:
-            ref_id = str(message.reference.message_id)
-            conn = sqlite3.connect(DB_PATH)
-            cursor = conn.cursor()
+# 私訊：回覆 warn DM → 轉 Reply 頻道，不進 AI
+if message.guild is None:
+    ref_id = None
+    if message.reference is not None:
+        ref_id = message.reference.message_id
+        if ref_id is None and message.reference.resolved is not None:
+            ref_id = getattr(message.reference.resolved, "id", None)
+
+    if ref_id is not None:
+        ref_id = str(ref_id)
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, guild_id, target_id, warner_id "
+            "FROM warns WHERE dm_message_id = ? AND target_id = ?",
+            (ref_id, str(message.author.id)),
+        )
+        row = cursor.fetchone()
+        if row:
+            warn_id, gid, target_id, warner_id = row
             cursor.execute(
-                "SELECT id, guild_id, target_id, warner_id "
-                "FROM warns WHERE dm_message_id = ? AND target_id = ?",
-                (ref_id, str(message.author.id)),
+                "SELECT reply_allowed, reply_channel_id "
+                "FROM warn_settings WHERE guild_id = ?",
+                (gid,),
             )
-            row = cursor.fetchone()
-            if row:
-                warn_id, gid, target_id, warner_id = row
+            srow = cursor.fetchone()
+            conn.close()
+
+            # 只要對到這則 warn DM，就不要進 AI
+            if srow and int(srow[0] or 0) == 1 and srow[1]:
+                now = discord.utils.utcnow().isoformat()
+                conn = sqlite3.connect(DB_PATH)
+                cursor = conn.cursor()
                 cursor.execute(
-                    "SELECT reply_allowed, reply_channel_id "
-                    "FROM warn_settings WHERE guild_id = ?",
-                    (gid,),
+                    "UPDATE warns SET reply_text = ?, reply_at = ? WHERE id = ?",
+                    (message.content or "", now, warn_id),
                 )
-                srow = cursor.fetchone()
+                conn.commit()
                 conn.close()
 
-                if srow and int(srow[0] or 0) == 1 and srow[1]:
-                    now = discord.utils.utcnow().isoformat()
-                    conn = sqlite3.connect(DB_PATH)
-                    cursor = conn.cursor()
-                    cursor.execute(
-                        "UPDATE warns SET reply_text = ?, reply_at = ? WHERE id = ?",
-                        (message.content or "", now, warn_id),
-                    )
-                    conn.commit()
-                    conn.close()
+                channel = bot.get_channel(int(srow[1]))
+                if channel is None:
+                    try:
+                        channel = await bot.fetch_channel(int(srow[1]))
+                    except Exception:
+                        channel = None
+                if channel:
+                    try:
+                        await channel.send(
+                            view=build_warn_reply_channel_view(
+                                int(warner_id),
+                                message.author,
+                                message.content or "",
+                            )
+                        )
+                    except Exception as e:
+                        logger.error(f"[Warn reply forward]: {e}")
+            return  # 對到 warn 回覆：結束，不進 67+AI
+        else:
+            conn.close()
 
                     channel = bot.get_channel(int(srow[1]))
                     if channel is None:
