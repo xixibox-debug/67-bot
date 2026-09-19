@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>67 Dashboard</title>
+  <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0e0f12;
+      --card: #16181d;
+      --line: #2a2d36;
+      --text: #e8eaed;
+      --muted: #9aa0a6;
+      --accent: #5b4dff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Chillax, system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--line);
+    }
+    .top a { color: var(--muted); text-decoration: none; font-weight: 500; }
+    .wrap { max-width: 720px; margin: 0 auto; padding: 28px 18px; }
+    h1 { margin: 0 0 8px; font-size: 1.5rem; }
+    .sub { color: var(--muted); margin: 0 0 20px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .guild {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .guild:hover { background: #1e2128; }
+    .guild + .guild { border-top: 1px solid var(--line); }
+    .icon {
+      width: 40px; height: 40px; border-radius: 50%;
+      background: #2a2d36; object-fit: cover;
+    }
+    .name { font-weight: 600; }
+    .err, .empty { color: var(--muted); padding: 16px; }
+    .user { color: var(--muted); font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <a href="/">← Home</a>
+    <div>
+      <span class="user" id="userLabel"></span>
+      <a href="/api/auth/logout" style="margin-left:12px">Logout</a>
+    </div>
+  </div>
+  <div class="wrap">
+    <h1>Dashboard</h1>
+    <p class="sub">Servers you can manage with 67</p>
+    <div class="card" id="list">
+      <div class="empty">Loading…</div>
+    </div>
+  </div>
+  <script>
+    async function main() {
+      const me = await fetch("/api/me").then((r) => r.json()).catch(() => ({}));
+      if (!me.loggedIn) {
+        location.href = "/api/auth/login";
+        return;
+      }
+      document.getElementById("userLabel").textContent =
+        me.global_name || me.username || "";
+
+      const box = document.getElementById("list");
+      const data = await fetch("/api/guilds").then((r) => r.json()).catch(() => null);
+      if (!data || data.error) {
+        box.innerHTML = '<div class="err">Could not load servers. Try login again.</div>';
+        return;
+      }
+      if (!data.guilds.length) {
+        box.innerHTML = '<div class="empty">No servers with Manage Server permission.</div>';
+        return;
+      }
+      box.innerHTML = data.guilds
+        .map((g) => {
+          const icon = g.icon
+            ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png?size=64`
+            : "";
+          const img = icon
+            ? `<img class="icon" src="${icon}" alt="" />`
+            : `<div class="icon"></div>`;
+          return `<div class="guild" data-id="${g.id}">
+            ${img}
+            <div class="name">${escapeHtml(g.name)}</div>
+          </div>`;
+        })
+        .join("");
+
+      box.querySelectorAll(".guild").forEach((el) => {
+        el.addEventListener("click", () => {
+          // 下一階段：進入該伺服器的 Settings
+          alert("Server " + el.dataset.id + " — settings panel coming next.");
+        });
+      });
+    }
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+    main();
+  </script>
+</body>
+</html>
