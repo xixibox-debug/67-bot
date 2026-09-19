@@ -183,12 +183,10 @@
       .sign { width: min(240px, 55vw); }
     }
   </style>
-</head>
 <body>
   <nav class="nav">
     <div class="nav-left">
       <img class="nav-logo" src="67-logo.png" alt="67" width="40" height="40" />
-      </svg>
       <div class="nav-links">
         <a href="#commands">Commands</a>
         <a href="#status">Status</a>
@@ -198,7 +196,7 @@
       <a class="btn btn-nav" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">
         Add to Server
       </a>
-      <a class="btn btn-nav" href="#dashboard">Open Dashboard</a>
+      <a class="btn btn-nav" href="/api/auth/login">Open Dashboard</a>
     </div>
   </nav>
 
@@ -213,13 +211,16 @@
         <a class="btn btn-primary" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">
           Add to Server
         </a>
-        <a class="btn btn-primary" href="#dashboard">Open Dashboard</a>
+        <a class="btn btn-primary" href="/api/auth/login">Open Dashboard</a>
       </div>
     </div>
 
-    <div class="hero-logo" aria-hidden="true">
-      <!-- 換成你的圖： <img class="sign" src="67-logo.png" alt="67" /> -->
-      <svg class="sign" viewBox="0 0 200 200">
+    <div class="hero-logo">
+      <img class="sign" src="67-logo.png" alt="67" />
+    </div>
+  </main>
+</body>
+</html>
         ...
       </svg>
     </div>
