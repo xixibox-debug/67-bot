@@ -1,0 +1,68 @@
+import { sealSession, sessionCookie } from "../../_lib/session.js";
+
+export async function onRequestGet(context) {
+  const { request, env } = context;
+  const url = new URL(request.url);
+  const code = url.searchParams.get("code");
+  const err = url.searchParams.get("error");
+  const appUrl = (env.APP_URL || "").replace(/\/$/, "");
+
+  if (err) {
+    return Response.redirect(`${appUrl}/?login=error`, 302);
+  }
+  if (!code) {
+    return new Response("Missing code", { status: 400 });
+  }
+  if (!env.DISCORD_CLIENT_ID || !env.DISCORD_CLIENT_SECRET || !env.SESSION_SECRET) {
+    return new Response("OAuth env not configured", { status: 500 });
+  }
+
+  const redirectUri = `${appUrl}/api/auth/callback`;
+  const body = new URLSearchParams({
+    client_id: env.DISCORD_CLIENT_ID,
+    client_secret: env.DISCORD_CLIENT_SECRET,
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: redirectUri,
+  });
+
+  const tokenRes = await fetch("https://discord.com/api/oauth2/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+  });
+  if (!tokenRes.ok) {
+    const t = await tokenRes.text();
+    return new Response(`Token exchange failed: ${t}`, { status: 400 });
+  }
+  const tokenJson = await tokenRes.json();
+  const accessToken = tokenJson.access_token;
+  if (!accessToken) {
+    return new Response("No access_token", { status: 400 });
+  }
+
+  const meRes = await fetch("https://discord.com/api/users/@me", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!meRes.ok) {
+    return new Response("Failed to fetch user", { status: 400 });
+  }
+  const me = await meRes.json();
+
+  const session = await sealSession(env.SESSION_SECRET, {
+    id: me.id,
+    username: me.username,
+    global_name: me.global_name || me.username,
+    avatar: me.avatar,
+    access_token: accessToken,
+    at: Date.now(),
+  });
+
+  return new Response(null, {
+    status: 302,
+    headers: {
+      Location: `${appUrl}/?login=ok`,
+      "Set-Cookie": sessionCookie(session),
+    },
+  });
+}
