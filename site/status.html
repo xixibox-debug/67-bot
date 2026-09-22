@@ -12,131 +12,89 @@
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
   <style>
     :root {
-      --nav: #f7b0b8;
-      --nav-text: #2a1f20;
-      --bg0: #1a0508;
-      --btn: #5b4dff;
-      --btn-hover: #6e63ff;
-      --card: #16181d;
-      --line: #2a2d36;
-      --text: #e8eaed;
-      --muted: #9aa0a6;
-      --ok: #3dd68c;
-      --bad: #ff5c7a;
-      --warn: #f5c542;
-      --radius-bar: 28px;
+      --nav: #f7b0b8; --nav-text: #2a1f20; --bg0: #1a0508; --btn: #5b4dff; --btn-hover: #6e63ff;
+      --card: #16181d; --line: #2a2d36; --text: #e8eaed; --muted: #9aa0a6;
+      --ok: #3dd68c; --bad: #ff5c7a; --warn: #f5c542; --radius-bar: 28px;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      min-height: 100%;
-      font-family: "Ubuntu", system-ui, sans-serif;
-      color: var(--text);
+      min-height: 100%; font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
       background: radial-gradient(120% 90% at 50% 20%, #3a1018 0%, var(--bg0) 55%, #0a0204 100%);
     }
-    h1, h2, .status-label, .nav-links { font-family: "Chillax", system-ui, sans-serif; font-weight: 600; }
+    h1, h2, .status-label, .nav-links { font-family: Chillax, system-ui, sans-serif; font-weight: 600; }
     a { color: inherit; text-decoration: none; }
-    .material-symbols-outlined {
-      font-family: "Material Symbols Outlined";
-      font-size: 26px;
-      line-height: 1;
-      display: inline-block;
-      color: inherit;
-      -webkit-font-smoothing: antialiased;
-    }
+    .material-symbols-outlined { font-family: "Material Symbols Outlined"; font-size: 26px; line-height: 1; display: inline-block; }
     .nav-wrap { padding: 12px 16px 0; position: sticky; top: 0; z-index: 20; }
     .nav {
       display: flex; align-items: center; justify-content: space-between; gap: 16px;
-      padding: 10px 22px 10px 18px;
-      background: var(--nav); color: var(--nav-text);
-      border-radius: var(--radius-bar);
-      box-shadow: 0 8px 24px rgba(0,0,0,.25);
+      padding: 10px 22px 10px 18px; background: var(--nav); color: var(--nav-text);
+      border-radius: var(--radius-bar); box-shadow: 0 8px 24px rgba(0,0,0,.25);
     }
-    .nav-left { display: flex; align-items: center; gap: 22px; min-width: 0; flex: 1; }
-    .nav-logo { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; display: block; flex-shrink: 0; }
-    .nav-links { display: none; align-items: center; gap: 20px; font-weight: 500; font-size: 0.95rem; }
-    .nav-links a:hover { opacity: 0.75; }
-    .nav-actions { display: flex; align-items: center; gap: 14px; flex-shrink: 0; margin-left: auto; }
-    .nav-actions .btn-add { border-radius: 999px; padding: 9px 16px; }
+    .nav-left { display: flex; align-items: center; gap: 22px; flex: 1; min-width: 0; }
+    .nav-logo { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }
+    .nav-links { display: none; gap: 20px; font-weight: 500; font-size: .95rem; }
+    .nav-actions { display: flex; align-items: center; gap: 14px; margin-left: auto; }
+    .btn-add {
+      display: none; border-radius: 999px; padding: 9px 16px; background: var(--btn); color: #fff; font-weight: 600; font-size: .92rem;
+    }
+    body.is-logged-in .btn-add { display: none !important; }
     .nav-account {
-      width: 40px; height: 40px; min-width: 40px; border-radius: 50%;
-      display: inline-flex; align-items: center; justify-content: center;
-      color: var(--nav-text); text-decoration: none; overflow: hidden; flex-shrink: 0;
+      width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+      color: var(--nav-text); overflow: hidden;
     }
-    .nav-account:hover { background: rgba(0,0,0,.08); }
     .nav-account .user-icon { display: block; }
-    .nav-account .user-avatar {
-      width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: none;
-    }
+    .nav-account .user-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: none; }
     .nav-account.is-logged-in .user-icon { display: none; }
     .nav-account.is-logged-in .user-avatar { display: block; }
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; border: none;
-      border-radius: 10px; padding: 10px 18px; font-family: Ubuntu, system-ui, sans-serif;
-      font-weight: 600; font-size: 0.92rem; cursor: pointer; background: var(--btn); color: #fff;
-    }
-    .btn:hover { background: var(--btn-hover); }
-    .btn-add { display: none; }
     @media (min-width: 900px) {
       .nav-links { display: flex; }
-      .btn-add { display: inline-flex; }
+      body:not(.is-logged-in) .btn-add { display: inline-flex; }
     }
     .wrap { max-width: 720px; margin: 0 auto; padding: 28px 18px 64px; }
     h1 { font-size: 1.75rem; margin-bottom: 6px; color: #fff; }
-    .sub { color: var(--muted); margin-bottom: 22px; font-size: 0.95rem; }
-    .card {
-      background: var(--card); border: 1px solid var(--line); border-radius: 16px;
-      padding: 18px 16px; margin-bottom: 16px;
-    }
+    .sub { color: var(--muted); margin-bottom: 22px; font-size: .95rem; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px 16px; margin-bottom: 16px; }
     .status-row { display: flex; align-items: center; gap: 14px; }
-    .dot {
-      width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0;
-      box-shadow: 0 0 0 4px rgba(255,255,255,.06);
-    }
+    .dot { width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0; box-shadow: 0 0 0 4px rgba(255,255,255,.06); }
     .dot.online { background: var(--ok); }
     .dot.offline { background: var(--bad); }
     .dot.unknown { background: var(--muted); }
     .status-label { font-size: 1.35rem; color: #fff; }
-    .meta { margin-top: 12px; color: var(--muted); font-size: 0.9rem; line-height: 1.5; }
-    .section-title { font-size: 1.05rem; margin-bottom: 12px; color: #fff; font-family: Chillax, system-ui, sans-serif; }
-    .event {
-      display: grid; grid-template-columns: 10px 1fr; gap: 12px;
-      padding: 12px 4px; border-top: 1px solid var(--line); font-size: 0.92rem;
-    }
+    .meta { margin-top: 12px; color: var(--muted); font-size: .9rem; line-height: 1.5; }
+    .section-title { font-size: 1.05rem; margin-bottom: 12px; color: #fff; }
+    .event { display: grid; grid-template-columns: 10px 1fr; gap: 12px; padding: 12px 4px; border-top: 1px solid var(--line); font-size: .92rem; }
     .event:first-of-type { border-top: none; }
     .event-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; }
     .event-dot.update { background: var(--warn); }
     .event-dot.outage { background: var(--bad); }
     .event-title { font-weight: 500; }
-    .event-sub { color: var(--muted); font-size: 0.85rem; margin-top: 2px; }
-    .empty { color: var(--muted); padding: 8px 0; font-size: 0.92rem; }
-    .err { color: var(--bad); font-size: 0.9rem; }
+    .event-sub { color: var(--muted); font-size: .85rem; margin-top: 2px; }
+    .empty { color: var(--muted); padding: 8px 0; font-size: .92rem; }
+    .err { color: var(--bad); font-size: .9rem; }
   </style>
 </head>
 <body>
   <div class="nav-wrap">
-    <nav class="nav" aria-label="Main">
+    <nav class="nav">
       <div class="nav-left">
-        <a href="/" id="logoLink" aria-label="67 home">
-          <img class="nav-logo" src="/67-logo.png" alt="67" width="40" height="40" />
-        </a>
+        <a href="/" id="logoLink"><img class="nav-logo" src="/67-logo.png" alt="67" width="40" height="40" /></a>
         <div class="nav-links">
           <a href="/#commands">Commands</a>
           <a href="/status">Status</a>
         </div>
       </div>
       <div class="nav-actions">
-        <a class="btn btn-add" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
+        <a class="btn-add" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
         <a class="nav-account" href="/api/me?go=login" id="accountBtn" aria-label="Login">
-          <span class="material-symbols-outlined user-icon" id="userIcon">account_circle</span>
+          <span class="material-symbols-outlined user-icon">account_circle</span>
           <img class="user-avatar" id="userAvatar" alt="" width="32" height="32" />
         </a>
       </div>
     </nav>
   </div>
-
   <div class="wrap">
     <h1>Status</h1>
-    <p class="sub">Live bot status and recent events. Restarts within 5 minutes count as updates, not outages.</p>
+    <p class="sub">Live bot status and recent events.</p>
     <div class="card">
       <div class="status-row">
         <span class="dot unknown" id="statusDot"></span>
@@ -151,46 +109,36 @@
       <div id="eventsList"><div class="empty">Loading…</div></div>
     </div>
   </div>
-
   <script>
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js?v=3").catch(function () {});
-    }
-    if (window.caches) {
-      caches.keys().then(function (keys) {
-        keys.forEach(function (k) { if (k !== "67-v3") caches.delete(k); });
-      });
-    }
-
     function setLoggedOut() {
-      var logo = document.getElementById("logoLink");
+      document.body.classList.remove("is-logged-in");
       var btn = document.getElementById("accountBtn");
       var avatar = document.getElementById("userAvatar");
+      var logo = document.getElementById("logoLink");
       if (logo) logo.href = "/";
-      if (btn) {
-        btn.href = "/api/me?go=login";
-        btn.setAttribute("aria-label", "Login");
-        btn.classList.remove("is-logged-in");
-      }
+      if (btn) { btn.href = "/api/me?go=login"; btn.classList.remove("is-logged-in"); }
       if (avatar) avatar.removeAttribute("src");
     }
     function setLoggedIn(me) {
-      var logo = document.getElementById("logoLink");
+      document.body.classList.add("is-logged-in");
       var btn = document.getElementById("accountBtn");
       var avatar = document.getElementById("userAvatar");
+      var logo = document.getElementById("logoLink");
       if (logo) logo.href = "/dashboard";
-      if (btn) {
-        btn.href = "/dashboard";
-        btn.setAttribute("aria-label", me.global_name || me.username || "Account");
-        btn.classList.add("is-logged-in");
-      }
+      if (btn) { btn.href = "/dashboard"; btn.classList.add("is-logged-in"); }
       if (avatar) {
         avatar.src = me.avatar && me.id
           ? "https://cdn.discordapp.com/avatars/" + me.id + "/" + me.avatar + ".png?size=64"
           : "https://cdn.discordapp.com/embed/avatars/" + (Number(me.id) % 6) + ".png";
       }
     }
-
+    async function loadUser() {
+      setLoggedOut();
+      try {
+        var me = await fetch("/api/me", { cache: "no-store", credentials: "same-origin" }).then(function(r){ return r.json(); });
+        if (me && me.loggedIn) setLoggedIn(me); else setLoggedOut();
+      } catch (e) { setLoggedOut(); }
+    }
     function fmtTime(ms) {
       if (!ms) return "—";
       try { return new Date(ms).toLocaleString(); } catch (e) { return "—"; }
@@ -202,31 +150,17 @@
       if (m < 60) return m + "m";
       return Math.floor(m / 60) + "h " + (m % 60) + "m";
     }
-
-    async function loadUser() {
-      setLoggedOut();
-      try {
-        var me = await fetch("/api/me", { cache: "no-store", credentials: "same-origin" }).then(function (r) {
-          return r.json();
-        });
-        if (me && me.loggedIn) setLoggedIn(me);
-        else setLoggedOut();
-      } catch (e) { setLoggedOut(); }
-    }
-
     async function loadStatus() {
       var dot = document.getElementById("statusDot");
       var label = document.getElementById("statusLabel");
       var meta = document.getElementById("statusMeta");
       var list = document.getElementById("eventsList");
       try {
-        var data = await fetch("/api/health", { cache: "no-store" }).then(function (r) { return r.json(); });
+        var data = await fetch("/api/health", { cache: "no-store" }).then(function(r){ return r.json(); });
         if (data.error && !data.last_seen) {
-          dot.className = "dot unknown";
-          label.textContent = "Unavailable";
+          dot.className = "dot unknown"; label.textContent = "Unavailable";
           meta.textContent = "Status API is not ready yet.";
-          list.innerHTML = '<div class="empty">No events.</div>';
-          return;
+          list.innerHTML = '<div class="empty">No events.</div>'; return;
         }
         if (data.online) { dot.className = "dot online"; label.textContent = "Online"; }
         else { dot.className = "dot offline"; label.textContent = "Offline"; }
@@ -234,30 +168,20 @@
         if (data.guilds != null) parts.push("Guilds: " + data.guilds);
         meta.textContent = parts.join(" · ");
         var events = Array.isArray(data.events) ? data.events : [];
-        if (!events.length) {
-          list.innerHTML = '<div class="empty">No recent events.</div>';
-          return;
-        }
-        list.innerHTML = events.map(function (e) {
+        if (!events.length) { list.innerHTML = '<div class="empty">No recent events.</div>'; return; }
+        list.innerHTML = events.map(function(e) {
           var type = e.type || "info";
           var title = type === "update" ? "Restart / update" : type === "outage" ? "Outage" : "Info";
-          var sub = fmtTime(e.from) + " → " + fmtTime(e.to) +
-            (e.duration_sec != null ? " · " + fmtDuration(e.duration_sec) : "");
-          return '<div class="event"><span class="event-dot ' + type + '"></span><div>' +
-            '<div class="event-title">' + title + '</div>' +
-            '<div class="event-sub">' + sub + '</div></div></div>';
+          var sub = fmtTime(e.from) + " → " + fmtTime(e.to) + (e.duration_sec != null ? " · " + fmtDuration(e.duration_sec) : "");
+          return '<div class="event"><span class="event-dot ' + type + '"></span><div><div class="event-title">' + title + '</div><div class="event-sub">' + sub + '</div></div></div>';
         }).join("");
       } catch (e) {
-        dot.className = "dot unknown";
-        label.textContent = "Unavailable";
+        dot.className = "dot unknown"; label.textContent = "Unavailable";
         meta.innerHTML = '<span class="err">Could not load status</span>';
         list.innerHTML = '<div class="empty">No events.</div>';
       }
     }
-
-    loadUser();
-    loadStatus();
-    setInterval(loadStatus, 30000);
+    loadUser(); loadStatus(); setInterval(loadStatus, 30000);
   </script>
 </body>
 </html>
