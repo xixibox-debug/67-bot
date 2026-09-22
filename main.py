@@ -2207,6 +2207,8 @@ class SixSevenBot(commands.Bot):
                 asyncio.create_task(asyncio.to_thread(sync_settings_to_turso))
             except Exception as e:
                 logger.warning(f"[Turso] setup skip: {e}")
+        if not self.status_heartbeat.is_running():
+            self.status_heartbeat.start()
 
     @tasks.loop(seconds=60)
     async def rotate_status(self):
