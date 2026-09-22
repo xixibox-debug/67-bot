@@ -102,7 +102,7 @@
     .nav-links a:hover { opacity: 0.75; }
 
     .nav-actions {
-      display: none;
+      display: flex;
       align-items: center;
       gap: 10px;
       flex-shrink: 0;
@@ -152,6 +152,9 @@
 
     .btn:hover { background: var(--btn-hover); }
     .btn:active { transform: scale(0.98); }
+
+    /* 手機：隱藏 Commands/Status 文字連結，保留 Add + login */
+    .btn-add-desktop { display: none; }
 
     /* —— Hero —— */
     .hero {
@@ -207,10 +210,10 @@
       margin-top: 10px;
     }
 
+    /* 電腦版：頂欄 = Logo + Commands + Status | Add to Server + login */
     @media (min-width: 900px) {
       .nav-links { display: flex; }
-      .nav-actions { display: flex; }
-      .nav-btn.mobile-only { display: none; }
+      .btn-add-desktop { display: inline-flex; }
 
       .hero {
         display: grid;
@@ -247,15 +250,12 @@
       </div>
 
       <div class="nav-actions">
-        <a class="btn" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
-        href="/api/me?go=login"
+        <a class="btn btn-add-desktop" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
+        <a class="nav-btn" href="/api/me?go=login" id="userBtn" aria-label="Login">
+          <span class="material-symbols-outlined" id="userIcon">login</span>
+          <img class="user-avatar" id="userAvatar" alt="" width="36" height="36" hidden />
+        </a>
       </div>
-
-      <!-- Mobile: login icon / avatar (same OAuth as Open Dashboard) -->
-      href="/api/me?go=login"
-        <span class="material-symbols-outlined" id="userIcon">login</span>
-        <img class="user-avatar" id="userAvatar" alt="" width="36" height="36" hidden />
-      </a>
     </nav>
   </div>
 
@@ -271,7 +271,7 @@
       </h1>
       <div class="hero-actions">
         <a class="btn" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
-        href="/api/me?go=login"
+        <a class="btn" id="dashBtnHero" href="/api/me?go=login">Open Dashboard</a>
       </div>
     </div>
   </main>
@@ -286,14 +286,12 @@
       var userBtn = document.getElementById("userBtn");
       var userIcon = document.getElementById("userIcon");
       var userAvatar = document.getElementById("userAvatar");
-      var dashDesktop = document.getElementById("dashBtnDesktop");
       var dashHero = document.getElementById("dashBtnHero");
 
       try {
         var me = await fetch("/api/me").then(function (r) { return r.json(); });
         if (me && me.loggedIn) {
           if (logo) logo.href = "/dashboard";
-          if (dashDesktop) dashDesktop.href = "/dashboard";
           if (dashHero) dashHero.href = "/dashboard";
           if (userBtn) {
             userBtn.href = "/dashboard";
@@ -308,6 +306,15 @@
             }
             userAvatar.hidden = false;
           }
+        } else {
+          if (logo) logo.href = "/";
+          if (userBtn) {
+            userBtn.href = "/api/me?go=login";
+            userBtn.setAttribute("aria-label", "Login");
+          }
+          if (userIcon) userIcon.hidden = false;
+          if (userAvatar) userAvatar.hidden = true;
+          if (dashHero) dashHero.href = "/api/me?go=login";
         }
       } catch (e) {}
     })();
