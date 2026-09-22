@@ -33,101 +33,41 @@
     a { color: inherit; text-decoration: none; }
     .material-symbols-outlined {
       font-family: "Material Symbols Outlined";
-      font-size: 24px;
+      font-size: 26px;
       line-height: 1;
       display: inline-block;
       color: inherit;
+      -webkit-font-smoothing: antialiased;
     }
-    .nav-wrap {
-      padding: 12px 14px 0;
-      position: sticky;
-      top: 0;
-      z-index: 20;
-    }
+    .nav-wrap { padding: 12px 16px 0; position: sticky; top: 0; z-index: 20; }
     .nav {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      padding: 10px 12px 10px 18px;
-      background: var(--nav);
-      color: var(--nav-text);
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 10px 22px 10px 18px;
+      background: var(--nav); color: var(--nav-text);
       border-radius: var(--radius-bar);
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+      overflow: visible;
     }
-    .nav-left {
-      display: flex;
-      align-items: center;
-      gap: 22px;
-      min-width: 0;
-      flex: 1;
-    }
-    .nav-logo {
-      width: 40px;
-      height: 40px;
-      flex-shrink: 0;
-      border-radius: 50%;
-      object-fit: cover;
-      display: block;
-    }
-    .nav-links {
-      display: none;
-      align-items: center;
-      gap: 20px;
-      font-weight: 500;
-      font-size: 0.95rem;
-    }
+    .nav-left { display: flex; align-items: center; gap: 22px; min-width: 0; flex: 1; }
+    .nav-logo { width: 40px; height: 40px; flex-shrink: 0; border-radius: 50%; object-fit: cover; display: block; }
+    .nav-links { display: none; align-items: center; gap: 20px; font-weight: 500; font-size: 0.95rem; }
     .nav-links a:hover { opacity: 0.75; }
-    .nav-actions {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-shrink: 0;
-    }
-    .nav-actions .btn-add {
-      margin-right: 10px;
-      border-radius: 999px;
-      padding: 9px 16px;
-    }
+    .nav-actions { display: flex; align-items: center; gap: 14px; flex-shrink: 0; margin-left: auto; }
+    .nav-actions .btn-add { border-radius: 999px; padding: 9px 16px; }
     .nav-btn {
-      width: 44px;
-      height: 44px;
-      border: none;
-      background: transparent;
-      color: var(--nav-text);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      border-radius: 50%;
-      cursor: pointer;
-      flex-shrink: 0;
-      padding: 0;
-      text-decoration: none;
-      overflow: hidden;
+      width: 40px; height: 40px; min-width: 40px; border: none; background: transparent;
+      color: var(--nav-text); display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 50%; cursor: pointer; flex-shrink: 0; padding: 0; text-decoration: none;
+      overflow: visible;
     }
-    .nav-btn:hover { background: rgba(0, 0, 0, 0.06); }
-    .user-avatar {
-      width: 36px;
-      height: 36px;
-      border-radius: 50%;
-      object-fit: cover;
-      display: none;
-    }
+    .nav-btn:hover { background: rgba(0, 0, 0, 0.08); }
+    .user-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: none; }
     .user-avatar.is-visible { display: block; }
-    .user-icon.is-hidden { display: none; }
+    .user-icon.is-hidden { display: none !important; }
     .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      border: none;
-      border-radius: 10px;
-      padding: 10px 18px;
-      font-family: "Ubuntu", system-ui, sans-serif;
-      font-weight: 600;
-      font-size: 0.92rem;
-      cursor: pointer;
-      background: var(--btn);
-      color: #fff;
+      display: inline-flex; align-items: center; justify-content: center; border: none;
+      border-radius: 10px; padding: 10px 18px; font-family: Ubuntu, system-ui, sans-serif;
+      font-weight: 600; font-size: 0.92rem; cursor: pointer; background: var(--btn); color: #fff;
     }
     .btn:hover { background: var(--btn-hover); }
     .btn-add { display: none; }
@@ -135,30 +75,14 @@
       .nav-links { display: flex; }
       .btn-add { display: inline-flex; }
     }
-
     .wrap { max-width: 720px; margin: 0 auto; padding: 28px 18px 64px; }
     h1 { margin: 0 0 8px; font-size: 1.5rem; color: #fff; }
     .sub { color: var(--muted); margin: 0 0 20px; }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      padding: 12px;
-    }
-    .guild {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 12px;
-      border-radius: 10px;
-      cursor: pointer;
-    }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+    .guild { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 10px; cursor: pointer; }
     .guild:hover { background: #1e2128; }
     .guild + .guild { border-top: 1px solid var(--line); }
-    .icon {
-      width: 40px; height: 40px; border-radius: 50%;
-      background: #2a2d36; object-fit: cover;
-    }
+    .icon { width: 40px; height: 40px; border-radius: 50%; background: #2a2d36; object-fit: cover; }
     .name { font-weight: 600; color: #fff; }
     .err, .empty { color: var(--muted); padding: 16px; }
   </style>
@@ -175,12 +99,11 @@
           <a href="/status">Status</a>
         </div>
       </div>
-
       <div class="nav-actions">
         <a class="btn btn-add" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
         <a class="nav-btn" href="/dashboard" id="userBtn" aria-label="Account">
-          <span class="material-symbols-outlined user-icon is-hidden" id="userIcon" hidden>login</span>
-          <img class="user-avatar" id="userAvatar" alt="" width="36" height="36" />
+          <span class="material-symbols-outlined user-icon is-hidden" id="userIcon" hidden>account_circle</span>
+          <img class="user-avatar" id="userAvatar" alt="" width="32" height="32" />
         </a>
         <a class="nav-btn" href="/api/me?go=logout" id="logoutBtn" aria-label="Logout">
           <span class="material-symbols-outlined">logout</span>
@@ -188,53 +111,31 @@
       </div>
     </nav>
   </div>
-
   <div class="wrap">
     <h1>Dashboard</h1>
     <p class="sub">Servers you can manage with 67</p>
-    <div class="card" id="list">
-      <div class="empty">Loading…</div>
-    </div>
+    <div class="card" id="list"><div class="empty">Loading…</div></div>
   </div>
-
   <script>
     function escapeHtml(s) {
-      return String(s)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+      return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
     }
-
     async function main() {
       const me = await fetch("/api/me", { cache: "no-store", credentials: "same-origin" })
-        .then((r) => r.json())
-        .catch(() => ({}));
-
-      if (!me.loggedIn) {
-        location.href = "/api/me?go=login";
-        return;
-      }
-
+        .then((r) => r.json()).catch(() => ({}));
+      if (!me.loggedIn) { location.href = "/api/me?go=login"; return; }
       var userAvatar = document.getElementById("userAvatar");
       var userIcon = document.getElementById("userIcon");
-      if (userIcon) {
-        userIcon.classList.add("is-hidden");
-        userIcon.hidden = true;
-      }
+      if (userIcon) { userIcon.classList.add("is-hidden"); userIcon.hidden = true; }
       if (userAvatar) {
-        if (me.avatar && me.id) {
-          userAvatar.src = "https://cdn.discordapp.com/avatars/" + me.id + "/" + me.avatar + ".png?size=64";
-        } else {
-          userAvatar.src = "https://cdn.discordapp.com/embed/avatars/" + (Number(me.id) % 6) + ".png";
-        }
+        userAvatar.src = me.avatar && me.id
+          ? "https://cdn.discordapp.com/avatars/" + me.id + "/" + me.avatar + ".png?size=64"
+          : "https://cdn.discordapp.com/embed/avatars/" + (Number(me.id) % 6) + ".png";
         userAvatar.classList.add("is-visible");
       }
-
       const box = document.getElementById("list");
       const data = await fetch("/api/guilds", { cache: "no-store", credentials: "same-origin" })
-        .then((r) => r.json())
-        .catch(() => null);
+        .then((r) => r.json()).catch(() => null);
       if (!data || data.error) {
         box.innerHTML = '<div class="err">Could not load servers. Try login again.</div>';
         return;
@@ -243,21 +144,11 @@
         box.innerHTML = '<div class="empty">No servers with Manage Server permission.</div>';
         return;
       }
-      box.innerHTML = data.guilds
-        .map((g) => {
-          const icon = g.icon
-            ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png?size=64`
-            : "";
-          const img = icon
-            ? `<img class="icon" src="${icon}" alt="" />`
-            : `<div class="icon"></div>`;
-          return `<div class="guild" data-id="${g.id}">
-            ${img}
-            <div class="name">${escapeHtml(g.name)}</div>
-          </div>`;
-        })
-        .join("");
-
+      box.innerHTML = data.guilds.map((g) => {
+        const icon = g.icon ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png?size=64` : "";
+        const img = icon ? `<img class="icon" src="${icon}" alt="" />` : `<div class="icon"></div>`;
+        return `<div class="guild" data-id="${g.id}">${img}<div class="name">${escapeHtml(g.name)}</div></div>`;
+      }).join("");
       box.querySelectorAll(".guild").forEach((el) => {
         el.addEventListener("click", () => {
           alert("Server " + el.dataset.id + " — settings panel coming next.");
