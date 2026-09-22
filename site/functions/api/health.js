@@ -1,7 +1,8 @@
-const ONLINE_GRACE_MS = 3 * 60 * 1000;
-const UPDATE_MAX_MS = 5 * 60 * 1000;
+const ONLINE_GRACE_MS = 3 * 60 * 1000; // 3 分鐘沒心跳 → offline
+const UPDATE_MAX_MS = 5 * 60 * 1000; // 離線 ≤5 分鐘再上線 → update，不算故障
 
 async function readStatus(env) {
+  const now = Date.now();
   if (!env.STATUS_KV) {
     return {
       ok: true,
@@ -11,7 +12,7 @@ async function readStatus(env) {
       guilds: null,
       events: [],
       error: "no_kv",
-      server_time: Date.now(),
+      server_time: now,
     };
   }
 
@@ -19,7 +20,6 @@ async function readStatus(env) {
   const eventsRaw = await env.STATUS_KV.get("events");
   const meta = metaRaw ? JSON.parse(metaRaw) : null;
   const events = eventsRaw ? JSON.parse(eventsRaw) : [];
-  const now = Date.now();
   const online = !!(meta && meta.last_seen && now - meta.last_seen < ONLINE_GRACE_MS);
 
   return {
@@ -75,6 +75,7 @@ export async function onRequestPost(context) {
   const eventsRaw = await env.STATUS_KV.get("events");
   let events = eventsRaw ? JSON.parse(eventsRaw) : [];
 
+  // 空窗超過 3 分鐘才記事件；空窗 ≤5 分鐘算 update（你在更新），否則 outage
   if (prev && prev.last_seen) {
     const gap = now - prev.last_seen;
     if (gap > ONLINE_GRACE_MS) {
