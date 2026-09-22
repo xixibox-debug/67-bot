@@ -20,7 +20,7 @@
       min-height: 100vh; font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
       background: radial-gradient(120% 90% at 50% 20%, #3a1018 0%, var(--bg0) 55%, #0a0204 100%);
     }
-    h1, h2, .cat-title, .nav-links { font-family: Chillax, system-ui, sans-serif; }
+    h1, .cat-title { font-family: Chillax, system-ui, sans-serif; }
     a { color: inherit; text-decoration: none; }
     .material-symbols-outlined { font-family: "Material Symbols Outlined"; font-size: 22px; line-height: 1; }
     .nav-wrap { padding: 12px 16px 0; position: sticky; top: 0; z-index: 20; }
@@ -31,7 +31,6 @@
     }
     .nav-left { display: flex; align-items: center; gap: 14px; }
     .nav-logo { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }
-    .nav-back { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; font-size: .9rem; }
     .nav-actions { display: flex; align-items: center; gap: 10px; }
     .nav-account, .nav-btn {
       width: 40px; height: 40px; border-radius: 50%; display: inline-flex;
@@ -73,7 +72,7 @@
   <div class="nav-wrap">
     <nav class="nav">
       <div class="nav-left">
-        <a class="nav-back" href="/dashboard">
+        <a class="nav-btn" href="/dashboard" aria-label="Back">
           <span class="material-symbols-outlined">arrow_back</span>
         </a>
         <a href="/dashboard"><img class="nav-logo" src="/67-logo.png" alt="67" width="40" height="40" /></a>
@@ -95,19 +94,19 @@
     <div class="cat">
       <div class="cat-title">Server</div>
       <div class="card">
-        <button type="button" class="row" data-href="welcome">
+        <button type="button" class="row soon">
           <div class="row-ico"><span class="material-symbols-outlined">waving_hand</span></div>
           <div class="row-body">
-            <div class="row-title">Welcome / Goodbye</div>
-            <div class="row-desc">Channels, Component V2 message layout</div>
+            <div class="row-title">Welcome / Goodbye <span class="badge">Paused</span></div>
+            <div class="row-desc">Paused — embed / container conflict</div>
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
-        <button type="button" class="row soon">
+        <button type="button" class="row" data-href="profile">
           <div class="row-ico"><span class="material-symbols-outlined">badge</span></div>
           <div class="row-body">
-            <div class="row-title">Customize profile <span class="badge">Soon</span></div>
-            <div class="row-desc">Nickname, avatar, banner per server</div>
+            <div class="row-title">Customize profile</div>
+            <div class="row-desc">Name, bio, avatar URL, banner URL</div>
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
@@ -143,7 +142,6 @@
           <div class="row-ico"><span class="material-symbols-outlined">pin</span></div>
           <div class="row-body">
             <div class="row-title">Counting <span class="badge">Soon</span></div>
-            <div class="row-desc">Channel, direction, reset</div>
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
@@ -151,7 +149,6 @@
           <div class="row-ico"><span class="material-symbols-outlined">smart_toy</span></div>
           <div class="row-body">
             <div class="row-title">67+AI <span class="badge">Soon</span></div>
-            <div class="row-desc">Enable, channel only mode</div>
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
@@ -159,7 +156,6 @@
           <div class="row-ico"><span class="material-symbols-outlined">reply</span></div>
           <div class="row-body">
             <div class="row-title">Auto reply <span class="badge">Soon</span></div>
-            <div class="row-desc">Toggle auto responses</div>
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
@@ -221,9 +217,8 @@
 
     document.querySelectorAll(".row[data-href]").forEach((el) => {
       el.addEventListener("click", () => {
-        const page = el.dataset.href;
-        if (page === "welcome") {
-          location.href = "/guild-welcome.html?id=" + encodeURIComponent(guildId) +
+        if (el.dataset.href === "profile") {
+          location.href = "/guild-profile.html?id=" + encodeURIComponent(guildId) +
             "&name=" + encodeURIComponent(guildName);
         }
       });
