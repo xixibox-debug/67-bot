@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Status · 67 Bot</title>
+  <meta name="theme-color" content="#f7b0b8" />
+  <link rel="icon" href="/67-logo.png" type="image/png" />
+  <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
+  <style>
+    :root {
+      --nav: #f7b0b8;
+      --nav-text: #2a1f20;
+      --bg0: #1a0508;
+      --card: #16181d;
+      --line: #2a2d36;
+      --text: #e8eaed;
+      --muted: #9aa0a6;
+      --ok: #3dd68c;
+      --bad: #ff5c7a;
+      --warn: #f5c542;
+      --radius-bar: 28px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      min-height: 100%;
+      font-family: "Ubuntu", system-ui, sans-serif;
+      color: var(--text);
+      background: radial-gradient(120% 90% at 50% 20%, #3a1018 0%, var(--bg0) 55%, #0a0204 100%);
+    }
+    h1, h2, .status-label { font-family: "Chillax", system-ui, sans-serif; font-weight: 600; }
+    a { color: inherit; text-decoration: none; }
+    .material-symbols-outlined {
+      font-family: "Material Symbols Outlined";
+      font-size: 24px;
+      line-height: 1;
+      display: inline-block;
+    }
+    .nav-wrap { padding: 12px 14px 0; position: sticky; top: 0; z-index: 20; }
+    .nav {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 16px; background: var(--nav); color: var(--nav-text);
+      border-radius: var(--radius-bar); box-shadow: 0 8px 24px rgba(0,0,0,.25);
+    }
+    .nav-btn {
+      width: 40px; height: 40px; border: none; background: transparent; color: var(--nav-text);
+      display: inline-flex; align-items: center; justify-content: center; border-radius: 12px;
+      cursor: pointer; flex-shrink: 0; padding: 0;
+    }
+    .nav-center { display: flex; align-items: center; justify-content: center; flex: 1; }
+    .nav-logo { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; display: block; }
+    .user-avatar { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; display: block; }
+    .wrap { max-width: 720px; margin: 0 auto; padding: 28px 18px 64px; }
+    h1 { font-size: 1.75rem; margin-bottom: 6px; }
+    .sub { color: var(--muted); margin-bottom: 22px; font-size: 0.95rem; }
+    .card {
+      background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+      padding: 18px 16px; margin-bottom: 16px;
+    }
+    .status-row { display: flex; align-items: center; gap: 14px; }
+    .dot {
+      width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0;
+      box-shadow: 0 0 0 4px rgba(255,255,255,.06);
+    }
+    .dot.online { background: var(--ok); }
+    .dot.offline { background: var(--bad); }
+    .dot.unknown { background: var(--muted); }
+    .status-label { font-size: 1.35rem; }
+    .meta { margin-top: 12px; color: var(--muted); font-size: 0.9rem; line-height: 1.5; }
+    .section-title { font-size: 1.05rem; margin-bottom: 12px; font-family: "Chillax", system-ui, sans-serif; }
+    .event {
+      display: grid; grid-template-columns: 10px 1fr; gap: 12px;
+      padding: 12px 4px; border-top: 1px solid var(--line); font-size: 0.92rem;
+    }
+    .event:first-of-type { border-top: none; }
+    .event-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; }
+    .event-dot.update { background: var(--warn); }
+    .event-dot.outage { background: var(--bad); }
+    .event-title { font-weight: 500; }
+    .event-sub { color: var(--muted); font-size: 0.85rem; margin-top: 2px; }
+    .empty { color: var(--muted); padding: 8px 0; font-size: 0.92rem; }
+    .err { color: var(--bad); font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <div class="nav-wrap">
+    <nav class="nav" aria-label="Main">
+      <a class="nav-btn" href="/" aria-label="Home">
+        <span class="material-symbols-outlined">home</span>
+      </a>
+      <div class="nav-center">
+        <a href="/" id="logoLink" aria-label="67 home">
+          <img class="nav-logo" src="/67-logo.png" alt="67" width="44" height="44" />
+        </a>
+      </div>
+      <a class="nav-btn" href="/api/start" id="userBtn" aria-label="Login">
+        <span class="material-symbols-outlined" id="userIcon">login</span>
+        <img class="user-avatar" id="userAvatar" alt="" width="36" height="36" hidden />
+      </a>
+    </nav>
+  </div>
+
+  <div class="wrap">
+    <h1>Status</h1>
+    <p class="sub">Live bot status and recent events. Restarts within 5 minutes count as updates, not outages.</p>
+
+    <div class="card">
+      <div class="status-row">
+        <span class="dot unknown" id="statusDot"></span>
+        <div>
+          <div class="status-label" id="statusLabel">Checking…</div>
+          <div class="meta" id="statusMeta">Fetching status…</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 class="section-title">Recent events</h2>
+      <div id="eventsList"><div class="empty">Loading…</div></div>
+    </div>
+  </div>
+
+  <script>
+    function fmtTime(ms) {
+      if (!ms) return "—";
+      try { return new Date(ms).toLocaleString(); } catch (e) { return "—"; }
+    }
+    function fmtDuration(sec) {
+      if (sec == null) return "";
+      if (sec < 60) return sec + "s";
+      var m = Math.round(sec / 60);
+      if (m < 60) return m + "m";
+      return Math.floor(m / 60) + "h " + (m % 60) + "m";
+    }
+
+    async function loadUser() {
+      var logo = document.getElementById("logoLink");
+      var btn = document.getElementById("userBtn");
+      var icon = document.getElementById("userIcon");
+      var avatar = document.getElementById("userAvatar");
+      try {
+        var me = await fetch("/api/me").then(function (r) { return r.json(); });
+        if (me && me.loggedIn) {
+          if (logo) logo.href = "/dashboard";
+          if (btn) {
+            btn.href = "/dashboard";
+            btn.setAttribute("aria-label", me.global_name || me.username || "Account");
+          }
+          if (icon) icon.hidden = true;
+          if (avatar) {
+            if (me.avatar && me.id) {
+              avatar.src = "https://cdn.discordapp.com/avatars/" + me.id + "/" + me.avatar + ".png?size=64";
+            } else {
+              avatar.src = "https://cdn.discordapp.com/embed/avatars/" + (Number(me.id) % 6) + ".png";
+            }
+            avatar.hidden = false;
+          }
+        } else {
+          if (logo) logo.href = "/";
+          if (btn) { btn.href = "/api/start"; btn.setAttribute("aria-label", "Login"); }
+          if (icon) icon.hidden = false;
+          if (avatar) avatar.hidden = true;
+        }
+      } catch (e) {
+        if (logo) logo.href = "/";
+      }
+    }
+
+    async function loadStatus() {
+      var dot = document.getElementById("statusDot");
+      var label = document.getElementById("statusLabel");
+      var meta = document.getElementById("statusMeta");
+      var list = document.getElementById("eventsList");
+      try {
+        var data = await fetch("/api/status", { cache: "no-store" }).then(function (r) { return r.json(); });
+        if (data.error && !data.last_seen) {
+          dot.className = "dot unknown";
+          label.textContent = "Unavailable";
+          meta.textContent = "Status API is not ready yet.";
+          list.innerHTML = '<div class="empty">No events.</div>';
+          return;
+        }
+        if (data.online) {
+          dot.className = "dot online";
+          label.textContent = "Online";
+        } else {
+          dot.className = "dot offline";
+          label.textContent = "Offline";
+        }
+        var parts = ["Last heartbeat: " + fmtTime(data.last_seen)];
+        if (data.guilds != null) parts.push("Guilds: " + data.guilds);
+        meta.textContent = parts.join(" · ");
+
+        var events = Array.isArray(data.events) ? data.events : [];
+        if (!events.length) {
+          list.innerHTML = '<div class="empty">No recent events.</div>';
+          return;
+        }
+        list.innerHTML = events.map(function (e) {
+          var type = e.type || "info";
+          var title = type === "update" ? "Restart / update" : type === "outage" ? "Outage" : "Info";
+          var sub = fmtTime(e.from) + " → " + fmtTime(e.to) +
+            (e.duration_sec != null ? " · " + fmtDuration(e.duration_sec) : "");
+          return '<div class="event"><span class="event-dot ' + type + '"></span><div>' +
+            '<div class="event-title">' + title + '</div>' +
+            '<div class="event-sub">' + sub + '</div></div></div>';
+        }).join("");
+      } catch (e) {
+        dot.className = "dot unknown";
+        label.textContent = "Unavailable";
+        meta.innerHTML = '<span class="err">Could not load /api/status</span>';
+        list.innerHTML = '<div class="empty">No events.</div>';
+      }
+    }
+
+    loadUser();
+    loadStatus();
+    setInterval(loadStatus, 30000);
+  </script>
+</body>
+</html>
