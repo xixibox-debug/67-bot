@@ -1,7 +1,106 @@
-import { getCookie, openSession } from "../_lib/session.js";
+import { sealSession, sessionCookie, getCookie, openSession, clearSessionCookie } from "../_lib/session.js";
+
+function appUrl(env, request) {
+  const fromEnv = (env.APP_URL || "").replace(/\/$/, "");
+  if (fromEnv) return fromEnv;
+  const u = new URL(request.url);
+  return `${u.protocol}//${u.host}`;
+}
 
 export async function onRequestGet(context) {
   const { request, env } = context;
+  const url = new URL(request.url);
+  const code = url.searchParams.get("code");
+  const err = url.searchParams.get("error");
+  const go = url.searchParams.get("go");
+  const base = appUrl(env, request);
+  const redirectUri = `${base}/api/me`; // Discord Redirect 必須完全一致
+
+  // —— 登出 ——
+  if (go === "logout") {
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: `${base}/`,
+        "Set-Cookie": clearSessionCookie(),
+      },
+    });
+  }
+
+  // —— 開始登入：導向 Discord ——
+  if (go === "login") {
+    if (!env.DISCORD_CLIENT_ID) {
+      return new Response("Missing DISCORD_CLIENT_ID", { status: 500 });
+    }
+    const params = new URLSearchParams({
+      client_id: env.DISCORD_CLIENT_ID,
+      response_type: "code",
+      scope: "identify guilds",
+      redirect_uri: redirectUri,
+    });
+    return Response.redirect(
+      `https://discord.com/api/oauth2/authorize?${params}`,
+      302
+    );
+  }
+
+  // —— Discord 拒絕 ——
+  if (err) {
+    return Response.redirect(`${base}/?login=denied`, 302);
+  }
+
+  // —— OAuth callback（有 code）——
+  if (code) {
+    if (!env.DISCORD_CLIENT_ID || !env.DISCORD_CLIENT_SECRET || !env.SESSION_SECRET) {
+      return new Response("OAuth env not configured", { status: 500 });
+    }
+
+    const body = new URLSearchParams({
+      client_id: env.DISCORD_CLIENT_ID,
+      client_secret: env.DISCORD_CLIENT_SECRET,
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: redirectUri,
+    });
+
+    const tokenRes = await fetch("https://discord.com/api/oauth2/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    });
+    if (!tokenRes.ok) {
+      const t = await tokenRes.text();
+      return new Response(`Token exchange failed: ${t}`, { status: 400 });
+    }
+    const tokenJson = await tokenRes.json();
+    const accessToken = tokenJson.access_token;
+    if (!accessToken) return new Response("No access_token", { status: 400 });
+
+    const meRes = await fetch("https://discord.com/api/users/@me", {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!meRes.ok) return new Response("Failed to fetch user", { status: 400 });
+    const me = await meRes.json();
+
+    const session = await sealSession(env.SESSION_SECRET, {
+      id: me.id,
+      username: me.username,
+      global_name: me.global_name || me.username,
+      avatar: me.avatar,
+      access_token: accessToken,
+      at: Date.now(),
+    });
+
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: `${base}/dashboard`,
+        "Set-Cookie": sessionCookie(session),
+      },
+    });
+  }
+
+  // —— 一般查詢：目前登入狀態（JSON）——
   const raw = getCookie(request, "session");
   const session = await openSession(env.SESSION_SECRET || "", raw);
   if (!session || !session.id) {
