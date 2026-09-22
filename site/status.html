@@ -174,7 +174,7 @@
       var meta = document.getElementById("statusMeta");
       var list = document.getElementById("eventsList");
       try {
-        var data = await fetch("/api/status", { cache: "no-store" }).then(function (r) { return r.json(); });
+        var data = await fetch("/api/health", { cache: "no-store" });
         if (data.error && !data.last_seen) {
           dot.className = "dot unknown";
           label.textContent = "Unavailable";
