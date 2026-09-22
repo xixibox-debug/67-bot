@@ -20,7 +20,7 @@
       min-height: 100vh; font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
       background: radial-gradient(120% 90% at 50% 15%, #3a1018 0%, var(--bg0) 50%, #0a0204 100%);
     }
-    h1, h2 { font-family: Chillax, system-ui, sans-serif; }
+    h1 { font-family: Chillax, system-ui, sans-serif; }
     a { color: inherit; text-decoration: none; }
     .material-symbols-outlined { font-family: "Material Symbols Outlined"; font-size: 20px; line-height: 1; }
     .nav-wrap { padding: 12px 16px 0; position: sticky; top: 0; z-index: 20; }
@@ -60,14 +60,11 @@
     }
     textarea { min-height: 96px; resize: vertical; }
     .hint { font-size: .78rem; color: var(--muted); margin-top: 6px; line-height: 1.4; }
-    /* Preview card like Discord profile */
     .preview-title { font-size: .78rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 10px; }
     .profile-preview {
       border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #111214;
     }
-    .banner {
-      height: 96px; background: #5865f2 center/cover no-repeat;
-    }
+    .banner { height: 96px; background: #5865f2 center/cover no-repeat; }
     .banner.empty { background: linear-gradient(135deg, #5865f2, #3ba55d); }
     .profile-body { padding: 0 14px 14px; position: relative; }
     .avatar-wrap {
@@ -89,13 +86,15 @@
     }
     .btn:hover { background: var(--btn-hover); }
     .btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
     .toast {
       position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%);
       background: #1e2a1e; border: 1px solid #3d5a3d; color: #b6f0b6;
-      padding: 10px 16px; border-radius: 10px; font-size: .9rem; display: none; z-index: 40;
+      padding: 10px 16px; border-radius: 10px; font-size: .9rem; display: none; z-index: 40; max-width: 90%;
     }
     .toast.show { display: block; }
     .toast.err { background: #2a1a1e; border-color: #5a3038; color: #ffb0b8; }
+    .loading { color: var(--muted); font-size: .9rem; padding: 12px 0; }
   </style>
 </head>
 <body>
@@ -115,17 +114,17 @@
 
   <div class="wrap">
     <h1>Customize profile</h1>
-    <p class="sub" id="guildLabel">Same as /settings · images via URL only</p>
+    <p class="sub" id="guildLabel">Loading current profile…</p>
 
     <div class="card">
       <div class="preview-title">Preview</div>
       <div class="profile-preview">
         <div class="banner empty" id="pvBanner"></div>
         <div class="profile-body">
-          <div class="avatar-wrap" id="pvAvatarWrap">
+          <div class="avatar-wrap">
             <img id="pvAvatar" src="/67-logo.png" alt="" />
           </div>
-          <div class="p-name" id="pvName">67</div>
+          <div class="p-name" id="pvName">…</div>
           <div class="p-bio" id="pvBio"></div>
         </div>
       </div>
@@ -139,7 +138,7 @@
         </button>
       </div>
       <input type="text" id="f-name" maxlength="32" placeholder="Bot display name on this server" />
-      <p class="hint">Max 32 characters. Default = bot’s global name.</p>
+      <p class="hint">Max 32 characters. Default = global bot name.</p>
     </div>
 
     <div class="card">
@@ -149,8 +148,8 @@
           <span class="material-symbols-outlined">restart_alt</span> Restore default
         </button>
       </div>
-      <textarea id="f-bio" maxlength="190" placeholder="Short bio shown on this server"></textarea>
-      <p class="hint">Max 190 characters. Default = empty / global about.</p>
+      <textarea id="f-bio" maxlength="190" placeholder="Short bio"></textarea>
+      <p class="hint">Max 190 characters. Default = application description.</p>
     </div>
 
     <div class="card">
@@ -160,8 +159,8 @@
           <span class="material-symbols-outlined">restart_alt</span> Restore default
         </button>
       </div>
-      <input type="url" id="f-avatar" placeholder="https://… .png / .jpg / .gif / .webp" />
-      <p class="hint">Paste a direct image link only (no file upload). Default = global avatar.</p>
+      <input type="url" id="f-avatar" placeholder="https://cdn.discordapp.com/..." />
+      <p class="hint">Only Discord CDN: <code>cdn.discordapp.com</code> / <code>media.discordapp.net</code></p>
     </div>
 
     <div class="card">
@@ -171,8 +170,8 @@
           <span class="material-symbols-outlined">restart_alt</span> Restore default
         </button>
       </div>
-      <input type="url" id="f-banner" placeholder="https://… .png / .jpg / .gif / .webp" />
-      <p class="hint">Paste a direct image link only. Default = no custom banner.</p>
+      <input type="url" id="f-banner" placeholder="https://cdn.discordapp.com/..." />
+      <p class="hint">Only Discord CDN links. Open the image in Discord → Copy Link.</p>
     </div>
   </div>
 
@@ -186,29 +185,25 @@
     const params = new URLSearchParams(location.search);
     const guildId = params.get("id") || "";
     const guildName = params.get("name") || "Server";
-    document.getElementById("guildLabel").textContent =
-      guildName + (guildId ? " · " + guildId : "") + " · images via URL only";
     document.getElementById("backLink").href =
       "/guild.html?id=" + encodeURIComponent(guildId) + "&name=" + encodeURIComponent(guildName);
 
-    const storageKey = "67-profile-" + (guildId || "default");
+    const CDN_HOSTS = ["cdn.discordapp.com", "media.discordapp.net", "cdn.discord.com"];
 
-    // Defaults = clear / use Discord global identity (empty fields)
-    const DEFAULTS = {
-      name: "",
-      bio: "",
-      avatar_url: "",
-      banner_url: "",
-    };
+    let defaults = { name: "67", bio: "", avatar_url: "", banner_url: "" };
+    let state = { name: "", bio: "", avatar_url: "", banner_url: "" };
 
-    let state = load();
-
-    function load() {
+    function isDiscordCdn(url) {
+      if (!url) return true;
       try {
-        const raw = localStorage.getItem(storageKey);
-        if (raw) return Object.assign({}, DEFAULTS, JSON.parse(raw));
-      } catch (e) {}
-      return Object.assign({}, DEFAULTS);
+        const u = new URL(url);
+        if (u.protocol !== "https:" && u.protocol !== "http:") return false;
+        return CDN_HOSTS.some(function (h) {
+          return u.hostname === h || u.hostname.endsWith("." + h);
+        });
+      } catch (e) {
+        return false;
+      }
     }
 
     function toast(msg, isErr) {
@@ -216,17 +211,7 @@
       t.textContent = msg;
       t.classList.toggle("err", !!isErr);
       t.classList.add("show");
-      setTimeout(() => t.classList.remove("show"), 2400);
-    }
-
-    function isHttpUrl(s) {
-      if (!s) return true; // empty = default ok
-      try {
-        const u = new URL(s);
-        return u.protocol === "https:" || u.protocol === "http:";
-      } catch (e) {
-        return false;
-      }
+      setTimeout(function () { t.classList.remove("show"); }, 2800);
     }
 
     function applyForm() {
@@ -245,83 +230,129 @@
     }
 
     function renderPreview() {
-      const name = state.name || "67";
-      document.getElementById("pvName").textContent = name;
+      document.getElementById("pvName").textContent = state.name || defaults.name || "67";
       document.getElementById("pvBio").textContent = state.bio || "";
 
-      const av = document.getElementById("pvAvatar");
-      if (state.avatar_url && isHttpUrl(state.avatar_url)) {
-        av.src = state.avatar_url;
-        av.onerror = () => { av.src = "/67-logo.png"; };
+      var av = document.getElementById("pvAvatar");
+      var avUrl = state.avatar_url || defaults.avatar_url;
+      if (avUrl && isDiscordCdn(avUrl)) {
+        av.src = avUrl;
+        av.onerror = function () { av.src = "/67-logo.png"; };
       } else {
         av.src = "/67-logo.png";
       }
 
-      const ban = document.getElementById("pvBanner");
-      if (state.banner_url && isHttpUrl(state.banner_url)) {
+      var ban = document.getElementById("pvBanner");
+      var banUrl = state.banner_url || defaults.banner_url;
+      if (banUrl && isDiscordCdn(banUrl)) {
         ban.classList.remove("empty");
-        ban.style.backgroundImage = 'url("' + state.banner_url.replace(/"/g, "") + '")';
+        ban.style.backgroundImage = 'url("' + banUrl.replace(/"/g, "") + '")';
       } else {
         ban.classList.add("empty");
         ban.style.backgroundImage = "";
       }
     }
 
-    ["f-name", "f-bio", "f-avatar", "f-banner"].forEach((id) => {
-      document.getElementById(id).addEventListener("input", () => {
+    ["f-name", "f-bio", "f-avatar", "f-banner"].forEach(function (id) {
+      document.getElementById(id).addEventListener("input", function () {
         readForm();
         renderPreview();
       });
     });
 
-    document.querySelectorAll(".restore[data-reset]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const key = btn.dataset.reset;
-        if (key === "name") state.name = DEFAULTS.name;
-        if (key === "bio") state.bio = DEFAULTS.bio;
-        if (key === "avatar") state.avatar_url = DEFAULTS.avatar_url;
-        if (key === "banner") state.banner_url = DEFAULTS.banner_url;
+    document.querySelectorAll(".restore[data-reset]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var key = btn.dataset.reset;
+        if (key === "name") state.name = defaults.name || "";
+        if (key === "bio") state.bio = defaults.bio || "";
+        if (key === "avatar") state.avatar_url = defaults.avatar_url || "";
+        if (key === "banner") state.banner_url = defaults.banner_url || "";
         applyForm();
         toast("Restored default for " + key);
       });
     });
 
-    document.getElementById("btnResetAll").onclick = () => {
-      state = Object.assign({}, DEFAULTS);
+    document.getElementById("btnResetAll").onclick = function () {
+      state = {
+        name: defaults.name || "",
+        bio: defaults.bio || "",
+        avatar_url: defaults.avatar_url || "",
+        banner_url: defaults.banner_url || "",
+      };
       applyForm();
       toast("All fields restored to defaults");
     };
 
-    document.getElementById("btnSave").onclick = () => {
+    document.getElementById("btnSave").onclick = async function () {
       readForm();
-      if (!isHttpUrl(state.avatar_url)) {
-        toast("Avatar must be empty or a valid http(s) URL", true);
+      if (!isDiscordCdn(state.avatar_url)) {
+        toast("Avatar must be a Discord CDN URL (cdn.discordapp.com)", true);
         return;
       }
-      if (!isHttpUrl(state.banner_url)) {
-        toast("Banner must be empty or a valid http(s) URL", true);
+      if (!isDiscordCdn(state.banner_url)) {
+        toast("Banner must be a Discord CDN URL (cdn.discordapp.com)", true);
         return;
       }
-      localStorage.setItem(storageKey, JSON.stringify(state));
-      // Payload shape aligned with /settings Customize profile
-      const payload = {
-        guild_id: guildId,
-        name: state.name || null,
-        bio: state.bio || null,
-        avatar_url: state.avatar_url || null,
-        banner_url: state.banner_url || null,
-      };
-      console.log("[67 profile save]", payload);
-      toast("Saved on this device. Bot API sync next.");
+      var btn = document.getElementById("btnSave");
+      btn.disabled = true;
+      try {
+        var res = await fetch("/api/profile", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            guild_id: guildId,
+            name: state.name,
+            bio: state.bio,
+            avatar_url: state.avatar_url,
+            banner_url: state.banner_url,
+          }),
+        });
+        var data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          toast(data.message || data.error || "Save failed", true);
+        } else {
+          toast(data.applied && data.applied.nick ? "Saved (nickname applied)" : "Saved");
+        }
+      } catch (e) {
+        toast("Network error", true);
+      }
+      btn.disabled = false;
     };
 
-    (async function () {
-      const me = await fetch("/api/me", { cache: "no-store", credentials: "same-origin" })
-        .then((r) => r.json()).catch(() => ({}));
-      if (!me.loggedIn) location.href = "/api/me?go=login";
-    })();
+    async function bootstrap() {
+      var me = await fetch("/api/me", { cache: "no-store", credentials: "same-origin" })
+        .then(function (r) { return r.json(); })
+        .catch(function () { return {}; });
+      if (!me.loggedIn) {
+        location.href = "/api/me?go=login";
+        return;
+      }
 
-    applyForm();
+      document.getElementById("guildLabel").textContent =
+        guildName + (guildId ? " · " + guildId : "") + " · Discord CDN images only";
+
+      try {
+        var q = "/api/profile?guild_id=" + encodeURIComponent(guildId);
+        var data = await fetch(q, { cache: "no-store", credentials: "same-origin" }).then(function (r) {
+          return r.json();
+        });
+        if (data.defaults) defaults = data.defaults;
+        state = {
+          name: data.name || "",
+          bio: data.bio || "",
+          avatar_url: data.avatar_url || "",
+          banner_url: data.banner_url || "",
+        };
+        applyForm();
+      } catch (e) {
+        document.getElementById("guildLabel").textContent =
+          guildName + " · could not load current profile";
+        applyForm();
+      }
+    }
+
+    bootstrap();
   </script>
 </body>
 </html>
