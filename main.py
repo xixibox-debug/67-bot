@@ -2219,26 +2219,25 @@ class SixSevenBot(commands.Bot):
             )
         )
 
-STATUS_HEARTBEAT_URL = (os.getenv("STATUS_HEARTBEAT_URL") or "").strip()
-HEARTBEAT_SECRET = (os.getenv("HEARTBEAT_SECRET") or "").strip()
+    @tasks.loop(seconds=60)
+    async def status_heartbeat(self):
+        await self.wait_until_ready()
+        url = (os.getenv("STATUS_HEARTBEAT_URL") or "").strip()
+        secret = (os.getenv("HEARTBEAT_SECRET") or "").strip()
+        if not url or not secret:
+            return
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    url,
+                    json={"secret": secret, "guilds": len(self.guilds)},
+                    timeout=aiohttp.ClientTimeout(total=10),
+                ) as resp:
+                    if resp.status >= 400:
+                        logger.warning(f"[status heartbeat] HTTP {resp.status}")
+        except Exception as e:
+            logger.warning(f"[status heartbeat] {e}")
 
-@tasks.loop(seconds=60)
-async def status_heartbeat(self):
-    await self.wait_until_ready()
-    if not STATUS_HEARTBEAT_URL or not HEARTBEAT_SECRET:
-        return
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                STATUS_HEARTBEAT_URL,
-                json={"secret": HEARTBEAT_SECRET, "guilds": len(self.guilds)},
-                timeout=aiohttp.ClientTimeout(total=10),
-            ) as resp:
-                if resp.status >= 400:
-                    logger.warning(f"[status heartbeat] HTTP {resp.status}")
-    except Exception as e:
-        logger.warning(f"[status heartbeat] {e}")
-    
     @tasks.loop(seconds=60)
     async def check_time_announcements(self):
         await self.wait_until_ready()
