@@ -32,42 +32,111 @@
       color: var(--text);
       background: radial-gradient(120% 90% at 50% 20%, #3a1018 0%, var(--bg0) 55%, #0a0204 100%);
     }
-    h1, h2, .status-label, .nav-links { font-family: "Chillax", system-ui, sans-serif; font-weight: 600; }
+    h1, h2, .status-label, .nav-links {
+      font-family: "Chillax", system-ui, sans-serif;
+      font-weight: 600;
+    }
     a { color: inherit; text-decoration: none; }
     .material-symbols-outlined {
       font-family: "Material Symbols Outlined";
-      font-size: 24px;
+      font-size: 26px;
       line-height: 1;
       display: inline-block;
       color: inherit;
+      -webkit-font-smoothing: antialiased;
     }
-    .nav-wrap { padding: 12px 14px 0; position: sticky; top: 0; z-index: 20; }
+    .nav-wrap {
+      padding: 12px 16px 0;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
     .nav {
-      display: flex; align-items: center; justify-content: space-between; gap: 16px;
-      padding: 10px 12px 10px 18px; background: var(--nav); color: var(--nav-text);
-      border-radius: var(--radius-bar); box-shadow: 0 8px 24px rgba(0,0,0,.25);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 10px 22px 10px 18px;
+      background: var(--nav);
+      color: var(--nav-text);
+      border-radius: var(--radius-bar);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+      overflow: visible;
     }
-    .nav-left { display: flex; align-items: center; gap: 22px; min-width: 0; flex: 1; }
-    .nav-logo { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; display: block; }
+    .nav-left {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      min-width: 0;
+      flex: 1;
+    }
+    .nav-logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      object-fit: cover;
+      display: block;
+      flex-shrink: 0;
+    }
     .nav-links {
-      display: none; align-items: center; gap: 20px; font-weight: 500; font-size: 0.95rem;
+      display: none;
+      align-items: center;
+      gap: 20px;
+      font-weight: 500;
+      font-size: 0.95rem;
     }
     .nav-links a:hover { opacity: 0.75; }
-    .nav-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-    .nav-actions .btn-add { margin-right: 10px; border-radius: 999px; padding: 9px 16px; }
-    .nav-btn {
-      width: 44px; height: 44px; border: none; background: transparent; color: var(--nav-text);
-      display: inline-flex; align-items: center; justify-content: center; border-radius: 50%;
-      cursor: pointer; flex-shrink: 0; padding: 0; text-decoration: none; overflow: hidden;
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-shrink: 0;
+      margin-left: auto;
     }
-    .nav-btn:hover { background: rgba(0,0,0,.06); }
-    .user-avatar { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; display: none; }
+    .nav-actions .btn-add {
+      border-radius: 999px;
+      padding: 9px 16px;
+    }
+    .nav-btn {
+      width: 40px;
+      height: 40px;
+      min-width: 40px;
+      border: none;
+      background: transparent;
+      color: var(--nav-text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      cursor: pointer;
+      flex-shrink: 0;
+      padding: 0;
+      text-decoration: none;
+      overflow: visible;
+    }
+    .nav-btn:hover { background: rgba(0, 0, 0, 0.08); }
+    .user-avatar {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      object-fit: cover;
+      display: none;
+    }
     .user-avatar.is-visible { display: block; }
-    .user-icon.is-hidden { display: none; }
+    .user-icon.is-hidden { display: none !important; }
     .btn {
-      display: inline-flex; align-items: center; justify-content: center; border: none;
-      border-radius: 10px; padding: 10px 18px; font-family: Ubuntu, system-ui, sans-serif;
-      font-weight: 600; font-size: 0.92rem; cursor: pointer; background: var(--btn); color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 18px;
+      font-family: Ubuntu, system-ui, sans-serif;
+      font-weight: 600;
+      font-size: 0.92rem;
+      cursor: pointer;
+      background: var(--btn);
+      color: #fff;
     }
     .btn:hover { background: var(--btn-hover); }
     .btn-add { display: none; }
@@ -79,23 +148,33 @@
     h1 { font-size: 1.75rem; margin-bottom: 6px; color: #fff; }
     .sub { color: var(--muted); margin-bottom: 22px; font-size: 0.95rem; }
     .card {
-      background: var(--card); border: 1px solid var(--line); border-radius: 16px;
-      padding: 18px 16px; margin-bottom: 16px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 18px 16px;
+      margin-bottom: 16px;
     }
     .status-row { display: flex; align-items: center; gap: 14px; }
     .dot {
-      width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0;
-      box-shadow: 0 0 0 4px rgba(255,255,255,.06);
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.06);
     }
     .dot.online { background: var(--ok); }
     .dot.offline { background: var(--bad); }
     .dot.unknown { background: var(--muted); }
     .status-label { font-size: 1.35rem; color: #fff; }
     .meta { margin-top: 12px; color: var(--muted); font-size: 0.9rem; line-height: 1.5; }
-    .section-title { font-size: 1.05rem; margin-bottom: 12px; color: #fff; }
+    .section-title { font-size: 1.05rem; margin-bottom: 12px; color: #fff; font-family: Chillax, system-ui, sans-serif; }
     .event {
-      display: grid; grid-template-columns: 10px 1fr; gap: 12px;
-      padding: 12px 4px; border-top: 1px solid var(--line); font-size: 0.92rem;
+      display: grid;
+      grid-template-columns: 10px 1fr;
+      gap: 12px;
+      padding: 12px 4px;
+      border-top: 1px solid var(--line);
+      font-size: 0.92rem;
     }
     .event:first-of-type { border-top: none; }
     .event-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; }
@@ -123,8 +202,8 @@
       <div class="nav-actions">
         <a class="btn btn-add" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
         <a class="nav-btn" href="/api/me?go=login" id="userBtn" aria-label="Login">
-          <span class="material-symbols-outlined user-icon" id="userIcon">login</span>
-          <img class="user-avatar" id="userAvatar" alt="" width="36" height="36" />
+          <span class="material-symbols-outlined user-icon" id="userIcon">account_circle</span>
+          <img class="user-avatar" id="userAvatar" alt="" width="32" height="32" />
         </a>
         <a class="nav-btn" href="/api/me?go=logout" id="logoutBtn" aria-label="Logout" hidden>
           <span class="material-symbols-outlined">logout</span>
@@ -180,11 +259,13 @@
       if (icon) {
         icon.classList.remove("is-hidden");
         icon.hidden = false;
+        icon.style.display = "";
       }
       if (avatar) {
         avatar.classList.remove("is-visible");
         avatar.removeAttribute("src");
         avatar.hidden = true;
+        avatar.style.display = "none";
       }
       if (logoutBtn) logoutBtn.hidden = true;
     }
@@ -203,6 +284,7 @@
       if (icon) {
         icon.classList.add("is-hidden");
         icon.hidden = true;
+        icon.style.display = "none";
       }
       if (avatar) {
         if (me.avatar && me.id) {
@@ -212,6 +294,7 @@
         }
         avatar.classList.add("is-visible");
         avatar.hidden = false;
+        avatar.style.display = "block";
       }
       if (logoutBtn) logoutBtn.hidden = false;
     }
