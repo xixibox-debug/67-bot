@@ -54,7 +54,6 @@
       color: inherit;
     }
 
-    /* —— Top nav —— */
     .nav-wrap {
       padding: 12px 14px 0;
       position: sticky;
@@ -67,7 +66,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      padding: 12px 18px;
+      padding: 10px 12px 10px 18px;
       background: var(--nav);
       color: var(--nav-text);
       border-radius: var(--radius-bar);
@@ -104,24 +103,31 @@
     .nav-actions {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 6px;
       flex-shrink: 0;
     }
 
+    .nav-actions .btn-add {
+      margin-right: 10px;
+      border-radius: 999px;
+      padding: 9px 16px;
+    }
+
     .nav-btn {
-      width: 40px;
-      height: 40px;
+      width: 44px;
+      height: 44px;
       border: none;
       background: transparent;
       color: var(--nav-text);
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      border-radius: 12px;
+      border-radius: 50%;
       cursor: pointer;
       flex-shrink: 0;
       padding: 0;
       text-decoration: none;
+      overflow: hidden;
     }
 
     .nav-btn:hover { background: rgba(0, 0, 0, 0.06); }
@@ -131,8 +137,11 @@
       height: 36px;
       border-radius: 50%;
       object-fit: cover;
-      display: block;
+      display: none;
     }
+
+    .user-avatar.is-visible { display: block; }
+    .user-icon.is-hidden { display: none; }
 
     .btn {
       display: inline-flex;
@@ -153,10 +162,8 @@
     .btn:hover { background: var(--btn-hover); }
     .btn:active { transform: scale(0.98); }
 
-    /* 手機：隱藏 Commands/Status 文字連結，保留 Add + login */
-    .btn-add-desktop { display: none; }
+    .btn-add { display: none; }
 
-    /* —— Hero —— */
     .hero {
       max-width: 1120px;
       margin: 0 auto;
@@ -210,10 +217,9 @@
       margin-top: 10px;
     }
 
-    /* 電腦版：頂欄 = Logo + Commands + Status | Add to Server + login */
     @media (min-width: 900px) {
       .nav-links { display: flex; }
-      .btn-add-desktop { display: inline-flex; }
+      .btn-add { display: inline-flex; }
 
       .hero {
         display: grid;
@@ -250,10 +256,13 @@
       </div>
 
       <div class="nav-actions">
-        <a class="btn btn-add-desktop" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
+        <a class="btn btn-add" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
         <a class="nav-btn" href="/api/me?go=login" id="userBtn" aria-label="Login">
-          <span class="material-symbols-outlined" id="userIcon">login</span>
-          <img class="user-avatar" id="userAvatar" alt="" width="36" height="36" hidden />
+          <span class="material-symbols-outlined user-icon" id="userIcon">login</span>
+          <img class="user-avatar" id="userAvatar" alt="" width="36" height="36" />
+        </a>
+        <a class="nav-btn" href="/api/me?go=logout" id="logoutBtn" aria-label="Logout" hidden>
+          <span class="material-symbols-outlined">logout</span>
         </a>
       </div>
     </nav>
@@ -281,42 +290,71 @@
       navigator.serviceWorker.register("/sw.js").catch(function () {});
     }
 
-    (async function () {
+    function setLoggedOutUI() {
       var logo = document.getElementById("logoLink");
       var userBtn = document.getElementById("userBtn");
       var userIcon = document.getElementById("userIcon");
       var userAvatar = document.getElementById("userAvatar");
+      var logoutBtn = document.getElementById("logoutBtn");
       var dashHero = document.getElementById("dashBtnHero");
+      if (logo) logo.href = "/";
+      if (userBtn) {
+        userBtn.href = "/api/me?go=login";
+        userBtn.setAttribute("aria-label", "Login");
+      }
+      if (userIcon) {
+        userIcon.classList.remove("is-hidden");
+        userIcon.hidden = false;
+      }
+      if (userAvatar) {
+        userAvatar.classList.remove("is-visible");
+        userAvatar.removeAttribute("src");
+        userAvatar.hidden = true;
+      }
+      if (logoutBtn) logoutBtn.hidden = true;
+      if (dashHero) dashHero.href = "/api/me?go=login";
+    }
 
-      try {
-        var me = await fetch("/api/me").then(function (r) { return r.json(); });
-        if (me && me.loggedIn) {
-          if (logo) logo.href = "/dashboard";
-          if (dashHero) dashHero.href = "/dashboard";
-          if (userBtn) {
-            userBtn.href = "/dashboard";
-            userBtn.setAttribute("aria-label", me.global_name || me.username || "Account");
-          }
-          if (userIcon) userIcon.hidden = true;
-          if (userAvatar) {
-            if (me.avatar && me.id) {
-              userAvatar.src = "https://cdn.discordapp.com/avatars/" + me.id + "/" + me.avatar + ".png?size=64";
-            } else {
-              userAvatar.src = "https://cdn.discordapp.com/embed/avatars/" + (Number(me.id) % 6) + ".png";
-            }
-            userAvatar.hidden = false;
-          }
+    function setLoggedInUI(me) {
+      var logo = document.getElementById("logoLink");
+      var userBtn = document.getElementById("userBtn");
+      var userIcon = document.getElementById("userIcon");
+      var userAvatar = document.getElementById("userAvatar");
+      var logoutBtn = document.getElementById("logoutBtn");
+      var dashHero = document.getElementById("dashBtnHero");
+      if (logo) logo.href = "/dashboard";
+      if (dashHero) dashHero.href = "/dashboard";
+      if (userBtn) {
+        userBtn.href = "/dashboard";
+        userBtn.setAttribute("aria-label", me.global_name || me.username || "Account");
+      }
+      if (userIcon) {
+        userIcon.classList.add("is-hidden");
+        userIcon.hidden = true;
+      }
+      if (userAvatar) {
+        if (me.avatar && me.id) {
+          userAvatar.src = "https://cdn.discordapp.com/avatars/" + me.id + "/" + me.avatar + ".png?size=64";
         } else {
-          if (logo) logo.href = "/";
-          if (userBtn) {
-            userBtn.href = "/api/me?go=login";
-            userBtn.setAttribute("aria-label", "Login");
-          }
-          if (userIcon) userIcon.hidden = false;
-          if (userAvatar) userAvatar.hidden = true;
-          if (dashHero) dashHero.href = "/api/me?go=login";
+          userAvatar.src = "https://cdn.discordapp.com/embed/avatars/" + (Number(me.id) % 6) + ".png";
         }
-      } catch (e) {}
+        userAvatar.classList.add("is-visible");
+        userAvatar.hidden = false;
+      }
+      if (logoutBtn) logoutBtn.hidden = false;
+    }
+
+    (async function () {
+      setLoggedOutUI();
+      try {
+        var me = await fetch("/api/me", { cache: "no-store", credentials: "same-origin" }).then(function (r) {
+          return r.json();
+        });
+        if (me && me.loggedIn) setLoggedInUI(me);
+        else setLoggedOutUI();
+      } catch (e) {
+        setLoggedOutUI();
+      }
     })();
   </script>
 </body>

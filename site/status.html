@@ -14,6 +14,8 @@
       --nav: #f7b0b8;
       --nav-text: #2a1f20;
       --bg0: #1a0508;
+      --btn: #5b4dff;
+      --btn-hover: #6e63ff;
       --card: #16181d;
       --line: #2a2d36;
       --text: #e8eaed;
@@ -30,30 +32,51 @@
       color: var(--text);
       background: radial-gradient(120% 90% at 50% 20%, #3a1018 0%, var(--bg0) 55%, #0a0204 100%);
     }
-    h1, h2, .status-label { font-family: "Chillax", system-ui, sans-serif; font-weight: 600; }
+    h1, h2, .status-label, .nav-links { font-family: "Chillax", system-ui, sans-serif; font-weight: 600; }
     a { color: inherit; text-decoration: none; }
     .material-symbols-outlined {
       font-family: "Material Symbols Outlined";
       font-size: 24px;
       line-height: 1;
       display: inline-block;
+      color: inherit;
     }
     .nav-wrap { padding: 12px 14px 0; position: sticky; top: 0; z-index: 20; }
     .nav {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 12px 16px; background: var(--nav); color: var(--nav-text);
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 10px 12px 10px 18px; background: var(--nav); color: var(--nav-text);
       border-radius: var(--radius-bar); box-shadow: 0 8px 24px rgba(0,0,0,.25);
     }
-    .nav-btn {
-      width: 40px; height: 40px; border: none; background: transparent; color: var(--nav-text);
-      display: inline-flex; align-items: center; justify-content: center; border-radius: 12px;
-      cursor: pointer; flex-shrink: 0; padding: 0;
+    .nav-left { display: flex; align-items: center; gap: 22px; min-width: 0; flex: 1; }
+    .nav-logo { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; display: block; }
+    .nav-links {
+      display: none; align-items: center; gap: 20px; font-weight: 500; font-size: 0.95rem;
     }
-    .nav-center { display: flex; align-items: center; justify-content: center; flex: 1; }
-    .nav-logo { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; display: block; }
-    .user-avatar { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; display: block; }
+    .nav-links a:hover { opacity: 0.75; }
+    .nav-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .nav-actions .btn-add { margin-right: 10px; border-radius: 999px; padding: 9px 16px; }
+    .nav-btn {
+      width: 44px; height: 44px; border: none; background: transparent; color: var(--nav-text);
+      display: inline-flex; align-items: center; justify-content: center; border-radius: 50%;
+      cursor: pointer; flex-shrink: 0; padding: 0; text-decoration: none; overflow: hidden;
+    }
+    .nav-btn:hover { background: rgba(0,0,0,.06); }
+    .user-avatar { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; display: none; }
+    .user-avatar.is-visible { display: block; }
+    .user-icon.is-hidden { display: none; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; border: none;
+      border-radius: 10px; padding: 10px 18px; font-family: Ubuntu, system-ui, sans-serif;
+      font-weight: 600; font-size: 0.92rem; cursor: pointer; background: var(--btn); color: #fff;
+    }
+    .btn:hover { background: var(--btn-hover); }
+    .btn-add { display: none; }
+    @media (min-width: 900px) {
+      .nav-links { display: flex; }
+      .btn-add { display: inline-flex; }
+    }
     .wrap { max-width: 720px; margin: 0 auto; padding: 28px 18px 64px; }
-    h1 { font-size: 1.75rem; margin-bottom: 6px; }
+    h1 { font-size: 1.75rem; margin-bottom: 6px; color: #fff; }
     .sub { color: var(--muted); margin-bottom: 22px; font-size: 0.95rem; }
     .card {
       background: var(--card); border: 1px solid var(--line); border-radius: 16px;
@@ -67,9 +90,9 @@
     .dot.online { background: var(--ok); }
     .dot.offline { background: var(--bad); }
     .dot.unknown { background: var(--muted); }
-    .status-label { font-size: 1.35rem; }
+    .status-label { font-size: 1.35rem; color: #fff; }
     .meta { margin-top: 12px; color: var(--muted); font-size: 0.9rem; line-height: 1.5; }
-    .section-title { font-size: 1.05rem; margin-bottom: 12px; font-family: "Chillax", system-ui, sans-serif; }
+    .section-title { font-size: 1.05rem; margin-bottom: 12px; color: #fff; }
     .event {
       display: grid; grid-template-columns: 10px 1fr; gap: 12px;
       padding: 12px 4px; border-top: 1px solid var(--line); font-size: 0.92rem;
@@ -87,18 +110,26 @@
 <body>
   <div class="nav-wrap">
     <nav class="nav" aria-label="Main">
-      <a class="nav-btn" href="/" aria-label="Home">
-        <span class="material-symbols-outlined">home</span>
-      </a>
-      <div class="nav-center">
+      <div class="nav-left">
         <a href="/" id="logoLink" aria-label="67 home">
-          <img class="nav-logo" src="/67-logo.png" alt="67" width="44" height="44" />
+          <img class="nav-logo" src="/67-logo.png" alt="67" width="40" height="40" />
+        </a>
+        <div class="nav-links">
+          <a href="/#commands">Commands</a>
+          <a href="/status">Status</a>
+        </div>
+      </div>
+
+      <div class="nav-actions">
+        <a class="btn btn-add" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
+        <a class="nav-btn" href="/api/me?go=login" id="userBtn" aria-label="Login">
+          <span class="material-symbols-outlined user-icon" id="userIcon">login</span>
+          <img class="user-avatar" id="userAvatar" alt="" width="36" height="36" />
+        </a>
+        <a class="nav-btn" href="/api/me?go=logout" id="logoutBtn" aria-label="Logout" hidden>
+          <span class="material-symbols-outlined">logout</span>
         </a>
       </div>
-      <a class="nav-btn" href="/api/start" id="userBtn" aria-label="Login">
-        <span class="material-symbols-outlined" id="userIcon">login</span>
-        <img class="user-avatar" id="userAvatar" alt="" width="36" height="36" hidden />
-      </a>
     </nav>
   </div>
 
@@ -135,36 +166,66 @@
       return Math.floor(m / 60) + "h " + (m % 60) + "m";
     }
 
-    async function loadUser() {
+    function setLoggedOutUI() {
       var logo = document.getElementById("logoLink");
       var btn = document.getElementById("userBtn");
       var icon = document.getElementById("userIcon");
       var avatar = document.getElementById("userAvatar");
-      try {
-        var me = await fetch("/api/me").then(function (r) { return r.json(); });
-        if (me && me.loggedIn) {
-          if (logo) logo.href = "/dashboard";
-          if (btn) {
-            btn.href = "/dashboard";
-            btn.setAttribute("aria-label", me.global_name || me.username || "Account");
-          }
-          if (icon) icon.hidden = true;
-          if (avatar) {
-            if (me.avatar && me.id) {
-              avatar.src = "https://cdn.discordapp.com/avatars/" + me.id + "/" + me.avatar + ".png?size=64";
-            } else {
-              avatar.src = "https://cdn.discordapp.com/embed/avatars/" + (Number(me.id) % 6) + ".png";
-            }
-            avatar.hidden = false;
-          }
+      var logoutBtn = document.getElementById("logoutBtn");
+      if (logo) logo.href = "/";
+      if (btn) {
+        btn.href = "/api/me?go=login";
+        btn.setAttribute("aria-label", "Login");
+      }
+      if (icon) {
+        icon.classList.remove("is-hidden");
+        icon.hidden = false;
+      }
+      if (avatar) {
+        avatar.classList.remove("is-visible");
+        avatar.removeAttribute("src");
+        avatar.hidden = true;
+      }
+      if (logoutBtn) logoutBtn.hidden = true;
+    }
+
+    function setLoggedInUI(me) {
+      var logo = document.getElementById("logoLink");
+      var btn = document.getElementById("userBtn");
+      var icon = document.getElementById("userIcon");
+      var avatar = document.getElementById("userAvatar");
+      var logoutBtn = document.getElementById("logoutBtn");
+      if (logo) logo.href = "/dashboard";
+      if (btn) {
+        btn.href = "/dashboard";
+        btn.setAttribute("aria-label", me.global_name || me.username || "Account");
+      }
+      if (icon) {
+        icon.classList.add("is-hidden");
+        icon.hidden = true;
+      }
+      if (avatar) {
+        if (me.avatar && me.id) {
+          avatar.src = "https://cdn.discordapp.com/avatars/" + me.id + "/" + me.avatar + ".png?size=64";
         } else {
-          if (logo) logo.href = "/";
-          if (btn) { btn.href = "/api/start"; btn.setAttribute("aria-label", "Login"); }
-          if (icon) icon.hidden = false;
-          if (avatar) avatar.hidden = true;
+          avatar.src = "https://cdn.discordapp.com/embed/avatars/" + (Number(me.id) % 6) + ".png";
         }
+        avatar.classList.add("is-visible");
+        avatar.hidden = false;
+      }
+      if (logoutBtn) logoutBtn.hidden = false;
+    }
+
+    async function loadUser() {
+      setLoggedOutUI();
+      try {
+        var me = await fetch("/api/me", { cache: "no-store", credentials: "same-origin" }).then(function (r) {
+          return r.json();
+        });
+        if (me && me.loggedIn) setLoggedInUI(me);
+        else setLoggedOutUI();
       } catch (e) {
-        if (logo) logo.href = "/";
+        setLoggedOutUI();
       }
     }
 
@@ -174,7 +235,9 @@
       var meta = document.getElementById("statusMeta");
       var list = document.getElementById("eventsList");
       try {
-        var data = await fetch("/api/health", { cache: "no-store" });
+        var data = await fetch("/api/health", { cache: "no-store" }).then(function (r) {
+          return r.json();
+        });
         if (data.error && !data.last_seen) {
           dot.className = "dot unknown";
           label.textContent = "Unavailable";
@@ -210,7 +273,7 @@
       } catch (e) {
         dot.className = "dot unknown";
         label.textContent = "Unavailable";
-        meta.innerHTML = '<span class="err">Could not load /api/status</span>';
+        meta.innerHTML = '<span class="err">Could not load status</span>';
         list.innerHTML = '<div class="empty">No events.</div>';
       }
     }

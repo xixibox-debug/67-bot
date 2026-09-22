@@ -51,7 +51,15 @@ export function sessionCookie(value, maxAge = 60 * 60 * 24 * 7) {
 }
 
 export function clearSessionCookie() {
-  return "session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0";
+  return [
+    "session=",
+    "Path=/",
+    "HttpOnly",
+    "Secure",
+    "SameSite=Lax",
+    "Max-Age=0",
+    "Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+  ].join("; ");
 }
 
 export function getCookie(request, name) {
