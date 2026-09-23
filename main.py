@@ -2249,7 +2249,7 @@ class SixSevenBot(commands.Bot):
             )
         )
 
-    @tasks.loop(seconds=60)
+    @tasks.loop(seconds=180)
     async def status_heartbeat(self):
         await self.wait_until_ready()
         url = (os.getenv("STATUS_HEARTBEAT_URL") or "").strip()
