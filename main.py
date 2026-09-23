@@ -2165,25 +2165,55 @@ INVITE_URL = "https://discord.com/oauth2/authorize?client_id=1509040704406556682
 
 class SixSevenTree(app_commands.CommandTree):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        # 🎯 用 bot.get_guild() 才是準確的「機器人真的有加入這個伺服器」判斷。
-        # interaction.guild.me 在 bot 沒加入該伺服器時會 fallback 回傳 ClientUser 而不是 None，
-        # 用「is not None」判斷永遠是 True，會誤判個人安裝在外部伺服器的情況。
-        guild = bot.get_guild(interaction.guild_id) if interaction.guild_id else None
+        # DM / 使用者安裝：不強制 webhook
+        if interaction.guild_id is None:
+            return True
 
-        if guild is not None:
-            conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-            cursor.execute("SELECT 1 FROM guild_webhooks WHERE guild_id = ?", (str(interaction.guild_id),))
-            has_webhook = cursor.fetchone() is not None
-            conn.close()
+        guild = bot.get_guild(interaction.guild_id)
+        if guild is None:
+            return True
 
-            if not has_webhook:
-                await interaction.response.send_message(
-                    f"⚠️ 這個伺服器邀請機器人時用的是**舊版連結**，缺少必要權限（Manage Webhooks），部分新功能無法正常運作。\n"
-                    f"請伺服器管理員用這個最新的連結**重新邀請**一次機器人：\n{INVITE_URL}",
-                    ephemeral=True
-                )
-                return False
-        return True
+        gid = str(guild.id)
+
+        # 1) DB 已有 webhook → 直接過
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT 1 FROM guild_webhooks WHERE guild_id = ? AND webhook_url IS NOT NULL AND webhook_url != ''",
+            (gid,),
+        )
+        has_webhook = cursor.fetchone() is not None
+        conn.close()
+        if has_webhook:
+            return True
+
+        # 2) 沒有紀錄：先試自動建立（有 Manage Webhooks 就會寫進 DB）
+        try:
+            await ensure_guild_webhook(guild)
+        except Exception as e:
+            logger.warning(f"[webhook ensure] guild={gid}: {e}")
+
+        # 3) 再建一次確認
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT 1 FROM guild_webhooks WHERE guild_id = ? AND webhook_url IS NOT NULL AND webhook_url != ''",
+            (gid,),
+        )
+        has_webhook = cursor.fetchone() is not None
+        conn.close()
+        if has_webhook:
+            return True
+
+        # 4) 真的建不起來 → 擋指令 + 請重邀（log 依賴 webhook）
+        await interaction.response.send_message(
+            "⚠️ **Webhook required for server logs.**\n"
+            "This server is missing **Manage Webhooks** (or the bot cannot create a webhook).\n"
+            "Please ask an admin to **re-invite** the bot with this link:\n"
+            f"{INVITE_URL}",
+            ephemeral=True,
+        )
+        return False
 
 
 class SixSevenBot(commands.Bot):
