@@ -2225,6 +2225,7 @@ class SixSevenBot(commands.Bot):
 
     async def setup_hook(self):
         self.rotate_status.start()
+        self.status_heartbeat.start()
         self.check_time_announcements.start()
         self.update_server_stats_task.start()
         self.add_view(MusicControlView())  # 🎯 讓控制面板按鈕重啟後依然有效
