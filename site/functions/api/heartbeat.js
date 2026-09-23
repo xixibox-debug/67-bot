@@ -1,5 +1,5 @@
-const ONLINE_GRACE_MS = 3 * 60 * 1000;
-const UPDATE_MAX_MS = 5 * 60 * 1000;
+const ONLINE_GRACE_MS = 5 * 60 * 1000; // 5 分鐘沒心跳 → offline
+const UPDATE_MAX_MS = 10 * 60 * 1000; // 離線 ≤10 分鐘再上線 → update
 
 export async function onRequestPost(context) {
   const { request, env } = context;
@@ -20,12 +20,15 @@ export async function onRequestPost(context) {
   const now = Date.now();
   const prevRaw = await env.STATUS_KV.get("meta");
   const prev = prevRaw ? JSON.parse(prevRaw) : null;
-  const eventsRaw = await env.STATUS_KV.get("events");
-  let events = eventsRaw ? JSON.parse(eventsRaw) : [];
+
+  let eventsChanged = false;
+  let events = null;
 
   if (prev && prev.last_seen) {
     const gap = now - prev.last_seen;
     if (gap > ONLINE_GRACE_MS) {
+      const eventsRaw = await env.STATUS_KV.get("events");
+      events = eventsRaw ? JSON.parse(eventsRaw) : [];
       const kind = gap <= UPDATE_MAX_MS ? "update" : "outage";
       events.unshift({
         type: kind,
@@ -35,6 +38,7 @@ export async function onRequestPost(context) {
         at: now,
       });
       events = events.slice(0, 50);
+      eventsChanged = true;
     }
   }
 
@@ -46,7 +50,10 @@ export async function onRequestPost(context) {
       online: true,
     })
   );
-  await env.STATUS_KV.put("events", JSON.stringify(events));
+
+  if (eventsChanged && events) {
+    await env.STATUS_KV.put("events", JSON.stringify(events));
+  }
 
   return new Response(JSON.stringify({ ok: true }), {
     headers: { "content-type": "application/json" },
