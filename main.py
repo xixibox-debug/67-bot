@@ -2225,11 +2225,36 @@ class SixSevenBot(commands.Bot):
 
     async def setup_hook(self):
         self.rotate_status.start()
-        self.status_heartbeat.start()
+        if hasattr(self, "status_heartbeat") and not self.status_heartbeat.is_running():
+            self.status_heartbeat.start()
         self.check_time_announcements.start()
         self.update_server_stats_task.start()
         self.add_view(MusicControlView())  # 🎯 讓控制面板按鈕重啟後依然有效
         await self.tree.sync()
+
+        # ===== Lavalink（公開節點 / 自架）=====
+        try:
+            host = (os.getenv("LAVALINK_HOST") or "").strip()
+            port = (os.getenv("LAVALINK_PORT") or "443").strip()
+            password = (os.getenv("LAVALINK_PASSWORD") or "").strip()
+            secure = (os.getenv("LAVALINK_SECURE") or "true").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+            )
+            if host and password:
+                scheme = "https" if secure else "http"
+                uri = f"{scheme}://{host}:{port}"
+                await wavelink.Pool.connect(
+                    nodes=[wavelink.Node(uri=uri, password=password)],
+                    client=self,
+                )
+                logger.info(f"[Lavalink] connected → {uri}")
+            else:
+                logger.warning("[Lavalink] skipped (LAVALINK_HOST / PASSWORD not set)")
+        except Exception as e:
+            logger.warning(f"[Lavalink] connect failed: {e}")
+
         if turso_enabled():
             try:
                 turso_ensure_schema()
