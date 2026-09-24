@@ -59,8 +59,9 @@
       <div class="nav-left">
         <a href="/dashboard"><img class="nav-logo" src="/67-logo.png" alt="67" width="40" height="40" /></a>
         <div class="nav-links">
-          <a href="/#commands">Commands</a>
+          <a href="/commands">Commands</a>
           <a href="/status">Status</a>
+          <a href="/docs">Docs</a>
         </div>
       </div>
       <div class="nav-actions">
@@ -80,10 +81,16 @@
   </div>
   <script>
     function escapeHtml(s) {
-      return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+      return String(s).replace(/[&<>"']/g, function (c) {
+        if (c === "&") return "\u0026amp;";
+        if (c === "<") return "\u0026lt;";
+        if (c === ">") return "\u0026gt;";
+        if (c === '"') return "\u0026quot;";
+        return "\u0026#39;";
+      });
     }
     async function main() {
-      const me = await fetch("/api/me", { cache: "no-store", credentials: "same-origin" })
+      const me = await fetch("/api/me", { cache: "no-store", credentials: "include" })
         .then((r) => r.json()).catch(() => ({}));
       if (!me.loggedIn) { location.href = "/api/me?go=login"; return; }
       var av = document.getElementById("userAvatar");
@@ -93,7 +100,7 @@
           : "https://cdn.discordapp.com/embed/avatars/" + (Number(me.id) % 6) + ".png";
       }
       const box = document.getElementById("list");
-      const data = await fetch("/api/guilds", { cache: "no-store", credentials: "same-origin" })
+      const data = await fetch("/api/guilds", { cache: "no-store", credentials: "include" })
         .then((r) => r.json()).catch(() => null);
       if (!data || data.error) {
         box.innerHTML = '<div class="err">Could not load servers. Try login again.</div>';
