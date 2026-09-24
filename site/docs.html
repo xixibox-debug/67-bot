@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Docs · 67 Bot</title>
+  <meta name="theme-color" content="#f7b0b8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <link rel="icon" href="/67-logo.png" type="image/png" />
+  <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
+  <style>
+    :root {
+      --nav: #f7b0b8; --nav-text: #2a1f20; --bg0: #1a0508; --btn: #5b4dff; --btn-hover: #6e63ff;
+      --card: #16181d; --line: #2a2d36; --text: #e8eaed; --muted: #9aa0a6; --radius-bar: 28px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      min-height: 100%; font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
+      background: radial-gradient(120% 90% at 50% 20%, #3a1018 0%, var(--bg0) 55%, #0a0204 100%);
+    }
+    h1, h2, .nav-links, .doc-title { font-family: Chillax, system-ui, sans-serif; font-weight: 600; }
+    a { color: #9db7ff; }
+    .material-symbols-outlined { font-family: "Material Symbols Outlined"; font-size: 26px; line-height: 1; display: inline-block; }
+    .nav-wrap { padding: 12px 16px 0; position: sticky; top: 0; z-index: 20; }
+    .nav {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      padding: 10px 22px 10px 18px; background: var(--nav); color: var(--nav-text);
+      border-radius: var(--radius-bar); box-shadow: 0 8px 24px rgba(0,0,0,.25);
+    }
+    .nav-left { display: flex; align-items: center; gap: 22px; flex: 1; min-width: 0; }
+    .nav-logo { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }
+    .nav-links { display: none; gap: 20px; font-weight: 500; font-size: .95rem; }
+    .nav-links a { color: inherit; text-decoration: none; }
+    .nav-actions { display: flex; align-items: center; gap: 14px; margin-left: auto; }
+    .btn-add {
+      display: none; border-radius: 999px; padding: 9px 16px; background: var(--btn); color: #fff; font-weight: 600; font-size: .92rem; text-decoration: none;
+    }
+    body.is-logged-in .btn-add { display: none !important; }
+    .nav-account {
+      width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+      color: var(--nav-text); overflow: hidden; text-decoration: none;
+    }
+    .nav-account .user-icon { display: block; }
+    .nav-account .user-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: none; }
+    .nav-account.is-logged-in .user-icon { display: none; }
+    .nav-account.is-logged-in .user-avatar { display: block; }
+    @media (min-width: 900px) {
+      .nav-links { display: flex; }
+      body:not(.is-logged-in) .btn-add { display: inline-flex; }
+    }
+    .wrap { max-width: 820px; margin: 0 auto; padding: 28px 18px 64px; }
+    h1 { font-size: 1.75rem; margin-bottom: 6px; color: #fff; }
+    .sub { color: var(--muted); margin-bottom: 18px; font-size: .95rem; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 14px; }
+    .doc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+    .doc-title { font-size: 1.15rem; color: #fff; }
+    .pin { display: inline-block; font-size: .75rem; color: var(--btn); margin-left: 8px; vertical-align: middle; }
+    .doc-meta { color: var(--muted); font-size: .8rem; margin-bottom: 10px; }
+    .md { line-height: 1.55; font-size: .95rem; word-wrap: break-word; }
+    .md h1, .md h2, .md h3 { color: #fff; margin: 14px 0 8px; font-family: Chillax, system-ui, sans-serif; }
+    .md h1 { font-size: 1.35rem; }
+    .md h2 { font-size: 1.15rem; }
+    .md h3 { font-size: 1.05rem; }
+    .md p { margin: 8px 0; }
+    .md ul, .md ol { margin: 8px 0 8px 1.25rem; }
+    .md code { background: #0e1014; padding: 1px 6px; border-radius: 4px; font-size: .88em; }
+    .md pre { background: #0e1014; padding: 12px; border-radius: 10px; overflow-x: auto; margin: 10px 0; }
+    .md pre code { background: none; padding: 0; }
+    .md blockquote { border-left: 3px solid #4e5058; padding-left: 12px; color: var(--muted); margin: 10px 0; }
+    .md img { max-width: 100%; border-radius: 10px; margin: 10px 0; display: block; }
+    .md .spoiler { background: #111; color: transparent; border-radius: 4px; cursor: pointer; padding: 0 4px; }
+    .md .spoiler.revealed { color: inherit; background: #2a2d36; }
+    .actions { display: none; gap: 6px; flex-wrap: wrap; }
+    body.is-admin .actions { display: flex; }
+    .btn-xs {
+      border: none; border-radius: 8px; padding: 5px 10px; font-size: .75rem; cursor: pointer;
+      background: #2a2d36; color: var(--text); font-family: inherit;
+    }
+    .btn-xs.danger { background: #3a1520; color: #ff8fa3; }
+    .btn-xs.primary { background: var(--btn); color: #fff; }
+    .admin-panel { display: none; }
+    body.is-admin .admin-panel { display: block; }
+    .admin-panel label { display: block; font-size: .85rem; color: var(--muted); margin: 8px 0 4px; }
+    .admin-panel input, .admin-panel textarea {
+      width: 100%; background: #0e1014; border: 1px solid var(--line); border-radius: 10px;
+      color: var(--text); padding: 10px 12px; font-family: inherit; font-size: .92rem;
+    }
+    .admin-panel textarea { min-height: 180px; resize: vertical; font-family: ui-monospace, monospace; }
+    .btn {
+      display: inline-flex; border: none; border-radius: 10px; padding: 10px 16px; margin-top: 10px;
+      font-weight: 600; cursor: pointer; background: var(--btn); color: #fff; font-family: inherit;
+    }
+    .admin-msg { font-size: .85rem; color: var(--muted); margin-top: 8px; }
+    .empty { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="nav-wrap">
+    <nav class="nav">
+      <div class="nav-left">
+        <a href="/" id="logoLink"><img class="nav-logo" src="/67-logo.png" alt="67" width="40" height="40" /></a>
+        <div class="nav-links">
+          <a href="/commands">Commands</a>
+          <a href="/status">Status</a>
+          <a href="/docs">Docs</a>
+        </div>
+      </div>
+      <div class="nav-actions">
+        <a class="btn-add" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
+        <a class="nav-account" href="/api/me?go=login" id="accountBtn" aria-label="Login">
+          <span class="material-symbols-outlined user-icon">account_circle</span>
+          <img class="user-avatar" id="userAvatar" alt="" width="32" height="32" />
+        </a>
+      </div>
+    </nav>
+  </div>
+  <div class="wrap">
+    <h1>Docs</h1>
+    <p class="sub">Announcements, Terms, and guides. Supports Discord-style Markdown.</p>
+
+    <div class="card admin-panel" id="editor">
+      <h2 class="doc-title" id="editorHeading">New post</h2>
+      <label for="docTitle">Title</label>
+      <input id="docTitle" type="text" maxlength="200" placeholder="Title" />
+      <label for="docBody">Body (Discord Markdown)</label>
+      <textarea id="docBody" maxlength="50000" placeholder="**bold** *italic* `code` ||spoiler||&#10;![image](https://cdn.discordapp.com/...)"></textarea>
+      <input type="hidden" id="docId" value="" />
+      <button type="button" class="btn" id="docSave">Save</button>
+      <button type="button" class="btn-xs" id="docCancel" style="margin-left:8px;margin-top:10px;display:none;">Cancel edit</button>
+      <div class="admin-msg" id="adminMsg"></div>
+    </div>
+
+    <div id="docsList"><div class="empty">Loading…</div></div>
+  </div>
+  <script>
+    var OWNER_ID = "936410788242001970";
+    var isAdmin = false;
+
+    function setLoggedOut() {
+      document.body.classList.remove("is-logged-in");
+      document.body.classList.remove("is-admin");
+      isAdmin = false;
+      var btn = document.getElementById("accountBtn");
+      var avatar = document.getElementById("userAvatar");
+      var logo = document.getElementById("logoLink");
+      if (logo) logo.href = "/";
+      if (btn) {
+        btn.href = "/api/me?go=login";
+        btn.classList.remove("is-logged-in");
+      }
+      if (avatar) avatar.removeAttribute("src");
+    }
+    function setLoggedIn(me) {
+      document.body.classList.add("is-logged-in");
+      isAdmin = String(me.id) === OWNER_ID;
+      if (isAdmin) document.body.classList.add("is-admin");
+      else document.body.classList.remove("is-admin");
+      var btn = document.getElementById("accountBtn");
+      var avatar = document.getElementById("userAvatar");
+      var logo = document.getElementById("logoLink");
+      if (logo) logo.href = "/dashboard";
+      if (btn) {
+        btn.href = "/dashboard";
+        btn.classList.add("is-logged-in");
+      }
+      if (avatar) {
+        avatar.src =
+          me.avatar && me.id
+            ? "https://cdn.discordapp.com/avatars/" + me.id + "/" + me.avatar + ".png?size=64"
+            : "https://cdn.discordapp.com/embed/avatars/" + (Number(me.id) % 6) + ".png";
+      }
+    }
+    async function loadUser() {
+      setLoggedOut();
+      try {
+        var me = await fetch("/api/me", { cache: "no-store", credentials: "include" }).then(function (r) {
+          return r.json();
+        });
+        if (me && me.loggedIn) setLoggedIn(me);
+      } catch (e) {}
+    }
+
+    function escapeHtml(s) {
+      return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+        if (c === "&") return "\u0026amp;";
+        if (c === "<") return "\u0026lt;";
+        if (c === ">") return "\u0026gt;";
+        if (c === '"') return "\u0026quot;";
+        return "\u0026#39;";
+      });
+    }
+
+    /* Discord-like markdown (subset) */
+    function renderMd(src) {
+      var text = String(src || "").replace(/\r\n/g, "\n");
+      var blocks = [];
+      text = text.replace(/```([\s\S]*?)```/g, function (_, code) {
+        var i = blocks.length;
+        blocks.push("<pre><code>" + escapeHtml(code.replace(/^\n|\n$/g, "")) + "</code></pre>");
+        return "\u0000B" + i + "\u0000";
+      });
+      var lines = text.split("\n");
+      var out = [];
+      var inList = false;
+      function closeList() {
+        if (inList) {
+          out.push("</ul>");
+          inList = false;
+        }
+      }
+      function inline(s) {
+        s = escapeHtml(s);
+        s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+        s = s.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, function (_, alt, url) {
+          if (/discordapp\.com|discord\.com|cdn\.discordapp\.com|media\.discordapp\.net/i.test(url)) {
+            return '<img src="' + url + '" alt="' + alt + '" loading="lazy" />';
+          }
+          return '<a href="' + url + '" target="_blank" rel="noopener">' + (alt || url) + "</a>";
+        });
+        s = s.replace(/(https?:\/\/(?:cdn\.)?discordapp\.com\/[^\s<]+\.(?:png|jpe?g|gif|webp)(?:\?[^\s<]*)?)/gi, function (url) {
+          return '<img src="' + url + '" alt="" loading="lazy" />';
+        });
+        s = s.replace(/(https?:\/\/media\.discordapp\.net\/[^\s<]+)/gi, function (url) {
+          if (/\.(png|jpe?g|gif|webp)/i.test(url)) return '<img src="' + url + '" alt="" loading="lazy" />';
+          return '<a href="' + url + '" target="_blank" rel="noopener">' + url + "</a>";
+        });
+        s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+        s = s.replace(/__([^_]+)__/g, "<u>$1</u>");
+        s = s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+        s = s.replace(/_([^_]+)_/g, "<em>$1</em>");
+        s = s.replace(/~~([^~]+)~~/g, "<s>$1</s>");
+        s = s.replace(/\|\|([^|]+)\|\|/g, '<span class="spoiler">$1</span>');
+        s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+        return s;
+      }
+      for (var i = 0; i < lines.length; i++) {
+        var line = lines[i];
+        if (/^\u0000B\d+\u0000$/.test(line.trim())) {
+          closeList();
+          out.push(line.trim());
+          continue;
+        }
+        var hm = line.match(/^(#{1,3})\s+(.*)$/);
+        if (hm) {
+          closeList();
+          var lvl = hm[1].length;
+          out.push("<h" + lvl + ">" + inline(hm[2]) + "</h" + lvl + ">");
+          continue;
+        }
+        if (/^>\s?/.test(line)) {
+          closeList();
+          out.push("<blockquote>" + inline(line.replace(/^>\s?/, "")) + "</blockquote>");
+          continue;
+        }
+        if (/^[-*]\s+/.test(line)) {
+          if (!inList) {
+            out.push("<ul>");
+            inList = true;
+          }
+          out.push("<li>" + inline(line.replace(/^[-*]\s+/, "")) + "</li>");
+          continue;
+        }
+        closeList();
+        if (line.trim() === "") {
+          out.push("");
+          continue;
+        }
+        out.push("<p>" + inline(line) + "</p>");
+      }
+      closeList();
+      var html = out.join("\n");
+      html = html.replace(/\u0000B(\d+)\u0000/g, function (_, n) {
+        return blocks[Number(n)] || "";
+      });
+      return html;
+    }
+
+    async function api(body) {
+      var res = await fetch("/api/docs", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return res.json();
+    }
+
+    function fmtTime(ms) {
+      if (!ms) return "";
+      try {
+        return new Date(ms).toLocaleString();
+      } catch (e) {
+        return "";
+      }
+    }
+
+    async function loadDocs() {
+      var box = document.getElementById("docsList");
+      try {
+        var data = await fetch("/api/docs", { cache: "no-store" }).then(function (r) {
+          return r.json();
+        });
+        var docs = Array.isArray(data.docs) ? data.docs : [];
+        if (!docs.length) {
+          box.innerHTML = '<div class="empty">No documents yet.</div>';
+          return;
+        }
+        box.innerHTML = docs
+          .map(function (d) {
+            var pin = d.pinned ? '<span class="pin">Pinned</span>' : "";
+            var acts = isAdmin
+              ? '<div class="actions">'
+                + '<button type="button" class="btn-xs" data-edit="' + escapeHtml(d.id) + '">Edit</button>'
+                + '<button type="button" class="btn-xs" data-pin="' + escapeHtml(d.id) + '" data-pinned="' + (d.pinned ? "1" : "0") + '">' +
+                  (d.pinned ? "Unpin" : "Pin") +
+                  "</button>"
+                + '<button type="button" class="btn-xs danger" data-del="' + escapeHtml(d.id) + '">Delete</button>'
+                + "</div>"
+              : "";
+            return (
+              '<article class="card" data-id="' +
+              escapeHtml(d.id) +
+              '">' +
+              '<div class="doc-head"><div class="doc-title">' +
+              escapeHtml(d.title) +
+              pin +
+              "</div>" +
+              acts +
+              "</div>" +
+              '<div class="doc-meta">Updated ' +
+              fmtTime(d.updated_at) +
+              "</div>" +
+              '<div class="md">' +
+              renderMd(d.body) +
+              "</div></article>"
+            );
+          })
+          .join("");
+
+        box.querySelectorAll(".spoiler").forEach(function (el) {
+          el.addEventListener("click", function () {
+            el.classList.toggle("revealed");
+          });
+        });
+        box.querySelectorAll("[data-edit]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var id = btn.getAttribute("data-edit");
+            var d = docs.find(function (x) {
+              return x.id === id;
+            });
+            if (!d) return;
+            document.getElementById("docId").value = d.id;
+            document.getElementById("docTitle").value = d.title;
+            document.getElementById("docBody").value = d.body;
+            document.getElementById("editorHeading").textContent = "Edit post";
+            document.getElementById("docCancel").style.display = "inline-flex";
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          });
+        });
+        box.querySelectorAll("[data-del]").forEach(function (btn) {
+          btn.addEventListener("click", async function () {
+            if (!confirm("Delete this document?")) return;
+            var r = await api({ action: "delete", id: btn.getAttribute("data-del") });
+            if (!r.ok) alert(r.error || "Failed");
+            else loadDocs();
+          });
+        });
+        box.querySelectorAll("[data-pin]").forEach(function (btn) {
+          btn.addEventListener("click", async function () {
+            var pinned = btn.getAttribute("data-pinned") === "1";
+            var r = await api({ action: "pin", id: btn.getAttribute("data-pin"), pinned: !pinned });
+            if (!r.ok) alert(r.error === "max_pins" ? "Max 5 pinned posts." : r.error || "Failed");
+            else loadDocs();
+          });
+        });
+      } catch (e) {
+        box.innerHTML = '<div class="empty">Could not load docs.</div>';
+      }
+    }
+
+    document.getElementById("docSave").addEventListener("click", async function () {
+      var msg = document.getElementById("adminMsg");
+      var id = document.getElementById("docId").value;
+      var title = document.getElementById("docTitle").value;
+      var body = document.getElementById("docBody").value;
+      msg.textContent = "Saving…";
+      var r = id
+        ? await api({ action: "update", id: id, title: title, body: body })
+        : await api({ action: "create", title: title, body: body });
+      if (!r.ok) {
+        msg.textContent = r.error || "Failed";
+        return;
+      }
+      msg.textContent = "Saved.";
+      document.getElementById("docId").value = "";
+      document.getElementById("docTitle").value = "";
+      document.getElementById("docBody").value = "";
+      document.getElementById("editorHeading").textContent = "New post";
+      document.getElementById("docCancel").style.display = "none";
+      loadDocs();
+    });
+    document.getElementById("docCancel").addEventListener("click", function () {
+      document.getElementById("docId").value = "";
+      document.getElementById("docTitle").value = "";
+      document.getElementById("docBody").value = "";
+      document.getElementById("editorHeading").textContent = "New post";
+      document.getElementById("docCancel").style.display = "none";
+    });
+
+    loadUser().then(loadDocs);
+  </script>
+</body>
+</html>
