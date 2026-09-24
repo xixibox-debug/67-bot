@@ -90,6 +90,7 @@
         <div class="nav-links">
           <a href="/commands">Commands</a>
           <a href="/status">Status</a>
+          <a href="/docs">Docs</a>
         </div>
       </div>
       <div class="nav-actions">
@@ -114,8 +115,8 @@
     </div>
   </main>
   <script>
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js?v=4").catch(function(){});
-    if (window.caches) caches.keys().then(function(keys){ keys.forEach(function(k){ if(k!=="67-v4") caches.delete(k); }); });
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js?v=5").catch(function(){});
+    if (window.caches) caches.keys().then(function(keys){ keys.forEach(function(k){ if(k!=="67-v5") caches.delete(k); }); });
 
     function setLoggedOut() {
       document.body.classList.remove("is-logged-in");
