@@ -87,45 +87,78 @@
   </div>
   <div class="wrap">
     <h1>Commands</h1>
-    <p class="sub">Slash commands for 67 Bot. Type / in Discord to use them.</p>
+    <p class="sub">All public slash commands. Type / in Discord to use them. (Owner-only and prefix commands are not listed.)</p>
     <input class="search" id="q" type="search" placeholder="Search commands…" autocomplete="off" />
     <div id="list"></div>
   </div>
   <script>
     var COMMANDS = [
       {
-        cat: "Server",
+        cat: "General",
         items: [
-          { name: "/settings", desc: "Open the configuration hub (Manage Server required)." },
-          { name: "/setserverstats", desc: "Create or refresh voice channels that show member / bot / ban / mute counts." }
+          { name: "/help", desc: "Show help menu." },
+          { name: "/settings", desc: "Open bot configuration hub (Manage Server required)." },
+          { name: "/manualmsg", desc: "Send a message as the bot (moderators); optional 67+AI watermark." }
         ]
       },
       {
         cat: "Moderation",
         items: [
-          { name: "/warn", desc: "Warn a member; optional DM container and reply flow." },
-          { name: "/removerole", desc: "Remove a role from a member." }
+          { name: "/warn", desc: "Warn a member (and send via DM)." },
+          { name: "/mute", desc: "Timeout a server member." },
+          { name: "/unmute", desc: "Remove timeout from a member." },
+          { name: "/kick", desc: "Kick a member from the server." },
+          { name: "/ban", desc: "Ban a member from the server (supports user ID)." },
+          { name: "/unban", desc: "Unban a user from the server." },
+          { name: "/addrole", desc: "Manually add a role to a user." },
+          { name: "/removerole", desc: "Manually remove a role from a user." }
         ]
       },
       {
-        cat: "Activity",
+        cat: "Levels & Streaks",
         items: [
-          { name: "/streaks", desc: "Check your message streak or the server leaderboard." },
-          { name: "/ecobalance", desc: "Check economy balance or top ranks." }
+          { name: "/level", desc: "Check current activity stats and 67 counts." },
+          { name: "/setlevel", desc: "Manually set a member's level (admin)." },
+          { name: "/streaks", desc: "Check your message streak or view the leaderboard." },
+          { name: "/setstreaks", desc: "Set a member's Streaks day count (admin)." }
+        ]
+      },
+      {
+        cat: "Economy",
+        items: [
+          { name: "/ecobalance", desc: "Check account balance or view top rank leaderboard." },
+          { name: "/ecodaily", desc: "Claim your daily reward." },
+          { name: "/ecowork", desc: "Go to work and earn money." },
+          { name: "/ecopay", desc: "Pay money to another user." },
+          { name: "/ecorob", desc: "Attempt to rob money from another user." },
+          { name: "/setbalance", desc: "Admin command to modify user balance." }
+        ]
+      },
+      {
+        cat: "Server tools",
+        items: [
+          { name: "/setserverstats", desc: "Create a SERVER STATS category with live member/bot/ban/mute voice channels." },
+          { name: "/afkvoice", desc: "Let the bot AFK in the selected voice channel." },
+          { name: "/random67", desc: "Get a 67 message / meme." }
+        ]
+      },
+      {
+        cat: "Music & Voice",
+        items: [
+          { name: "/play", desc: "Play a song from YouTube in a voice channel." },
+          { name: "/skip", desc: "Skip the current song." },
+          { name: "/pause", desc: "Pause the current song." },
+          { name: "/resume", desc: "Resume the current song." },
+          { name: "/stop", desc: "Stop playback and clear the queue." },
+          { name: "/queue", desc: "Show the current song queue." },
+          { name: "/nggyu", desc: "Play Never Gonna Give You Up once in a voice channel." }
         ]
       },
       {
         cat: "Media",
         items: [
-          { name: "/enlargeemoji", desc: "Show a custom emoji image large and copy its CDN URL; optional add to server." },
-          { name: "/enlargesticker", desc: "Enlarge the latest sticker or image from messages above." },
-          { name: "/nggyu", desc: "Play a short audio clip in your voice channel." }
-        ]
-      },
-      {
-        cat: "AI",
-        items: [
-          { name: "@67 mention / reply", desc: "Talk to 67+AI in allowed channels (see Settings → 67+AI)." }
+          { name: "/enlargeemoji", desc: "Enlarge a custom emoji image in a Container and show its URL." },
+          { name: "/enlargesticker", desc: "Enlarge the latest sticker or image from the message above." }
         ]
       }
     ];
