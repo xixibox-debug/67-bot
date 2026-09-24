@@ -1,5 +1,5 @@
-/* 67-v3: network-first for HTML so users never stick on old top bar */
-const CACHE = "67-v3";
+/* 67-v4: network-first for HTML so users never stick on old top bar */
+const CACHE = "67-v4";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -28,7 +28,6 @@ self.addEventListener("fetch", (event) => {
     (req.headers.get("accept") || "").includes("text/html");
 
   if (isDoc) {
-    // HTML: always try network first
     event.respondWith(
       fetch(req)
         .then((res) => {
@@ -41,7 +40,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Other assets: network first, fallback cache
   event.respondWith(
     fetch(req)
       .then((res) => {
