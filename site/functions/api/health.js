@@ -1,6 +1,20 @@
 const ONLINE_GRACE_MS = 5 * 60 * 1000; // 5 分鐘沒心跳 → offline
 const UPDATE_MAX_MS = 10 * 60 * 1000; // 離線 ≤10 分鐘再上線 → update，不算故障
 
+async function readAnnouncements(env, now) {
+  if (!env.STATUS_KV) return [];
+  const raw = await env.STATUS_KV.get("announcements");
+  let list = raw ? JSON.parse(raw) : [];
+  const alive = list.filter((a) => !a.expires_at || a.expires_at > now);
+  // 過期的清掉（偶爾多一次 put，可接受）
+  if (alive.length !== list.length) {
+    try {
+      await env.STATUS_KV.put("announcements", JSON.stringify(alive.slice(0, 30)));
+    } catch (_) {}
+  }
+  return alive;
+}
+
 async function readStatus(env) {
   const now = Date.now();
   if (!env.STATUS_KV) {
@@ -11,6 +25,7 @@ async function readStatus(env) {
       last_seen: null,
       guilds: null,
       events: [],
+      announcements: [],
       error: "no_kv",
       server_time: now,
     };
@@ -20,6 +35,7 @@ async function readStatus(env) {
   const eventsRaw = await env.STATUS_KV.get("events");
   const meta = metaRaw ? JSON.parse(metaRaw) : null;
   const events = eventsRaw ? JSON.parse(eventsRaw) : [];
+  const announcements = await readAnnouncements(env, now);
   const online = !!(meta && meta.last_seen && now - meta.last_seen < ONLINE_GRACE_MS);
 
   return {
@@ -29,6 +45,7 @@ async function readStatus(env) {
     last_seen: meta?.last_seen ?? null,
     guilds: meta?.guilds ?? null,
     events,
+    announcements,
     server_time: now,
   };
 }
@@ -73,7 +90,6 @@ export async function onRequestPost(context) {
   const prevRaw = await env.STATUS_KV.get("meta");
   const prev = prevRaw ? JSON.parse(prevRaw) : null;
 
-  // 空窗超過 grace 才記事件；≤ UPDATE_MAX 算 update，否則 outage
   let eventsChanged = false;
   let events = null;
 
@@ -95,7 +111,6 @@ export async function onRequestPost(context) {
     }
   }
 
-  // 每次只寫 meta（1 put）；有新事件才寫 events（+1 put）
   await env.STATUS_KV.put(
     "meta",
     JSON.stringify({
