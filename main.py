@@ -1028,7 +1028,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS server_stats (
             guild_id TEXT PRIMARY KEY,
             category_id TEXT,
-            all_members_id TEXT,
+            all_id TEXT,
             members_id TEXT,
             bots_id TEXT,
             bans_id TEXT,
@@ -2033,7 +2033,7 @@ async def update_server_stats(guild: discord.Guild):
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT category_id, all_members_id, members_id, bots_id, bans_id, mutes_id "
+        "SELECT category_id, all_id, members_id, bots_id, bans_id, mutes_id "
         "FROM server_stats WHERE guild_id = ?",
         (str(guild.id),)
     )
@@ -5153,7 +5153,7 @@ async def setserverstats(interaction: discord.Interaction):
     # 已存在就先清掉舊紀錄對應的頻道（可選：不刪，直接重建覆蓋）
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
-    cursor.execute("SELECT category_id, all_members_id, members_id, bots_id, bans_id, mutes_id FROM server_stats WHERE guild_id = ?", (str(guild.id),))
+    cursor.execute("SELECT category_id, all_id, members_id, bots_id, bans_id, mutes_id FROM server_stats WHERE guild_id = ?", (str(guild.id),))
     old = cursor.fetchone()
     if old:
         for cid in old:
@@ -5200,7 +5200,7 @@ async def setserverstats(interaction: discord.Interaction):
         cursor.execute(
             """
             INSERT OR REPLACE INTO server_stats
-            (guild_id, category_id, all_members_id, members_id, bots_id, bans_id, mutes_id)
+            (guild_id, category_id, all_id, members_id, bots_id, bans_id, mutes_id)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
