@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>67 Bot｜Easy &amp; Joyful way to manage the server</title>
+  <title>67 Bot｜Easy & Joyful way to manage the server</title>
   <meta name="theme-color" content="#f7b0b8" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <link rel="icon" href="/67-logo.png" type="image/png" />
@@ -44,7 +44,6 @@
       font-weight: 600; font-size: .92rem;
     }
     .btn-add:hover { background: var(--btn-hover); }
-    /* 已登入：頂欄永不顯示 Add to Server */
     body.is-logged-in .btn-add { display: none !important; }
     .nav-account {
       width: 40px; height: 40px; min-width: 40px; border-radius: 50%;
@@ -89,7 +88,7 @@
       <div class="nav-left">
         <a href="/" id="logoLink"><img class="nav-logo" src="/67-logo.png" alt="67" width="40" height="40" /></a>
         <div class="nav-links">
-          <a href="#commands">Commands</a>
+          <a href="/commands">Commands</a>
           <a href="/status">Status</a>
         </div>
       </div>
@@ -115,8 +114,8 @@
     </div>
   </main>
   <script>
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js?v=3").catch(function(){});
-    if (window.caches) caches.keys().then(function(keys){ keys.forEach(function(k){ if(k!=="67-v3") caches.delete(k); }); });
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js?v=4").catch(function(){});
+    if (window.caches) caches.keys().then(function(keys){ keys.forEach(function(k){ if(k!=="67-v4") caches.delete(k); }); });
 
     function setLoggedOut() {
       document.body.classList.remove("is-logged-in");
@@ -155,7 +154,7 @@
     (async function () {
       setLoggedOut();
       try {
-        var me = await fetch("/api/me", { cache: "no-store", credentials: "same-origin" }).then(function(r){ return r.json(); });
+        var me = await fetch("/api/me", { cache: "no-store", credentials: "include" }).then(function(r){ return r.json(); });
         if (me && me.loggedIn) setLoggedIn(me); else setLoggedOut();
       } catch (e) { setLoggedOut(); }
     })();
