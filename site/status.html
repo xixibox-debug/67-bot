@@ -61,16 +61,42 @@
     .dot.unknown { background: var(--muted); }
     .status-label { font-size: 1.35rem; color: #fff; }
     .meta { margin-top: 12px; color: var(--muted); font-size: .9rem; line-height: 1.5; }
-    .section-title { font-size: 1.05rem; margin-bottom: 12px; color: #fff; }
-    .event { display: grid; grid-template-columns: 10px 1fr; gap: 12px; padding: 12px 4px; border-top: 1px solid var(--line); font-size: .92rem; }
+    .section-title { font-size: 1.05rem; margin-bottom: 12px; color: #fff; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .event { display: grid; grid-template-columns: 10px 1fr auto; gap: 12px; padding: 12px 4px; border-top: 1px solid var(--line); font-size: .92rem; align-items: start; }
     .event:first-of-type { border-top: none; }
     .event-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; }
     .event-dot.update { background: var(--warn); }
     .event-dot.outage { background: var(--bad); }
+    .event-dot.announcement { background: var(--btn); }
     .event-title { font-weight: 500; }
-    .event-sub { color: var(--muted); font-size: .85rem; margin-top: 2px; }
+    .event-sub { color: var(--muted); font-size: .85rem; margin-top: 2px; white-space: pre-wrap; }
+    .event-actions { display: none; flex-direction: column; gap: 4px; }
+    body.is-admin .event-actions { display: flex; }
+    .btn-xs {
+      border: none; border-radius: 8px; padding: 4px 8px; font-size: .75rem; cursor: pointer;
+      background: #2a2d36; color: var(--text); font-family: inherit;
+    }
+    .btn-xs.danger { background: #3a1520; color: #ff8fa3; }
+    .btn-xs.primary { background: var(--btn); color: #fff; }
     .empty { color: var(--muted); padding: 8px 0; font-size: .92rem; }
     .err { color: var(--bad); font-size: .9rem; }
+    .admin-panel { display: none; }
+    body.is-admin .admin-panel { display: block; }
+    .admin-panel label { display: block; font-size: .85rem; color: var(--muted); margin: 8px 0 4px; }
+    .admin-panel input, .admin-panel textarea, .admin-panel select {
+      width: 100%; background: #0e1014; border: 1px solid var(--line); border-radius: 10px;
+      color: var(--text); padding: 10px 12px; font-family: inherit; font-size: .92rem;
+    }
+    .admin-panel textarea { min-height: 80px; resize: vertical; }
+    .admin-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: end; }
+    .admin-row .field { flex: 1; min-width: 120px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: 10px;
+      padding: 10px 16px; font-family: inherit; font-weight: 600; font-size: .9rem; cursor: pointer;
+      background: var(--btn); color: #fff;
+    }
+    .btn:hover { background: var(--btn-hover); }
+    .admin-msg { font-size: .85rem; color: var(--muted); margin-top: 8px; min-height: 1.2em; }
   </style>
 </head>
 <body>
@@ -104,14 +130,48 @@
         </div>
       </div>
     </div>
+
+    <div class="card admin-panel" id="adminPanel">
+      <h2 class="section-title">Post announcement</h2>
+      <label for="annTitle">Title</label>
+      <input id="annTitle" type="text" maxlength="120" placeholder="Announcement" value="Announcement" />
+      <label for="annText">Message</label>
+      <textarea id="annText" maxlength="2000" placeholder="What should people know?"></textarea>
+      <div class="admin-row">
+        <div class="field">
+          <label for="annClear">Auto-clear after</label>
+          <select id="annClear">
+            <option value="0">Never</option>
+            <option value="30">30 minutes</option>
+            <option value="60">1 hour</option>
+            <option value="360">6 hours</option>
+            <option value="1440">24 hours</option>
+            <option value="10080">7 days</option>
+          </select>
+        </div>
+        <button type="button" class="btn" id="annSubmit">Post</button>
+      </div>
+      <div class="admin-msg" id="adminMsg"></div>
+    </div>
+
+    <div class="card">
+      <h2 class="section-title">Announcements</h2>
+      <div id="annList"><div class="empty">None.</div></div>
+    </div>
+
     <div class="card">
       <h2 class="section-title">Recent events</h2>
       <div id="eventsList"><div class="empty">Loading…</div></div>
     </div>
   </div>
   <script>
+    var OWNER_ID = "936410788242001970";
+    var isAdmin = false;
+
     function setLoggedOut() {
       document.body.classList.remove("is-logged-in");
+      document.body.classList.remove("is-admin");
+      isAdmin = false;
       var btn = document.getElementById("accountBtn");
       var avatar = document.getElementById("userAvatar");
       var logo = document.getElementById("logoLink");
@@ -121,6 +181,9 @@
     }
     function setLoggedIn(me) {
       document.body.classList.add("is-logged-in");
+      isAdmin = String(me.id) === OWNER_ID;
+      if (isAdmin) document.body.classList.add("is-admin");
+      else document.body.classList.remove("is-admin");
       var btn = document.getElementById("accountBtn");
       var avatar = document.getElementById("userAvatar");
       var logo = document.getElementById("logoLink");
@@ -150,38 +213,148 @@
       if (m < 60) return m + "m";
       return Math.floor(m / 60) + "h " + (m % 60) + "m";
     }
+    function escapeHtml(s) {
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&").replace(/</g, "<").replace(/>/g, ">").replace(/"/g, """);
+    }
+    function defaultEventTitle(type) {
+      if (type === "update") return "Restart / update";
+      if (type === "outage") return "Outage";
+      if (type === "announcement") return "Announcement";
+      return "Info";
+    }
+    async function adminApi(body) {
+      var res = await fetch("/api/status-admin", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return res.json();
+    }
+    async function editEventTitle(at) {
+      var cur = prompt("Event title:");
+      if (cur == null) return;
+      var r = await adminApi({ action: "edit_event", at: Number(at), title: cur });
+      if (!r.ok) alert(r.error || "Failed");
+      else loadStatus();
+    }
+    async function deleteEvent(at) {
+      if (!confirm("Delete this event?")) return;
+      var r = await adminApi({ action: "delete_event", at: Number(at) });
+      if (!r.ok) alert(r.error || "Failed");
+      else loadStatus();
+    }
+    async function deleteAnn(id) {
+      if (!confirm("Delete this announcement?")) return;
+      var r = await adminApi({ action: "delete_announcement", id: id });
+      if (!r.ok) alert(r.error || "Failed");
+      else loadStatus();
+    }
+    async function editAnn(id, oldTitle, oldText) {
+      var title = prompt("Title:", oldTitle || "Announcement");
+      if (title == null) return;
+      var text = prompt("Message:", oldText || "");
+      if (text == null) return;
+      var r = await adminApi({ action: "edit_announcement", id: id, title: title, text: text });
+      if (!r.ok) alert(r.error || "Failed");
+      else loadStatus();
+    }
+    document.getElementById("annSubmit").addEventListener("click", async function() {
+      var msg = document.getElementById("adminMsg");
+      msg.textContent = "Posting…";
+      var r = await adminApi({
+        action: "post_announcement",
+        title: document.getElementById("annTitle").value,
+        text: document.getElementById("annText").value,
+        clear_after_minutes: Number(document.getElementById("annClear").value) || 0,
+      });
+      if (!r.ok) {
+        msg.textContent = r.error || "Failed";
+        return;
+      }
+      msg.textContent = "Posted.";
+      document.getElementById("annText").value = "";
+      loadStatus();
+    });
     async function loadStatus() {
       var dot = document.getElementById("statusDot");
       var label = document.getElementById("statusLabel");
       var meta = document.getElementById("statusMeta");
       var list = document.getElementById("eventsList");
+      var annList = document.getElementById("annList");
       try {
         var data = await fetch("/api/health", { cache: "no-store" }).then(function(r){ return r.json(); });
         if (data.error && !data.last_seen) {
           dot.className = "dot unknown"; label.textContent = "Unavailable";
           meta.textContent = "Status API is not ready yet.";
-          list.innerHTML = '<div class="empty">No events.</div>'; return;
+          list.innerHTML = '<div class="empty">No events.</div>';
+          annList.innerHTML = '<div class="empty">None.</div>';
+          return;
         }
         if (data.online) { dot.className = "dot online"; label.textContent = "Online"; }
         else { dot.className = "dot offline"; label.textContent = "Offline"; }
         var parts = ["Last heartbeat: " + fmtTime(data.last_seen)];
         if (data.guilds != null) parts.push("Guilds: " + data.guilds);
         meta.textContent = parts.join(" · ");
+
+        var anns = Array.isArray(data.announcements) ? data.announcements : [];
+        if (!anns.length) {
+          annList.innerHTML = '<div class="empty">None.</div>';
+        } else {
+          annList.innerHTML = anns.map(function(a) {
+            var sub = fmtTime(a.at) + (a.expires_at ? " · clears " + fmtTime(a.expires_at) : "");
+            var actions = isAdmin
+              ? '<div class="event-actions">'
+                + '<button type="button" class="btn-xs" data-edit-ann="' + escapeHtml(a.id) + '" data-title="' + escapeHtml(a.title || "") + '" data-text="' + escapeHtml(a.text || "") + '">Edit</button>'
+                + '<button type="button" class="btn-xs danger" data-del-ann="' + escapeHtml(a.id) + '">Delete</button>'
+                + '</div>'
+              : '';
+            return '<div class="event"><span class="event-dot announcement"></span><div>'
+              + '<div class="event-title">' + escapeHtml(a.title || "Announcement") + '</div>'
+              + '<div class="event-sub">' + escapeHtml(a.text || "") + '</div>'
+              + '<div class="event-sub">' + sub + '</div></div>' + actions + '</div>';
+          }).join("");
+          annList.querySelectorAll("[data-del-ann]").forEach(function(btn) {
+            btn.addEventListener("click", function() { deleteAnn(btn.getAttribute("data-del-ann")); });
+          });
+          annList.querySelectorAll("[data-edit-ann]").forEach(function(btn) {
+            btn.addEventListener("click", function() {
+              editAnn(btn.getAttribute("data-edit-ann"), btn.getAttribute("data-title"), btn.getAttribute("data-text"));
+            });
+          });
+        }
+
         var events = Array.isArray(data.events) ? data.events : [];
         if (!events.length) { list.innerHTML = '<div class="empty">No recent events.</div>'; return; }
         list.innerHTML = events.map(function(e) {
           var type = e.type || "info";
-          var title = type === "update" ? "Restart / update" : type === "outage" ? "Outage" : "Info";
+          var title = e.title || defaultEventTitle(type);
           var sub = fmtTime(e.from) + " → " + fmtTime(e.to) + (e.duration_sec != null ? " · " + fmtDuration(e.duration_sec) : "");
-          return '<div class="event"><span class="event-dot ' + type + '"></span><div><div class="event-title">' + title + '</div><div class="event-sub">' + sub + '</div></div></div>';
+          var actions = isAdmin && e.at
+            ? '<div class="event-actions">'
+              + '<button type="button" class="btn-xs" data-edit-ev="' + e.at + '">Edit title</button>'
+              + '<button type="button" class="btn-xs danger" data-del-ev="' + e.at + '">Delete</button>'
+              + '</div>'
+            : '';
+          return '<div class="event"><span class="event-dot ' + type + '"></span><div><div class="event-title">'
+            + escapeHtml(title) + '</div><div class="event-sub">' + sub + '</div></div>' + actions + '</div>';
         }).join("");
+        list.querySelectorAll("[data-edit-ev]").forEach(function(btn) {
+          btn.addEventListener("click", function() { editEventTitle(btn.getAttribute("data-edit-ev")); });
+        });
+        list.querySelectorAll("[data-del-ev]").forEach(function(btn) {
+          btn.addEventListener("click", function() { deleteEvent(btn.getAttribute("data-del-ev")); });
+        });
       } catch (e) {
         dot.className = "dot unknown"; label.textContent = "Unavailable";
         meta.innerHTML = '<span class="err">Could not load status</span>';
         list.innerHTML = '<div class="empty">No events.</div>';
+        annList.innerHTML = '<div class="empty">None.</div>';
       }
     }
-    loadUser(); loadStatus(); setInterval(loadStatus, 30000);
+    loadUser().then(loadStatus);
+    setInterval(loadStatus, 30000);
   </script>
 </body>
 </html>
