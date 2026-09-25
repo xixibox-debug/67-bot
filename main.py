@@ -7198,40 +7198,36 @@ async def on_message(message: discord.Message):
                 if tool_embeds:
                     watermark = (
                         f"-# **67+Agent (Beta**{no_net}**)** Powered by 67+AI. "
-                        "67+AI suck, it might be disorder."
+                        "67+AI suck and frequently makes mistakes; please verify it yourself."
                     )
                 else:
                     if used_provider == "gemini_loop":
-                        watermark = (
-                            f"-# **67+AI (2.7 loop{no_net})**｜"
-                            "67+AI suck and frequently makes mistakes; please verify it yourself."
-                        )
+                        ver = f"2.7 loop{no_net}"
                     elif used_provider == "gemini_lite":
-                        watermark = (
-                            f"-# **67+AI (2.5a{no_net})**｜"
-                            "67+AI suck and frequently makes mistakes; please verify it yourself."
-                        )
+                        ver = f"2.5a{no_net}"
                     elif used_provider == "groq":
-                        watermark = (
-                            f"-# **67+AI (1{no_net})**｜"
-                            "67+AI suck and frequently makes mistakes; please verify it yourself."
-                        )
+                        ver = f"1{no_net}"
                     elif used_provider == "kimi":
-                        watermark = (
-                            f"-# **67+AI (3{no_net})**｜"
-                            "67+AI suck and frequently makes mistakes; please verify it yourself."
-                        )
+                        ver = f"3{no_net}"
                     else:
-                        watermark = (
-                            f"-# 67+AI{no_net} suck and frequently makes mistakes; please verify it yourself."
-                        )
+                        ver = no_net.strip(", ") or "?"
 
-                final_content = f"{ai_reply}\n\n{watermark}"
-                try:
-                    await message.reply(content=final_content, embeds=tool_embeds[:10])
-                except Exception as e:
-                    logger.error(f"[Agent 回覆發送失敗]: {e}")
-                return
+                    wm_text = (
+                        f"-# <:67_plus_AI:1553035960961466368> **67+AI** {ver}\n"
+                        f"-# 67+AI suck and frequently makes mistakes; please verify it yourself."
+                    )
+                    # 不設 accent_color → 沒有左側色條
+                    view = ui.LayoutView(timeout=None)
+                    view.add_item(ui.TextDisplay(""))  # 與上方 AI 本文空一行
+                    view.add_item(ui.Container(ui.TextDisplay(wm_text)))
+                    try:
+                        await message.reply(
+                            content=ai_reply,
+                            view=view,
+                            embeds=tool_embeds[:10] if tool_embeds else None,
+                        )
+                    except Exception as e:
+                        logger.error(f"[Agent 回覆發送失敗]: {e}")
 
         except Exception as e:
             logger.error(f"❌ AI 處理過程發生錯誤: {e}")
