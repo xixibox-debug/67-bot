@@ -10,6 +10,7 @@
   <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
+  <link rel="stylesheet" href="/shared-nav.css" />
   <style>
     :root {
       --nav: #f7b0b8; --nav-text: #2a1f20; --bg0: #1a0508; --btn: #5b4dff;
@@ -20,35 +21,9 @@
       min-height: 100%; font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
       background: radial-gradient(120% 90% at 50% 20%, #3a1018 0%, var(--bg0) 55%, #0a0204 100%);
     }
-    h1, h2, .nav-links, .cmd-name { font-family: Chillax, system-ui, sans-serif; font-weight: 600; }
+    h1, h2, .cmd-name { font-family: Chillax, system-ui, sans-serif; font-weight: 600; }
     a { color: inherit; text-decoration: none; }
-    .material-symbols-outlined { font-family: "Material Symbols Outlined"; font-size: 26px; line-height: 1; }
-    .nav-wrap { padding: 12px 16px 0; position: sticky; top: 0; z-index: 20; }
-    .nav {
-      display: flex; align-items: center; justify-content: space-between; gap: 16px;
-      padding: 10px 22px 10px 18px; background: var(--nav); color: var(--nav-text);
-      border-radius: var(--radius-bar); box-shadow: 0 8px 24px rgba(0,0,0,.25);
-    }
-    .nav-left { display: flex; align-items: center; gap: 22px; flex: 1; min-width: 0; }
-    .nav-logo { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }
-    .nav-links { display: none; gap: 20px; font-weight: 500; font-size: .95rem; }
-    .nav-actions { display: flex; align-items: center; gap: 14px; margin-left: auto; }
-    .btn-add {
-      display: none; border-radius: 999px; padding: 9px 16px; background: var(--btn); color: #fff; font-weight: 600; font-size: .92rem;
-    }
-    body.is-logged-in .btn-add { display: none !important; }
-    .nav-account {
-      width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
-      color: var(--nav-text); overflow: hidden;
-    }
-    .nav-account .user-icon { display: block; }
-    .nav-account .user-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: none; }
-    .nav-account.is-logged-in .user-icon { display: none; }
-    .nav-account.is-logged-in .user-avatar { display: block; }
-    @media (min-width: 900px) {
-      .nav-links { display: flex; }
-      body:not(.is-logged-in) .btn-add { display: inline-flex; }
-    }
+    .material-symbols-outlined { font-family: "Material Symbols Outlined"; font-size: 24px; line-height: 1; display: inline-block; }
     .wrap { max-width: 800px; margin: 0 auto; padding: 28px 18px 64px; }
     h1 { font-size: 1.75rem; margin-bottom: 6px; color: #fff; }
     .sub { color: var(--muted); margin-bottom: 18px; font-size: .95rem; }
@@ -58,10 +33,7 @@
     }
     .cat { margin-bottom: 22px; }
     .cat h2 { font-size: 1.05rem; color: #fff; margin-bottom: 10px; }
-    .cmd {
-      background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-      padding: 12px 14px; margin-bottom: 8px;
-    }
+    .cmd { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; }
     .cmd-name { font-size: .98rem; color: #c8c4ff; }
     .cmd-desc { color: var(--muted); font-size: .88rem; margin-top: 4px; line-height: 1.45; }
   </style>
@@ -71,167 +43,113 @@
     <nav class="nav">
       <div class="nav-left">
         <a href="/" id="logoLink"><img class="nav-logo" src="/67-logo.png" alt="67" width="40" height="40" /></a>
+      </div>
+      <div class="nav-actions">
         <div class="nav-links">
           <a href="/commands">Commands</a>
           <a href="/status">Status</a>
           <a href="/docs">Docs</a>
         </div>
-      </div>
-      <div class="nav-actions">
         <a class="btn-add" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
-        <a class="nav-account" href="/api/me?go=login" id="accountBtn" aria-label="Login">
-          <span class="material-symbols-outlined user-icon">account_circle</span>
-          <img class="user-avatar" id="userAvatar" alt="" width="32" height="32" />
-        </a>
+        <div class="account-wrap">
+          <button type="button" class="nav-account" id="accountBtn" aria-label="Account" aria-expanded="false">
+            <span class="material-symbols-outlined user-icon">account_circle</span>
+            <img class="user-avatar" id="userAvatar" alt="" width="32" height="32" />
+          </button>
+          <div class="account-menu" id="accountMenu" role="menu">
+            <div class="menu-head">
+              <span class="menu-name" id="menuName">User</span>
+              <img class="menu-avatar" id="menuAvatar" alt="" width="52" height="52" />
+            </div>
+            <a class="menu-item" href="/dashboard" role="menuitem"><span class="material-symbols-outlined">dashboard</span> Dashboard</a>
+            <a class="menu-item" href="https://discord.gg/tUACC3a3yy" target="_blank" rel="noopener" role="menuitem"><span class="material-symbols-outlined">help</span> Support Server</a>
+            <a class="menu-logout" href="/api/me?go=logout" role="menuitem">Log Out <span class="material-symbols-outlined">logout</span></a>
+          </div>
+        </div>
       </div>
     </nav>
   </div>
   <div class="wrap">
     <h1>Commands</h1>
-    <p class="sub">All public slash commands. Type / in Discord to use them. (Owner-only and prefix commands are not listed.)</p>
+    <p class="sub">All public slash commands. Type / in Discord to use them.</p>
     <input class="search" id="q" type="search" placeholder="Search commands…" autocomplete="off" />
     <div id="list"></div>
   </div>
+  <script src="/shared-nav.js"></script>
   <script>
     var COMMANDS = [
-      {
-        cat: "General",
-        items: [
-          { name: "/help", desc: "Show help menu." },
-          { name: "/settings", desc: "Open bot configuration hub (Manage Server required)." },
-          { name: "/manualmsg", desc: "Send a message as the bot (moderators); optional 67+AI watermark." }
-        ]
-      },
-      {
-        cat: "Moderation",
-        items: [
-          { name: "/warn", desc: "Warn a member (and send via DM)." },
-          { name: "/mute", desc: "Timeout a server member." },
-          { name: "/unmute", desc: "Remove timeout from a member." },
-          { name: "/kick", desc: "Kick a member from the server." },
-          { name: "/ban", desc: "Ban a member from the server (supports user ID)." },
-          { name: "/unban", desc: "Unban a user from the server." },
-          { name: "/addrole", desc: "Manually add a role to a user." },
-          { name: "/removerole", desc: "Manually remove a role from a user." }
-        ]
-      },
-      {
-        cat: "Levels & Streaks",
-        items: [
-          { name: "/level", desc: "Check current activity stats and 67 counts." },
-          { name: "/setlevel", desc: "Manually set a member's level (admin)." },
-          { name: "/streaks", desc: "Check your message streak or view the leaderboard." },
-          { name: "/setstreaks", desc: "Set a member's Streaks day count (admin)." }
-        ]
-      },
-      {
-        cat: "Economy",
-        items: [
-          { name: "/ecobalance", desc: "Check account balance or view top rank leaderboard." },
-          { name: "/ecodaily", desc: "Claim your daily reward." },
-          { name: "/ecowork", desc: "Go to work and earn money." },
-          { name: "/ecopay", desc: "Pay money to another user." },
-          { name: "/ecorob", desc: "Attempt to rob money from another user." },
-          { name: "/setbalance", desc: "Admin command to modify user balance." }
-        ]
-      },
-      {
-        cat: "Server tools",
-        items: [
-          { name: "/setserverstats", desc: "Create a SERVER STATS category with live member/bot/ban/mute voice channels." },
-          { name: "/afkvoice", desc: "Let the bot AFK in the selected voice channel." },
-          { name: "/random67", desc: "Get a 67 message / meme." }
-        ]
-      },
-      {
-        cat: "Music & Voice",
-        items: [
-          { name: "/play", desc: "Play a song from YouTube in a voice channel." },
-          { name: "/skip", desc: "Skip the current song." },
-          { name: "/pause", desc: "Pause the current song." },
-          { name: "/resume", desc: "Resume the current song." },
-          { name: "/stop", desc: "Stop playback and clear the queue." },
-          { name: "/queue", desc: "Show the current song queue." },
-          { name: "/nggyu", desc: "Play Never Gonna Give You Up once in a voice channel." }
-        ]
-      },
-      {
-        cat: "Media",
-        items: [
-          { name: "/enlargeemoji", desc: "Enlarge a custom emoji image in a Container and show its URL." },
-          { name: "/enlargesticker", desc: "Enlarge the latest sticker or image from the message above." }
-        ]
-      }
+      { cat: "General", items: [
+        { name: "/help", desc: "Show help menu." },
+        { name: "/settings", desc: "Open bot configuration hub (Manage Server required)." },
+        { name: "/manualmsg", desc: "Send a message as the bot (moderators); optional 67+AI watermark." }
+      ]},
+      { cat: "Moderation", items: [
+        { name: "/warn", desc: "Warn a member (and send via DM)." },
+        { name: "/mute", desc: "Timeout a server member." },
+        { name: "/unmute", desc: "Remove timeout from a member." },
+        { name: "/kick", desc: "Kick a member from the server." },
+        { name: "/ban", desc: "Ban a member from the server (supports user ID)." },
+        { name: "/unban", desc: "Unban a user from the server." },
+        { name: "/addrole", desc: "Manually add a role to a user." },
+        { name: "/removerole", desc: "Manually remove a role from a user." }
+      ]},
+      { cat: "Levels & Streaks", items: [
+        { name: "/level", desc: "Check current activity stats and 67 counts." },
+        { name: "/setlevel", desc: "Manually set a member's level (admin)." },
+        { name: "/streaks", desc: "Check your message streak or view the leaderboard." },
+        { name: "/setstreaks", desc: "Set a member's Streaks day count (admin)." }
+      ]},
+      { cat: "Economy", items: [
+        { name: "/ecobalance", desc: "Check account balance or view top rank leaderboard." },
+        { name: "/ecodaily", desc: "Claim your daily reward." },
+        { name: "/ecowork", desc: "Go to work and earn money." },
+        { name: "/ecopay", desc: "Pay money to another user." },
+        { name: "/ecorob", desc: "Attempt to rob money from another user." },
+        { name: "/setbalance", desc: "Admin command to modify user balance." }
+      ]},
+      { cat: "Server tools", items: [
+        { name: "/setserverstats", desc: "Create SERVER STATS voice channels." },
+        { name: "/afkvoice", desc: "Let the bot AFK in a voice channel." },
+        { name: "/random67", desc: "Get a 67 message / meme." }
+      ]},
+      { cat: "Music & Voice", items: [
+        { name: "/play", desc: "Play a song from YouTube." },
+        { name: "/skip", desc: "Skip the current song." },
+        { name: "/pause", desc: "Pause the current song." },
+        { name: "/resume", desc: "Resume the current song." },
+        { name: "/stop", desc: "Stop playback and clear the queue." },
+        { name: "/queue", desc: "Show the current song queue." },
+        { name: "/nggyu", desc: "Play Never Gonna Give You Up once." }
+      ]},
+      { cat: "Media", items: [
+        { name: "/enlargeemoji", desc: "Enlarge a custom emoji and show its URL." },
+        { name: "/enlargesticker", desc: "Enlarge the latest sticker or image above." }
+      ]}
     ];
-
     function render(filter) {
       var f = (filter || "").toLowerCase().trim();
       var html = "";
       COMMANDS.forEach(function (block) {
         var items = block.items.filter(function (c) {
-          if (!f) return true;
-          return (c.name + " " + c.desc).toLowerCase().indexOf(f) !== -1;
+          return !f || (c.name + " " + c.desc).toLowerCase().indexOf(f) !== -1;
         });
         if (!items.length) return;
         html += '<div class="cat"><h2>' + block.cat + "</h2>";
         items.forEach(function (c) {
-          html +=
-            '<div class="cmd"><div class="cmd-name">' +
-            c.name +
-            '</div><div class="cmd-desc">' +
-            c.desc +
-            "</div></div>";
+          html += '<div class="cmd"><div class="cmd-name">' + c.name + '</div><div class="cmd-desc">' + c.desc + "</div></div>";
         });
         html += "</div>";
       });
-      document.getElementById("list").innerHTML =
-        html || '<p class="sub">No commands match.</p>';
-    }
-
-    function setLoggedOut() {
-      document.body.classList.remove("is-logged-in");
-      var btn = document.getElementById("accountBtn");
-      var avatar = document.getElementById("userAvatar");
-      var logo = document.getElementById("logoLink");
-      if (logo) logo.href = "/";
-      if (btn) {
-        btn.href = "/api/me?go=login";
-        btn.classList.remove("is-logged-in");
-      }
-      if (avatar) avatar.removeAttribute("src");
-    }
-    function setLoggedIn(me) {
-      document.body.classList.add("is-logged-in");
-      var btn = document.getElementById("accountBtn");
-      var avatar = document.getElementById("userAvatar");
-      var logo = document.getElementById("logoLink");
-      if (logo) logo.href = "/dashboard";
-      if (btn) {
-        btn.href = "/dashboard";
-        btn.classList.add("is-logged-in");
-      }
-      if (avatar) {
-        avatar.src =
-          me.avatar && me.id
-            ? "https://cdn.discordapp.com/avatars/" + me.id + "/" + me.avatar + ".png?size=64"
-            : "https://cdn.discordapp.com/embed/avatars/" + (Number(me.id) % 6) + ".png";
-      }
+      document.getElementById("list").innerHTML = html || '<p class="sub">No commands match.</p>';
     }
     (async function () {
-      setLoggedOut();
+      applyLoggedOutNav();
       try {
-        var me = await fetch("/api/me", {
-          cache: "no-store",
-          credentials: "include",
-        }).then(function (r) {
-          return r.json();
-        });
-        if (me && me.loggedIn) setLoggedIn(me);
+        var me = await fetch("/api/me", { cache: "no-store", credentials: "include" }).then(function (r) { return r.json(); });
+        if (me && me.loggedIn) applyLoggedInNav(me);
       } catch (e) {}
     })();
-    document.getElementById("q").addEventListener("input", function (e) {
-      render(e.target.value);
-    });
+    document.getElementById("q").addEventListener("input", function (e) { render(e.target.value); });
     render("");
   </script>
 </body>
