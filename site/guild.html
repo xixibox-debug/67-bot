@@ -16,27 +16,47 @@
       --text: #e8eaed; --muted: #9aa0a6; --card: #16181d; --line: #2a2d36; --radius-bar: 28px;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      min-height: 100vh; font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
+    html, body {
+      min-height: 100%; min-height: 100dvh; font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
       background: radial-gradient(120% 90% at 50% 20%, #3a1018 0%, var(--bg0) 55%, #0a0204 100%);
+      background-attachment: fixed;
+      background-color: #0a0204;
     }
-    h1, .cat-title { font-family: Chillax, system-ui, sans-serif; }
+    h1, .cat-title, .nav-page-title { font-family: Chillax, system-ui, sans-serif; }
     a { color: inherit; text-decoration: none; }
     .material-symbols-outlined { font-family: "Material Symbols Outlined"; font-size: 22px; line-height: 1; }
     .nav-wrap { padding: 12px 16px 0; position: sticky; top: 0; z-index: 20; }
     .nav {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 10px 22px 10px 18px; background: var(--nav); color: var(--nav-text);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 16px; background: var(--nav); color: var(--nav-text);
       border-radius: var(--radius-bar); box-shadow: 0 8px 24px rgba(0,0,0,.25);
+      min-height: 56px;
     }
-    .nav-left { display: flex; align-items: center; gap: 14px; }
-    .nav-logo { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }
-    .nav-actions { display: flex; align-items: center; gap: 10px; }
-    .nav-account, .nav-btn {
+    .nav-left, .nav-actions {
+      display: flex; align-items: center; gap: 10px; min-width: 0;
+    }
+    .nav-crumb {
+      display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1;
+    }
+    .nav-logo, .nav-guild-icon {
+      width: 36px; height: 36px; border-radius: 50%; object-fit: cover;
+      display: block; flex-shrink: 0; background: rgba(0,0,0,.1);
+    }
+    .nav-sep {
+      opacity: .5; font-weight: 600; font-size: 1.05rem; line-height: 1;
+      flex-shrink: 0; user-select: none;
+    }
+    .nav-page-title {
+      font-weight: 600; font-size: .98rem; color: var(--nav-text);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2;
+    }
+    .nav-btn, .nav-account {
       width: 40px; height: 40px; border-radius: 50%; display: inline-flex;
       align-items: center; justify-content: center; overflow: hidden; color: var(--nav-text);
+      flex-shrink: 0;
     }
-    .user-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
+    .nav-btn:hover, .nav-account:hover { background: rgba(0,0,0,.08); }
+    .user-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: block; }
     .wrap { max-width: 720px; margin: 0 auto; padding: 24px 18px 64px; }
     h1 { font-size: 1.45rem; color: #fff; margin-bottom: 4px; }
     .sub { color: var(--muted); margin-bottom: 22px; font-size: .92rem; }
@@ -72,17 +92,19 @@
   <div class="nav-wrap">
     <nav class="nav">
       <div class="nav-left">
-        <a class="nav-btn" href="/dashboard" aria-label="Back">
-          <span class="material-symbols-outlined">arrow_back</span>
-        </a>
-        <a href="/dashboard"><img class="nav-logo" src="/67-logo.png" alt="67" width="40" height="40" /></a>
+        <div class="nav-crumb">
+          <a href="/dashboard" title="Dashboard">
+            <img class="nav-logo" src="/67-logo.png" alt="67" width="36" height="36" />
+          </a>
+          <span class="nav-sep">›</span>
+          <img class="nav-guild-icon" id="guildIcon" src="/67-logo.png" alt="" width="36" height="36" />
+          <span class="nav-sep">›</span>
+          <span class="nav-page-title" id="navPageTitle">Server settings</span>
+        </div>
       </div>
       <div class="nav-actions">
-        <a class="nav-account" href="/dashboard">
+        <a class="nav-account" href="/dashboard" title="Dashboard">
           <img class="user-avatar" id="userAvatar" alt="" width="32" height="32" />
-        </a>
-        <a class="nav-btn" href="/api/me?go=logout" aria-label="Logout">
-          <span class="material-symbols-outlined">logout</span>
         </a>
       </div>
     </nav>
@@ -200,11 +222,29 @@
     const params = new URLSearchParams(location.search);
     const guildId = params.get("id") || "";
     const guildName = params.get("name") || "Server";
+    const guildIcon = params.get("icon") || "";
     document.getElementById("guildName").textContent = guildName;
+    document.getElementById("navPageTitle").textContent = guildName;
     document.getElementById("guildIdLabel").textContent = guildId ? "ID · " + guildId : "";
 
+    (function setGuildIcon() {
+      var el = document.getElementById("guildIcon");
+      if (guildIcon && guildId) {
+        el.src = "https://cdn.discordapp.com/icons/" + guildId + "/" + guildIcon + ".png?size=64";
+        el.onerror = function () { el.src = "/67-logo.png"; };
+      } else {
+        el.src = "/67-logo.png";
+      }
+    })();
+
+    function q() {
+      return "id=" + encodeURIComponent(guildId) +
+        "&name=" + encodeURIComponent(guildName) +
+        (guildIcon ? "&icon=" + encodeURIComponent(guildIcon) : "");
+    }
+
     (async function () {
-      const me = await fetch("/api/me", { cache: "no-store", credentials: "same-origin" })
+      const me = await fetch("/api/me", { cache: "no-store", credentials: "include" })
         .then((r) => r.json()).catch(() => ({}));
       if (!me.loggedIn) { location.href = "/api/me?go=login"; return; }
       var av = document.getElementById("userAvatar");
@@ -218,8 +258,10 @@
     document.querySelectorAll(".row[data-href]").forEach((el) => {
       el.addEventListener("click", () => {
         if (el.dataset.href === "profile") {
-          location.href = "/guild-profile.html?id=" + encodeURIComponent(guildId) +
-            "&name=" + encodeURIComponent(guildName);
+          location.href = "/guild-profile.html?" + q();
+        }
+        if (el.dataset.href === "welcome") {
+          location.href = "/guild-welcome.html?" + q();
         }
       });
     });
