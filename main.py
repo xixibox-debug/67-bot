@@ -7241,11 +7241,24 @@ async def on_message(message: discord.Message):
 
                 no_net = "" if has_web_search else ", No internet search"
 
+                no_net = "" if has_web_search else ", No internet search"
+
                 if tool_embeds:
                     watermark = (
                         f"-# **67+Agent (Beta**{no_net}**)** Powered by 67+AI. "
                         "67+AI suck and frequently makes mistakes; please verify it yourself."
                     )
+                    try:
+                        await message.reply(
+                            content=ai_reply,
+                            embeds=tool_embeds[:10],
+                        )
+                        # 浮水印另送一則（避免和 embeds 搶 components）
+                        wm_view = ui.LayoutView(timeout=None)
+                        wm_view.add_item(ui.Container(ui.TextDisplay(watermark)))
+                        await message.channel.send(view=wm_view)
+                    except Exception as e:
+                        logger.error(f"[Agent 回覆發送失敗]: {e}")
                 else:
                     if used_provider == "gemini_loop":
                         ver = f"2.8 loop{no_net}"
@@ -7262,15 +7275,13 @@ async def on_message(message: discord.Message):
                         f"-# <:67_plus_AI:1553035960961466368> **67+AI** {ver}\n"
                         f"-# 67+AI suck and frequently makes mistakes; please verify it yourself."
                     )
-                    # 不設 accent_color → 沒有左側色條
                     view = ui.LayoutView(timeout=None)
-                    view.add_item(ui.TextDisplay(""))  # 與上方 AI 本文空一行
+                    view.add_item(ui.TextDisplay("\u200b"))  # 空一行（合法，長度 1）
                     view.add_item(ui.Container(ui.TextDisplay(wm_text)))
                     try:
                         await message.reply(
                             content=ai_reply,
                             view=view,
-                            embeds=tool_embeds[:10] if tool_embeds else None,
                         )
                     except Exception as e:
                         logger.error(f"[Agent 回覆發送失敗]: {e}")
