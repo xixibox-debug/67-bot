@@ -22,10 +22,10 @@
       background-attachment: fixed;
       background-color: #0a0204;
     }
-    h1, .cat-title, .nav-page-title { font-family: Chillax, system-ui, sans-serif; }
+    h1, .cat-title, .menu-name { font-family: Chillax, system-ui, sans-serif; }
     a { color: inherit; text-decoration: none; }
     .material-symbols-outlined { font-family: "Material Symbols Outlined"; font-size: 22px; line-height: 1; }
-    .nav-wrap { padding: 12px 16px 0; position: sticky; top: 0; z-index: 20; }
+    .nav-wrap { padding: 12px 16px 0; position: sticky; top: 0; z-index: 40; }
     .nav {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
       padding: 10px 16px; background: var(--nav); color: var(--nav-text);
@@ -35,8 +35,9 @@
     .nav-left, .nav-actions {
       display: flex; align-items: center; gap: 10px; min-width: 0;
     }
+    .nav-actions { margin-left: auto; }
     .nav-crumb {
-      display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1;
+      display: flex; align-items: center; gap: 10px; min-width: 0;
     }
     .nav-logo, .nav-guild-icon {
       width: 36px; height: 36px; border-radius: 50%; object-fit: cover;
@@ -46,17 +47,50 @@
       opacity: .5; font-weight: 600; font-size: 1.05rem; line-height: 1;
       flex-shrink: 0; user-select: none;
     }
-    .nav-page-title {
-      font-weight: 600; font-size: .98rem; color: var(--nav-text);
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2;
-    }
-    .nav-btn, .nav-account {
-      width: 40px; height: 40px; border-radius: 50%; display: inline-flex;
-      align-items: center; justify-content: center; overflow: hidden; color: var(--nav-text);
+    .nav-links { display: none; align-items: center; gap: 16px; font-weight: 500; font-size: .92rem; }
+    .nav-links a:hover { opacity: .75; }
+    .account-wrap { position: relative; }
+    .nav-account {
+      width: 40px; height: 40px; border-radius: 50%; border: none; padding: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: transparent; cursor: pointer; overflow: hidden; color: var(--nav-text);
       flex-shrink: 0;
     }
-    .nav-btn:hover, .nav-account:hover { background: rgba(0,0,0,.08); }
+    .nav-account:hover { background: rgba(0,0,0,.08); }
     .user-avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: block; }
+    .account-menu {
+      position: absolute; right: 0; top: calc(100% + 12px); width: 268px;
+      background: #fff; color: #1a1a1a; border-radius: 22px; padding: 16px 18px 12px;
+      box-shadow: 0 18px 48px rgba(0,0,0,.4);
+      opacity: 0; visibility: hidden; pointer-events: none;
+      transform: translateY(-10px) scale(0.96); transform-origin: top right;
+      transition: opacity .2s ease, transform .22s cubic-bezier(.2,.8,.2,1), visibility .2s;
+      z-index: 60;
+    }
+    .account-menu.open {
+      opacity: 1; visibility: visible; pointer-events: auto; transform: translateY(0) scale(1);
+    }
+    .menu-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding-bottom: 14px; border-bottom: 1px solid #e6e6e6; margin-bottom: 6px;
+    }
+    .menu-name {
+      font-family: Chillax, system-ui, sans-serif; font-weight: 600; font-size: 1.2rem; color: #3a1f1f;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px;
+    }
+    .menu-avatar { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+    .menu-item {
+      display: flex; align-items: center; gap: 12px; padding: 11px 4px;
+      color: #111; font-weight: 600; font-size: 1.02rem; border-radius: 10px;
+    }
+    .menu-item:hover { background: #f3f3f3; }
+    .menu-item .material-symbols-outlined { font-size: 22px; color: #111; }
+    .menu-logout {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 4px 6px; margin-top: 4px; color: #e53935; font-weight: 700; font-size: 1.05rem;
+    }
+    .menu-logout .material-symbols-outlined { color: #e53935; font-size: 24px; }
+    @media (min-width: 900px) { .nav-links { display: flex; } }
     .wrap { max-width: 720px; margin: 0 auto; padding: 24px 18px 64px; }
     h1 { font-size: 1.45rem; color: #fff; margin-bottom: 4px; }
     .sub { color: var(--muted); margin-bottom: 22px; font-size: .92rem; }
@@ -88,7 +122,7 @@
     }
   </style>
 </head>
-<body>
+<body class="is-logged-in">
   <div class="nav-wrap">
     <nav class="nav">
       <div class="nav-left">
@@ -98,14 +132,35 @@
           </a>
           <span class="nav-sep">›</span>
           <img class="nav-guild-icon" id="guildIcon" src="/67-logo.png" alt="" width="36" height="36" />
-          <span class="nav-sep">›</span>
-          <span class="nav-page-title" id="navPageTitle">Server settings</span>
         </div>
       </div>
       <div class="nav-actions">
-        <a class="nav-account" href="/dashboard" title="Dashboard">
-          <img class="user-avatar" id="userAvatar" alt="" width="32" height="32" />
-        </a>
+        <div class="nav-links">
+          <a href="/commands">Commands</a>
+          <a href="/status">Status</a>
+          <a href="/docs">Docs</a>
+        </div>
+        <div class="account-wrap">
+          <button type="button" class="nav-account" id="accountBtn" aria-label="Account" aria-expanded="false">
+            <img class="user-avatar" id="userAvatar" alt="" width="32" height="32" />
+          </button>
+          <div class="account-menu" id="accountMenu" role="menu">
+            <div class="menu-head">
+              <span class="menu-name" id="menuName">User</span>
+              <img class="menu-avatar" id="menuAvatar" alt="" width="52" height="52" />
+            </div>
+            <a class="menu-item" href="/dashboard" role="menuitem">
+              <span class="material-symbols-outlined">dashboard</span> Dashboard
+            </a>
+            <a class="menu-item" href="https://discord.gg/tUACC3a3yy" target="_blank" rel="noopener" role="menuitem">
+              <span class="material-symbols-outlined">help</span> Support Server
+            </a>
+            <a class="menu-logout" href="/api/me?go=logout" role="menuitem">
+              Log Out
+              <span class="material-symbols-outlined">logout</span>
+            </a>
+          </div>
+        </div>
       </div>
     </nav>
   </div>
@@ -224,7 +279,6 @@
     const guildName = params.get("name") || "Server";
     const guildIcon = params.get("icon") || "";
     document.getElementById("guildName").textContent = guildName;
-    document.getElementById("navPageTitle").textContent = guildName;
     document.getElementById("guildIdLabel").textContent = guildId ? "ID · " + guildId : "";
 
     (function setGuildIcon() {
@@ -243,17 +297,45 @@
         (guildIcon ? "&icon=" + encodeURIComponent(guildIcon) : "");
     }
 
-    (async function () {
+    var menu = document.getElementById("accountMenu");
+    var btn = document.getElementById("accountBtn");
+    function closeMenu() {
+      if (!menu || !btn) return;
+      menu.classList.remove("open");
+      btn.setAttribute("aria-expanded", "false");
+    }
+    if (btn) {
+      btn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (menu.classList.contains("open")) closeMenu();
+        else { menu.classList.add("open"); btn.setAttribute("aria-expanded", "true"); }
+      });
+    }
+    document.addEventListener("click", function (e) {
+      if (!menu || !menu.classList.contains("open")) return;
+      if (menu.contains(e.target) || (btn && btn.contains(e.target))) return;
+      closeMenu();
+    });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeMenu(); });
+
+    async function loadMe() {
       const me = await fetch("/api/me", { cache: "no-store", credentials: "include" })
         .then((r) => r.json()).catch(() => ({}));
-      if (!me.loggedIn) { location.href = "/api/me?go=login"; return; }
+      if (!me.loggedIn) { location.href = "/api/me?go=login"; return null; }
+      var name = me.global_name || me.username || "User";
+      var url = me.avatar && me.id
+        ? "https://cdn.discordapp.com/avatars/" + me.id + "/" + me.avatar + ".png?size=128"
+        : "https://cdn.discordapp.com/embed/avatars/" + (Number(me.id) % 6) + ".png";
       var av = document.getElementById("userAvatar");
-      if (av) {
-        av.src = me.avatar && me.id
-          ? "https://cdn.discordapp.com/avatars/" + me.id + "/" + me.avatar + ".png?size=64"
-          : "https://cdn.discordapp.com/embed/avatars/" + (Number(me.id) % 6) + ".png";
-      }
-    })();
+      var ma = document.getElementById("menuAvatar");
+      var mn = document.getElementById("menuName");
+      if (av) av.src = url;
+      if (ma) ma.src = url;
+      if (mn) mn.textContent = name;
+      if (btn) btn.setAttribute("aria-label", name);
+      return me;
+    }
+    loadMe();
 
     document.querySelectorAll(".row[data-href]").forEach((el) => {
       el.addEventListener("click", () => {
