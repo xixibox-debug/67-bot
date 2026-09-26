@@ -4830,7 +4830,11 @@ async def mute(interaction: discord.Interaction, user: discord.Member, time: str
 # 🛠️ 修正點：對應圖 2 之 Unmute 嵌入卡片（綠色邊框 + 變數渲染）
 @bot.tree.command(name="unmute", description="Remove timeout from a member")
 @app_commands.checks.has_permissions(moderate_members=True)
-async def unmute(interaction: discord.Interaction, user: discord.Member):
+async def unmute(
+    interaction: discord.Interaction,
+    user: discord.Member,
+    reason: Optional[str] = "None",
+):
     await user.timeout(None)
     view = ui.LayoutView()
     view.add_item(
@@ -7172,6 +7176,8 @@ async def on_message(message: discord.Message):
                 # ───【第二防線：直連 Google Gemini API 輪詢機制】───
                 if os.getenv("GEMINI_API_KEY") and not ai_reply:
                     gemini_models = [
+                        "gemini-3.8-flash"
+                        "gemini-3.7-flash"
                         "gemini-3.6-flash",
                         "gemini-3.5-flash",
                         "gemini-3-flash",
@@ -7188,6 +7194,8 @@ async def on_message(message: discord.Message):
                             if ai_reply:
                                 logger.info(f"✨ [第二防線] 直連 Gemini ({model_name}) 成功救援故事！")
                                 if model_name in [
+                                    "gemini-3.8-flash",
+                                    "gemini-3.7-flash",
                                     "gemini-3.6-flash",
                                     "gemini-3.5-flash",
                                     "gemini-3-flash",
@@ -7240,7 +7248,7 @@ async def on_message(message: discord.Message):
                     )
                 else:
                     if used_provider == "gemini_loop":
-                        ver = f"2.7 loop{no_net}"
+                        ver = f"2.8 loop{no_net}"
                     elif used_provider == "gemini_lite":
                         ver = f"2.5a{no_net}"
                     elif used_provider == "groq":
