@@ -30,6 +30,7 @@
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
       padding: 10px 18px 10px 16px; background: var(--nav); color: var(--nav-text);
       border-radius: var(--radius-bar); box-shadow: 0 8px 24px rgba(0,0,0,.25);
+      min-height: 56px;
     }
     .nav-left { display: flex; align-items: center; }
     .nav-logo { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }
@@ -183,14 +184,17 @@
         return;
       }
       box.innerHTML = data.guilds.map((g) => {
-        const icon = g.icon ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png?size=64` : "";
-        const img = icon ? `<img class="icon" src="${icon}" alt="" />` : `<div class="icon"></div>`;
-        return `<div class="guild" data-id="${g.id}" data-name="${escapeHtml(g.name)}">${img}<div class="name">${escapeHtml(g.name)}</div></div>`;
+        const iconUrl = g.icon ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png?size=64` : "";
+        const img = iconUrl ? `<img class="icon" src="${iconUrl}" alt="" />` : `<div class="icon"></div>`;
+        const iconHash = g.icon ? String(g.icon) : "";
+        return `<div class="guild" data-id="${g.id}" data-name="${escapeHtml(g.name)}" data-icon="${escapeHtml(iconHash)}">${img}<div class="name">${escapeHtml(g.name)}</div></div>`;
       }).join("");
       box.querySelectorAll(".guild").forEach((el) => {
         el.addEventListener("click", () => {
-          location.href = "/guild.html?id=" + encodeURIComponent(el.dataset.id) +
+          var u = "/guild.html?id=" + encodeURIComponent(el.dataset.id) +
             "&name=" + encodeURIComponent(el.dataset.name || "");
+          if (el.dataset.icon) u += "&icon=" + encodeURIComponent(el.dataset.icon);
+          location.href = u;
         });
       });
     }
