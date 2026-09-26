@@ -63,36 +63,7 @@ margin: 18px 0 8px 4px;
 </style>
 </head>
 <body>
-<div class="nav-wrap">
-<nav class="nav">
-<div class="nav-left">
-<a href="/" id="logoLink"><img class="nav-logo" src="/67-logo.png" alt="67" width="40" height="40" /></a>
-</div>
-<div class="nav-actions">
-<div class="nav-links">
-<a href="/commands">Commands</a>
-<a href="/status">Status</a>
-<a href="/docs">Docs</a>
-</div>
-<a class="btn-add" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
-<div class="account-wrap">
-<button type="button" class="nav-account" id="accountBtn" aria-label="Account" aria-expanded="false">
-<span class="material-symbols-outlined user-icon">account_circle</span>
-<img class="user-avatar" id="userAvatar" alt="" width="32" height="32" />
-</button>
-<div class="account-menu" id="accountMenu" role="menu">
-<div class="menu-head">
-<span class="menu-name" id="menuName">User</span>
-<img class="menu-avatar" id="menuAvatar" alt="" width="52" height="52" />
-</div>
-<a class="menu-item" href="/dashboard" role="menuitem"><span class="material-symbols-outlined">dashboard</span> Dashboard</a>
-<a class="menu-item" href="https://discord.gg/tUACC3a3yy" target="_blank" rel="noopener" role="menuitem"><span class="material-symbols-outlined">help</span> Support Server</a>
-<a class="menu-logout" href="/api/me?go=logout" role="menuitem">Log Out <span class="material-symbols-outlined">logout</span></a>
-</div>
-</div>
-</div>
-</nav>
-</div>
+<div id="nav-root"></div>
 <div class="wrap">
 <h1>Docs</h1>
 <p class="sub">Browse documents. Each entry opens on its own page.</p>
@@ -195,15 +166,17 @@ document.getElementById("docBody").value = "";
 loadDocs();
 });
 (async function () {
-applyLoggedOutNav();
 isAdmin = false;
 document.body.classList.remove("is-admin");
 try {
-var me = await fetch("/api/me", { cache: "no-store", credentials: "include" }).then(function (r) { return r.json(); });
-if (me && me.loggedIn) {
-applyLoggedInNav(me);
-isAdmin = String(me.id) === OWNER_ID;
-if (isAdmin) document.body.classList.add("is-admin");
+var me = await (window.Nav67 && Nav67.mount ? Nav67.mount() : Promise.resolve({}));
+if (!me || !me.loggedIn) {
+me = await fetch("/api/me", { cache: "no-store", credentials: "include" }).then(function (r) { return r.json(); }).catch(function () { return {}; });
+if (me && me.loggedIn && window.applyLoggedInNav) applyLoggedInNav(me);
+}
+if (me && me.loggedIn && String(me.id) === OWNER_ID) {
+isAdmin = true;
+document.body.classList.add("is-admin");
 }
 } catch (e) {}
 loadDocs();
