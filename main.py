@@ -4810,13 +4810,18 @@ async def mute(interaction: discord.Interaction, user: discord.Member, time: str
 
     try:
         await user.timeout(delta, reason=reason)
-        embed = discord.Embed(
-            title=parse_placeholders("✅ {user.name} has been muted.", user, interaction.guild), 
-            color=0x2ecc71, 
-            description=f"Time: {time}\nReason: {reason}"
+        view = ui.LayoutView()
+        view.add_item(
+            ui.Container(
+                ui.Section(
+                    ui.TextDisplay(f"**{user.mention} has been muted.**"),
+                    ui.TextDisplay(f"Time: {time}\nReason: {reason}\nCommander: {interaction.user.mention}"),
+                    accessory=ui.Thumbnail("https://cdn.discordapp.com/attachments/1522938944042565716/1553428662131494962/mute.png"),
+                ),
+                accent_colour=0xCBB100,
+            ),
         )
-        embed.set_footer(text=f"{interaction.guild.name}｜67" if interaction.guild else "67")
-        await interaction.response.send_message(embed=embed)
+        await interaction.response.send_message(view=view)
     except discord.Forbidden:
         await interaction.response.send_message("❌ Call any moderator to give me a higher privileges.", ephemeral=True)
     except Exception as e:
@@ -4827,12 +4832,20 @@ async def mute(interaction: discord.Interaction, user: discord.Member, time: str
 @app_commands.checks.has_permissions(moderate_members=True)
 async def unmute(interaction: discord.Interaction, user: discord.Member):
     await user.timeout(None)
-    embed = discord.Embed(
-        title=parse_placeholders("✅ {user.name} has been unmuted.", user, interaction.guild), 
-        color=0x2ecc71
+    view = ui.LayoutView()
+    view.add_item(
+        ui.Container(
+            ui.Section(
+                ui.TextDisplay(f"**{user.mention} has been unmuted.**"),
+                ui.TextDisplay(f"Reason: {reason}\nCommander: {interaction.user.mention}"),
+                accessory=ui.Thumbnail(
+                    "https://cdn.discordapp.com/attachments/1522938944042565716/1553428661862924298/unmute_green.png"
+                ),
+            ),
+            accent_colour=0x00CB6A,
+        ),
     )
-    embed.set_footer(text=f"{interaction.guild.name}｜67" if interaction.guild else "67")
-    await interaction.response.send_message(embed=embed)
+    await interaction.response.send_message(view=view)
 
 @bot.tree.command(name="kick", description="Kick a member from server")
 @app_commands.checks.has_permissions(kick_members=True)
@@ -4848,9 +4861,20 @@ async def kick(interaction: discord.Interaction, user: discord.Member, reason: O
     try:
         await user.kick(reason=reason)
         await send_goodbye_message(user, interaction.guild)  # 🎯 主動發送，不等 Gateway 事件（可能因快取問題漏掉）
-        embed = discord.Embed(title=parse_placeholders("✅ {user.name} has been kicked.", user, interaction.guild), color=0xe74c3c, description=parse_placeholders("Reason: {reason}", user, interaction.guild, extra={"reason": reason}))
-        embed.set_footer(text=f"{interaction.guild.name}｜67")
-        await interaction.response.send_message(embed=embed)
+        view = ui.LayoutView()
+        view.add_item(
+            ui.Container(
+                ui.Section(
+                    ui.TextDisplay(f"**{user.mention} has been kicked.**"),
+                    ui.TextDisplay(f"Reason: {reason}\nCommander: {interaction.user.mention}"),
+                    accessory=ui.Thumbnail(
+                        "https://cdn.discordapp.com/attachments/1522938944042565716/1553433649607614464/warn_yellow_1.png"
+                    ),
+                ),
+                accent_colour=0xCBB100,
+            ),
+        )
+        await interaction.response.send_message(view=view)
     except discord.Forbidden:
         await interaction.response.send_message("❌ Call any moderator to give me a higher privileges.", ephemeral=True)
     except Exception as e:
@@ -4884,13 +4908,20 @@ async def ban(interaction: discord.Interaction, user: str, reason: Optional[str]
         if is_member:
             # 🎯 主動發送，不等 Gateway 事件；is_member 才發是因為本來就不在群內的人沒有「離開」可言
             await send_goodbye_message(target, interaction.guild)
-        embed = discord.Embed(
-            title=parse_placeholders("✅ {user.name} has been banned.", target, interaction.guild), 
-            color=0xe74c3c, 
-            description=parse_placeholders("Reason: {reason}", target, interaction.guild, extra={"reason": reason})
+        view = ui.LayoutView()
+        view.add_item(
+            ui.Container(
+                ui.Section(
+                    ui.TextDisplay(f"**{target.mention} has been banned.**"),
+                    ui.TextDisplay(f"Reason: {reason}\nCommander: {interaction.user.mention}"),
+                    accessory=ui.Thumbnail(
+                        "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893658173510/warn_yellow.png"
+                    ),
+                ),
+                accent_colour=0xCBB100,
+            ),
         )
-        embed.set_footer(text=f"{interaction.guild.name}｜67")
-        await interaction.response.send_message(embed=embed)
+        await interaction.response.send_message(view=view)
     except discord.Forbidden:
         await interaction.response.send_message("❌ Call any moderator to give me a higher privileges.", ephemeral=True)
     except Exception as e:
@@ -4911,13 +4942,20 @@ async def unban(interaction: discord.Interaction, user_id: str, reason: Optional
 
     try:
         await interaction.guild.unban(target, reason=reason)
-        embed = discord.Embed(
-            title=parse_placeholders("✅ {user.name} has been unbanned.", target, interaction.guild), 
-            color=0x2ecc71, 
-            description=parse_placeholders("Reason: {reason}", target, interaction.guild, extra={"reason": reason})
+        view = ui.LayoutView()
+        view.add_item(
+            ui.Container(
+                ui.Section(
+                    ui.TextDisplay(f"**{target.mention} has been unbanned.**"),
+                    ui.TextDisplay(f"Reason: {reason}\nCommander: {interaction.user.mention}"),
+                    accessory=ui.Thumbnail(
+                        "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893985198190/unmute_green_1.png"
+                    ),
+                ),
+                accent_colour=0x00CB6A,
+            ),
         )
-        embed.set_footer(text=f"{interaction.guild.name}｜67")
-        await interaction.response.send_message(embed=embed)
+        await interaction.response.send_message(view=view)
     except discord.NotFound:
         await interaction.response.send_message("❌ This user isn't banned.", ephemeral=True)
     except discord.Forbidden:
