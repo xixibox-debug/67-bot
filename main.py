@@ -7176,8 +7176,8 @@ async def on_message(message: discord.Message):
                 # ───【第二防線：直連 Google Gemini API 輪詢機制】───
                 if os.getenv("GEMINI_API_KEY") and not ai_reply:
                     gemini_models = [
-                        "gemini-3.8-flash"
-                        "gemini-3.7-flash"
+                        "gemini-3.8-flash",
+                        "gemini-3.7-flash",
                         "gemini-3.6-flash",
                         "gemini-3.5-flash",
                         "gemini-3-flash",
