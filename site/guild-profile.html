@@ -1,421 +1,169 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Customize profile · 67</title>
-  <meta name="theme-color" content="#f7b0b8" />
-  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-  <link rel="icon" href="/67-logo.png" type="image/png" />
-  <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
-  <style>
-    :root {
-      --nav: #f7b0b8; --nav-text: #2a1f20; --bg0: #1a0508; --btn: #5b4dff; --btn-hover: #6e63ff;
-      --text: #e8eaed; --muted: #9aa0a6; --card: #16181d; --line: #2a2d36; --radius-bar: 28px;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body {
-      min-height: 100%; min-height: 100dvh; font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
-      background: radial-gradient(120% 90% at 50% 15%, #3a1018 0%, var(--bg0) 50%, #0a0204 100%);
-      background-attachment: fixed;
-      background-color: #0a0204;
-    }
-    h1 { font-family: Chillax, system-ui, sans-serif; }
-    a { color: inherit; text-decoration: none; }
-    .material-symbols-outlined { font-family: "Material Symbols Outlined"; font-size: 20px; line-height: 1; }
-    .nav-wrap { padding: 12px 16px 0; position: sticky; top: 0; z-index: 20; }
-    .nav {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 10px 16px; background: var(--nav); color: var(--nav-text);
-      border-radius: var(--radius-bar); box-shadow: 0 8px 24px rgba(0,0,0,.25);
-      min-height: 56px;
-    }
-    .nav-left, .nav-actions {
-      display: flex; align-items: center; gap: 10px; min-width: 0;
-    }
-    .nav-crumb {
-      display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1;
-    }
-    .nav-logo, .nav-guild-icon {
-      width: 36px; height: 36px; border-radius: 50%; object-fit: cover;
-      display: block; flex-shrink: 0; background: rgba(0,0,0,.1);
-    }
-    .nav-sep {
-      opacity: .5; font-weight: 600; font-size: 1.05rem; line-height: 1;
-      flex-shrink: 0; user-select: none;
-    }
-    .nav-page-title {
-      font-family: Chillax, system-ui, sans-serif; font-weight: 600; font-size: .98rem;
-      color: var(--nav-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-      line-height: 1.2;
-    }
-    .nav-btn {
-      width: 40px; height: 40px; border-radius: 50%; display: inline-flex;
-      align-items: center; justify-content: center; color: var(--nav-text); flex-shrink: 0;
-    }
-    .nav-btn:hover { background: rgba(0,0,0,.08); }
-    .wrap { max-width: 640px; margin: 0 auto; padding: 20px 16px 100px; }
-    h1 { font-size: 1.35rem; color: #fff; margin-bottom: 4px; }
-    .sub { color: var(--muted); font-size: .9rem; margin-bottom: 20px; }
-    .card {
-      background: var(--card); border: 1px solid var(--line); border-radius: 14px;
-      padding: 16px; margin-bottom: 14px;
-    }
-    .field-head {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      margin-bottom: 8px;
-    }
-    .field-label { font-size: .85rem; font-weight: 600; color: #fff; }
-    .restore {
-      display: inline-flex; align-items: center; gap: 4px;
-      border: 1px solid var(--line); background: #1a1d24; color: var(--muted);
-      padding: 5px 10px; border-radius: 8px; cursor: pointer; font-size: .75rem; font-weight: 600;
-      font-family: inherit; white-space: nowrap;
-    }
-    .restore:hover { color: #fff; border-color: #5b4dff; }
-    input[type="text"], input[type="url"], textarea {
-      width: 100%; background: #0e1014; border: 1px solid var(--line); border-radius: 10px;
-      color: var(--text); padding: 10px 12px; font: inherit;
-    }
-    textarea { min-height: 96px; resize: vertical; }
-    .hint { font-size: .78rem; color: var(--muted); margin-top: 6px; line-height: 1.4; }
-    .preview-title { font-size: .78rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 10px; }
-    .profile-preview {
-      border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #111214;
-    }
-    .banner { height: 96px; background: #5865f2 center/cover no-repeat; }
-    .banner.empty { background: linear-gradient(135deg, #5865f2, #3ba55d); }
-    .profile-body { padding: 0 14px 14px; position: relative; }
-    .avatar-wrap {
-      width: 72px; height: 72px; border-radius: 50%; border: 6px solid #111214;
-      margin-top: -36px; background: #2b2d31; overflow: hidden;
-    }
-    .avatar-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .p-name { font-weight: 700; font-size: 1.15rem; color: #fff; margin-top: 8px; }
-    .p-bio { color: #dbdee1; font-size: .9rem; margin-top: 8px; white-space: pre-wrap; word-break: break-word; }
-    .p-bio:empty::after { content: "No bio"; color: var(--muted); font-style: italic; }
-    .save-bar {
-      position: fixed; left: 0; right: 0; bottom: 0;
-      padding: 12px 16px; background: rgba(10,2,4,.94); border-top: 1px solid var(--line);
-      display: flex; justify-content: flex-end; gap: 10px; z-index: 30;
-    }
-    .btn {
-      border: none; border-radius: 10px; padding: 10px 18px; font-weight: 600;
-      cursor: pointer; background: var(--btn); color: #fff; font: inherit;
-    }
-    .btn:hover { background: var(--btn-hover); }
-    .btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); }
-    .btn:disabled { opacity: .5; cursor: not-allowed; }
-    .toast {
-      position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%);
-      background: #1e2a1e; border: 1px solid #3d5a3d; color: #b6f0b6;
-      padding: 10px 16px; border-radius: 10px; font-size: .9rem; display: none; z-index: 40; max-width: 90%;
-    }
-    .toast.show { display: block; }
-    .toast.err { background: #2a1a1e; border-color: #5a3038; color: #ffb0b8; }
-  </style>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Customize profile · 67</title>
+<meta name="theme-color" content="#f7b0b8" />
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+<link rel="icon" href="/67-logo.png" type="image/png" />
+<link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
+<style>
+:root{--nav:#f7b0b8;--nav-text:#2a1f20;--bg0:#1a0508;--btn:#5b4dff;--btn-hover:#6e63ff;--text:#e8eaed;--muted:#9aa0a6;--card:#16181d;--line:#2a2d36;--radius-bar:28px}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
+h1{font-family:Chillax,system-ui,sans-serif}
+a{color:inherit;text-decoration:none}
+.material-symbols-outlined{font-family:"Material Symbols Outlined";font-size:20px;line-height:1}
+.nav-wrap{padding:12px 16px 0;position:sticky;top:0;z-index:40}
+.nav{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;background:var(--nav);color:var(--nav-text);border-radius:var(--radius-bar);box-shadow:0 8px 24px rgba(0,0,0,.25);min-height:56px}
+.nav-left,.nav-actions{display:flex;align-items:center;gap:10px;min-width:0}
+.nav-actions{margin-left:auto}
+.nav-crumb{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+.nav-logo,.nav-guild-icon{width:36px;height:36px;border-radius:50%;object-fit:cover;display:block;flex-shrink:0;background:rgba(0,0,0,.1)}
+.nav-sep{opacity:.5;font-weight:600;font-size:1.05rem;line-height:1;flex-shrink:0;user-select:none}
+.nav-page-title{font-family:Chillax,system-ui,sans-serif;font-weight:600;font-size:.98rem;color:var(--nav-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.2}
+.nav-links{display:none;align-items:center;gap:16px;font-weight:500;font-size:.92rem}
+.nav-links a:hover{opacity:.75}
+.account-wrap{position:relative}
+.nav-account{width:40px;height:40px;border-radius:50%;border:none;padding:0;display:inline-flex;align-items:center;justify-content:center;background:transparent;cursor:pointer;overflow:hidden;color:var(--nav-text);flex-shrink:0}
+.nav-account:hover{background:rgba(0,0,0,.08)}
+.user-avatar{width:32px;height:32px;border-radius:50%;object-fit:cover;display:block}
+.account-menu{position:absolute;right:0;top:calc(100% + 12px);width:268px;background:#fff;color:#1a1a1a;border-radius:22px;padding:16px 18px 12px;box-shadow:0 18px 48px rgba(0,0,0,.4);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-10px) scale(0.96);transform-origin:top right;transition:opacity .2s ease,transform .22s cubic-bezier(.2,.8,.2,1),visibility .2s;z-index:60}
+.account-menu.open{opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0) scale(1)}
+.menu-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:14px;border-bottom:1px solid #e6e6e6;margin-bottom:6px}
+.menu-name{font-family:Chillax,system-ui,sans-serif;font-weight:600;font-size:1.2rem;color:#3a1f1f;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}
+.menu-avatar{width:52px;height:52px;border-radius:50%;object-fit:cover;flex-shrink:0}
+.menu-item{display:flex;align-items:center;gap:12px;padding:11px 4px;color:#111;font-weight:600;font-size:1.02rem;border-radius:10px}
+.menu-item:hover{background:#f3f3f3}
+.menu-item .material-symbols-outlined{font-size:22px;color:#111}
+.menu-logout{display:flex;align-items:center;justify-content:space-between;padding:12px 4px 6px;margin-top:4px;color:#e53935;font-weight:700;font-size:1.05rem}
+.menu-logout .material-symbols-outlined{color:#e53935;font-size:24px}
+@media (min-width:900px){.nav-links{display:flex}}
+.wrap{max-width:640px;margin:0 auto;padding:20px 16px 100px}
+h1{font-size:1.35rem;color:#fff;margin-bottom:4px}
+.sub{color:var(--muted);font-size:.9rem;margin-bottom:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.field-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.field-label{font-size:.85rem;font-weight:600;color:#fff}
+.restore{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:#1a1d24;color:var(--muted);padding:5px 10px;border-radius:8px;cursor:pointer;font-size:.75rem;font-weight:600;font-family:inherit;white-space:nowrap}
+.restore:hover{color:#fff;border-color:#5b4dff}
+input[type=text],input[type=url],textarea{width:100%;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit}
+textarea{min-height:96px;resize:vertical}
+.hint{font-size:.78rem;color:var(--muted);margin-top:6px;line-height:1.4}
+.preview-title{font-size:.78rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px}
+.profile-preview{border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#111214}
+.banner{height:96px;background:#5865f2 center/cover no-repeat}
+.banner.empty{background:linear-gradient(135deg,#5865f2,#3ba55d)}
+.profile-body{padding:0 14px 14px;position:relative}
+.avatar-wrap{width:72px;height:72px;border-radius:50%;border:6px solid #111214;margin-top:-36px;background:#2b2d31;overflow:hidden}
+.avatar-wrap img{width:100%;height:100%;object-fit:cover;display:block}
+.p-name{font-weight:700;font-size:1.15rem;color:#fff;margin-top:8px}
+.p-bio{color:#dbdee1;font-size:.9rem;margin-top:8px;white-space:pre-wrap;word-break:break-word}
+.p-bio:empty::after{content:"No bio";color:var(--muted);font-style:italic}
+.save-bar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px;background:rgba(10,2,4,.94);border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:10px;z-index:30}
+.btn{border:none;border-radius:10px;padding:10px 18px;font-weight:600;cursor:pointer;background:var(--btn);color:#fff;font:inherit}
+.btn:hover{background:var(--btn-hover)}
+.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.toast{position:fixed;bottom:72px;left:50%;transform:translateX(-50%);background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;padding:10px 16px;border-radius:10px;font-size:.9rem;display:none;z-index:40;max-width:90%}
+.toast.show{display:block}
+.toast.err{background:#2a1a1e;border-color:#5a3038;color:#ffb0b8}
+</style>
 </head>
-<body>
-  <div class="nav-wrap">
-    <nav class="nav">
-      <div class="nav-left">
-        <div class="nav-crumb">
-          <a href="/dashboard" title="Dashboard">
-            <img class="nav-logo" src="/67-logo.png" alt="67" width="36" height="36" />
-          </a>
-          <span class="nav-sep">›</span>
-          <a id="guildCrumb" href="/dashboard" title="Server">
-            <img class="nav-guild-icon" id="guildIcon" src="/67-logo.png" alt="" width="36" height="36" />
-          </a>
-          <span class="nav-sep">›</span>
-          <span class="nav-page-title">Customize profile</span>
-        </div>
-      </div>
-      <div class="nav-actions">
-        <a class="nav-btn" href="/api/me?go=logout" aria-label="Logout">
-          <span class="material-symbols-outlined">logout</span>
-        </a>
-      </div>
-    </nav>
-  </div>
-
-  <div class="wrap">
-    <h1>Customize profile</h1>
-    <p class="sub" id="guildLabel">Loading current profile…</p>
-
-    <div class="card">
-      <div class="preview-title">Preview</div>
-      <div class="profile-preview">
-        <div class="banner empty" id="pvBanner"></div>
-        <div class="profile-body">
-          <div class="avatar-wrap">
-            <img id="pvAvatar" src="/67-logo.png" alt="" />
-          </div>
-          <div class="p-name" id="pvName">…</div>
-          <div class="p-bio" id="pvBio"></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="field-head">
-        <span class="field-label">Display name</span>
-        <button type="button" class="restore" data-reset="name">
-          <span class="material-symbols-outlined">restart_alt</span> Restore default
-        </button>
-      </div>
-      <input type="text" id="f-name" maxlength="32" placeholder="Bot display name on this server" />
-      <p class="hint">Max 32 characters. Default = global bot name.</p>
-    </div>
-
-    <div class="card">
-      <div class="field-head">
-        <span class="field-label">Bio / about</span>
-        <button type="button" class="restore" data-reset="bio">
-          <span class="material-symbols-outlined">restart_alt</span> Restore default
-        </button>
-      </div>
-      <textarea id="f-bio" maxlength="190" placeholder="Short bio"></textarea>
-      <p class="hint">Max 190 characters. Default = application description.</p>
-    </div>
-
-    <div class="card">
-      <div class="field-head">
-        <span class="field-label">Avatar image URL</span>
-        <button type="button" class="restore" data-reset="avatar">
-          <span class="material-symbols-outlined">restart_alt</span> Restore default
-        </button>
-      </div>
-      <input type="url" id="f-avatar" placeholder="https://cdn.discordapp.com/..." />
-      <p class="hint">Only Discord CDN: <code>cdn.discordapp.com</code> / <code>media.discordapp.net</code></p>
-    </div>
-
-    <div class="card">
-      <div class="field-head">
-        <span class="field-label">Banner image URL</span>
-        <button type="button" class="restore" data-reset="banner">
-          <span class="material-symbols-outlined">restart_alt</span> Restore default
-        </button>
-      </div>
-      <input type="url" id="f-banner" placeholder="https://cdn.discordapp.com/..." />
-      <p class="hint">Only Discord CDN links. Open the image in Discord → Copy Link.</p>
-    </div>
-  </div>
-
-  <div class="save-bar">
-    <button type="button" class="btn ghost" id="btnResetAll">Restore all defaults</button>
-    <button type="button" class="btn" id="btnSave">Save</button>
-  </div>
-  <div class="toast" id="toast"></div>
-
-  <script>
-    const params = new URLSearchParams(location.search);
-    const guildId = params.get("id") || "";
-    const guildName = params.get("name") || "Server";
-    const guildIcon = params.get("icon") || "";
-
-    function guildHref() {
-      return "/guild.html?id=" + encodeURIComponent(guildId) +
-        "&name=" + encodeURIComponent(guildName) +
-        (guildIcon ? "&icon=" + encodeURIComponent(guildIcon) : "");
-    }
-    document.getElementById("guildCrumb").href = guildHref();
-
-    (function setGuildIcon() {
-      var el = document.getElementById("guildIcon");
-      if (guildIcon) {
-        el.src = "https://cdn.discordapp.com/icons/" + guildId + "/" + guildIcon + ".png?size=64";
-        el.onerror = function () { el.src = "/67-logo.png"; };
-      } else {
-        el.src = "/67-logo.png";
-      }
-    })();
-
-    const CDN_HOSTS = ["cdn.discordapp.com", "media.discordapp.net", "cdn.discord.com"];
-
-    let defaults = { name: "67", bio: "", avatar_url: "", banner_url: "" };
-    let state = { name: "", bio: "", avatar_url: "", banner_url: "" };
-
-    function isDiscordCdn(url) {
-      if (!url) return true;
-      try {
-        const u = new URL(url);
-        if (u.protocol !== "https:" && u.protocol !== "http:") return false;
-        return CDN_HOSTS.some(function (h) {
-          return u.hostname === h || u.hostname.endsWith("." + h);
-        });
-      } catch (e) {
-        return false;
-      }
-    }
-
-    function toast(msg, isErr) {
-      const t = document.getElementById("toast");
-      t.textContent = msg;
-      t.classList.toggle("err", !!isErr);
-      t.classList.add("show");
-      setTimeout(function () { t.classList.remove("show"); }, 2800);
-    }
-
-    function applyForm() {
-      document.getElementById("f-name").value = state.name || "";
-      document.getElementById("f-bio").value = state.bio || "";
-      document.getElementById("f-avatar").value = state.avatar_url || "";
-      document.getElementById("f-banner").value = state.banner_url || "";
-      renderPreview();
-    }
-
-    function readForm() {
-      state.name = document.getElementById("f-name").value.trim().slice(0, 32);
-      state.bio = document.getElementById("f-bio").value.trim().slice(0, 190);
-      state.avatar_url = document.getElementById("f-avatar").value.trim();
-      state.banner_url = document.getElementById("f-banner").value.trim();
-    }
-
-    function renderPreview() {
-      document.getElementById("pvName").textContent = state.name || defaults.name || "67";
-      document.getElementById("pvBio").textContent = state.bio || "";
-
-      var av = document.getElementById("pvAvatar");
-      var avUrl = state.avatar_url || defaults.avatar_url;
-      if (avUrl && isDiscordCdn(avUrl)) {
-        av.src = avUrl;
-        av.onerror = function () { av.src = "/67-logo.png"; };
-      } else {
-        av.src = "/67-logo.png";
-      }
-
-      var ban = document.getElementById("pvBanner");
-      var banUrl = state.banner_url || defaults.banner_url;
-      if (banUrl && isDiscordCdn(banUrl)) {
-        ban.classList.remove("empty");
-        ban.style.backgroundImage = 'url("' + banUrl.replace(/"/g, "") + '")';
-      } else {
-        ban.classList.add("empty");
-        ban.style.backgroundImage = "";
-      }
-    }
-
-    ["f-name", "f-bio", "f-avatar", "f-banner"].forEach(function (id) {
-      document.getElementById(id).addEventListener("input", function () {
-        readForm();
-        renderPreview();
-      });
-    });
-
-    document.querySelectorAll(".restore[data-reset]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        var key = btn.dataset.reset;
-        if (key === "name") state.name = defaults.name || "";
-        if (key === "bio") state.bio = defaults.bio || "";
-        if (key === "avatar") state.avatar_url = defaults.avatar_url || "";
-        if (key === "banner") state.banner_url = defaults.banner_url || "";
-        applyForm();
-        toast("Restored default for " + key);
-      });
-    });
-
-    document.getElementById("btnResetAll").onclick = function () {
-      state = {
-        name: defaults.name || "",
-        bio: defaults.bio || "",
-        avatar_url: defaults.avatar_url || "",
-        banner_url: defaults.banner_url || "",
-      };
-      applyForm();
-      toast("All fields restored to defaults");
-    };
-
-    document.getElementById("btnSave").onclick = async function () {
-      readForm();
-      if (!isDiscordCdn(state.avatar_url)) {
-        toast("Avatar must be a Discord CDN URL (cdn.discordapp.com)", true);
-        return;
-      }
-      if (!isDiscordCdn(state.banner_url)) {
-        toast("Banner must be a Discord CDN URL (cdn.discordapp.com)", true);
-        return;
-      }
-      var btn = document.getElementById("btnSave");
-      btn.disabled = true;
-      try {
-        var res = await fetch("/api/profile", {
-          method: "POST",
-          credentials: "include",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            guild_id: guildId,
-            name: state.name,
-            bio: state.bio,
-            avatar_url: state.avatar_url,
-            banner_url: state.banner_url,
-          }),
-        });
-        var data = await res.json().catch(function () { return {}; });
-        if (!res.ok) {
-          toast(data.message || data.error || "Save failed", true);
-        } else {
-          if (data.name != null) state.name = data.name;
-          if (data.bio != null) state.bio = data.bio;
-          if (data.avatar_url != null) state.avatar_url = data.avatar_url;
-          if (data.banner_url != null) state.banner_url = data.banner_url;
-          applyForm();
-          toast(data.applied && data.applied.nick ? "Saved (nickname applied)" : "Saved");
-        }
-      } catch (e) {
-        toast("Network error", true);
-      }
-      btn.disabled = false;
-    };
-
-    async function bootstrap() {
-      var me = await fetch("/api/me", { cache: "no-store", credentials: "include" })
-        .then(function (r) { return r.json(); })
-        .catch(function () { return {}; });
-      if (!me.loggedIn) {
-        location.href = "/api/me?go=login";
-        return;
-      }
-
-      document.getElementById("guildLabel").textContent =
-        guildName + (guildId ? " · " + guildId : "") + " · Discord CDN images only";
-
-      if (!guildId) {
-        document.getElementById("guildLabel").textContent = "Missing server id — go back to Dashboard";
-        applyForm();
-        return;
-      }
-
-      try {
-        var q = "/api/profile?guild_id=" + encodeURIComponent(guildId);
-        var res = await fetch(q, { cache: "no-store", credentials: "include" });
-        var data = await res.json().catch(function () { return {}; });
-        if (!res.ok) {
-          document.getElementById("guildLabel").textContent =
-            guildName + " · could not load profile (" + (data.error || res.status) + ")";
-          applyForm();
-          return;
-        }
-        if (data.defaults) defaults = data.defaults;
-        state = {
-          name: data.name != null ? String(data.name) : "",
-          bio: data.bio != null ? String(data.bio) : "",
-          avatar_url: data.avatar_url != null ? String(data.avatar_url) : "",
-          banner_url: data.banner_url != null ? String(data.banner_url) : "",
-        };
-        applyForm();
-        document.getElementById("guildLabel").textContent =
-          guildName + (guildId ? " · " + guildId : "") + " · loaded";
-      } catch (e) {
-        document.getElementById("guildLabel").textContent =
-          guildName + " · could not load current profile";
-        applyForm();
-      }
-    }
-
-    bootstrap();
-  </script>
+<body class="is-logged-in">
+<div class="nav-wrap">
+<nav class="nav">
+<div class="nav-left">
+<div class="nav-crumb">
+<a href="/dashboard" title="Dashboard"><img class="nav-logo" src="/67-logo.png" alt="67" width="36" height="36" /></a>
+<span class="nav-sep">›</span>
+<a id="guildCrumb" href="/dashboard" title="Server"><img class="nav-guild-icon" id="guildIcon" src="/67-logo.png" alt="" width="36" height="36" /></a>
+<span class="nav-sep">›</span>
+<span class="nav-page-title">Customize profile</span>
+</div>
+</div>
+<div class="nav-actions">
+<div class="nav-links">
+<a href="/commands">Commands</a>
+<a href="/status">Status</a>
+<a href="/docs">Docs</a>
+</div>
+<div class="account-wrap">
+<button type="button" class="nav-account" id="accountBtn" aria-label="Account" aria-expanded="false">
+<img class="user-avatar" id="userAvatar" alt="" width="32" height="32" />
+</button>
+<div class="account-menu" id="accountMenu" role="menu">
+<div class="menu-head">
+<span class="menu-name" id="menuName">User</span>
+<img class="menu-avatar" id="menuAvatar" alt="" width="52" height="52" />
+</div>
+<a class="menu-item" href="/dashboard" role="menuitem"><span class="material-symbols-outlined">dashboard</span> Dashboard</a>
+<a class="menu-item" href="https://discord.gg/tUACC3a3yy" target="_blank" rel="noopener" role="menuitem"><span class="material-symbols-outlined">help</span> Support Server</a>
+<a class="menu-logout" href="/api/me?go=logout" role="menuitem">Log Out <span class="material-symbols-outlined">logout</span></a>
+</div>
+</div>
+</div>
+</nav>
+</div>
+<div class="wrap">
+<h1>Customize profile</h1>
+<p class="sub" id="guildLabel">Loading current profile…</p>
+<div class="card"><div class="preview-title">Preview</div>
+<div class="profile-preview">
+<div class="banner empty" id="pvBanner"></div>
+<div class="profile-body">
+<div class="avatar-wrap"><img id="pvAvatar" src="/67-logo.png" alt="" /></div>
+<div class="p-name" id="pvName">…</div>
+<div class="p-bio" id="pvBio"></div>
+</div></div></div>
+<div class="card"><div class="field-head"><span class="field-label">Display name</span>
+<button type="button" class="restore" data-reset="name"><span class="material-symbols-outlined">restart_alt</span> Restore default</button></div>
+<input type="text" id="f-name" maxlength="32" placeholder="Bot display name on this server" />
+<p class="hint">Max 32 characters. Default = global bot name.</p></div>
+<div class="card"><div class="field-head"><span class="field-label">Bio / about</span>
+<button type="button" class="restore" data-reset="bio"><span class="material-symbols-outlined">restart_alt</span> Restore default</button></div>
+<textarea id="f-bio" maxlength="190" placeholder="Short bio"></textarea>
+<p class="hint">Max 190 characters. Default = application description.</p></div>
+<div class="card"><div class="field-head"><span class="field-label">Avatar image URL</span>
+<button type="button" class="restore" data-reset="avatar"><span class="material-symbols-outlined">restart_alt</span> Restore default</button></div>
+<input type="url" id="f-avatar" placeholder="https://cdn.discordapp.com/..." />
+<p class="hint">Only Discord CDN: <code>cdn.discordapp.com</code> / <code>media.discordapp.net</code></p></div>
+<div class="card"><div class="field-head"><span class="field-label">Banner image URL</span>
+<button type="button" class="restore" data-reset="banner"><span class="material-symbols-outlined">restart_alt</span> Restore default</button></div>
+<input type="url" id="f-banner" placeholder="https://cdn.discordapp.com/..." />
+<p class="hint">Only Discord CDN links. Open the image in Discord → Copy Link.</p></div>
+</div>
+<div class="save-bar">
+<button type="button" class="btn ghost" id="btnResetAll">Restore all defaults</button>
+<button type="button" class="btn" id="btnSave">Save</button>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const params=new URLSearchParams(location.search);
+const guildId=params.get("id")||"";
+const guildName=params.get("name")||"Server";
+const guildIcon=params.get("icon")||"";
+function guildHref(){return"/guild.html?id="+encodeURIComponent(guildId)+"&name="+encodeURIComponent(guildName)+(guildIcon?"&icon="+encodeURIComponent(guildIcon):"")}
+document.getElementById("guildCrumb").href=guildHref();
+(function(){var el=document.getElementById("guildIcon");if(guildIcon){el.src="https://cdn.discordapp.com/icons/"+guildId+"/"+guildIcon+".png?size=64";el.onerror=function(){el.src="/67-logo.png"}}else{el.src="/67-logo.png"}})();
+const CDN_HOSTS=["cdn.discordapp.com","media.discordapp.net","cdn.discord.com"];
+let defaults={name:"67",bio:"",avatar_url:"",banner_url:""};
+let state={name:"",bio:"",avatar_url:"",banner_url:""};
+function isDiscordCdn(url){if(!url)return true;try{const u=new URL(url);if(u.protocol!=="https:"&&u.protocol!=="http:")return false;return CDN_HOSTS.some(function(h){return u.hostname===h||u.hostname.endsWith("."+h)})}catch(e){return false}}
+function toast(msg,isErr){const t=document.getElementById("toast");t.textContent=msg;t.classList.toggle("err",!!isErr);t.classList.add("show");setTimeout(function(){t.classList.remove("show")},2800)}
+function applyForm(){document.getElementById("f-name").value=state.name||"";document.getElementById("f-bio").value=state.bio||"";document.getElementById("f-avatar").value=state.avatar_url||"";document.getElementById("f-banner").value=state.banner_url||"";renderPreview()}
+function readForm(){state.name=document.getElementById("f-name").value.trim().slice(0,32);state.bio=document.getElementById("f-bio").value.trim().slice(0,190);state.avatar_url=document.getElementById("f-avatar").value.trim();state.banner_url=document.getElementById("f-banner").value.trim()}
+function renderPreview(){document.getElementById("pvName").textContent=state.name||defaults.name||"67";document.getElementById("pvBio").textContent=state.bio||"";var av=document.getElementById("pvAvatar");var avUrl=state.avatar_url||defaults.avatar_url;if(avUrl&&isDiscordCdn(avUrl)){av.src=avUrl;av.onerror=function(){av.src="/67-logo.png"}}else{av.src="/67-logo.png"}var ban=document.getElementById("pvBanner");var banUrl=state.banner_url||defaults.banner_url;if(banUrl&&isDiscordCdn(banUrl)){ban.classList.remove("empty");ban.style.backgroundImage='url("'+banUrl.replace(/"/g,"")+'")'}else{ban.classList.add("empty");ban.style.backgroundImage=""}}
+["f-name","f-bio","f-avatar","f-banner"].forEach(function(id){document.getElementById(id).addEventListener("input",function(){readForm();renderPreview()})});
+document.querySelectorAll(".restore[data-reset]").forEach(function(btn){btn.addEventListener("click",function(){var key=btn.dataset.reset;if(key==="name")state.name=defaults.name||"";if(key==="bio")state.bio=defaults.bio||"";if(key==="avatar")state.avatar_url=defaults.avatar_url||"";if(key==="banner")state.banner_url=defaults.banner_url||"";applyForm();toast("Restored default for "+key)})});
+document.getElementById("btnResetAll").onclick=function(){state={name:defaults.name||"",bio:defaults.bio||"",avatar_url:defaults.avatar_url||"",banner_url:defaults.banner_url||""};applyForm();toast("All fields restored to defaults")};
+document.getElementById("btnSave").onclick=async function(){readForm();if(!isDiscordCdn(state.avatar_url)){toast("Avatar must be a Discord CDN URL (cdn.discordapp.com)",true);return}if(!isDiscordCdn(state.banner_url)){toast("Banner must be a Discord CDN URL (cdn.discordapp.com)",true);return}var btn=document.getElementById("btnSave");btn.disabled=true;try{var res=await fetch("/api/profile",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({guild_id:guildId,name:state.name,bio:state.bio,avatar_url:state.avatar_url,banner_url:state.banner_url})});var data=await res.json().catch(function(){return{}});if(!res.ok){toast(data.message||data.error||"Save failed",true)}else{if(data.name!=null)state.name=data.name;if(data.bio!=null)state.bio=data.bio;if(data.avatar_url!=null)state.avatar_url=data.avatar_url;if(data.banner_url!=null)state.banner_url=data.banner_url;applyForm();toast(data.applied&&data.applied.nick?"Saved (nickname applied)":"Saved")}}catch(e){toast("Network error",true)}btn.disabled=false};
+var menu=document.getElementById("accountMenu");var accountBtn=document.getElementById("accountBtn");function closeMenu(){if(!menu||!accountBtn)return;menu.classList.remove("open");accountBtn.setAttribute("aria-expanded","false")}if(accountBtn){accountBtn.addEventListener("click",function(e){e.stopPropagation();if(menu.classList.contains("open"))closeMenu();else{menu.classList.add("open");accountBtn.setAttribute("aria-expanded","true")}})}document.addEventListener("click",function(e){if(!menu||!menu.classList.contains("open"))return;if(menu.contains(e.target)||(accountBtn&&accountBtn.contains(e.target)))return;closeMenu()});document.addEventListener("keydown",function(e){if(e.key==="Escape")closeMenu()});
+async function bootstrap(){var me=await fetch("/api/me",{cache:"no-store",credentials:"include"}).then(function(r){return r.json()}).catch(function(){return{}});if(!me.loggedIn){location.href="/api/me?go=login";return}var uname=me.global_name||me.username||"User";var uurl=me.avatar&&me.id?"https://cdn.discordapp.com/avatars/"+me.id+"/"+me.avatar+".png?size=128":"https://cdn.discordapp.com/embed/avatars/"+(Number(me.id)%6)+".png";var uav=document.getElementById("userAvatar");var uma=document.getElementById("menuAvatar");var umn=document.getElementById("menuName");if(uav)uav.src=uurl;if(uma)uma.src=uurl;if(umn)umn.textContent=uname;if(accountBtn)accountBtn.setAttribute("aria-label",uname);document.getElementById("guildLabel").textContent=guildName+(guildId?" · "+guildId:"")+" · Discord CDN images only";if(!guildId){document.getElementById("guildLabel").textContent="Missing server id — go back to Dashboard";applyForm();return}try{var q="/api/profile?guild_id="+encodeURIComponent(guildId);var res=await fetch(q,{cache:"no-store",credentials:"include"});var data=await res.json().catch(function(){return{}});if(!res.ok){document.getElementById("guildLabel").textContent=guildName+" · could not load profile ("+(data.error||res.status)+")";applyForm();return}if(data.defaults)defaults=data.defaults;state={name:data.name!=null?String(data.name):"",bio:data.bio!=null?String(data.bio):"",avatar_url:data.avatar_url!=null?String(data.avatar_url):"",banner_url:data.banner_url!=null?String(data.banner_url):""};applyForm();document.getElementById("guildLabel").textContent=guildName+(guildId?" · "+guildId:"")+" · loaded"}catch(e){document.getElementById("guildLabel").textContent=guildName+" · could not load current profile";applyForm()}}
+bootstrap();
+</script>
 </body>
 </html>
