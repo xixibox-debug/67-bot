@@ -1,12 +1,8 @@
 /**
  * 67 shared top bar — single source of truth.
- * Usage:
- *   <link rel="stylesheet" href="/shared-nav.css" />
- *   <div id="nav-root"></div>
- *   <script src="/shared-nav.js"></script>
- * Optional on #nav-root:
- *   data-mode="guild" data-guild-id data-guild-icon data-guild-name data-page-title
- * Also auto-replaces any legacy .nav-wrap when script loads.
+ * Desktop: logo | links + Add + account dropdown
+ * Mobile: hamburger | 67 | account  → full-screen sheet menu
+ * Guild breadcrumb only on desktop (data-mode=guild).
  */
 (function () {
   var INVITE =
@@ -15,6 +11,8 @@
   var loggedIn = false;
   var menu = null;
   var accountBtn = null;
+  var sheet = null;
+  var wired = false;
 
   function esc(s) {
     return String(s == null ? "" : s)
@@ -35,7 +33,7 @@
     return "https://cdn.discordapp.com/icons/" + guildId + "/" + iconHash + ".png?size=64";
   }
 
-  function buildLeft(root) {
+  function buildDesktopLeft(root) {
     var mode = (root.getAttribute("data-mode") || "default").toLowerCase();
     if (mode === "guild") {
       var gid = root.getAttribute("data-guild-id") || "";
@@ -80,7 +78,7 @@
       return html;
     }
     return (
-      '<a href="/" id="logoLink">' +
+      '<a href="/" id="logoLink" class="nav-logo-link">' +
       '<img class="nav-logo" src="/67-logo.png" alt="67" width="40" height="40" />' +
       "</a>"
     );
@@ -88,9 +86,10 @@
 
   function buildNavHTML(root) {
     return (
-      '<div class="nav-wrap"><nav class="nav">' +
+      '<div class="nav-wrap">' +
+      '<nav class="nav nav-desktop" aria-label="Main">' +
       '<div class="nav-left">' +
-      buildLeft(root) +
+      buildDesktopLeft(root) +
       "</div>" +
       '<div class="nav-actions">' +
       '<div class="nav-links">' +
@@ -120,53 +119,177 @@
       '<a class="menu-logout" href="/api/me?go=logout" role="menuitem">' +
       "Log Out " +
       '<span class="material-symbols-outlined">logout</span></a>' +
-      "</div></div></div></nav></div>"
+      "</div></div></div></nav>" +
+      '<nav class="nav nav-mobile" aria-label="Mobile">' +
+      '<button type="button" class="mob-icon-btn" id="mobMenuBtn" aria-label="Open menu" aria-expanded="false">' +
+      '<span class="material-symbols-outlined">menu</span>' +
+      "</button>" +
+      '<a href="/" class="mob-logo-link" id="mobLogoLink">' +
+      '<img class="nav-logo" src="/67-logo.png" alt="67" width="36" height="36" />' +
+      "</a>" +
+      '<button type="button" class="mob-icon-btn nav-account" id="mobAccountBtn" aria-label="Account">' +
+      '<span class="material-symbols-outlined user-icon">account_circle</span>' +
+      '<img class="user-avatar" id="mobUserAvatar" alt="" width="28" height="28" />' +
+      "</button>" +
+      "</nav>" +
+      "</div>" +
+      '<div class="mob-sheet" id="mobSheet" aria-hidden="true">' +
+      '<div class="mob-sheet-top">' +
+      '<button type="button" class="mob-icon-btn mob-close-btn" id="mobCloseBtn" aria-label="Close menu">' +
+      '<span class="material-symbols-outlined">close</span>' +
+      "</button>" +
+      '<a href="/" class="mob-logo-link">' +
+      '<img class="nav-logo" src="/67-logo.png" alt="67" width="36" height="36" />' +
+      "</a>" +
+      '<span class="mob-top-spacer" aria-hidden="true"></span>' +
+      "</div>" +
+      '<div class="mob-sheet-body">' +
+      '<a class="mob-nav-link" href="/commands">Commands</a>' +
+      '<a class="mob-nav-link" href="/status">Status</a>' +
+      '<a class="mob-nav-link" href="/docs">Docs</a>' +
+      '<div class="mob-divider"></div>' +
+      '<a class="mob-row" id="mobDash" href="/dashboard">' +
+      '<span class="material-symbols-outlined">dashboard</span> Dashboard</a>' +
+      '<a class="mob-row" href="' +
+      SUPPORT +
+      '" target="_blank" rel="noopener">' +
+      '<span class="material-symbols-outlined">help</span> Support Server</a>' +
+      "</div>" +
+      '<div class="mob-sheet-foot">' +
+      '<div class="mob-foot-in" id="mobFootIn" hidden>' +
+      '<div class="mob-foot-user">' +
+      '<img class="mob-foot-avatar" id="mobFootAvatar" alt="" width="40" height="40" />' +
+      '<span class="mob-foot-name" id="mobFootName">User</span>' +
+      "</div>" +
+      '<a class="mob-foot-logout" href="/api/me?go=logout">Log Out ' +
+      '<span class="material-symbols-outlined">logout</span></a>' +
+      "</div>" +
+      '<div class="mob-foot-out" id="mobFootOut">' +
+      '<a class="mob-foot-login" href="/api/me?go=login">Log In ' +
+      '<span class="material-symbols-outlined">login</span></a>' +
+      "</div>" +
+      "</div>" +
+      "</div>"
     );
   }
 
-  function closeMenu() {
+  function closeDesktopMenu() {
     if (!menu) return;
     menu.classList.remove("open");
     if (accountBtn) accountBtn.setAttribute("aria-expanded", "false");
   }
-  function openMenu() {
+  function openDesktopMenu() {
     if (!menu) return;
     menu.classList.add("open");
     if (accountBtn) accountBtn.setAttribute("aria-expanded", "true");
   }
 
-  function wireAccountMenu() {
+  function openSheet() {
+    if (!sheet) return;
+    sheet.classList.add("open");
+    sheet.setAttribute("aria-hidden", "false");
+    document.body.classList.add("mob-menu-open");
+    var btn = document.getElementById("mobMenuBtn");
+    if (btn) btn.setAttribute("aria-expanded", "true");
+  }
+  function closeSheet() {
+    if (!sheet) return;
+    sheet.classList.remove("open");
+    sheet.setAttribute("aria-hidden", "true");
+    document.body.classList.remove("mob-menu-open");
+    var btn = document.getElementById("mobMenuBtn");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  }
+
+  function wire() {
     menu = document.getElementById("accountMenu");
     accountBtn = document.getElementById("accountBtn");
-    if (!accountBtn) return;
-    accountBtn.onclick = function (e) {
-      e.stopPropagation();
-      if (!loggedIn) {
-        location.href = "/api/me?go=login";
-        return;
-      }
-      if (menu && menu.classList.contains("open")) closeMenu();
-      else openMenu();
-    };
-    document.addEventListener("click", function (e) {
-      if (!menu || !menu.classList.contains("open")) return;
-      if (menu.contains(e.target) || accountBtn.contains(e.target)) return;
-      closeMenu();
-    });
-    document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") closeMenu();
-    });
+    sheet = document.getElementById("mobSheet");
+
+    if (accountBtn) {
+      accountBtn.onclick = function (e) {
+        e.stopPropagation();
+        if (!loggedIn) {
+          location.href = "/api/me?go=login";
+          return;
+        }
+        if (menu && menu.classList.contains("open")) closeDesktopMenu();
+        else openDesktopMenu();
+      };
+    }
+
+    if (!wired) {
+      document.addEventListener("click", function (e) {
+        if (!menu || !menu.classList.contains("open")) return;
+        if (menu.contains(e.target) || (accountBtn && accountBtn.contains(e.target))) return;
+        closeDesktopMenu();
+      });
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+          closeDesktopMenu();
+          closeSheet();
+        }
+      });
+      wired = true;
+    }
+
+    var mobMenuBtn = document.getElementById("mobMenuBtn");
+    var mobCloseBtn = document.getElementById("mobCloseBtn");
+    var mobAccountBtn = document.getElementById("mobAccountBtn");
+    var mobDash = document.getElementById("mobDash");
+
+    if (mobMenuBtn) {
+      mobMenuBtn.onclick = function (e) {
+        e.stopPropagation();
+        openSheet();
+      };
+    }
+    if (mobCloseBtn) {
+      mobCloseBtn.onclick = function (e) {
+        e.stopPropagation();
+        closeSheet();
+      };
+    }
+    if (mobAccountBtn) {
+      mobAccountBtn.onclick = function (e) {
+        e.stopPropagation();
+        if (!loggedIn) {
+          location.href = "/api/me?go=login";
+          return;
+        }
+        openSheet();
+      };
+    }
+    if (mobDash) {
+      mobDash.onclick = function (e) {
+        if (!loggedIn) {
+          e.preventDefault();
+          location.href = "/api/me?go=login";
+        }
+      };
+    }
   }
 
   function applyLoggedOutNav() {
     loggedIn = false;
     document.body.classList.remove("is-logged-in");
-    closeMenu();
+    closeDesktopMenu();
+    closeSheet();
     var logo = document.getElementById("logoLink");
-    var avatar = document.getElementById("userAvatar");
     if (logo) logo.href = "/";
-    if (avatar) avatar.removeAttribute("src");
+    var mobLogo = document.getElementById("mobLogoLink");
+    if (mobLogo) mobLogo.href = "/";
+    ["userAvatar", "mobUserAvatar", "menuAvatar", "mobFootAvatar"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.removeAttribute("src");
+    });
     if (accountBtn) accountBtn.setAttribute("aria-label", "Login");
+    var footIn = document.getElementById("mobFootIn");
+    var footOut = document.getElementById("mobFootOut");
+    if (footIn) footIn.hidden = true;
+    if (footOut) footOut.hidden = false;
+    var mobDash = document.getElementById("mobDash");
+    if (mobDash) mobDash.classList.add("is-disabled");
   }
 
   function applyLoggedInNav(me) {
@@ -175,14 +298,24 @@
     var name = me.global_name || me.username || "User";
     var url = avatarUrl(me);
     var logo = document.getElementById("logoLink");
-    var avatar = document.getElementById("userAvatar");
     if (logo) logo.href = "/dashboard";
-    if (avatar) avatar.src = url;
+    var mobLogo = document.getElementById("mobLogoLink");
+    if (mobLogo) mobLogo.href = "/dashboard";
+    ["userAvatar", "mobUserAvatar", "menuAvatar", "mobFootAvatar"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.src = url;
+    });
     if (accountBtn) accountBtn.setAttribute("aria-label", name);
     var mn = document.getElementById("menuName");
-    var ma = document.getElementById("menuAvatar");
     if (mn) mn.textContent = name;
-    if (ma) ma.src = url;
+    var fn = document.getElementById("mobFootName");
+    if (fn) fn.textContent = name;
+    var footIn = document.getElementById("mobFootIn");
+    var footOut = document.getElementById("mobFootOut");
+    if (footIn) footIn.hidden = false;
+    if (footOut) footOut.hidden = true;
+    var mobDash = document.getElementById("mobDash");
+    if (mobDash) mobDash.classList.remove("is-disabled");
   }
 
   function ensureCss() {
@@ -220,7 +353,7 @@
     if (opts.guildName != null) root.setAttribute("data-guild-name", opts.guildName);
     if (opts.pageTitle != null) root.setAttribute("data-page-title", opts.pageTitle);
     root.innerHTML = buildNavHTML(root);
-    wireAccountMenu();
+    wire();
     applyLoggedOutNav();
     return fetch("/api/me", { cache: "no-store", credentials: "include" })
       .then(function (r) {
@@ -250,7 +383,9 @@
     mount: mount,
     applyLoggedOut: applyLoggedOutNav,
     applyLoggedIn: applyLoggedInNav,
-    wire: wireAccountMenu,
+    wire: wire,
+    openSheet: openSheet,
+    closeSheet: closeSheet,
     get loggedIn() {
       return loggedIn;
     },
