@@ -28,6 +28,10 @@ html {
   width: 100%;
   box-sizing: border-box;
   overflow: visible;
+  transition:
+    background 0.28s ease,
+    box-shadow 0.28s ease,
+    color 0.28s ease;
 }
 
 .nav-left {
@@ -291,13 +295,14 @@ body.is-logged-in .nav-account .user-avatar {
   display: none;
 }
 
-/* —— Mobile icon slots (same cell: open face ↔ close face) —— */
+/* —— Mobile slots: fixed 40×40 cells, faces crossfade in-place —— */
 .mob-slot {
   position: relative;
   width: 40px;
   height: 40px;
   min-width: 40px;
   flex-shrink: 0;
+  /* keep layout width even when faces are faded */
 }
 
 .mob-slot .mob-face {
@@ -307,7 +312,6 @@ body.is-logged-in .nav-account .user-avatar {
   transition: opacity 0.28s ease, visibility 0.28s ease;
 }
 
-/* Default: show open control, hide close */
 .mob-slot .mob-face-open {
   opacity: 1;
   visibility: visible;
@@ -320,7 +324,7 @@ body.is-logged-in .nav-account .user-avatar {
   pointer-events: none;
 }
 
-/* Opened from hamburger → left becomes X, right fades out */
+/* Open from hamburger: left menu→X, right stays in layout but fades */
 body.mob-open-from-menu .mob-slot-left .mob-face-open {
   opacity: 0;
   visibility: hidden;
@@ -331,14 +335,18 @@ body.mob-open-from-menu .mob-slot-left .mob-face-close {
   visibility: visible;
   pointer-events: auto;
 }
-body.mob-open-from-menu .mob-slot-right {
+body.mob-open-from-menu .mob-slot-right .mob-face-open {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.28s ease, visibility 0.28s ease;
+}
+body.mob-open-from-menu .mob-slot-right .mob-face-close {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
-/* Opened from avatar → right becomes X, left fades out */
+/* Open from avatar: right avatar→X, left fades */
 body.mob-open-from-account .mob-slot-right .mob-face-open {
   opacity: 0;
   visibility: hidden;
@@ -349,11 +357,15 @@ body.mob-open-from-account .mob-slot-right .mob-face-close {
   visibility: visible;
   pointer-events: auto;
 }
-body.mob-open-from-account .mob-slot-left {
+body.mob-open-from-account .mob-slot-left .mob-face-open {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.28s ease, visibility 0.28s ease;
+}
+body.mob-open-from-account .mob-slot-left .mob-face-close {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .mob-icon-btn {
@@ -387,14 +399,25 @@ body.mob-open-from-account .mob-slot-left {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  /* never animate position — stays dead center of the bar */
   position: relative;
   z-index: 1;
+  /* never translate / scale — position locked by flex */
 }
 
 .mob-logo-link .nav-logo {
   width: 36px;
   height: 36px;
+}
+
+/* Open: pure white page — bar chrome dissolves, slots stay put */
+body.mob-menu-open .nav-mobile {
+  background: transparent;
+  box-shadow: none;
+  color: #111;
+}
+
+body.mob-menu-open .nav-mobile .mob-icon-btn {
+  color: #111;
 }
 
 .mob-sheet {
@@ -405,21 +428,18 @@ body.mob-open-from-account .mob-slot-left {
   color: #111;
   display: flex;
   flex-direction: column;
-  /* leave room for sticky pink bar (~12 + 56 + padding) */
+  /* same top offset as closed bar area so content starts under fixed icons */
   padding-top: 76px;
   box-sizing: border-box;
-  transform: translateY(-6px);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition:
-    transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.28s ease,
-    visibility 0.28s;
+  transition: opacity 0.28s ease, visibility 0.28s;
+  /* no translateY — avoids any perceived shift of the top row */
+  transform: none;
 }
 
 .mob-sheet.open {
-  transform: translateY(0);
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
