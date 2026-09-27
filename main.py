@@ -519,8 +519,7 @@ def build_agent_mod_view(
     time: str | None = None,
     reason: str = "None",
     warn_content: str | None = None,
-) -> ui.LayoutView:
-    titles = {
+) -> ui.Container:          # 原本 ui.LayoutView    titles = {
         "muted": f"**{user_mention} has been muted.**",
         "unmuted": f"**{user_mention} has been unmuted.**",
         "banned": f"**{user_mention} has been banned.**",
@@ -551,20 +550,16 @@ def build_agent_mod_view(
     else:
         body = f"Reason: {reason}\nCommander: {commander_mention}"
 
-    view = ui.LayoutView()
-    view.add_item(
-        ui.Container(
-            ui.Section(
-                ui.TextDisplay(titles[action]),
-                ui.TextDisplay(body),
-                accessory=ui.Thumbnail(thumbs[action]),
-            ),
-            ui.Separator(spacing=discord.SeparatorSpacing.large),
-            ui.TextDisplay(AGENT_FOOTER),
-            accent_colour=accents[action],
-        )
+    return ui.Container(
+        ui.Section(
+            ui.TextDisplay(titles[action]),
+            ui.TextDisplay(body),
+            accessory=ui.Thumbnail(thumbs[action]),
+        ),
+        ui.Separator(spacing=discord.SeparatorSpacing.large),
+        ui.TextDisplay(AGENT_FOOTER),
+        accent_colour=accents[action],
     )
-    return view
 
 
 async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member, guild: discord.Guild) -> tuple:
@@ -816,7 +811,7 @@ async def run_agent_completion(client, model: str, messages: list, guild, invoke
                 args = {}
             result, err = await execute_agent_tool(tc.function.name, args, invoker, guild)
             if result is not None:
-                if isinstance(result, ui.LayoutView):
+                if isinstance(result, ui.Container):
                     views.append(result)
                 else:
                     embeds.append(result)
@@ -7304,6 +7299,7 @@ async def on_message(message: discord.Message):
                         body = (ai_reply or "").strip() or "\u200b"
                         for i in range(0, len(body), 4000):
                             view.add_item(ui.TextDisplay(body[i : i + 4000]))
+                        view.add_item(ui.TextDisplay("\u200b"))
                         # 不要紫色 67+AI 浮水印
                         for container in tool_views:
                             view.add_item(container)
