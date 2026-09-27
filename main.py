@@ -7299,14 +7299,22 @@ async def on_message(message: discord.Message):
                 no_net = "" if has_web_search else ", No internet search"
 
                 try:
-                    # 有舊版 embed 工具卡：本文 + embeds
-                    if tool_embeds:
+                    if tool_views:
+                        # Agent：只出工具 container，不要紫色 67+AI 浮水印
+                        if ai_reply:
+                            await message.reply(content=ai_reply)
+                        for v in tool_views:
+                            await message.channel.send(view=v)
+
+                    elif tool_embeds:
+                        # 舊版 embed 工具卡
                         await message.reply(
                             content=ai_reply,
                             embeds=tool_embeds[:10],
                         )
+
                     else:
-                        # 一般 AI / 只有 LayoutView 工具卡：本文走 V2（不可帶 content=）
+                        # 一般 AI 問答：本文 + 紫色 67+AI 浮水印
                         if used_provider == "gemini_loop":
                             ver = f"2.8 loop{no_net}"
                         elif used_provider == "gemini_lite":
@@ -7327,10 +7335,6 @@ async def on_message(message: discord.Message):
                         view.add_item(ui.TextDisplay("\u200b"))
                         view.add_item(ui.Container(ui.TextDisplay(wm_text)))
                         await message.reply(view=view)
-
-                    # 新版 Agent mod container（mute/ban/...）另則送出
-                    for v in (tool_views or []):
-                        await message.channel.send(view=v)
 
                 except Exception as e:
                     logger.error(f"[Agent 回覆發送失敗]: {e}")
