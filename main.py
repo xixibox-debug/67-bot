@@ -507,7 +507,7 @@ async def build_target_candidates(message: discord.Message) -> str:
 
 
 AGENT_FOOTER = (
-    "<:67_plus_agent:1553792071905575082> 67+Agent｜Powered by 67+AI. "
+    "-# <:67_plus_agent:1553792071905575082> **67+Agent**｜Powered by 67+AI. "
     "[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
 )
 
@@ -7297,22 +7297,23 @@ async def on_message(message: discord.Message):
                     ai_reply = ai_reply[:697] + "..."
 
                 no_net = "" if has_web_search else ", No internet search"
-
+    
                 try:
-                    if tool_views:
-                        # Agent：只出工具 container，不要紫色 67+AI 浮水印
-                        if ai_reply:
-                            await message.reply(content=ai_reply)
-                        for v in tool_views:
-                            await message.channel.send(view=v)
+                    if tool_views:  # 這裡是 list[ui.Container]
+                        view = ui.LayoutView(timeout=None)
+                        body = (ai_reply or "").strip() or "\u200b"
+                        for i in range(0, len(body), 4000):
+                            view.add_item(ui.TextDisplay(body[i : i + 4000]))
+                        # 不要紫色 67+AI 浮水印
+                        for container in tool_views:
+                            view.add_item(container)
+                        await message.reply(view=view)
 
                     elif tool_embeds:
-                        # 舊版 embed 工具卡
                         await message.reply(
                             content=ai_reply,
                             embeds=tool_embeds[:10],
                         )
-
                     else:
                         # 一般 AI 問答：本文 + 紫色 67+AI 浮水印
                         if used_provider == "gemini_loop":
