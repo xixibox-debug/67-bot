@@ -7218,59 +7218,13 @@ async def on_message(message: discord.Message):
                 tool_embeds = []
 
                 # ===========================================================
-                # 🛡️ ⚔️ 三陣營火線防禦機制 (Kimi -> Gemini -> Groq)
+                # 🛡️ ⚔️ 雙陣營火線防禦機制 (Gemini -> Groq)
                 # ===========================================================
                 used_provider = None
+                tool_embeds = []
+                tool_views = []
 
-                # ───【第一防線：Kimi（Moonshot）】───
-                # 與 kimi_client 一致：用 KIMI_API_KEY（若你 .env 只有 MOONSHOT_API_KEY 也可二擇一）
-                if (os.getenv("KIMI_API_KEY") or os.getenv("MOONSHOT_API_KEY")) and not ai_reply:
-                    if is_political_topic(clean_content):
-                        logger.info("🚫 [第一防線] 偵測到政治相關內容，跳過 Kimi（中國模型），直接進下一防線")
-                    else:
-                        try:
-                            logger.info("🤖 [1/3] 優先請求 Kimi API...")
-                            kimi_messages = [
-                                {
-                                    "role": "system",
-                                    "content": (
-                                        "You are an AI model in a Discord bot called '67'. "
-                                        "IMPORTANT: You must NEVER discuss politics, political figures, political parties, "
-                                        "elections, government policy, geopolitical conflicts, or any politically sensitive "
-                                        "topics of any country. If asked about politics, politely decline and say you can't "
-                                        "discuss political topics, then offer to help with something else. "
-                                        "You also have real moderation/admin tools available. Use your own judgement liberally — "
-                                        "you don't need an explicit command-like phrase. If the conversation clearly describes someone "
-                                        "misbehaving (annoying, spamming, toxic, etc), take an appropriate action yourself (e.g. a short mute). "
-                                        f"{await build_target_candidates(message)}\n\n"
-                                        "Use ENGLISH to response. but if the user use chinese, u should use TRADITIONAL CHINESE "
-                                        "to response. DONT use Simplified chinese. Max 800 characters.\n\n"
-                                        f"{web_search_instruction}"
-                                    )
-                                }
-                            ]
-                            kimi_messages.extend(conversation_history)
-                            if image_url:
-                                kimi_messages.append({
-                                    "role": "user",
-                                    "content": [
-                                        {"type": "text", "text": clean_content},
-                                        {"type": "image_url", "image_url": {"url": image_url}}
-                                    ]
-                                })
-                            else:
-                                kimi_messages.append({"role": "user", "content": clean_content})
-
-                            ai_reply, tool_embeds = await run_agent_completion(
-                                kimi_client, "kimi-k3", kimi_messages, message.guild, message.author, use_tools
-                            )
-                            if ai_reply:
-                                logger.info("✨ [第一防線] Kimi 成功回應！")
-                                used_provider = "kimi"
-                        except Exception as kimi_err:
-                            logger.warning(f"⚠️ [第一防線] Kimi 失敗: {kimi_err}，準備切換下一順位...")
-
-                # ───【第二防線：直連 Google Gemini API 輪詢機制】───
+                # ───【第一防線：直連 Google Gemini API 輪詢】───
                 if os.getenv("GEMINI_API_KEY") and not ai_reply:
                     gemini_models = [
                         "gemini-3.8-flash",
@@ -7284,12 +7238,17 @@ async def on_message(message: discord.Message):
                     ]
                     for model_name in gemini_models:
                         try:
-                            logger.info(f"🤖 [2/3] 請求直連 Gemini API ({model_name})...")
-                            ai_reply, tool_embeds = await run_agent_completion(
-                                gemini_client, model_name, ai_messages, message.guild, message.author, use_tools
+                            logger.info(f"🤖 [1/2] 請求直連 Gemini API ({model_name})...")
+                            ai_reply, tool_embeds, tool_views = await run_agent_completion(
+                                gemini_client,
+                                model_name,
+                                ai_messages,
+                                message.guild,
+                                message.author,
+                                use_tools,
                             )
                             if ai_reply:
-                                logger.info(f"✨ [第二防線] 直連 Gemini ({model_name}) 成功救援故事！")
+                                logger.info(f"✨ [第一防線] 直連 Gemini ({model_name}) 成功！")
                                 if model_name in [
                                     "gemini-3.8-flash",
                                     "gemini-3.7-flash",
@@ -7304,16 +7263,16 @@ async def on_message(message: discord.Message):
                                 break
                         except Exception as gemini_err:
                             logger.warning(
-                                f"⚠️ [第二防線] Gemini ({model_name}) 直連失敗: {gemini_err}，準備切換下一順位..."
+                                f"⚠️ [第一防線] Gemini ({model_name}) 直連失敗: {gemini_err}，準備切換下一順位..."
                             )
 
-                # ───【第三防線：Groq API 終極備援】───
+                # ───【第二防線：Groq API 終極備援】───
                 if not ai_reply:
                     try:
                         logger.info(
-                            "🤖 [3/3] 前方失敗！觸發最終底線，請求 Groq API (llama-3.3-70b-versatile)..."
+                            "🤖 [2/2] 前方失敗！觸發最終底線，請求 Groq API (llama-3.3-70b-versatile)..."
                         )
-                        ai_reply, tool_embeds = await run_agent_completion(
+                        ai_reply, tool_embeds, tool_views = await run_agent_completion(
                             groq_client,
                             "llama-3.3-70b-versatile",
                             ai_messages,
@@ -7323,13 +7282,13 @@ async def on_message(message: discord.Message):
                             max_tokens=600,
                         )
                         if ai_reply:
-                            logger.info("✨ [第三防線] Groq 終極防線救援成功！")
+                            logger.info("✨ [第二防線] Groq 終極防線救援成功！")
                             used_provider = "groq"
                     except Exception as groq_err:
-                        logger.error(f"❌ [第三防線] Groq 也失敗了: {groq_err}")
+                        logger.error(f"❌ [第二防線] Groq 也失敗了: {groq_err}")
 
                 if not ai_reply:
-                    logger.error("❌ [核心崩潰] Kimi、Gemini 與 Groq API 管道於本次請求中全數癱瘓。")
+                    logger.error("❌ [核心崩潰] Gemini 與 Groq API 管道於本次請求中全數癱瘓。")
                     await message.reply("❌ 67+AI suck. Try again later.")
                     return
 
@@ -7338,63 +7297,49 @@ async def on_message(message: discord.Message):
 
                 no_net = "" if has_web_search else ", No internet search"
 
-                no_net = "" if has_web_search else ", No internet search"
-
-                if tool_embeds:
-                    watermark = (
-                        f"-# **67+Agent (Beta**{no_net}**)** Powered by 67+AI. "
-                        "67+AI suck and frequently makes mistakes; please verify it yourself."
-                    )
-                    try:
+                try:
+                    # 有舊版 embed 工具卡：本文 + embeds
+                    if tool_embeds:
                         await message.reply(
                             content=ai_reply,
                             embeds=tool_embeds[:10],
                         )
-                        # 浮水印另送一則（避免和 embeds 搶 components）
-                        wm_view = ui.LayoutView(timeout=None)
-                        wm_view.add_item(ui.Container(ui.TextDisplay(watermark)))
-                        await message.channel.send(view=wm_view)
-                    except Exception as e:
-                        logger.error(f"[Agent 回覆發送失敗]: {e}")
-                else:
-                    if used_provider == "gemini_loop":
-                        ver = f"2.8 loop{no_net}"
-                    elif used_provider == "gemini_lite":
-                        ver = f"2.5a{no_net}"
-                    elif used_provider == "groq":
-                        ver = f"1{no_net}"
-                    elif used_provider == "kimi":
-                        ver = f"3{no_net}"
                     else:
-                        ver = no_net.strip(", ") or "?"
+                        # 一般 AI / 只有 LayoutView 工具卡：本文走 V2（不可帶 content=）
+                        if used_provider == "gemini_loop":
+                            ver = f"2.8 loop{no_net}"
+                        elif used_provider == "gemini_lite":
+                            ver = f"2.5a{no_net}"
+                        elif used_provider == "groq":
+                            ver = f"1{no_net}"
+                        else:
+                            ver = no_net.strip(", ") or "?"
 
-                    wm_text = (
-                        f"-# <:67_plus_AI:1553035960961466368> **67+AI** ({ver})｜[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
-                    )
-                    view = ui.LayoutView(timeout=None)
+                        wm_text = (
+                            f"-# <:67_plus_AI:1553035960961466368> **67+AI** ({ver})｜"
+                            f"[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
+                        )
+                        view = ui.LayoutView(timeout=None)
+                        body = (ai_reply or "").strip() or "\u200b"
+                        for i in range(0, len(body), 4000):
+                            view.add_item(ui.TextDisplay(body[i : i + 4000]))
+                        view.add_item(ui.TextDisplay("\u200b"))
+                        view.add_item(ui.Container(ui.TextDisplay(wm_text)))
+                        await message.reply(view=view)
 
-                    # 本文（每段最多 4000）
-                    body = (ai_reply or "").strip() or "\u200b"
-                    for i in range(0, len(body), 4000):
-                        view.add_item(ui.TextDisplay(body[i : i + 4000]))
+                    # 新版 Agent mod container（mute/ban/...）另則送出
+                    for v in (tool_views or []):
+                        await message.channel.send(view=v)
 
-                    # 空一行
-                    view.add_item(ui.TextDisplay("\u200b"))
-
-                    # 浮水印 Container
-                    view.add_item(ui.Container(ui.TextDisplay(wm_text)))
-
-                    try:
-                        await message.reply(view=view)  # 不要 content=
-                    except Exception as e:
-                        logger.error(f"[Agent 回覆發送失敗]: {e}")
+                except Exception as e:
+                    logger.error(f"[Agent 回覆發送失敗]: {e}")
 
         except Exception as e:
             logger.error(f"❌ AI 處理過程發生錯誤: {e}")
 
         finally:
-            if 'active_ai_tasks' in globals() and message.id in globals()['active_ai_tasks']:
-                globals()['active_ai_tasks'].pop(message.id, None)
+            if "active_ai_tasks" in globals() and message.id in globals()["active_ai_tasks"]:
+                globals()["active_ai_tasks"].pop(message.id, None)
 
     # 🎯 以下都是伺服器限定功能（自動禁言、67 統計、等級、Streaks），私訊沒有 guild，到此為止
     if not message.guild:
