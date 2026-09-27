@@ -7276,13 +7276,20 @@ async def on_message(message: discord.Message):
                         f"-# 67+AI suck and frequently makes mistakes; please verify it yourself."
                     )
                     view = ui.LayoutView(timeout=None)
-                    view.add_item(ui.TextDisplay("\u200b"))  # 空一行（合法，長度 1）
+
+                    # 本文（每段最多 4000）
+                    body = (ai_reply or "").strip() or "\u200b"
+                    for i in range(0, len(body), 4000):
+                        view.add_item(ui.TextDisplay(body[i : i + 4000]))
+
+                    # 空一行
+                    view.add_item(ui.TextDisplay("\u200b"))
+
+                    # 浮水印 Container
                     view.add_item(ui.Container(ui.TextDisplay(wm_text)))
+
                     try:
-                        await message.reply(
-                            content=ai_reply,
-                            view=view,
-                        )
+                        await message.reply(view=view)  # 不要 content=
                     except Exception as e:
                         logger.error(f"[Agent 回覆發送失敗]: {e}")
 
