@@ -830,6 +830,7 @@ async def run_agent_completion(client, model: str, messages: list, guild, invoke
         ai_reply_text = msg.content
 
     return ai_reply_text, embeds, views
+ai_cooldowns = {}
 
 # =====================================================
 # ==================== OSLF ASC =======================
