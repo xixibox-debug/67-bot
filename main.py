@@ -519,7 +519,8 @@ def build_agent_mod_view(
     time: str | None = None,
     reason: str = "None",
     warn_content: str | None = None,
-) -> ui.Container:          # 原本 ui.LayoutView    titles = {
+) -> ui.Container:          # 原本 ui.LayoutView    
+    titles = {
         "muted": f"**{user_mention} has been muted.**",
         "unmuted": f"**{user_mention} has been unmuted.**",
         "banned": f"**{user_mention} has been banned.**",
