@@ -506,8 +506,69 @@ async def build_target_candidates(message: discord.Message) -> str:
     return "Available target candidates:\n" + "\n".join(lines)
 
 
+AGENT_FOOTER = (
+    "<:67_plus_agent:1553792071905575082> 67+Agent｜Powered by 67+AI. "
+    "[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
+)
+
+def build_agent_mod_view(
+    action: str,
+    user_mention: str,
+    commander_mention: str,
+    *,
+    time: str | None = None,
+    reason: str = "None",
+    warn_content: str | None = None,
+) -> ui.LayoutView:
+    titles = {
+        "muted": f"**{user_mention} has been muted.**",
+        "unmuted": f"**{user_mention} has been unmuted.**",
+        "banned": f"**{user_mention} has been banned.**",
+        "unbanned": f"**{user_mention} has been unbanned.**",
+        "kicked": f"**{user_mention} has been kicked.**",
+        "warned": f"**{user_mention} has been warned.**",
+    }
+    thumbs = {
+        "muted": "https://cdn.discordapp.com/attachments/1522938944042565716/1553428662131494962/mute.png",
+        "unmuted": "https://cdn.discordapp.com/attachments/1522938944042565716/1553428661862924298/unmute_green.png",
+        "banned": "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893658173510/warn_yellow.png",
+        "unbanned": "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893985198190/unmute_green_1.png",
+        "kicked": "https://cdn.discordapp.com/attachments/1522938944042565716/1553433649607614464/warn_yellow_1.png",
+        "warned": "https://cdn.discordapp.com/attachments/1522938944042565716/1553793293849071626/warn_yellow_2.png",
+    }
+    accents = {
+        "muted": 0xCBB100,
+        "unmuted": 0x00CB6A,
+        "banned": 0xCBB100,
+        "unbanned": 0x00CB6A,
+        "kicked": 0xCBB100,
+        "warned": 0xCBB100,
+    }
+    if action == "muted":
+        body = f"Time: {time}\nReason: {reason}\nCommander: {commander_mention}"
+    elif action == "warned":
+        body = f"Commander: {commander_mention}\nWarn content:\n> {warn_content or ''}"
+    else:
+        body = f"Reason: {reason}\nCommander: {commander_mention}"
+
+    view = ui.LayoutView()
+    view.add_item(
+        ui.Container(
+            ui.Section(
+                ui.TextDisplay(titles[action]),
+                ui.TextDisplay(body),
+                accessory=ui.Thumbnail(thumbs[action]),
+            ),
+            ui.Separator(spacing=discord.SeparatorSpacing.large),
+            ui.TextDisplay(AGENT_FOOTER),
+            accent_colour=accents[action],
+        )
+    )
+    return view
+
+
 async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member, guild: discord.Guild) -> tuple:
-    """執行 Agent 決定呼叫的工具，回傳 (embed 或 None, 錯誤訊息或 None)。一律用 invoker 本人的權限驗證。"""
+    """回傳 (result, err)。result 可為 LayoutView（新版 mod 卡）或 Embed（其餘舊版）。"""
     target_id = _resolve_target_id(args.get("user_id", ""))
     if not target_id:
         return None, "❌ Agent couldn't figure out who you meant. Please @ mention the target member clearly."
@@ -537,27 +598,21 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
         try:
             if delta:
                 await target.timeout(delta, reason=reason)
-            embed = discord.Embed(
-                title=parse_placeholders("✅ {user.name} has been muted.", target, guild),
-                color=0x2ecc71,
-                description=f"Time: {duration_str}\nReason: {reason}"
-            )
-            embed.set_footer(text=f"{guild.name}｜67")
-            return embed, None
+            return build_agent_mod_view(
+                "muted", target.mention, invoker.mention, time=duration_str, reason=reason
+            ), None
         except discord.Forbidden:
             return None, "❌ Call any moderator to give me a higher privileges."
 
     elif tool_name == "unmute_member":
         if not invoker.guild_permissions.moderate_members:
             return None, "❌ You don't have permission to unmute members."
+        reason = args.get("reason") or "None"
         try:
             await target.timeout(None)
-            embed = discord.Embed(
-                title=parse_placeholders("✅ {user.name} has been unmuted.", target, guild),
-                color=0x2ecc71
-            )
-            embed.set_footer(text=f"{guild.name}｜67")
-            return embed, None
+            return build_agent_mod_view(
+                "unmuted", target.mention, invoker.mention, reason=reason
+            ), None
         except discord.Forbidden:
             return None, "❌ Call any moderator to give me a higher privileges."
 
@@ -570,9 +625,9 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
         try:
             await target.kick(reason=reason)
             await send_goodbye_message(target, guild)
-            embed = discord.Embed(title=parse_placeholders("✅ {user.name} has been kicked.", target, guild), color=0xe74c3c, description=parse_placeholders("Reason: {reason}", target, guild, extra={"reason": reason}))
-            embed.set_footer(text=f"{guild.name}｜67")
-            return embed, None
+            return build_agent_mod_view(
+                "kicked", target.mention, invoker.mention, reason=reason
+            ), None
         except discord.Forbidden:
             return None, "❌ Call any moderator to give me a higher privileges."
 
@@ -585,15 +640,9 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
         try:
             await guild.ban(target, reason=reason)
             await send_goodbye_message(target, guild)
-            embed = discord.Embed(
-                title=parse_placeholders("✅ {user.name} has been banned.", target, guild),
-                color=0xe74c3c,
-                description=parse_placeholders(
-                    "Reason: {reason}", target, guild, extra={"reason": reason}
-                ),
-            )
-            embed.set_footer(text=f"{guild.name}｜67")
-            return embed, None
+            return build_agent_mod_view(
+                "banned", target.mention, invoker.mention, reason=reason
+            ), None
         except discord.Forbidden:
             return None, "❌ Call any moderator to give me a higher privileges."
 
@@ -603,19 +652,8 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
         warn_msg = (args.get("warn_message") or "").strip()
         if not warn_msg:
             return None, "❌ No warning message provided."
-        embed = discord.Embed(
-            title="⚠️ Warn",
-            color=0xff8500,
-            description=(
-                f"`{target.name}` got warned by `{invoker.name}`\n"
-                f"Warn message:\n```\n{warn_msg}\n```"
-            ),
-        )
-        embed.set_footer(text=f"{guild.name}｜67")
-
         cfg = ensure_warn_settings(guild)
         show_reply = bool(cfg["dashboard_enabled"] and cfg["reply_allowed"])
-
         dm_id = None
         try:
             dm_msg = await target.send(
@@ -626,12 +664,13 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
             dm_id = str(dm_msg.id)
         except discord.Forbidden:
             pass
-
         if cfg["dashboard_enabled"] and target.id != invoker.id:
             insert_warn(
                 guild.id, target.id, invoker.id, warn_msg, dm_message_id=dm_id
             )
-        return embed, None
+        return build_agent_mod_view(
+            "warned", target.mention, invoker.mention, warn_content=warn_msg
+        ), None
 
     elif tool_name == "add_role":
         if not invoker.guild_permissions.administrator:
@@ -673,10 +712,15 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
         amount = args.get("amount")
         if amount is None or int(amount) < 0:
             return None, "❌ Balance cannot be negative."
-        conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
         ensure_eco_user(str(guild.id), str(target.id))
-        cursor.execute("UPDATE economy SET balance = ? WHERE guild_id = ? AND user_id = ?", (int(amount), str(guild.id), str(target.id)))
-        conn.commit(); conn.close()
+        cursor.execute(
+            "UPDATE economy SET balance = ? WHERE guild_id = ? AND user_id = ?",
+            (int(amount), str(guild.id), str(target.id)),
+        )
+        conn.commit()
+        conn.close()
         embed = discord.Embed(title=f"💵 Set {target.name}'s balance to ${int(amount)}", color=0x2ecc71)
         embed.set_footer(text=f"{guild.name}｜67")
         return embed, None
@@ -687,13 +731,20 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
         level = args.get("level")
         if level is None or int(level) < 1:
             return None, "❌ Level must be at least 1."
-        conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-        cursor.execute("SELECT count_67 FROM levels WHERE guild_id = ? AND user_id = ?", (str(guild.id), str(target.id)))
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT count_67 FROM levels WHERE guild_id = ? AND user_id = ?",
+            (str(guild.id), str(target.id)),
+        )
         row = cursor.fetchone()
         current_67 = row[0] if row else 0
-        cursor.execute("INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)", (str(guild.id), str(target.id), 0, int(level), current_67))
-        conn.commit(); conn.close()
-        # 在 commit 之後
+        cursor.execute(
+            "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)",
+            (str(guild.id), str(target.id), 0, int(level), current_67),
+        )
+        conn.commit()
+        conn.close()
         if isinstance(target, discord.Member):
             await check_level_roles(target, int(level), from_level=None)
         embed = discord.Embed(title=f"🔥 Set {target.name}'s level to {int(level)}", color=0x2ecc71)
@@ -710,16 +761,25 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
         gid_str, uid_str = str(guild.id), str(target.id)
         tz = datetime.timezone(datetime.timedelta(hours=0))
         today_str = datetime.datetime.now(tz).strftime("%Y-%m-%d")
-        conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-        cursor.execute("SELECT longest_streak FROM streaks_data WHERE guild_id = ? AND user_id = ?", (gid_str, uid_str))
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT longest_streak FROM streaks_data WHERE guild_id = ? AND user_id = ?",
+            (gid_str, uid_str),
+        )
         row = cursor.fetchone()
         if row:
-            cursor.execute("UPDATE streaks_data SET current_streak = ?, longest_streak = ?, last_streak_date = ? WHERE guild_id = ? AND user_id = ?",
-                           (days, max(row[0], days), today_str, gid_str, uid_str))
+            cursor.execute(
+                "UPDATE streaks_data SET current_streak = ?, longest_streak = ?, last_streak_date = ? WHERE guild_id = ? AND user_id = ?",
+                (days, max(row[0], days), today_str, gid_str, uid_str),
+            )
         else:
-            cursor.execute("INSERT INTO streaks_data (guild_id, user_id, current_streak, longest_streak, last_streak_date) VALUES (?, ?, ?, ?, ?)",
-                           (gid_str, uid_str, days, days, today_str))
-        conn.commit(); conn.close()
+            cursor.execute(
+                "INSERT INTO streaks_data (guild_id, user_id, current_streak, longest_streak, last_streak_date) VALUES (?, ?, ?, ?, ?)",
+                (gid_str, uid_str, days, days, today_str),
+            )
+        conn.commit()
+        conn.close()
         recompute_current_week_status(gid_str, uid_str, days)
         await check_streak_roles(target, days)
         await apply_streak_nickname(target, days)
@@ -729,10 +789,11 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
 
     return None, "❌ Unknown action."
 
+
 async def run_agent_completion(client, model: str, messages: list, guild, invoker, use_tools: bool, max_tokens: int = None):
     """
-    跑一次 completion；如果模型決定呼叫工具，執行工具、把結果丟回模型，再拿一次自然語言回覆。
-    回傳 (ai_reply_text, embeds_list)
+    回傳 (ai_reply_text, embeds_list, views_list)
+    embeds = 舊版工具卡；views = 新版 mod LayoutView
     """
     kwargs = {"model": model, "messages": messages, "temperature": 0.7}
     if max_tokens:
@@ -743,8 +804,9 @@ async def run_agent_completion(client, model: str, messages: list, guild, invoke
     response = await client.chat.completions.create(**kwargs)
     msg = response.choices[0].message
     tool_calls = getattr(msg, "tool_calls", None)
-
     embeds = []
+    views = []
+
     if use_tools and tool_calls:
         messages.append(msg)
         for tc in tool_calls:
@@ -752,22 +814,22 @@ async def run_agent_completion(client, model: str, messages: list, guild, invoke
                 args = json.loads(tc.function.arguments)
             except Exception:
                 args = {}
-            embed, err = await execute_agent_tool(tc.function.name, args, invoker, guild)
-            if embed:
-                embeds.append(embed)
+            result, err = await execute_agent_tool(tc.function.name, args, invoker, guild)
+            if result is not None:
+                if isinstance(result, ui.LayoutView):
+                    views.append(result)
+                else:
+                    embeds.append(result)
                 result_text = "Action completed successfully."
             else:
                 result_text = err or "Action failed."
             messages.append({"role": "tool", "tool_call_id": tc.id, "content": result_text})
-
         follow_up = await client.chat.completions.create(model=model, messages=messages, temperature=0.7)
         ai_reply_text = follow_up.choices[0].message.content
     else:
         ai_reply_text = msg.content
 
-    return ai_reply_text, embeds
-
-ai_cooldowns = {}
+    return ai_reply_text, embeds, views
 
 # =====================================================
 # ==================== OSLF ASC =======================
@@ -2344,93 +2406,121 @@ import time  # 引入時間套件以供冷卻時間計算
 # =================================================================
 
 class ManualMsgModal(ui.Modal, title="Send a message with 67 Bot"):
-    # 欄位 1：訊息主要內容
-    msg_content = ui.TextInput(
-        label="Message content",
-        style=discord.TextStyle.paragraph,
-        placeholder="Enter content",
-        required=True
-    )
-    
-    # 欄位 2：回覆訊息 ID (選填)
-    reply_id = ui.TextInput(
-        label="Reply message ID ",
-        style=discord.TextStyle.short,
-        placeholder="Enter the message ID to reply if u want",
-        required=False
-    )
-
-    # 初始化時將第一層選好的 fake_ai 狀態傳進來
-    def __init__(self, fake_ai: bool):
+    def __init__(self, fake_ai: bool, allow_reply: bool = True):
         super().__init__()
         self.fake_ai = fake_ai
+        self.allow_reply = allow_reply
+
+        self.msg_content = ui.TextInput(
+            label="Message content",
+            style=discord.TextStyle.paragraph,
+            placeholder="Enter content",
+            required=True,
+        )
+        self.add_item(self.msg_content)
+
+        self.reply_id = None
+        if allow_reply:
+            self.reply_id = ui.TextInput(
+                label="Reply message ID",
+                style=discord.TextStyle.short,
+                placeholder="Enter the message ID to reply if u want",
+                required=False,
+            )
+            self.add_item(self.reply_id)
 
     async def on_submit(self, interaction: discord.Interaction):
-        # 1. 取得訊息內容
         content = self.msg_content.value
-        
-        # 2. 檢查是否要偽裝成 AI (如果前面的 fake-ai 選擇了 True)
-        if self.fake_ai:
-            content += "\n\n-# **67+AI (2)**｜67+AI suck and frequently makes mistakes; please verify it yourself."
-
-        # 先延遲交互回應，避免後續抓取或發送訊息時卡住導致 Token 超時
         await interaction.response.send_message("⏳ Sending...", ephemeral=True)
 
-        # 🎯 用 bot.get_guild() 判斷 bot 是不是「真的」加入這個伺服器（個人安裝在外部伺服器算「不是」）
-        is_real_member = interaction.guild is not None and bot.get_guild(interaction.guild_id) is not None
+        is_real_member = (
+            interaction.guild is not None
+            and bot.get_guild(interaction.guild_id) is not None
+        )
         channel = interaction.channel
-        reply_id_str = self.reply_id.value.strip()
+        reply_id_str = (self.reply_id.value.strip() if self.reply_id else "")
 
-        # 3. 判斷是「回覆訊息」還是「直接發送」
+        async def send_payload(target_msg=None):
+            if self.fake_ai:
+                wm_text = (
+                    "-# <:67_plus_AI:1553035960961466368> **67+AI** (2)｜"
+                    "[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
+                )
+                view = ui.LayoutView(timeout=None)
+                body = (content or "").strip() or "\u200b"
+                for i in range(0, len(body), 4000):
+                    view.add_item(ui.TextDisplay(body[i : i + 4000]))
+                view.add_item(ui.TextDisplay("\u200b"))
+                view.add_item(ui.Container(ui.TextDisplay(wm_text)))
+                if target_msg is not None:
+                    await target_msg.reply(view=view)
+                elif is_real_member:
+                    await channel.send(view=view)
+                else:
+                    await interaction.followup.send(view=view)
+            else:
+                if target_msg is not None:
+                    await target_msg.reply(content)
+                elif is_real_member:
+                    await channel.send(content)
+                else:
+                    await interaction.followup.send(content)
+
         if reply_id_str:
+            # 表單已依情境隱藏欄位；理論上個人安裝不會走到這
             if not is_real_member:
                 return await interaction.edit_original_response(
-                    content="❌ 個人安裝在 bot 沒有加入的伺服器時，無法回覆指定訊息（Discord 權限限制），請把 Message ID 欄位留空，改用直接發送模式。"
+                    content="❌ Can't reply to a message in this context."
                 )
             try:
-                target_id = int(reply_id_str)
-                # 嘗試在當前頻道抓取該則要回覆的訊息
-                target_msg = await channel.fetch_message(target_id)
-                
-                # 執行回覆
-                await target_msg.reply(content)
+                target_msg = await channel.fetch_message(int(reply_id_str))
+                await send_payload(target_msg)
                 await interaction.edit_original_response(content="✅ Replied!")
-                
-                # ⚡ 建立隱形邀請碼以寫入內建審核日誌
-                log_reason = f"Manual reply used by {interaction.user} ({interaction.user.id}), to msg: {target_id}"
+                log_reason = (
+                    f"Manual reply used by {interaction.user} ({interaction.user.id}), "
+                    f"to msg: {reply_id_str}"
+                )
                 try:
-                    await interaction.channel.create_invite(max_age=10, max_uses=1, unique=True, reason=log_reason[:500])
+                    await interaction.channel.create_invite(
+                        max_age=10, max_uses=1, unique=True, reason=log_reason[:500]
+                    )
                 except discord.Forbidden:
                     pass
-                logger.info(f"👤 {interaction.user} used /manualmsg to reply {target_id} (AI Watermark: {self.fake_ai})")
-                
+                logger.info(
+                    f"👤 {interaction.user} used /manualmsg to reply {reply_id_str} "
+                    f"(AI Watermark: {self.fake_ai})"
+                )
             except ValueError:
-                await interaction.edit_original_response(content="❌ This is not a message ID (It should be all numbers.)")
+                await interaction.edit_original_response(content="❌ Invalid message ID.")
             except discord.NotFound:
                 await interaction.edit_original_response(content="❌ Can't find this message.")
             except Exception as e:
-                await interaction.edit_original_response(content=f"❌ Something went wrong: {e}. Try again later.")
+                await interaction.edit_original_response(
+                    content=f"❌ Something went wrong: {e}. Try again later."
+                )
         else:
-            # 直接發送新訊息
             try:
-                if is_real_member:
-                    await channel.send(content)
-                else:
-                    # 🎯 個人安裝在外部伺服器：沒有一般頻道存取權，只能用互動本身的 followup 發送
-                    await interaction.followup.send(content)
+                await send_payload()
                 await interaction.edit_original_response(content="✅ Sent")
-                
-                # ⚡ 建立隱形邀請碼以寫入內建審核日誌（只有真的在伺服器內才能建立）
                 if is_real_member:
-                    log_reason = f"Manual message used by {interaction.user} ({interaction.user.id}), content: {content[:100]}"
+                    log_reason = (
+                        f"Manual message used by {interaction.user} ({interaction.user.id}), "
+                        f"content: {content[:100]}"
+                    )
                     try:
-                        await interaction.channel.create_invite(max_age=10, max_uses=1, unique=True, reason=log_reason[:500])
+                        await interaction.channel.create_invite(
+                            max_age=10, max_uses=1, unique=True, reason=log_reason[:500]
+                        )
                     except discord.Forbidden:
                         pass
-                logger.info(f"👤 {interaction.user} used /manualmsg to send message (AI Watermark: {self.fake_ai})")
+                logger.info(
+                    f"👤 {interaction.user} used /manualmsg to send message "
+                    f"(AI Watermark: {self.fake_ai})"
+                )
             except Exception as e:
-                await interaction.edit_original_response(content=f"❌ Something went wrong: {e}. Try again later.")
-
+                await interaction.edit_original_response(
+                    content=f"❌ Something went wrong: {e}. Try again later."
+                )
 
 
 # 🛠️ 修正點：縮短 Label 長度至 45 字元內，防範 Discord API 噴出 400 錯誤（對應圖 5）
@@ -4766,12 +4856,19 @@ async def help_cmd(interaction: discord.Interaction):
 @bot.tree.command(name="manualmsg", description="Send a message with bot (Moderators only, and u can add a 67+AI Watermark.")
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-@app_commands.rename(fake_ai="fake-ai")  # 👈 讓參數在 Discord 面板上顯示為 fake-ai
+@app_commands.rename(fake_ai="fake-ai")
 @app_commands.describe(fake_ai="Add 67+AI Watermark? (True=On / False=Off)")
 async def manualmsg(interaction: discord.Interaction, fake_ai: bool = False):
-    # 呼叫上方設計好的新版 Modal，並把 fake_ai 參數帶進去
-    await interaction.response.send_modal(ManualMsgModal(fake_ai=fake_ai))
-    
+    # bot 真的在這個伺服器才給「回覆 Message ID」欄
+    allow_reply = (
+        interaction.guild is not None
+        and bot.get_guild(interaction.guild_id) is not None
+    )
+    await interaction.response.send_modal(
+        ManualMsgModal(fake_ai=fake_ai, allow_reply=allow_reply)
+    )
+
+
 async def resolve_ban_target(interaction: discord.Interaction, user_input: str):
     """
     解析 /ban 的 user 輸入，支援兩種格式：
