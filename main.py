@@ -7272,8 +7272,7 @@ async def on_message(message: discord.Message):
                         ver = no_net.strip(", ") or "?"
 
                     wm_text = (
-                        f"-# <:67_plus_AI:1553035960961466368> **67+AI** {ver}\n"
-                        f"-# 67+AI suck and frequently makes mistakes; please verify it yourself."
+                        f"-# <:67_plus_AI:1553035960961466368> **67+AI** {ver}｜[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)\n"
                     )
                     view = ui.LayoutView(timeout=None)
 
