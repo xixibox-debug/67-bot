@@ -1,7 +1,9 @@
 /**
  * 67 shared top bar — single source of truth.
  * Desktop: logo | links + Add + account dropdown
- * Mobile: hamburger | 67 | account  → full-screen sheet menu
+ * Mobile: hamburger | 67 | account → full-screen sheet
+ *   - 67 logo never moves
+ *   - X crossfades in the same slot as the control that opened the menu
  * Guild breadcrumb only on desktop (data-mode=guild).
  */
 (function () {
@@ -13,6 +15,7 @@
   var accountBtn = null;
   var sheet = null;
   var wired = false;
+  var openFrom = null;
 
   function esc(s) {
     return String(s == null ? "" : s)
@@ -121,28 +124,29 @@
       '<span class="material-symbols-outlined">logout</span></a>' +
       "</div></div></div></nav>" +
       '<nav class="nav nav-mobile" aria-label="Mobile">' +
-      '<button type="button" class="mob-icon-btn" id="mobMenuBtn" aria-label="Open menu" aria-expanded="false">' +
+      '<div class="mob-slot mob-slot-left">' +
+      '<button type="button" class="mob-icon-btn mob-face mob-face-open" id="mobMenuBtn" aria-label="Open menu" aria-expanded="false">' +
       '<span class="material-symbols-outlined">menu</span>' +
       "</button>" +
+      '<button type="button" class="mob-icon-btn mob-face mob-face-close" id="mobCloseLeft" aria-label="Close menu">' +
+      '<span class="material-symbols-outlined">close</span>' +
+      "</button>" +
+      "</div>" +
       '<a href="/" class="mob-logo-link" id="mobLogoLink">' +
       '<img class="nav-logo" src="/67-logo.png" alt="67" width="36" height="36" />' +
       "</a>" +
-      '<button type="button" class="mob-icon-btn nav-account" id="mobAccountBtn" aria-label="Account">' +
+      '<div class="mob-slot mob-slot-right">' +
+      '<button type="button" class="mob-icon-btn nav-account mob-face mob-face-open" id="mobAccountBtn" aria-label="Account">' +
       '<span class="material-symbols-outlined user-icon">account_circle</span>' +
       '<img class="user-avatar" id="mobUserAvatar" alt="" width="28" height="28" />' +
       "</button>" +
+      '<button type="button" class="mob-icon-btn mob-face mob-face-close" id="mobCloseRight" aria-label="Close menu">' +
+      '<span class="material-symbols-outlined">close</span>' +
+      "</button>" +
+      "</div>" +
       "</nav>" +
       "</div>" +
       '<div class="mob-sheet" id="mobSheet" aria-hidden="true">' +
-      '<div class="mob-sheet-top">' +
-      '<button type="button" class="mob-icon-btn mob-close-btn" id="mobCloseBtn" aria-label="Close menu">' +
-      '<span class="material-symbols-outlined">close</span>' +
-      "</button>" +
-      '<a href="/" class="mob-logo-link">' +
-      '<img class="nav-logo" src="/67-logo.png" alt="67" width="36" height="36" />' +
-      "</a>" +
-      '<span class="mob-top-spacer" aria-hidden="true"></span>' +
-      "</div>" +
       '<div class="mob-sheet-body">' +
       '<a class="mob-nav-link" href="/commands">Commands</a>' +
       '<a class="mob-nav-link" href="/status">Status</a>' +
@@ -184,19 +188,27 @@
     if (accountBtn) accountBtn.setAttribute("aria-expanded", "true");
   }
 
-  function openSheet() {
+  function openSheet(from) {
     if (!sheet) return;
+    openFrom = from === "account" ? "account" : "menu";
+    document.body.classList.remove("mob-open-from-menu", "mob-open-from-account");
+    document.body.classList.add("mob-menu-open", "mob-open-from-" + openFrom);
     sheet.classList.add("open");
     sheet.setAttribute("aria-hidden", "false");
-    document.body.classList.add("mob-menu-open");
     var btn = document.getElementById("mobMenuBtn");
     if (btn) btn.setAttribute("aria-expanded", "true");
   }
+
   function closeSheet() {
     if (!sheet) return;
     sheet.classList.remove("open");
     sheet.setAttribute("aria-hidden", "true");
-    document.body.classList.remove("mob-menu-open");
+    document.body.classList.remove(
+      "mob-menu-open",
+      "mob-open-from-menu",
+      "mob-open-from-account"
+    );
+    openFrom = null;
     var btn = document.getElementById("mobMenuBtn");
     if (btn) btn.setAttribute("aria-expanded", "false");
   }
@@ -234,18 +246,25 @@
     }
 
     var mobMenuBtn = document.getElementById("mobMenuBtn");
-    var mobCloseBtn = document.getElementById("mobCloseBtn");
+    var mobCloseLeft = document.getElementById("mobCloseLeft");
+    var mobCloseRight = document.getElementById("mobCloseRight");
     var mobAccountBtn = document.getElementById("mobAccountBtn");
     var mobDash = document.getElementById("mobDash");
 
     if (mobMenuBtn) {
       mobMenuBtn.onclick = function (e) {
         e.stopPropagation();
-        openSheet();
+        openSheet("menu");
       };
     }
-    if (mobCloseBtn) {
-      mobCloseBtn.onclick = function (e) {
+    if (mobCloseLeft) {
+      mobCloseLeft.onclick = function (e) {
+        e.stopPropagation();
+        closeSheet();
+      };
+    }
+    if (mobCloseRight) {
+      mobCloseRight.onclick = function (e) {
         e.stopPropagation();
         closeSheet();
       };
@@ -257,7 +276,7 @@
           location.href = "/api/me?go=login";
           return;
         }
-        openSheet();
+        openSheet("account");
       };
     }
     if (mobDash) {
