@@ -24,7 +24,6 @@
     }
     h1 { font-family: Chillax, system-ui, sans-serif; font-size: 1.35rem; color: #fff; margin-bottom: 4px; }
     a { color: inherit; text-decoration: none; }
-    .material-symbols-outlined { font-family: "Material Symbols Outlined"; font-size: 20px; line-height: 1; }
     .wrap { max-width: 640px; margin: 0 auto; padding: 20px 16px 120px; }
     .sub { color: var(--muted); font-size: .9rem; margin-bottom: 20px; }
     .card {
@@ -55,6 +54,17 @@
       cursor: pointer; background: var(--btn); color: #fff; font: inherit;
     }
     .btn:hover { background: var(--btn-hover); }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .loading-box {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 12px; padding: 48px 16px; color: var(--muted); font-size: .95rem;
+    }
+    .spinner {
+      width: 28px; height: 28px; border: 3px solid #2a2d36; border-top-color: #f7b0b8;
+      border-radius: 50%; animation: spin .7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #mainContent[hidden] { display: none !important; }
     .unsaved-bar{
       position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);
       width:min(720px,calc(100% - 24px));
@@ -71,6 +81,7 @@
     .unsaved-reset:hover{text-decoration:underline}
     .unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;font-size:.9rem;cursor:pointer;white-space:nowrap}
     .unsaved-save:hover{background:#1a6334}
+    .unsaved-save:disabled{opacity:.55;cursor:not-allowed}
     .toast {
       position: fixed; bottom: 88px; left: 50%; transform: translateX(-50%);
       background: #1e2a1e; border: 1px solid #3d5a3d; color: #b6f0b6;
@@ -84,21 +95,27 @@
   <div id="nav-root"></div>
   <div class="wrap">
     <h1>Auto reaction</h1>
-    <p class="sub" id="guildLabel">When a message contains the trigger, the bot reacts with the emoji.</p>
+    <p class="sub" id="guildLabel">Loading…</p>
 
-    <div class="card">
-      <label class="field-label" for="f-trigger">Trigger text</label>
-      <input type="text" id="f-trigger" maxlength="100" placeholder="e.g. 67" />
-      <label class="field-label" for="f-emoji">Emoji</label>
-      <input type="text" id="f-emoji" maxlength="80" placeholder="🔥 or <:name:id>" />
-      <p class="hint">Unicode emoji or custom Discord emoji format <code><:name:id></code> / <code><a:name:id></code>.</p>
-      <button type="button" class="btn" id="btnAdd" style="margin-top:8px">Add rule</button>
+    <div id="loadingBox" class="card loading-box">
+      <div class="spinner" aria-hidden="true"></div>
+      <span>Loading rules…</span>
     </div>
 
-    <div class="card">
-      <div class="field-label">Rules</div>
-      <div class="row-list" id="list"></div>
-      <p class="hint" style="margin-top:12px">Saved locally for now. Bot DB sync API will connect next.</p>
+    <div id="mainContent" hidden>
+      <div class="card">
+        <label class="field-label" for="f-trigger">Trigger text</label>
+        <input type="text" id="f-trigger" maxlength="100" placeholder="e.g. 67" />
+        <label class="field-label" for="f-emoji">Emoji</label>
+        <input type="text" id="f-emoji" maxlength="80" placeholder="🔥 or <:name:id>" />
+        <p class="hint">Unicode emoji or custom Discord emoji format <code><:name:id></code> / <code><a:name:id></code>.</p>
+        <button type="button" class="btn" id="btnAdd" style="margin-top:8px">Add rule</button>
+      </div>
+
+      <div class="card">
+        <div class="field-label">Rules</div>
+        <div class="row-list" id="list"></div>
+      </div>
     </div>
   </div>
 
@@ -116,7 +133,6 @@
     const guildId = params.get("id") || "";
     const guildName = params.get("name") || "Server";
     const guildIcon = params.get("icon") || "";
-    const storageKey = "67-ar-" + (guildId || "default");
     let rules = [];
     let saved = [];
 
@@ -132,15 +148,6 @@
     function isDirty() { return snap(rules) !== snap(saved); }
     function updateBar() {
       document.getElementById("unsavedBar").classList.toggle("show", isDirty());
-    }
-
-    function load() {
-      try {
-        const raw = localStorage.getItem(storageKey);
-        rules = raw ? JSON.parse(raw) : [];
-        if (!Array.isArray(rules)) rules = [];
-      } catch (e) { rules = []; }
-      saved = JSON.parse(JSON.stringify(rules));
     }
 
     function render() {
@@ -163,6 +170,11 @@
         list.appendChild(div);
       });
       updateBar();
+    }
+
+    function showMain() {
+      document.getElementById("loadingBox").hidden = true;
+      document.getElementById("mainContent").hidden = false;
     }
 
     document.getElementById("list").onclick = function (e) {
@@ -190,16 +202,36 @@
       render();
     };
 
-    document.getElementById("btnSave").onclick = function () {
-      localStorage.setItem(storageKey, JSON.stringify(rules));
-      saved = JSON.parse(JSON.stringify(rules));
-      updateBar();
-      toast("Saved on this device");
+    document.getElementById("btnSave").onclick = async function () {
+      if (!guildId) {
+        toast("Missing server id", true);
+        return;
+      }
+      var btn = document.getElementById("btnSave");
+      btn.disabled = true;
+      try {
+        var res = await fetch("/api/auto-reactions", {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ guild_id: guildId, rules: rules }),
+        });
+        var data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          toast(data.message || data.error || "Save failed", true);
+        } else {
+          rules = Array.isArray(data.rules) ? data.rules : rules;
+          saved = JSON.parse(JSON.stringify(rules));
+          render();
+          toast("Saved");
+        }
+      } catch (e) {
+        toast("Network error", true);
+      }
+      btn.disabled = false;
     };
 
     (async function () {
-      document.getElementById("guildLabel").textContent =
-        guildName + (guildId ? " · " + guildId : "");
       var me = {};
       try {
         if (window.Nav67 && Nav67.mount) {
@@ -216,8 +248,40 @@
         location.href = "/api/me?go=login";
         return;
       }
-      load();
-      render();
+
+      if (!guildId) {
+        document.getElementById("guildLabel").textContent = "Missing server id";
+        document.getElementById("loadingBox").innerHTML =
+          '<span>Missing server id — go back to Dashboard</span>';
+        return;
+      }
+
+      document.getElementById("guildLabel").textContent =
+        guildName + " · " + guildId + " · loading";
+
+      try {
+        var res = await fetch(
+          "/api/auto-reactions?guild_id=" + encodeURIComponent(guildId),
+          { cache: "no-store", credentials: "include" }
+        );
+        var data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          document.getElementById("guildLabel").textContent =
+            guildName + " · could not load (" + (data.error || res.status) + ")";
+          document.getElementById("loadingBox").innerHTML =
+            "<span>Could not load rules (" + (data.error || res.status) + ")</span>";
+          return;
+        }
+        rules = Array.isArray(data.rules) ? data.rules : [];
+        saved = JSON.parse(JSON.stringify(rules));
+        document.getElementById("guildLabel").textContent =
+          guildName + " · " + guildId + " · loaded";
+        showMain();
+        render();
+      } catch (e) {
+        document.getElementById("guildLabel").textContent = guildName + " · load failed";
+        document.getElementById("loadingBox").innerHTML = "<span>Network error while loading</span>";
+      }
     })();
   </script>
 </body>
