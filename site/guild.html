@@ -131,14 +131,20 @@
           <div class="row-body"><div class="row-title">Auto mute <span class="badge">Soon</span></div></div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
-        <button type="button" class="row soon">
+        <button type="button" class="row" data-href="auto-reaction">
           <div class="row-ico"><span class="material-symbols-outlined">add_reaction</span></div>
-          <div class="row-body"><div class="row-title">Auto reaction <span class="badge">Soon</span></div></div>
+          <div class="row-body">
+            <div class="row-title">Auto reaction</div>
+            <div class="row-desc">React when a message matches a trigger</div>
+          </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
-        <button type="button" class="row soon">
+        <button type="button" class="row" data-href="time-message">
           <div class="row-ico"><span class="material-symbols-outlined">schedule</span></div>
-          <div class="row-body"><div class="row-title">Time message <span class="badge">Soon</span></div></div>
+          <div class="row-body">
+            <div class="row-title">Time message</div>
+            <div class="row-desc">Scheduled channel messages</div>
+          </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
         <button type="button" class="row soon">
@@ -181,8 +187,11 @@
 
     document.querySelectorAll(".row[data-href]").forEach(function (el) {
       el.addEventListener("click", function () {
-        if (el.dataset.href === "profile") location.href = "/guild-profile.html?" + q();
-        if (el.dataset.href === "welcome") location.href = "/guild-welcome.html?" + q();
+        var href = el.dataset.href;
+        if (href === "profile") location.href = "/guild-profile.html?" + q();
+        if (href === "welcome") location.href = "/guild-welcome.html?" + q();
+        if (href === "auto-reaction") location.href = "/guild-auto-reaction.html?" + q();
+        if (href === "time-message") location.href = "/guild-time-message.html?" + q();
       });
     });
   </script>
