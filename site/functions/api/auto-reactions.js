@@ -4,6 +4,8 @@ function kvKey(guildId) {
   return "auto_reactions:" + guildId;
 }
 
+const PENDING_KEY = "sync_pending";
+
 async function requireSession(request, env) {
   const raw = getCookie(request, "session");
   const session = await openSession(env.SESSION_SECRET || "", raw);
@@ -16,6 +18,23 @@ function json(data, status = 200) {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
+}
+
+/** Merge this guild's rules into sync_pending for next bot heartbeat. */
+async function queuePending(env, guildId, rules) {
+  let pending = { auto_reactions: {}, time_messages: {} };
+  try {
+    const raw = await env.STATUS_KV.get(PENDING_KEY);
+    if (raw) pending = { ...pending, ...JSON.parse(raw) };
+    if (!pending.auto_reactions) pending.auto_reactions = {};
+    if (!pending.time_messages) pending.time_messages = {};
+  } catch (_) {}
+  pending.auto_reactions[guildId] = rules.map((r) => ({
+    trigger: r.trigger,
+    emoji: r.emoji,
+  }));
+  pending.updated_at = Date.now();
+  await env.STATUS_KV.put(PENDING_KEY, JSON.stringify(pending));
 }
 
 export async function onRequestGet(context) {
@@ -79,6 +98,7 @@ export async function onRequestPost(context) {
       updated_by: String(session.id),
     };
     await env.STATUS_KV.put(kvKey(guildId), JSON.stringify(payload));
+    await queuePending(env, guildId, rules);
     return json({ ok: true, guild_id: guildId, rules });
   } catch (e) {
     return json({ error: "kv_write_failed", message: String(e) }, 500);
