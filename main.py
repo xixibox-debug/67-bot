@@ -2396,7 +2396,7 @@ class SixSevenBot(commands.Bot):
             )
         )
 
-    @tasks.loop(seconds=180)
+    @tasks.loop(seconds=60)
     async def status_heartbeat(self):
         await self.wait_until_ready()
         url = (os.getenv("STATUS_HEARTBEAT_URL") or "").strip()
@@ -2421,7 +2421,7 @@ class SixSevenBot(commands.Bot):
                         await asyncio.to_thread(apply_dashboard_sync, data["sync"])
         except Exception as e:
             logger.warning(f"[status heartbeat] {e}")
-
+            
     @tasks.loop(seconds=60)
     async def check_time_announcements(self):
         await self.wait_until_ready()
