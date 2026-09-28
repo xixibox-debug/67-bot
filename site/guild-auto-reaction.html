@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Auto reaction · 67</title>
+  <meta name="theme-color" content="#f7b0b8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <link rel="icon" href="/67-logo.png" type="image/png" />
+  <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
+  <link rel="stylesheet" href="/shared-nav.css" />
+  <style>
+    :root {
+      --nav: #f7b0b8; --nav-text: #2a1f20; --bg0: #1a0508; --btn: #5b4dff; --btn-hover: #6e63ff;
+      --text: #e8eaed; --muted: #9aa0a6; --card: #16181d; --line: #2a2d36; --radius-bar: 28px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      min-height: 100%; min-height: 100dvh; font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
+      background: radial-gradient(120% 90% at 50% 15%, #3a1018 0%, var(--bg0) 50%, #0a0204 100%);
+      background-attachment: fixed; background-color: #0a0204;
+    }
+    h1 { font-family: Chillax, system-ui, sans-serif; }
+    a { color: inherit; text-decoration: none; }
+    .material-symbols-outlined { font-family: "Material Symbols Outlined"; font-size: 20px; line-height: 1; }
+    .wrap { max-width: 640px; margin: 0 auto; padding: 20px 16px 100px; }
+    h1 { font-size: 1.35rem; color: #fff; margin-bottom: 4px; }
+    .sub { color: var(--muted); font-size: .9rem; margin-bottom: 20px; }
+    .card {
+      background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+      padding: 16px; margin-bottom: 14px;
+    }
+    .field-label { font-size: .85rem; font-weight: 600; color: #fff; margin-bottom: 8px; display: block; }
+    input[type=text] {
+      width: 100%; background: #0e1014; border: 1px solid var(--line); border-radius: 10px;
+      color: var(--text); padding: 10px 12px; font: inherit; margin-bottom: 12px;
+    }
+    .hint { font-size: .78rem; color: var(--muted); line-height: 1.4; }
+    .row-list { display: flex; flex-direction: column; gap: 8px; }
+    .rule {
+      display: flex; align-items: center; gap: 10px; padding: 12px;
+      background: #12151a; border: 1px solid var(--line); border-radius: 10px;
+    }
+    .rule-body { flex: 1; min-width: 0; }
+    .rule-trigger { font-weight: 600; color: #fff; word-break: break-word; }
+    .rule-emoji { font-size: 1.25rem; flex-shrink: 0; }
+    .rule-del {
+      border: none; background: #2a1a1e; color: #ff8aa0; width: 36px; height: 36px;
+      border-radius: 8px; cursor: pointer; flex-shrink: 0;
+    }
+    .empty { color: var(--muted); font-size: .9rem; padding: 8px 0; }
+    .save-bar {
+      position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px;
+      background: rgba(10,2,4,.94); border-top: 1px solid var(--line);
+      display: flex; justify-content: flex-end; gap: 10px; z-index: 30;
+    }
+    .btn {
+      border: none; border-radius: 10px; padding: 10px 18px; font-weight: 600;
+      cursor: pointer; background: var(--btn); color: #fff; font: inherit;
+    }
+    .btn:hover { background: var(--btn-hover); }
+    .btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); }
+    .toast {
+      position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%);
+      background: #1e2a1e; border: 1px solid #3d5a3d; color: #b6f0b6;
+      padding: 10px 16px; border-radius: 10px; font-size: .9rem; display: none; z-index: 40; max-width: 90%;
+    }
+    .toast.show { display: block; }
+    .toast.err { background: #2a1a1e; border-color: #5a3038; color: #ffb0b8; }
+  </style>
+</head>
+<body class="is-logged-in">
+  <div id="nav-root"></div>
+  <div class="wrap">
+    <h1>Auto reaction</h1>
+    <p class="sub" id="guildLabel">When a message contains the trigger, the bot reacts with the emoji.</p>
+
+    <div class="card">
+      <label class="field-label" for="f-trigger">Trigger text</label>
+      <input type="text" id="f-trigger" maxlength="100" placeholder="e.g. 67" />
+      <label class="field-label" for="f-emoji">Emoji</label>
+      <input type="text" id="f-emoji" maxlength="80" placeholder="🔥 or <:name:id>" />
+      <p class="hint">Unicode emoji or custom Discord emoji format <code><:name:id></code> / <code><a:name:id></code>.</p>
+      <button type="button" class="btn" id="btnAdd" style="margin-top:8px">Add rule</button>
+    </div>
+
+    <div class="card">
+      <div class="field-label">Rules on this device</div>
+      <div class="row-list" id="list"></div>
+      <p class="hint" style="margin-top:12px">Saved locally for now. Bot DB sync API will connect next (same as Welcome).</p>
+    </div>
+  </div>
+  <div class="save-bar">
+    <button type="button" class="btn ghost" id="btnClear">Clear all</button>
+    <button type="button" class="btn" id="btnSave">Save</button>
+  </div>
+  <div class="toast" id="toast"></div>
+  <script src="/shared-nav.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const guildId = params.get("id") || "";
+    const guildName = params.get("name") || "Server";
+    const guildIcon = params.get("icon") || "";
+    const storageKey = "67-ar-" + (guildId || "default");
+    let rules = [];
+
+    function toast(msg, isErr) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.toggle("err", !!isErr);
+      t.classList.add("show");
+      setTimeout(function () { t.classList.remove("show"); }, 2400);
+    }
+
+    function load() {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        rules = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(rules)) rules = [];
+      } catch (e) { rules = []; }
+    }
+
+    function persist() {
+      localStorage.setItem(storageKey, JSON.stringify(rules));
+    }
+
+    function render() {
+      const list = document.getElementById("list");
+      list.innerHTML = "";
+      if (!rules.length) {
+        list.innerHTML = '<p class="empty">No rules yet.</p>';
+        return;
+      }
+      rules.forEach(function (r, i) {
+        const div = document.createElement("div");
+        div.className = "rule";
+        div.innerHTML =
+          '<span class="rule-emoji"></span>' +
+          '<div class="rule-body"><div class="rule-trigger"></div></div>' +
+          '<button type="button" class="rule-del" data-i="' + i + '" aria-label="Delete">×</button>';
+        div.querySelector(".rule-emoji").textContent = r.emoji || "?";
+        div.querySelector(".rule-trigger").textContent = r.trigger || "";
+        list.appendChild(div);
+      });
+    }
+
+    document.getElementById("list").onclick = function (e) {
+      const btn = e.target.closest(".rule-del");
+      if (!btn) return;
+      const i = Number(btn.dataset.i);
+      rules.splice(i, 1);
+      render();
+    };
+
+    document.getElementById("btnAdd").onclick = function () {
+      const trigger = document.getElementById("f-trigger").value.trim();
+      const emoji = document.getElementById("f-emoji").value.trim();
+      if (!trigger || !emoji) {
+        toast("Trigger and emoji required", true);
+        return;
+      }
+      rules.push({ trigger: trigger, emoji: emoji });
+      document.getElementById("f-trigger").value = "";
+      document.getElementById("f-emoji").value = "";
+      render();
+      toast("Rule added — press Save");
+    };
+
+    document.getElementById("btnSave").onclick = function () {
+      persist();
+      toast("Saved on this device");
+    };
+
+    document.getElementById("btnClear").onclick = function () {
+      rules = [];
+      persist();
+      render();
+      toast("Cleared");
+    };
+
+    (async function () {
+      document.getElementById("guildLabel").textContent =
+        guildName + (guildId ? " · " + guildId : "");
+      var me = {};
+      try {
+        if (window.Nav67 && Nav67.mount) {
+          me = (await Nav67.mount({
+            mode: "guild",
+            guildId: guildId,
+            guildIcon: guildIcon,
+            guildName: guildName,
+            pageTitle: "Auto reaction",
+          })) || {};
+        }
+      } catch (e) {}
+      if (!me.loggedIn) {
+        location.href = "/api/me?go=login";
+        return;
+      }
+      load();
+      render();
+    })();
+  </script>
+</body>
+</html>
