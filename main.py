@@ -1813,6 +1813,67 @@ def list_auto_reactions(guild_id) -> list[tuple[int, str, str]]:
     conn.close()
     return rows
 
+def apply_dashboard_sync(sync: dict):
+    """把網站透過 heartbeat 送來的 pending 寫進本機 SQLite。"""
+    if not sync or not isinstance(sync, dict):
+        return
+    auto_map = sync.get("auto_reactions") or {}
+    time_map = sync.get("time_messages") or {}
+
+    # Auto reactions
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        for guild_id, rules in auto_map.items():
+            gid = str(guild_id)
+            cur.execute("DELETE FROM auto_reactions WHERE guild_id = ?", (gid,))
+            if not isinstance(rules, list):
+                continue
+            for r in rules:
+                trigger = str(r.get("trigger") or "").strip()
+                emoji = str(r.get("emoji") or "").strip()
+                if trigger and emoji:
+                    cur.execute(
+                        "INSERT INTO auto_reactions (guild_id, trigger_text, emoji) VALUES (?, ?, ?)",
+                        (gid, trigger, emoji),
+                    )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.warning(f"[dashboard-sync] auto_reactions: {e}")
+
+    # Time messages（announcements 無 guild_id → 用該服 channel 清舊）
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        for guild_id, items in time_map.items():
+            if not isinstance(items, list):
+                continue
+            guild = bot.get_guild(int(guild_id)) if str(guild_id).isdigit() else None
+            channel_ids = {str(c.id) for c in guild.channels} if guild else set()
+            if channel_ids:
+                cur.execute("SELECT id, channel_id FROM announcements")
+                for rid, cid in cur.fetchall():
+                    if str(cid) in channel_ids:
+                        cur.execute("DELETE FROM announcements WHERE id = ?", (rid,))
+            for it in items:
+                t = str(it.get("time") or "").strip()[:5]
+                cid = str(it.get("channel_id") or "").strip()
+                msg = str(it.get("message") or "").strip()
+                if t and cid and msg:
+                    cur.execute(
+                        "INSERT INTO announcements (time, message, channel_id) VALUES (?, ?, ?)",
+                        (t, msg, cid),
+                    )
+        conn.commit()
+        conn.close()
+        if auto_map or time_map:
+            logger.info(
+                f"[dashboard-sync] applied AR={list(auto_map.keys())} TM={list(time_map.keys())}"
+            )
+    except Exception as e:
+        logger.warning(f"[dashboard-sync] time_messages: {e}")
+
 
 def add_auto_reaction(guild_id, trigger_text: str, emoji: str) -> None:
     conn = sqlite3.connect(DB_PATH)
@@ -2351,6 +2412,13 @@ class SixSevenBot(commands.Bot):
                 ) as resp:
                     if resp.status >= 400:
                         logger.warning(f"[status heartbeat] HTTP {resp.status}")
+                        return
+                    try:
+                        data = await resp.json()
+                    except Exception:
+                        return
+                    if isinstance(data, dict) and data.get("sync"):
+                        await asyncio.to_thread(apply_dashboard_sync, data["sync"])
         except Exception as e:
             logger.warning(f"[status heartbeat] {e}")
 
