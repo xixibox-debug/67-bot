@@ -1,5 +1,6 @@
 const ONLINE_GRACE_MS = 5 * 60 * 1000; // 5 分鐘沒心跳 → offline
 const UPDATE_MAX_MS = 10 * 60 * 1000; // 離線 ≤10 分鐘再上線 → update
+const PENDING_KEY = "sync_pending";
 
 export async function onRequestPost(context) {
   const { request, env } = context;
@@ -55,7 +56,27 @@ export async function onRequestPost(context) {
     await env.STATUS_KV.put("events", JSON.stringify(events));
   }
 
-  return new Response(JSON.stringify({ ok: true }), {
+  // Deliver pending dashboard settings (written on website Save). One read + delete.
+  let sync = null;
+  try {
+    const pendingRaw = await env.STATUS_KV.get(PENDING_KEY);
+    if (pendingRaw) {
+      sync = JSON.parse(pendingRaw);
+      await env.STATUS_KV.delete(PENDING_KEY);
+    }
+  } catch (_) {
+    sync = null;
+  }
+
+  const out = { ok: true };
+  if (sync && (sync.auto_reactions || sync.time_messages)) {
+    out.sync = {
+      auto_reactions: sync.auto_reactions || {},
+      time_messages: sync.time_messages || {},
+    };
+  }
+
+  return new Response(JSON.stringify(out), {
     headers: { "content-type": "application/json" },
   });
 }
