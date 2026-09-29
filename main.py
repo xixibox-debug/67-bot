@@ -7262,7 +7262,7 @@ async def on_message(message: discord.Message):
                             "action yourself (e.g. a short mute) instead of just talking about it. "
                             f"{await build_target_candidates(message)}\n\n"
                             "Use ENGLISH to response. but if the user use chinese, u should use TRADITIONAL CHINESE to response. "
-                            "DONT use Simplified chinese. Max 800 characters.\n\n"
+                            "DONT use Simplified chinese. Max 4000 characters.\n\n"
                             f"{web_search_instruction}"
                         )
                     }
@@ -7283,27 +7283,78 @@ async def on_message(message: discord.Message):
                 tool_embeds = []
 
                 # ===========================================================
-                # 🛡️ ⚔️ 雙陣營火線防禦機制 (Gemini -> Groq)
+                # 🛡️ ⚔️ 三陣營火線 (NVIDIA -> Gemini -> Groq)
                 # ===========================================================
-                used_provider = None
+                                used_provider = None
                 tool_embeds = []
                 tool_views = []
 
-                # ───【第一防線：直連 Google Gemini API 輪詢】───
+                # Agent：先打 Flash-Lite 加速；一般聊天：NVIDIA 優先
+                is_agent = bool(use_tools)
+
+                # ───【防線 A：非 Agent 才先走 NVIDIA】───
+                if (not is_agent) and (nvidia_client is not None) and not ai_reply:
+                    nvidia_models = []
+                    env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
+                    if env_m:
+                        nvidia_models.append(env_m)
+                    nvidia_models.extend(
+                        [
+                            "nvidia/nemotron-3-ultra-550b-a55b",
+                            "nvidia/nemotron-3-super-120b-a12b",
+                            "moonshotai/kimi-k3",
+                            "z-ai/glm-5.3",
+                            "deepseek-ai/deepseek-v4.1-flash",
+                        ]
+                    )
+                    seen = set()
+                    nvidia_models = [m for m in nvidia_models if not (m in seen or seen.add(m))]
+                    for model_name in nvidia_models:
+                        try:
+                            logger.info(f"🤖 [chat/NV] ({model_name})...")
+                            ai_reply, tool_embeds, tool_views = await run_agent_completion(
+                                nvidia_client,
+                                model_name,
+                                ai_messages,
+                                message.guild,
+                                message.author,
+                                use_tools,
+                            )
+                            if ai_reply:
+                                logger.info(f"✨ NVIDIA ({model_name}) 成功")
+                                used_provider = "nvidia"
+                                break
+                        except Exception as nv_err:
+                            logger.warning(f"⚠️ NVIDIA ({model_name}) 失敗: {nv_err}")
+
+                # ───【Gemini】Agent：lite 優先；一般：主 flash 優先───
                 if os.getenv("GEMINI_API_KEY") and not ai_reply:
-                    gemini_models = [
-                        "gemini-3.8-flash",
-                        "gemini-3.7-flash",
-                        "gemini-3.6-flash",
-                        "gemini-3.5-flash",
-                        "gemini-3-flash",
-                        "gemini-2.5-flash",
-                        "gemini-3.5-flash-lite",
-                        "gemini-3.1-flash-lite",
-                    ]
+                    if is_agent:
+                        gemini_models = [
+                            "gemini-3.5-flash-lite",
+                            "gemini-3.1-flash-lite",
+                            "gemini-2.5-flash",
+                            "gemini-3-flash",
+                            "gemini-3.5-flash",
+                            "gemini-3.6-flash",
+                            "gemini-3.7-flash",
+                            "gemini-3.8-flash",
+                        ]
+                    else:
+                        gemini_models = [
+                            "gemini-3.8-flash",
+                            "gemini-3.7-flash",
+                            "gemini-3.6-flash",
+                            "gemini-3.5-flash",
+                            "gemini-3-flash",
+                            "gemini-2.5-flash",
+                            "gemini-3.5-flash-lite",
+                            "gemini-3.1-flash-lite",
+                        ]
+                    tag = "agent" if is_agent else "chat"
                     for model_name in gemini_models:
                         try:
-                            logger.info(f"🤖 [1/2] 請求直連 Gemini API ({model_name})...")
+                            logger.info(f"🤖 [{tag}/Gemini] ({model_name})...")
                             ai_reply, tool_embeds, tool_views = await run_agent_completion(
                                 gemini_client,
                                 model_name,
@@ -7313,30 +7364,48 @@ async def on_message(message: discord.Message):
                                 use_tools,
                             )
                             if ai_reply:
-                                logger.info(f"✨ [第一防線] 直連 Gemini ({model_name}) 成功！")
-                                if model_name in [
+                                logger.info(f"✨ Gemini ({model_name}) 成功")
+                                if model_name in (
                                     "gemini-3.8-flash",
                                     "gemini-3.7-flash",
                                     "gemini-3.6-flash",
                                     "gemini-3.5-flash",
                                     "gemini-3-flash",
                                     "gemini-2.5-flash",
-                                ]:
+                                ):
                                     used_provider = "gemini_loop"
                                 else:
                                     used_provider = "gemini_lite"
                                 break
                         except Exception as gemini_err:
-                            logger.warning(
-                                f"⚠️ [第一防線] Gemini ({model_name}) 直連失敗: {gemini_err}，準備切換下一順位..."
-                            )
+                            logger.warning(f"⚠️ Gemini ({model_name}) 失敗: {gemini_err}")
 
-                # ───【第二防線：Groq API 終極備援】───
+                # ───【Agent 失敗才補 NVIDIA（可選）】───
+                if is_agent and (nvidia_client is not None) and not ai_reply:
+                    for model_name in (
+                        "nvidia/nemotron-3-super-120b-a12b",
+                        "deepseek-ai/deepseek-v4.1-flash",
+                    ):
+                        try:
+                            logger.info(f"🤖 [agent/NV fallback] ({model_name})...")
+                            ai_reply, tool_embeds, tool_views = await run_agent_completion(
+                                nvidia_client,
+                                model_name,
+                                ai_messages,
+                                message.guild,
+                                message.author,
+                                use_tools,
+                            )
+                            if ai_reply:
+                                used_provider = "nvidia"
+                                break
+                        except Exception as nv_err:
+                            logger.warning(f"⚠️ NVIDIA fallback 失敗: {nv_err}")
+
+                # ───【最後：Groq】───
                 if not ai_reply:
                     try:
-                        logger.info(
-                            "🤖 [2/2] 前方失敗！觸發最終底線，請求 Groq API (llama-3.3-70b-versatile)..."
-                        )
+                        logger.info("🤖 [Groq] llama-3.3-70b-versatile...")
                         ai_reply, tool_embeds, tool_views = await run_agent_completion(
                             groq_client,
                             "llama-3.3-70b-versatile",
@@ -7347,29 +7416,25 @@ async def on_message(message: discord.Message):
                             max_tokens=600,
                         )
                         if ai_reply:
-                            logger.info("✨ [第二防線] Groq 終極防線救援成功！")
                             used_provider = "groq"
                     except Exception as groq_err:
-                        logger.error(f"❌ [第二防線] Groq 也失敗了: {groq_err}")
+                        logger.error(f"❌ Groq 失敗: {groq_err}")
 
                 if not ai_reply:
-                    logger.error("❌ [核心崩潰] Gemini 與 Groq API 管道於本次請求中全數癱瘓。")
                     await message.reply("❌ 67+AI suck. Try again later.")
                     return
 
-                if used_provider not in ["gemini_loop", "gemini_lite"] and len(ai_reply) > 700:
-                    ai_reply = ai_reply[:697] + "..."
-
+                if used_provider == "groq" and len(ai_reply) > 1400:
+                    ai_reply = ai_reply[:1397] + "..."
                 no_net = "" if has_web_search else ", No internet search"
-    
+
                 try:
-                    if tool_views:  # 這裡是 list[ui.Container]
+                    if tool_views:
                         view = ui.LayoutView(timeout=None)
                         body = (ai_reply or "").strip() or "\u200b"
                         for i in range(0, len(body), 4000):
                             view.add_item(ui.TextDisplay(body[i : i + 4000]))
                         view.add_item(ui.TextDisplay("\u200b"))
-                        # 不要紫色 67+AI 浮水印
                         for container in tool_views:
                             view.add_item(container)
                         await message.reply(view=view)
@@ -7380,8 +7445,9 @@ async def on_message(message: discord.Message):
                             embeds=tool_embeds[:10],
                         )
                     else:
-                        # 一般 AI 問答：本文 + 紫色 67+AI 浮水印
-                        if used_provider == "gemini_loop":
+                        if used_provider == "nvidia":
+                            ver = f"3.0 loop{no_net}"
+                        elif used_provider == "gemini_loop":
                             ver = f"2.8 loop{no_net}"
                         elif used_provider == "gemini_lite":
                             ver = f"2.5a{no_net}"
@@ -7404,10 +7470,8 @@ async def on_message(message: discord.Message):
 
                 except Exception as e:
                     logger.error(f"[Agent 回覆發送失敗]: {e}")
-
         except Exception as e:
             logger.error(f"❌ AI 處理過程發生錯誤: {e}")
-
         finally:
             if "active_ai_tasks" in globals() and message.id in globals()["active_ai_tasks"]:
                 globals()["active_ai_tasks"].pop(message.id, None)
