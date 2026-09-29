@@ -59,12 +59,17 @@
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       gap: 12px; padding: 48px 16px; color: var(--muted); font-size: .95rem;
     }
+    /* display:flex on .loading-box overrides native [hidden] — force hide */
+    #loadingBox[hidden],
+    .loading-box[hidden],
+    #mainContent[hidden] {
+      display: none !important;
+    }
     .spinner {
       width: 28px; height: 28px; border: 3px solid #2a2d36; border-top-color: #f7b0b8;
       border-radius: 50%; animation: spin .7s linear infinite;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
-    #mainContent[hidden] { display: none !important; }
     .unsaved-bar{
       position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);
       width:min(720px,calc(100% - 24px));
@@ -173,8 +178,12 @@
     }
 
     function showMain() {
-      document.getElementById("loadingBox").hidden = true;
-      document.getElementById("mainContent").hidden = false;
+      var box = document.getElementById("loadingBox");
+      var main = document.getElementById("mainContent");
+      box.hidden = true;
+      box.style.display = "none";
+      main.hidden = false;
+      main.style.display = "";
     }
 
     document.getElementById("list").onclick = function (e) {
