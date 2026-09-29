@@ -283,6 +283,14 @@ groq_client = AsyncOpenAI(
     base_url="https://api.groq.com/openai/v1"
 )
 
+# NVIDIA NIM
+nvidia_client = None
+if os.getenv("NVIDIA_API_KEY"):
+    nvidia_client = AsyncOpenAI(
+        api_key=os.getenv("NVIDIA_API_KEY"),
+        base_url="https://integrate.api.nvidia.com/v1",
+    )
+
 # 3. Kimi（Moonshot）客戶端（第一防線；中國模型，禁止碰政治話題，見下方 POLITICAL_KEYWORDS）
 kimi_client = AsyncOpenAI(
     api_key=os.getenv("KIMI_API_KEY"),   # 或你自己的 KIMI_API_KEY
@@ -7285,7 +7293,7 @@ async def on_message(message: discord.Message):
                 # ===========================================================
                 # 🛡️ ⚔️ 三陣營火線 (NVIDIA -> Gemini -> Groq)
                 # ===========================================================
-                                used_provider = None
+                used_provider = None
                 tool_embeds = []
                 tool_views = []
 
@@ -7310,6 +7318,34 @@ async def on_message(message: discord.Message):
                     seen = set()
                     nvidia_models = [m for m in nvidia_models if not (m in seen or seen.add(m))]
                     for model_name in nvidia_models:
+
+                    # 中國模型：與舊 Kimi 相同，政治題跳過
+                    CHINA_NVIDIA_MODELS = (
+                        "moonshotai/kimi-k3",
+                        "z-ai/glm-5.3",
+                        "deepseek-ai/deepseek-v4.1-flash",
+                        # 若之後加其他中國系 ID，一併放這裡
+                    )
+                    
+                    # ……組成 nvidia_models 之後：
+                    
+                    for model_name in nvidia_models:
+                        if model_name in CHINA_NVIDIA_MODELS and is_political_topic(clean_content):
+                            logger.info(
+                                f"🚫 政治相關，跳過中國模型 NVIDIA ({model_name})"
+                            )
+                            continue
+                        try:
+                            logger.info(f"🤖 [chat/NV] ({model_name})...")
+                            ai_reply, tool_embeds, tool_views = await run_agent_completion(
+                                nvidia_client,
+                                model_name,
+                                ai_messages,
+                                message.guild,
+                                message.author,
+                                use_tools,
+                            )
+                            # …後續不變
                         try:
                             logger.info(f"🤖 [chat/NV] ({model_name})...")
                             ai_reply, tool_embeds, tool_views = await run_agent_completion(
