@@ -514,6 +514,86 @@ def _cache_bot_message(msg, text: str, source: str, by: str | None = None):
     while len(BOT_MSG_META) > AI_REPLY_CACHE_MAX:
         BOT_MSG_META.pop(next(iter(BOT_MSG_META)))
 
+_BOT_IDENTITY_CACHE = {"ts": 0.0, "text": ""}
+_BOT_IDENTITY_TTL = 300  # 秒，官方資料最多約 5 分鐘舊
+
+async def get_bot_identity_blurb(guild: discord.Guild | None = None) -> str:
+    """從 Discord 即時（含短快取）組出「我是誰」給 system prompt。"""
+    now = time.time()
+    # 公會暱稱會變：有 guild 時 key 分開，或乾脆每次只快取全域、暱稱外掛
+    cache_key_guild = str(guild.id) if guild else "global"
+    if (
+        _BOT_IDENTITY_CACHE.get("key") == cache_key_guild
+        and now - _BOT_IDENTITY_CACHE["ts"] < _BOT_IDENTITY_TTL
+        and _BOT_IDENTITY_CACHE["text"]
+    ):
+        return _BOT_IDENTITY_CACHE["text"]
+
+    u = bot.user
+    if not u:
+        return "Bot identity unavailable."
+
+    name = u.name
+    global_name = getattr(u, "global_name", None) or u.display_name
+    avatar = u.display_avatar.url if u.display_avatar else ""
+    lines = [
+        f"Bot username: {name}",
+        f"Bot display name: {global_name}",
+        f"Bot user ID: {u.id}",
+    ]
+    if avatar:
+        lines.append(f"Avatar URL: {avatar}")
+
+    # Application bio + install count（官方）
+    bio = ""
+    approx_users = None
+    try:
+        app = bot.application
+        if app is None or not getattr(app, "description", None):
+            app = await bot.application_info()
+        if app:
+            bio = (app.description or "").strip()
+            approx_users = getattr(app, "approximate_user_install_count", None)
+            if approx_users is None:
+                approx_users = getattr(app, "approximate_guild_count", None)
+    except Exception as e:
+        logger.warning(f"application_info failed: {e}")
+
+    if bio:
+        lines.append(f"Application bio/description: {bio}")
+    else:
+        lines.append("Application bio/description: (empty)")
+
+    if approx_users is not None:
+        lines.append(f"Approximate install/user count (Discord): {approx_users}")
+
+    # 目前連線規模（gateway，非官方「總用戶」唯一來源，但實用）
+    try:
+        gcount = len(bot.guilds)
+        # member_count 可能是近似值；大型 bot 加總即可
+        mcount = sum(getattr(g, "member_count", 0) or 0 for g in bot.guilds)
+        lines.append(f"Servers currently connected: {gcount}")
+        lines.append(f"Approx. total members across those servers: {mcount}")
+    except Exception:
+        pass
+
+    if guild and guild.me:
+        nick = guild.me.nick
+        lines.append(
+            f"Nickname in this server: {nick if nick else '(none, using display name)'}"
+        )
+
+    try:
+        lines.append(f"Gateway latency ms: {round(bot.latency * 1000)}")
+    except Exception:
+        pass
+
+    text = "\n".join(lines)
+    _BOT_IDENTITY_CACHE["ts"] = now
+    _BOT_IDENTITY_CACHE["key"] = cache_key_guild
+    _BOT_IDENTITY_CACHE["text"] = text
+    return text
+
 # =================================================================
 # 🕵️ 67+Agent：AI 可呼叫的管理工具
 # =================================================================
