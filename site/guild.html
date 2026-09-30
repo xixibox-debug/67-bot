@@ -85,11 +85,11 @@
     <div class="cat">
       <div class="cat-title">Activity</div>
       <div class="card">
-        <button type="button" class="row soon">
+        <button type="button" class="row" data-href="level">
           <div class="row-ico"><span class="material-symbols-outlined">military_tech</span></div>
           <div class="row-body">
-            <div class="row-title">Level system <span class="badge">Soon</span></div>
-            <div class="row-desc">XP, roles, rewards</div>
+            <div class="row-title">Level system</div>
+            <div class="row-desc">Level-up message, channel, admin XP, role rewards</div>
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
@@ -192,6 +192,7 @@
         if (href === "welcome") location.href = "/guild-welcome.html?" + q();
         if (href === "auto-reaction") location.href = "/guild-auto-reaction.html?" + q();
         if (href === "time-message") location.href = "/guild-time-message.html?" + q();
+        if (href === "level") location.href = "/guild-level.html?" + q();
       });
     });
   </script>
