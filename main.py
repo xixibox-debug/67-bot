@@ -23,10 +23,12 @@ from openai import AsyncOpenAI
 # =================================================================
 WATCHING_STATUSES = [
     "67",
-    "/settings",
-    "Six Seven",
-    "24/7 Auto Mute",
-    "Introducing 67+AI"
+    "/settings is outdated",
+    "Your server is burning down?",
+    "Someone need a auto mute",
+    "Devs are delaying 67+AI (3) again",
+    "Lonely afking...",
+    "Why there is Never Gonna Give u Up again?"
 ]
 
 DB_PATH = os.getenv("DATABASE_PATH", "data/bot.db")
@@ -1279,6 +1281,16 @@ def init_db():
         """)
         cursor.execute("DROP TABLE economy_old")
         conn.commit()
+
+        # 舊 DB 已有 economy + guild_id，但沒有 last_rob → 補欄（不重建、不歸零）
+    cursor.execute("PRAGMA table_info(economy)")
+    eco_cols = {c[1] for c in cursor.fetchall()}
+    if "last_rob" not in eco_cols:
+        cursor.execute(
+            "ALTER TABLE economy ADD COLUMN last_rob INTEGER DEFAULT 0"
+        )
+        conn.commit()
+        
     # 🎯 新增：建立等級身分組獎勵配置表
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS level_roles (
@@ -2675,7 +2687,7 @@ class SixSevenBot(commands.Bot):
             except Exception as e:
                 logger.warning(f"[Turso] setup skip: {e}")
 
-    @tasks.loop(seconds=60)
+    @tasks.loop(seconds=10)
     async def rotate_status(self):
         await self.wait_until_ready()
         self.status_index = (self.status_index + 1) % len(WATCHING_STATUSES)
@@ -2686,7 +2698,7 @@ class SixSevenBot(commands.Bot):
             )
         )
 
-    @tasks.loop(seconds=60)
+    @tasks.loop(seconds=180)
     async def status_heartbeat(self):
         await self.wait_until_ready()
         url = (os.getenv("STATUS_HEARTBEAT_URL") or "").strip()
