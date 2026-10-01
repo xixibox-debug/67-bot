@@ -1,10 +1,11 @@
 import { getCookie, openSession } from "../_lib/session.js";
-
-function kvKey(guildId) {
-  return "level:" + guildId;
-}
-
-const PENDING_KEY = "sync_pending";
+import {
+  tursoConfigured,
+  tursoExecute,
+  tursoBatch,
+  ensureLevelSchema,
+  touchSyncMeta,
+} from "../_lib/turso.js";
 
 async function requireSession(request, env) {
   const raw = getCookie(request, "session");
@@ -42,7 +43,7 @@ function normalizeRoles(list) {
     const role_id = String(r.role_id || "").trim();
     if (!Number.isFinite(level) || level < 1 || level > 10000) continue;
     if (!/^\d{17,20}$/.test(role_id)) continue;
-    const key = level + ":" + role_id;
+    const key = String(level);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({ level, role_id });
@@ -51,26 +52,71 @@ function normalizeRoles(list) {
   return out;
 }
 
-/** Merge level settings into sync_pending for next bot heartbeat. */
-async function queuePending(env, guildId, levelup, roles) {
-  let pending = {
-    auto_reactions: {},
-    time_messages: {},
-    levelup: {},
-    level_roles: {},
-  };
-  try {
-    const raw = await env.STATUS_KV.get(PENDING_KEY);
-    if (raw) pending = { ...pending, ...JSON.parse(raw) };
-    if (!pending.auto_reactions) pending.auto_reactions = {};
-    if (!pending.time_messages) pending.time_messages = {};
-    if (!pending.levelup) pending.levelup = {};
-    if (!pending.level_roles) pending.level_roles = {};
-  } catch (_) {}
-  pending.levelup[guildId] = levelup;
-  pending.level_roles[guildId] = roles;
-  pending.updated_at = Date.now();
-  await env.STATUS_KV.put(PENDING_KEY, JSON.stringify(pending));
+function rowToObj(columns, row) {
+  const o = {};
+  columns.forEach((c, i) => {
+    o[c] = row[i];
+  });
+  return o;
+}
+
+async function readLevelFromTurso(env, guildId) {
+  await ensureLevelSchema(env);
+  const up = await tursoExecute(
+    env,
+    "SELECT channel_id, message, reply_mode, admin_xp_per_level FROM levelup WHERE guild_id = ?",
+    [guildId]
+  );
+  let levelup = normalizeLevelup({});
+  if (up.rows && up.rows[0]) {
+    levelup = normalizeLevelup(rowToObj(up.columns, up.rows[0]));
+  }
+  const rr = await tursoExecute(
+    env,
+    "SELECT level, role_id FROM level_roles WHERE guild_id = ? ORDER BY level ASC",
+    [guildId]
+  );
+  const roles = normalizeRoles(
+    (rr.rows || []).map((row) => rowToObj(rr.columns, row))
+  );
+  return { levelup, roles };
+}
+
+async function writeLevelToTurso(env, guildId, levelup, roles, source) {
+  await ensureLevelSchema(env);
+  const stmts = [
+    {
+      sql: `INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id) DO UPDATE SET
+              channel_id = excluded.channel_id,
+              message = excluded.message,
+              reply_mode = excluded.reply_mode,
+              admin_xp_per_level = excluded.admin_xp_per_level`,
+      args: [
+        guildId,
+        levelup.channel_id,
+        levelup.message,
+        levelup.reply_mode,
+        levelup.admin_xp_per_level,
+      ],
+    },
+    {
+      sql: "DELETE FROM level_roles WHERE guild_id = ?",
+      args: [guildId],
+    },
+  ];
+  for (const r of roles) {
+    stmts.push({
+      sql: "INSERT INTO level_roles (guild_id, level, role_id) VALUES (?, ?, ?)",
+      args: [guildId, r.level, r.role_id],
+    });
+  }
+  await tursoBatch(env, stmts);
+  const ts = await touchSyncMeta(env, "level", guildId, source);
+  await touchSyncMeta(env, "levelup", guildId, source);
+  await touchSyncMeta(env, "level_roles", guildId, source);
+  return ts;
 }
 
 export async function onRequestGet(context) {
@@ -82,28 +128,31 @@ export async function onRequestGet(context) {
   const guildId = (url.searchParams.get("guild_id") || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!env.STATUS_KV) {
+  if (!tursoConfigured(env)) {
     return json({
       ok: true,
       guild_id: guildId,
       levelup: normalizeLevelup({}),
       roles: [],
-      warning: "no_kv",
+      warning: "turso_not_configured",
+      source: "empty",
     });
   }
 
   try {
-    const raw = await env.STATUS_KV.get(kvKey(guildId));
-    let levelup = normalizeLevelup({});
-    let roles = [];
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      levelup = normalizeLevelup(parsed.levelup || parsed);
-      roles = normalizeRoles(parsed.roles || parsed.level_roles || []);
-    }
-    return json({ ok: true, guild_id: guildId, levelup, roles });
+    const { levelup, roles } = await readLevelFromTurso(env, guildId);
+    return json({
+      ok: true,
+      guild_id: guildId,
+      levelup,
+      roles,
+      source: "turso",
+    });
   } catch (e) {
-    return json({ error: "kv_read_failed", message: String(e) }, 500);
+    return json(
+      { error: "turso_read_failed", message: String(e && e.message ? e.message : e) },
+      500
+    );
   }
 }
 
@@ -125,21 +174,37 @@ export async function onRequestPost(context) {
   const levelup = normalizeLevelup(body.levelup || body);
   const roles = normalizeRoles(body.roles || body.level_roles || []);
 
-  if (!env.STATUS_KV) {
-    return json({ error: "no_kv", message: "STATUS_KV binding missing" }, 500);
+  if (!tursoConfigured(env)) {
+    return json(
+      {
+        error: "turso_not_configured",
+        message: "Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN on Pages",
+      },
+      500
+    );
   }
 
   try {
-    const payload = {
+    const updated_at = await writeLevelToTurso(
+      env,
+      guildId,
       levelup,
       roles,
-      updated_at: Date.now(),
+      "dashboard"
+    );
+    return json({
+      ok: true,
+      guild_id: guildId,
+      levelup,
+      roles,
+      source: "turso",
+      updated_at,
       updated_by: String(session.id),
-    };
-    await env.STATUS_KV.put(kvKey(guildId), JSON.stringify(payload));
-    await queuePending(env, guildId, levelup, roles);
-    return json({ ok: true, guild_id: guildId, levelup, roles, queued: true });
+    });
   } catch (e) {
-    return json({ error: "kv_write_failed", message: String(e) }, 500);
+    return json(
+      { error: "turso_write_failed", message: String(e && e.message ? e.message : e) },
+      500
+    );
   }
 }
