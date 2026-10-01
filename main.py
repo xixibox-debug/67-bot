@@ -2741,7 +2741,8 @@ class SixSevenBot(commands.Bot):
             for cid, msg in rows:
                 channel = self.get_channel(int(cid)) or await self.fetch_channel(int(cid))
                 if channel and is_feature_enabled(channel.guild.id, "timemsg"):
-                    await channel.send(msg)
+                    sent = await channel.send(msg)
+                    _cache_bot_message(sent, msg, source="time_message")
 
     @tasks.loop(minutes=5)
     async def update_server_stats_task(self):
@@ -2808,6 +2809,7 @@ class ManualMsgModal(ui.Modal, title="Send a message with 67 Bot"):
         reply_id_str = (self.reply_id.value.strip() if self.reply_id else "")
 
         async def send_payload(target_msg=None):
+            sent = None
             if self.fake_ai:
                 wm_text = (
                     "-# <:67_plus_AI:1553035960961466368> **67+AI** (2)｜"
@@ -2820,19 +2822,25 @@ class ManualMsgModal(ui.Modal, title="Send a message with 67 Bot"):
                 view.add_item(ui.TextDisplay("\u200b"))
                 view.add_item(ui.Container(ui.TextDisplay(wm_text)))
                 if target_msg is not None:
-                    await target_msg.reply(view=view)
+                    sent = await target_msg.reply(view=view)
                 elif is_real_member:
-                    await channel.send(view=view)
+                    sent = await channel.send(view=view)
                 else:
-                    await interaction.followup.send(view=view)
+                    sent = await interaction.followup.send(view=view)
             else:
                 if target_msg is not None:
-                    await target_msg.reply(content)
+                    sent = await target_msg.reply(content)
                 elif is_real_member:
-                    await channel.send(content)
+                    sent = await channel.send(content)
                 else:
-                    await interaction.followup.send(content)
+                    sent = await interaction.followup.send(content)
 
+            _cache_bot_message(
+                sent,
+                content,
+                source="manualmsg",
+                by=str(interaction.user),
+            )
         if reply_id_str:
             # 表單已依情境隱藏欄位；理論上個人安裝不會走到這
             if not is_real_member:
