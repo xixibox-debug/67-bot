@@ -1,0 +1,150 @@
+/**
+ * Minimal Turso / libSQL HTTP client for Cloudflare Pages Functions.
+ * Env: TURSO_DATABASE_URL (libsql:// or https://), TURSO_AUTH_TOKEN
+ */
+
+function toHttpUrl(url) {
+  let u = String(url || "").trim();
+  if (!u) return "";
+  if (u.startsWith("libsql://")) u = "https://" + u.slice("libsql://".length);
+  else if (u.startsWith("wss://")) u = "https://" + u.slice("wss://".length);
+  else if (u.startsWith("ws://")) u = "http://" + u.slice("ws://".length);
+  if (!u.includes("/v2/pipeline")) {
+    u = u.replace(/\/$/, "") + "/v2/pipeline";
+  }
+  return u;
+}
+
+export function tursoConfigured(env) {
+  return !!(env.TURSO_DATABASE_URL && env.TURSO_AUTH_TOKEN);
+}
+
+function arg(value) {
+  if (value === null || value === undefined) {
+    return { type: "null", value: null };
+  }
+  if (typeof value === "number") {
+    if (Number.isInteger(value)) {
+      return { type: "integer", value: String(value) };
+    }
+    return { type: "float", value: String(value) };
+  }
+  if (typeof value === "boolean") {
+    return { type: "integer", value: value ? "1" : "0" };
+  }
+  return { type: "text", value: String(value) };
+}
+
+/**
+ * Execute one or more statements. Each item: { sql, args?: any[] }
+ * Returns array of result objects: { columns, rows } (rows as arrays)
+ */
+export async function tursoBatch(env, statements) {
+  if (!tursoConfigured(env)) {
+    throw new Error("turso_not_configured");
+  }
+  const url = toHttpUrl(env.TURSO_DATABASE_URL);
+  const requests = statements.map((s) => ({
+    type: "execute",
+    stmt: {
+      sql: s.sql,
+      args: (s.args || []).map(arg),
+    },
+  }));
+  requests.push({ type: "close" });
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + env.TURSO_AUTH_TOKEN,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ requests }),
+  });
+
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg =
+      body?.error || body?.message || JSON.stringify(body).slice(0, 300);
+    throw new Error("turso_http_" + res.status + ": " + msg);
+  }
+
+  const results = [];
+  const list = body.results || body.result || [];
+  for (const item of list) {
+    if (item.type === "error" || item.error) {
+      throw new Error(
+        "turso_stmt: " +
+          (item.error?.message || item.message || JSON.stringify(item))
+      );
+    }
+    const r = item.response?.result || item.result;
+    if (!r) continue;
+    const cols = (r.cols || r.columns || []).map((c) =>
+      typeof c === "string" ? c : c.name || c.colnames || ""
+    );
+    const rowsRaw = r.rows || [];
+    const rows = rowsRaw.map((row) => {
+      if (!Array.isArray(row)) return row;
+      return row.map((cell) => {
+        if (cell && typeof cell === "object" && "value" in cell) {
+          return cell.value;
+        }
+        return cell;
+      });
+    });
+    results.push({ columns: cols, rows });
+  }
+  return results;
+}
+
+export async function tursoExecute(env, sql, args = []) {
+  const results = await tursoBatch(env, [{ sql, args }]);
+  return results[0] || { columns: [], rows: [] };
+}
+
+/** Ensure sync_meta + level tables exist (idempotent). */
+export async function ensureLevelSchema(env) {
+  await tursoBatch(env, [
+    {
+      sql: `CREATE TABLE IF NOT EXISTS levelup (
+        guild_id TEXT PRIMARY KEY,
+        channel_id TEXT,
+        message TEXT,
+        reply_mode INTEGER DEFAULT 0,
+        admin_xp_per_level INTEGER DEFAULT 500
+      )`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS level_roles (
+        guild_id TEXT,
+        level INTEGER,
+        role_id TEXT,
+        PRIMARY KEY (guild_id, level)
+      )`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS sync_meta (
+        scope TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        source TEXT,
+        PRIMARY KEY (scope, guild_id)
+      )`,
+    },
+  ]);
+}
+
+export async function touchSyncMeta(env, scope, guildId, source) {
+  const now = Date.now();
+  await tursoExecute(
+    env,
+    `INSERT INTO sync_meta (scope, guild_id, updated_at, source)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(scope, guild_id) DO UPDATE SET
+       updated_at = excluded.updated_at,
+       source = excluded.source`,
+    [scope, String(guildId), now, source || "dashboard"]
+  );
+  return now;
+}
