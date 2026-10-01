@@ -82,8 +82,7 @@ TURSO_SETTINGS_TABLES = (
     "paid_features",
     "welcome",
     "welcome_roles",
-    "levelup",
-    "level_roles",
+    # levelup / level_roles 改走 push_level_guild / pull_level，勿整表 DELETE
     "streaks_settings",
     "streaks_roles",
     "counting_settings",
@@ -2849,6 +2848,9 @@ class SixSevenBot(commands.Bot):
                 turso_ensure_schema()
                 if not self.turso_progress_sync.is_running():
                     self.turso_progress_sync.start()
+                if not self.turso_settings_pull.is_running():
+                    self.turso_settings_pull.start()
+                # 啟動時可選：整表推一次（已不含 levelup/level_roles）
                 asyncio.create_task(asyncio.to_thread(sync_settings_to_turso))
             except Exception as e:
                 logger.warning(f"[Turso] setup skip: {e}")
@@ -3228,8 +3230,9 @@ class LevelMessageModal(ui.Modal, title="Set Level Up Message"):
         reply_mode = row[1] if row else 0
         cursor.execute("INSERT OR REPLACE INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, ?)", (str(interaction.guild_id), cid, self.level_msg.value, reply_mode))
         conn.commit(); conn.close()
-        preview = parse_placeholders(self.level_msg.value, interaction.user, interaction.guild, extra={"level": "5"})
-        await interaction.response.send_message(f"✅ **Message Saved!** Preview: {preview}", ephemeral=True)
+        schedule_level_push(interaction.guild_id)
+        preview = parse_placeholders(...)
+        await interaction.response.send_message(...)
 
 
 class AdminXpModal(ui.Modal, title="Set Admin XP Per Level"):
@@ -3250,9 +3253,9 @@ class AdminXpModal(ui.Modal, title="Set Admin XP Per Level"):
             (str(interaction.guild_id), val)
         )
         conn.commit(); conn.close()
+        schedule_level_push(interaction.guild_id)
         embed = self.view.build_embed(interaction.guild)
         await interaction.response.edit_message(embed=embed, view=self.view)
-
 
 class LevelSettingsView(ui.View):
     def __init__(self, guild_id: int = None):
@@ -3330,8 +3333,9 @@ class LevelSettingsView(ui.View):
         # 🎯 選了頻道 = 自動切回「頻道模式」，跟回覆模式互斥
         cursor.execute("INSERT OR REPLACE INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, 0)", (str(interaction.guild_id), str(cid), msg))
         conn.commit(); conn.close()
+        schedule_level_push(interaction.guild_id)
         new_view = LevelSettingsView(interaction.guild_id)
-        await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
+        await interaction.response.edit_message(...)
 
     @ui.button(label="🔀 Switch to Reply Mode", style=discord.ButtonStyle.secondary, row=2)
     async def toggle_dest(self, interaction: discord.Interaction, button: ui.Button):
@@ -3344,8 +3348,9 @@ class LevelSettingsView(ui.View):
         new_mode = 0 if cur_mode else 1
         cursor.execute("INSERT OR REPLACE INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, ?)", (str(interaction.guild_id), cid, msg, new_mode))
         conn.commit(); conn.close()
+        schedule_level_push(interaction.guild_id)
         new_view = LevelSettingsView(interaction.guild_id)
-        await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
+        await interaction.response.edit_message(...)
 
     @ui.button(label="🎭 Give role to selected level", style=discord.ButtonStyle.blurple, row=2)
     async def go_level_role(self, interaction: discord.Interaction, button: ui.Button):
@@ -3384,7 +3389,8 @@ class LevelRoleModal(ui.Modal, title="Set give role to select level"):
         cursor.execute("INSERT OR REPLACE INTO level_roles (guild_id, level, role_id) VALUES (?, ?, ?)", 
                        (str(interaction.guild.id), lvl, str(self.role.id)))
         conn.commit(); conn.close()
-        await interaction.response.send_message(f"✅ Saved. When user reach **Lv. {lvl}** will received role {self.role.mention}", ephemeral=True)
+        schedule_level_push(interaction.guild.id)
+        await interaction.response.send_message(f"✅ Saved. ...")
 
 class LevelRoleSettingsView(ui.View):
     def __init__(self, original_view: 'LevelSettingsView'):
