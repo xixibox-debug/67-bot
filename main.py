@@ -8116,7 +8116,7 @@ async def on_message(message: discord.Message):
 
                 no_net = "" if has_web_search else ", No internet search"
 
-                 try:
+                try:
                     if tool_views:
                         view = ui.LayoutView(timeout=None)
                         body = (ai_reply or "").strip() or "\u200b"
