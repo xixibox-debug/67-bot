@@ -7968,7 +7968,8 @@ async def on_message(message: discord.Message):
                 is_agent = bool(use_tools)
 
                 # ───【防線 A：非 Agent → NVIDIA】───
-                if (not is_agent) and (nvidia_client is not None) and not ai_reply:
+# 原本：if (not is_agent) and (nvidia_client is not None) and not ai_reply:
+                if (nvidia_client is not None) and not ai_reply:
                     nvidia_models = []
                     env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
                     if env_m:
@@ -8013,30 +8014,19 @@ async def on_message(message: discord.Message):
                         except Exception as nv_err:
                             logger.warning(f"⚠️ NVIDIA ({model_name}) 失敗: {nv_err}")
 
-                # ───【Gemini】Agent：lite 優先；一般：主 flash───
+                # ───【Gemini】Agent / 一般聊天同一順序（不因 Agent 掉 lite）───
                 if os.getenv("GEMINI_API_KEY") and not ai_reply:
-                    if is_agent:
-                        gemini_models = [
-                            "gemini-3.5-flash-lite",
-                            "gemini-3.1-flash-lite",
-                            "gemini-2.5-flash",
-                            "gemini-3-flash",
-                            "gemini-3.5-flash",
-                            "gemini-3.6-flash",
-                            "gemini-3.7-flash",
-                            "gemini-3.8-flash",
-                        ]
-                    else:
-                        gemini_models = [
-                            "gemini-3.8-flash",
-                            "gemini-3.7-flash",
-                            "gemini-3.6-flash",
-                            "gemini-3.5-flash",
-                            "gemini-3-flash",
-                            "gemini-2.5-flash",
-                            "gemini-3.5-flash-lite",
-                            "gemini-3.1-flash-lite",
-                        ]
+                    gemini_models = [
+                        "gemini-3.8-flash",
+                        "gemini-3.7-flash",
+                        "gemini-3.6-flash",
+                        "gemini-3.5-flash",
+                        "gemini-3-flash",
+                        "gemini-2.5-flash",
+                        "gemini-3.5-flash-lite",
+                        "gemini-3.1-flash-lite",
+                    ]
+                    
                     tag = "agent" if is_agent else "chat"
                     for model_name in gemini_models:
                         try:
@@ -8126,7 +8116,7 @@ async def on_message(message: discord.Message):
 
                 no_net = "" if has_web_search else ", No internet search"
 
-                try:
+                 try:
                     if tool_views:
                         view = ui.LayoutView(timeout=None)
                         body = (ai_reply or "").strip() or "\u200b"
@@ -8135,23 +8125,20 @@ async def on_message(message: discord.Message):
                         view.add_item(ui.TextDisplay("\u200b"))
                         for container in tool_views:
                             view.add_item(container)
-                        await message.reply(view=view, allowed_mentions=SAFE_MENTIONS)
-                        # ✅ 加在這裡（發送成功後）
                         sent = await message.reply(view=view, allowed_mentions=SAFE_MENTIONS)
                         _cache_bot_message(sent, ai_reply, source="ai")
 
                     elif tool_embeds:
-                        await message.reply(
+                        sent = await message.reply(
                             content=ai_reply,
                             embeds=tool_embeds[:10],
                             allowed_mentions=SAFE_MENTIONS,
                         )
-                        # ✅ 加在這裡（發送成功後）
-                        sent = await message.reply(view=view, allowed_mentions=SAFE_MENTIONS)
                         _cache_bot_message(sent, ai_reply, source="ai")
+
                     else:
                         if used_provider == "nvidia":
-                            ver = f"3.0 loop{no_net}"
+                            ver = f"3 Preview{no_net}"
                         elif used_provider == "gemini_loop":
                             ver = f"2.8 loop{no_net}"
                         elif used_provider == "gemini_lite":
@@ -8171,8 +8158,6 @@ async def on_message(message: discord.Message):
                             view.add_item(ui.TextDisplay(body[i : i + 4000]))
                         view.add_item(ui.TextDisplay("\u200b"))
                         view.add_item(ui.Container(ui.TextDisplay(wm_text)))
-                        await message.reply(view=view, allowed_mentions=SAFE_MENTIONS)
-                        # ✅ 加在這裡（發送成功後）
                         sent = await message.reply(view=view, allowed_mentions=SAFE_MENTIONS)
                         _cache_bot_message(sent, ai_reply, source="ai")
 
