@@ -269,6 +269,172 @@ def schedule_settings_sync() -> None:
         except Exception as e:
             logger.warning(f"[Turso] schedule settings: {e}")
 
+# ---------- Turso 雙向：Level（dashboard ↔ 本機）----------
+_turso_last_pull_ms = 0
+
+def turso_ensure_sync_meta(client) -> None:
+    client.execute(
+        """CREATE TABLE IF NOT EXISTS sync_meta (
+            scope TEXT NOT NULL,
+            guild_id TEXT NOT NULL,
+            updated_at INTEGER NOT NULL,
+            source TEXT,
+            PRIMARY KEY (scope, guild_id)
+        )"""
+    )
+
+def turso_touch_meta(scope: str, guild_id: str, source: str = "bot") -> None:
+    client = _get_turso()
+    if client is None:
+        return
+    try:
+        turso_ensure_sync_meta(client)
+        now = int(time.time() * 1000)
+        client.execute(
+            """INSERT INTO sync_meta (scope, guild_id, updated_at, source)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(scope, guild_id) DO UPDATE SET
+                 updated_at=excluded.updated_at, source=excluded.source""",
+            [scope, str(guild_id), now, source],
+        )
+    except Exception as e:
+        logger.warning(f"[Turso] touch_meta: {e}")
+
+def push_level_guild_to_turso(guild_id: str) -> None:
+    """本機 level 設定 → Turso（只動該服，不做整表 DELETE）。"""
+    client = _get_turso()
+    if client is None:
+        return
+    gid = str(guild_id)
+    try:
+        turso_ensure_schema()
+        turso_ensure_sync_meta(client)
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT channel_id, message, reply_mode, admin_xp_per_level FROM levelup WHERE guild_id=?",
+            (gid,),
+        )
+        row = cur.fetchone()
+        cur.execute(
+            "SELECT level, role_id FROM level_roles WHERE guild_id=? ORDER BY level",
+            (gid,),
+        )
+        roles = cur.fetchall()
+        conn.close()
+
+        if row:
+            channel_id, message, reply_mode, admin_xp = row
+            client.execute(
+                """INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(guild_id) DO UPDATE SET
+                     channel_id=excluded.channel_id, message=excluded.message,
+                     reply_mode=excluded.reply_mode, admin_xp_per_level=excluded.admin_xp_per_level""",
+                [gid, channel_id or "", message or "", int(reply_mode or 0), int(admin_xp or 500)],
+            )
+        client.execute("DELETE FROM level_roles WHERE guild_id = ?", [gid])
+        for lvl, rid in roles:
+            client.execute(
+                "INSERT INTO level_roles (guild_id, level, role_id) VALUES (?, ?, ?)",
+                [gid, int(lvl), str(rid)],
+            )
+        turso_touch_meta("level", gid, "bot")
+        turso_touch_meta("levelup", gid, "bot")
+        turso_touch_meta("level_roles", gid, "bot")
+        logger.info(f"[Turso] pushed level guild={gid}")
+    except Exception as e:
+        logger.warning(f"[Turso] push_level: {e}")
+
+def pull_level_from_turso(since_ms: int | None = None) -> int:
+    """Turso → 本機；回傳這次看到的 max updated_at。"""
+    global _turso_last_pull_ms
+    client = _get_turso()
+    if client is None:
+        return _turso_last_pull_ms
+    try:
+        turso_ensure_schema()
+        turso_ensure_sync_meta(client)
+        since = since_ms if since_ms is not None else _turso_last_pull_ms
+        # 只拉 dashboard 寫入、且比上次新的
+        rs = client.execute(
+            """SELECT guild_id, updated_at, source FROM sync_meta
+               WHERE scope = 'level' AND updated_at > ?
+               ORDER BY updated_at ASC""",
+            [since],
+        )
+        rows = getattr(rs, "rows", None) or (rs if isinstance(rs, list) else [])
+        max_ts = since
+        for r in rows:
+            # libsql_client 可能回 tuple 或 Row
+            if hasattr(r, "keys"):
+                gid, ts, source = r["guild_id"], int(r["updated_at"]), r["source"]
+            else:
+                gid, ts, source = str(r[0]), int(r[1]), (r[2] if len(r) > 2 else "")
+            if source == "bot":
+                max_ts = max(max_ts, ts)
+                continue  # 自己推的不重複拉
+            # levelup
+            up = client.execute(
+                "SELECT channel_id, message, reply_mode, admin_xp_per_level FROM levelup WHERE guild_id=?",
+                [gid],
+            )
+            up_rows = getattr(up, "rows", None) or []
+            conn = sqlite3.connect(DB_PATH)
+            cur = conn.cursor()
+            if up_rows:
+                u = up_rows[0]
+                if hasattr(u, "keys"):
+                    channel_id, message, reply_mode, admin_xp = (
+                        u["channel_id"], u["message"], u["reply_mode"], u["admin_xp_per_level"]
+                    )
+                else:
+                    channel_id, message, reply_mode, admin_xp = u[0], u[1], u[2], u[3]
+                cur.execute(
+                    """INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level)
+                       VALUES (?, ?, ?, ?, ?)
+                       ON CONFLICT(guild_id) DO UPDATE SET
+                         channel_id=excluded.channel_id, message=excluded.message,
+                         reply_mode=excluded.reply_mode, admin_xp_per_level=excluded.admin_xp_per_level""",
+                    (str(gid), channel_id or "", message or "", int(reply_mode or 0), int(admin_xp or 500)),
+                )
+            # roles 整服覆蓋
+            cur.execute("DELETE FROM level_roles WHERE guild_id=?", (str(gid),))
+            rr = client.execute(
+                "SELECT level, role_id FROM level_roles WHERE guild_id=? ORDER BY level",
+                [gid],
+            )
+            for lr in (getattr(rr, "rows", None) or []):
+                if hasattr(lr, "keys"):
+                    lvl, rid = lr["level"], lr["role_id"]
+                else:
+                    lvl, rid = lr[0], lr[1]
+                cur.execute(
+                    "INSERT OR REPLACE INTO level_roles (guild_id, level, role_id) VALUES (?, ?, ?)",
+                    (str(gid), int(lvl), str(rid)),
+                )
+            conn.commit()
+            conn.close()
+            max_ts = max(max_ts, ts)
+            logger.info(f"[Turso] pulled level guild={gid} from dashboard")
+        _turso_last_pull_ms = max_ts
+        return max_ts
+    except Exception as e:
+        logger.warning(f"[Turso] pull_level: {e}")
+        return _turso_last_pull_ms
+
+def schedule_level_push(guild_id) -> None:
+    if not turso_enabled():
+        return
+    try:
+        asyncio.get_event_loop().create_task(
+            asyncio.to_thread(push_level_guild_to_turso, str(guild_id))
+        )
+    except Exception:
+        try:
+            push_level_guild_to_turso(str(guild_id))
+        except Exception as e:
+            logger.warning(f"[Turso] schedule_level_push: {e}")
 # =================================================================
 # 🤖 AI 用戶端初始化 (保留 Gemini 直連與 Groq 備援設定)
 # =================================================================
@@ -2762,6 +2928,16 @@ class SixSevenBot(commands.Bot):
             await asyncio.to_thread(sync_progress_to_turso)
         except Exception as e:
             logger.warning(f"[Turso] progress loop: {e}")
+
+    @tasks.loop(seconds=20)
+    async def turso_settings_pull(self):
+        await self.wait_until_ready()
+        if not turso_enabled():
+            return
+        try:
+            await asyncio.to_thread(pull_level_from_turso)
+        except Exception as e:
+            logger.warning(f"[Turso] settings pull: {e}")
 
 
 bot = SixSevenBot()
