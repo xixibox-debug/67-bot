@@ -3231,8 +3231,16 @@ class LevelMessageModal(ui.Modal, title="Set Level Up Message"):
         cursor.execute("INSERT OR REPLACE INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, ?)", (str(interaction.guild_id), cid, self.level_msg.value, reply_mode))
         conn.commit(); conn.close()
         schedule_level_push(interaction.guild_id)
-        preview = parse_placeholders(...)
-        await interaction.response.send_message(...)
+        preview = parse_placeholders(
+            self.level_msg.value,
+            interaction.user,
+            interaction.guild,
+            extra={"level": "5"},
+        )
+        await interaction.response.send_message(
+            f"✅ **Message Saved!** Preview: {preview}",
+            ephemeral=True,
+        )
 
 
 class AdminXpModal(ui.Modal, title="Set Admin XP Per Level"):
@@ -3335,7 +3343,10 @@ class LevelSettingsView(ui.View):
         conn.commit(); conn.close()
         schedule_level_push(interaction.guild_id)
         new_view = LevelSettingsView(interaction.guild_id)
-        await interaction.response.edit_message(...)
+        await interaction.response.edit_message(
+            embed=new_view.build_embed(interaction.guild),
+            view=new_view,
+        )
 
     @ui.button(label="🔀 Switch to Reply Mode", style=discord.ButtonStyle.secondary, row=2)
     async def toggle_dest(self, interaction: discord.Interaction, button: ui.Button):
@@ -3350,7 +3361,10 @@ class LevelSettingsView(ui.View):
         conn.commit(); conn.close()
         schedule_level_push(interaction.guild_id)
         new_view = LevelSettingsView(interaction.guild_id)
-        await interaction.response.edit_message(...)
+        await interaction.response.edit_message(
+            embed=new_view.build_embed(interaction.guild),
+            view=new_view,
+        )
 
     @ui.button(label="🎭 Give role to selected level", style=discord.ButtonStyle.blurple, row=2)
     async def go_level_role(self, interaction: discord.Interaction, button: ui.Button):
@@ -3390,7 +3404,10 @@ class LevelRoleModal(ui.Modal, title="Set give role to select level"):
                        (str(interaction.guild.id), lvl, str(self.role.id)))
         conn.commit(); conn.close()
         schedule_level_push(interaction.guild.id)
-        await interaction.response.send_message(f"✅ Saved. ...")
+        await interaction.response.send_message(
+            f"✅ Saved. When user reach **Lv. {lvl}** will received role {self.role.mention}",
+            ephemeral=True,
+        )
 
 class LevelRoleSettingsView(ui.View):
     def __init__(self, original_view: 'LevelSettingsView'):
