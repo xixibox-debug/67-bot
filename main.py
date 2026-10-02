@@ -685,10 +685,10 @@ def _cache_bot_message(msg, text: str, source: str, by: str | None = None):
 AI_REPLY_MAX_CHARS = 1800
 # 英文 Google Sans；後備 Noto Sans（無 CJK 需求即可）
 AI_TABLE_FONT_LATIN = os.getenv(
-    "AI_TABLE_FONT_LATIN", "home/container/fonts/GoogleSans-Regular.ttf"
+    "AI_TABLE_FONT_LATIN", "/home/container/fonts/GoogleSans-Regular.ttf"
 )
 AI_TABLE_FONT_CJK = os.getenv(
-    "AI_TABLE_FONT_CJK", "home/container/fonts/NotoSans-Regular.ttf"
+    "AI_TABLE_FONT_CJK", "/home/container/fonts/NotoSans-Regular.ttf"
 )
 AI_TABLE_FONT = os.getenv("AI_TABLE_FONT", AI_TABLE_FONT_CJK)
 
@@ -8512,9 +8512,14 @@ async def on_message(message: discord.Message):
     cleaned = re.sub(r'https?://\S+', '', cleaned)  # 🎯 核心修正：利用正規表達式將所有 http/https 網址抹除，防範網址內含 67 造成誤判
     
     occurrences = cleaned.count("67") + cleaned.count("6️⃣ 7️⃣")
-    if occurrences > 0 and is_autoreply_enabled(message.guild.id):
+    # 有觸發 AI 就不要再 Auto Reply 67!!!!!
+    if (
+        occurrences > 0
+        and is_autoreply_enabled(message.guild.id)
+        and not trigger_ai
+    ):
         await message.reply(f"# {message.author.mention} 67!!!!!")
-
+        
     # =================================================================
     # 📈 3. 經驗值更新、升等檢查、身分組與通知發放
     # =================================================================
