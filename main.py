@@ -8183,8 +8183,8 @@ async def on_message(message: discord.Message):
                     nvidia_models.extend(
                         [
                             # "nvidia/nemotron-3-ultra-550b-a55b",
-                            "deepseek-ai/deepseek-v4.1-flash",
                             "nvidia/nemotron-3-super-120b-a12b",
+                            "deepseek-ai/deepseek-v4.1-flash",
                             "moonshotai/kimi-k3",
                             "z-ai/glm-5.3",
                         ]
