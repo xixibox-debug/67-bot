@@ -858,8 +858,21 @@ def build_ai_reply_view_and_files(
             if not chunk:
                 continue
             text_budget -= len(chunk)
-            for i in range(0, len(chunk), 1800):
-                view.add_item(ui.TextDisplay(chunk[i : i + 1800]))
+
+            # 單獨一行的 --- / *** / ___ → Separator
+            parts = re.split(r"(?m)^\s*(?:-{3,}|\*{3,}|_{3,})\s*$", chunk)
+            first = True
+            for part in parts:
+                piece = (part or "").strip()
+                if not first:
+                    view.add_item(
+                        ui.Separator(spacing=discord.SeparatorSpacing.large)
+                    )
+                first = False
+                if not piece:
+                    continue
+                for i in range(0, len(piece), 1800):
+                    view.add_item(ui.TextDisplay(piece[i : i + 1800]))
 
         elif seg["type"] == "table" and table_i < max_tables:
             try:
@@ -1449,22 +1462,65 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
     return None, "❌ Unknown action."
 
 
-async def run_agent_completion(client, model: str, messages: list, guild, invoker, use_tools: bool, max_tokens: int = None):
+async def run_agent_completion(
+    client,
+    model: str,
+    messages: list,
+    guild,
+    invoker,
+    use_tools: bool,
+    max_tokens: int = None,
+):
     """
     回傳 (ai_reply_text, embeds_list, views_list)
-    embeds = 舊版工具卡；views = 新版 mod LayoutView
     """
-    kwargs = {"model": model, "messages": messages, "temperature": 0.7}
-    if max_tokens:
-        kwargs["max_tokens"] = max_tokens
+    # 預設上限：約 1500～2000 字量級，避免狂生成
+    if max_tokens is None:
+        max_tokens = 800
+
+    kwargs = {
+        "model": model,
+        "messages": messages,
+        "temperature": 0.6,
+        "max_tokens": max_tokens,
+    }
     if use_tools:
         kwargs["tools"] = AGENT_TOOLS
 
-    response = await client.chat.completions.create(**kwargs)
+    # 關掉 reasoning / thinking（NVIDIA / DeepSeek 常見寫法）
+    extra = {}
+    m = (model or "").lower()
+    if "deepseek" in m or "nemotron" in m or "nvidia" in m or "kimi" in m or "glm" in m:
+        extra["chat_template_kwargs"] = {
+            "thinking": False,
+            "enable_thinking": False,
+        }
+        # 部分 NIM 用這個
+        extra["reasoning_effort"] = "none"
+    if extra:
+        kwargs["extra_body"] = extra
+
+    async def _once(**kw):
+        return await client.chat.completions.create(**kw)
+
+    # 單一請求最多 45 秒，逾時換下一個模型
+    try:
+        response = await asyncio.wait_for(_once(**kwargs), timeout=45)
+    except asyncio.TimeoutError:
+        raise TimeoutError(f"model timeout: {model}")
+
     msg = response.choices[0].message
     tool_calls = getattr(msg, "tool_calls", None)
     embeds = []
     views = []
+
+    # 有些模型把思考塞在 content 前後，清掉
+    def _strip_think(s: str | None) -> str | None:
+        if not s:
+            return s
+        s = re.sub(r"<think>[\s\S]*?</think>", "", s, flags=re.I)
+        s = re.sub(r"<thinking>[\s\S]*?</thinking>", "", s, flags=re.I)
+        return s.strip() or None
 
     if use_tools and tool_calls:
         messages.append(msg)
@@ -1482,11 +1538,24 @@ async def run_agent_completion(client, model: str, messages: list, guild, invoke
                 result_text = "Action completed successfully."
             else:
                 result_text = err or "Action failed."
-            messages.append({"role": "tool", "tool_call_id": tc.id, "content": result_text})
-        follow_up = await client.chat.completions.create(model=model, messages=messages, temperature=0.7)
-        ai_reply_text = follow_up.choices[0].message.content
+            messages.append(
+                {"role": "tool", "tool_call_id": tc.id, "content": result_text}
+            )
+        follow_kw = {
+            "model": model,
+            "messages": messages,
+            "temperature": 0.6,
+            "max_tokens": max_tokens,
+        }
+        if extra:
+            follow_kw["extra_body"] = extra
+        follow_up = await asyncio.wait_for(
+            client.chat.completions.create(**follow_kw),
+            timeout=45,
+        )
+        ai_reply_text = _strip_think(follow_up.choices[0].message.content)
     else:
-        ai_reply_text = msg.content
+        ai_reply_text = _strip_think(msg.content)
 
     return ai_reply_text, embeds, views
 ai_cooldowns = {}
@@ -8212,6 +8281,7 @@ async def on_message(message: discord.Message):
                                 message.guild,
                                 message.author,
                                 use_tools,
+                                max_tokens=800,
                             )
                             if ai_reply:
                                 logger.info(f"✨ NVIDIA ({model_name}) 成功")
@@ -8285,6 +8355,7 @@ async def on_message(message: discord.Message):
                                 message.guild,
                                 message.author,
                                 use_tools,
+                                max_tokens=800,
                             )
                             if ai_reply:
                                 used_provider = "nvidia"
