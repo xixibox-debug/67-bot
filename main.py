@@ -681,6 +681,212 @@ def _cache_bot_message(msg, text: str, source: str, by: str | None = None):
     while len(BOT_MSG_META) > AI_REPLY_CACHE_MAX:
         BOT_MSG_META.pop(next(iter(BOT_MSG_META)))
 
+# ---------- AI 回覆：markdown 表 → 圖，同一則 Layout 穿插 ----------
+AI_REPLY_MAX_CHARS = 1800
+# 英文 Google Sans；後備 Noto Sans（無 CJK 需求即可）
+AI_TABLE_FONT_LATIN = os.getenv(
+    "AI_TABLE_FONT_LATIN", "home/container/fonts/GoogleSans-Regular.ttf"
+)
+AI_TABLE_FONT_CJK = os.getenv(
+    "AI_TABLE_FONT_CJK", "home/container/fonts/NotoSans-Regular.ttf"
+)
+AI_TABLE_FONT = os.getenv("AI_TABLE_FONT", AI_TABLE_FONT_CJK)
+
+_CJK_RE = re.compile(
+    r"[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff"
+    r"\uf900-\ufaff\uff00-\uffef\uac00-\ud7af]"
+)
+
+
+def _md_split_row(line: str) -> list[str]:
+    line = line.strip().strip("|")
+    return [c.strip() for c in line.split("|")]
+
+
+def _md_is_sep_row(cells: list[str]) -> bool:
+    return bool(cells) and all(re.fullmatch(r":?-{3,}:?", c or "") for c in cells)
+
+
+def parse_md_segments(text: str) -> list[dict]:
+    """依原文順序拆成 text / table segments。"""
+    text = text or ""
+    lines = text.splitlines(keepends=True)
+    segments: list[dict] = []
+    buf: list[str] = []
+    i = 0
+
+    def flush_text():
+        nonlocal buf
+        if not buf:
+            return
+        content = "".join(buf).strip("\n")
+        if content.strip():
+            segments.append({"type": "text", "content": content})
+        buf = []
+
+    while i < len(lines):
+        line = lines[i]
+        if "|" in line and i + 1 < len(lines) and "|" in lines[i + 1]:
+            h = _md_split_row(line)
+            s = _md_split_row(lines[i + 1])
+            if len(h) >= 2 and _md_is_sep_row(s):
+                flush_text()
+                rows = []
+                j = i + 2
+                while j < len(lines) and "|" in lines[j]:
+                    raw = lines[j].strip()
+                    if not raw:
+                        break
+                    cells = _md_split_row(lines[j])
+                    if _md_is_sep_row(cells):
+                        j += 1
+                        continue
+                    while len(cells) < len(h):
+                        cells.append("")
+                    rows.append(cells[: len(h)])
+                    j += 1
+                segments.append({"type": "table", "headers": h, "rows": rows})
+                i = j
+                continue
+        buf.append(line)
+        i += 1
+    flush_text()
+    return segments
+
+
+def _load_table_fonts(size: int = 18):
+    from PIL import ImageFont
+
+    latin = cjk = None
+    for path in (AI_TABLE_FONT_LATIN, AI_TABLE_FONT):
+        if latin is not None:
+            break
+        try:
+            latin = ImageFont.truetype(path, size)
+        except Exception:
+            pass
+    for path in (AI_TABLE_FONT_CJK, AI_TABLE_FONT):
+        if cjk is not None:
+            break
+        try:
+            cjk = ImageFont.truetype(path, size)
+        except Exception:
+            pass
+    if latin is None and cjk is None:
+        fb = ImageFont.load_default()
+        return fb, fb
+    if latin is None:
+        latin = cjk
+    if cjk is None:
+        cjk = latin
+    return latin, cjk
+
+
+def _pick_font(text: str, font_latin, font_cjk):
+    if _CJK_RE.search(text or ""):
+        return font_cjk
+    return font_latin
+
+
+def render_table_png(
+    headers: list[str],
+    rows: list[list[str]],
+    font_path: str | None = None,
+) -> bytes:
+    from PIL import Image, ImageDraw
+    import io as _io
+
+    font_latin, font_cjk = _load_table_fonts(18)
+    pad, gap = 10, 1
+    data = [headers] + (rows or [])[:25]
+    cols = len(headers)
+    dummy = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+
+    def cell_w(s: str) -> float:
+        f = _pick_font(s, font_latin, font_cjk)
+        return dummy.textlength(str(s)[:80], font=f)
+
+    widths = []
+    for c in range(cols):
+        w = max(cell_w(str(data[r][c])) for r in range(len(data)))
+        widths.append(int(min(280, max(72, w + pad * 2))))
+
+    row_h = 32
+    W = sum(widths) + gap * (cols + 1)
+    H = row_h * len(data) + gap * (len(data) + 1)
+    img = Image.new("RGB", (W, H), (43, 45, 49))
+    draw = ImageDraw.Draw(img)
+    y = gap
+    for ri, row in enumerate(data):
+        x = gap
+        bg = (57, 60, 67) if ri == 0 else ((47, 49, 54) if ri % 2 else (51, 53, 59))
+        for ci, cell in enumerate(row):
+            s = str(cell)[:80]
+            f = _pick_font(s, font_latin, font_cjk)
+            draw.rectangle([x, y, x + widths[ci], y + row_h], fill=bg)
+            draw.text((x + pad, y + 6), s, fill=(242, 243, 245), font=f)
+            x += widths[ci] + gap
+        y += row_h + gap
+
+    buf = _io.BytesIO()
+    img.save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
+def build_ai_reply_view_and_files(
+    ai_reply: str,
+    wm_text: str,
+    *,
+    max_tables: int = 3,
+) -> tuple:
+    """同一則 LayoutView：文字 → 表圖 → 文字 → … → 浮水印。回傳 (view, files)。"""
+    import io as _io
+
+    segments = parse_md_segments(ai_reply)
+    view = ui.LayoutView(timeout=None)
+    files: list = []
+    text_budget = AI_REPLY_MAX_CHARS
+    table_i = 0
+
+    for seg in segments:
+        if seg["type"] == "text":
+            chunk = (seg.get("content") or "").strip()
+            if not chunk:
+                continue
+            if len(chunk) > text_budget:
+                chunk = chunk[: max(0, text_budget - 1)] + "…"
+            if not chunk:
+                continue
+            text_budget -= len(chunk)
+            for i in range(0, len(chunk), 1800):
+                view.add_item(ui.TextDisplay(chunk[i : i + 1800]))
+
+        elif seg["type"] == "table" and table_i < max_tables:
+            try:
+                png = render_table_png(seg["headers"], seg["rows"])
+                fname = f"table-{table_i}.png"
+                files.append(discord.File(_io.BytesIO(png), filename=fname))
+                # 與 /enlargeemoji 相同：MediaGalleryItem(media=...)
+                view.add_item(
+                    ui.MediaGallery(
+                        discord.MediaGalleryItem(
+                            media=f"attachment://{fname}",
+                            description=f"table {table_i}",
+                        )
+                    )
+                )
+                table_i += 1
+            except Exception as e:
+                logger.warning(f"[table-img] {e}")
+                fb = "| " + " | ".join(seg["headers"]) + " |\n"
+                for r in (seg.get("rows") or [])[:8]:
+                    fb += "| " + " | ".join(r) + " |\n"
+                view.add_item(ui.TextDisplay(fb[:500]))
+
+    view.add_item(ui.TextDisplay("\u200b"))
+    view.add_item(ui.Container(ui.TextDisplay(wm_text)))
+    return view, files
+
 _BOT_IDENTITY_CACHE = {"ts": 0.0, "text": ""}
 _BOT_IDENTITY_TTL = 300  # 秒，官方資料最多約 5 分鐘舊
 
@@ -7976,11 +8182,11 @@ async def on_message(message: discord.Message):
                         nvidia_models.append(env_m)
                     nvidia_models.extend(
                         [
-                            "nvidia/nemotron-3-ultra-550b-a55b",
+                            # "nvidia/nemotron-3-ultra-550b-a55b",
+                            "deepseek-ai/deepseek-v4.1-flash",
                             "nvidia/nemotron-3-super-120b-a12b",
                             "moonshotai/kimi-k3",
                             "z-ai/glm-5.3",
-                            "deepseek-ai/deepseek-v4.1-flash",
                         ]
                     )
                     seen = set()
@@ -8152,14 +8358,22 @@ async def on_message(message: discord.Message):
                             f"-# <:67_plus_AI:1553035960961466368> **67+AI** ({ver})｜"
                             f"[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
                         )
-                        view = ui.LayoutView(timeout=None)
-                        body = (ai_reply or "").strip() or "\u200b"
-                        for i in range(0, len(body), 4000):
-                            view.add_item(ui.TextDisplay(body[i : i + 4000]))
-                        view.add_item(ui.TextDisplay("\u200b"))
-                        view.add_item(ui.Container(ui.TextDisplay(wm_text)))
-                        sent = await message.reply(view=view, allowed_mentions=SAFE_MENTIONS)
-                        _cache_bot_message(sent, ai_reply, source="ai")
+                        view, table_files = build_ai_reply_view_and_files(
+                            ai_reply or "",
+                            wm_text,
+                        )
+                        send_kw = {
+                            "view": view,
+                            "allowed_mentions": SAFE_MENTIONS,
+                        }
+                        if table_files:
+                            send_kw["files"] = table_files
+                        sent = await message.reply(**send_kw)
+                        _cache_bot_message(
+                            sent,
+                            (ai_reply or "")[:AI_REPLY_MAX_CHARS],
+                            source="ai",
+                        )
 
                 except Exception as e:
                     logger.error(f"[Agent 回覆發送失敗]: {e}")
