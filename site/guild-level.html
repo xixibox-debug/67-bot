@@ -1,1 +1,24 @@
-LOADING_FROM_FILE
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Level system · 67</title>
+<link rel="stylesheet" href="/shared-nav.css"/>
+</head>
+<body class="is-logged-in">
+<div id="nav-root"></div>
+<div style="max-width:640px;margin:40px auto;padding:16px;color:#e8eaed;font-family:system-ui">
+<h1>Level system</h1>
+<p>Page is being updated. Please hard-refresh in a minute.</p>
+<p><a href="/guild.html" style="color:#6e63ff">Back to server settings</a></p>
+</div>
+<script src="/shared-nav.js"></script>
+<script>
+(async function(){
+  const p=new URLSearchParams(location.search);
+  if(window.Nav67&&Nav67.mount){
+    await Nav67.mount({mode:"guild",guildId:p.get("id")||"",guildIcon:p.get("icon")||"",guildName:p.get("name")||"Server",pageTitle:"Level system"});
+  }
+})();
+</script>
+</body></html>
