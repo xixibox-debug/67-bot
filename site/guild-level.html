@@ -13,12 +13,22 @@
 <script>
 (async function () {
   try {
-    const res = await fetch("/level-payload.b64?v=2", { cache: "no-store" });
-    if (!res.ok) throw new Error("payload " + res.status);
-    const b64 = (await res.text()).trim();
-    const bin = Uint8Array.from(atob(b64), function (c) { return c.charCodeAt(0); });
-    const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"));
-    const html = await new Response(stream).text();
+    var urls = [
+      "/level-payload-1.b64?v=3",
+      "/level-payload-2.b64?v=3",
+      "/level-payload-3.b64?v=3",
+      "/level-payload-4.b64?v=3"
+    ];
+    var parts = await Promise.all(urls.map(function (u) {
+      return fetch(u, { cache: "no-store" }).then(function (r) {
+        if (!r.ok) throw new Error(u + " " + r.status);
+        return r.text();
+      });
+    }));
+    var b64 = parts.join("").replace(/\s+/g, "");
+    var bin = Uint8Array.from(atob(b64), function (c) { return c.charCodeAt(0); });
+    var stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"));
+    var html = await new Response(stream).text();
     document.open();
     document.write(html);
     document.close();
