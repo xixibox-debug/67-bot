@@ -86,7 +86,7 @@
       </div>
       <div class="card">
         <div class="field-label">Player levels — Export & Import</div>
-        <p class="hint">Player XP table (user_id, level, xp), not role settings. <b>Replace</b> clears this server then writes the file. <b>Merge</b> updates matching users. MEE6 public JSON often works; Arcane public pages usually do not.</p>
+        <p class="hint">Player XP table (user_id, level, xp). Replace clears this server then writes. Merge updates matching users. SPA leaderboard URLs may need copy-paste of the visible list.</p>
         <div class="row" style="margin-bottom:12px">
           <button type="button" class="btn row" id="btnExportJson">Export .json</button>
           <button type="button" class="btn row ghost" id="btnExportCsv">Export .csv</button>
@@ -104,7 +104,7 @@
           </div>
           <div>
             <label class="field-label">Or paste table / URL</label>
-            <textarea id="f-import" placeholder="user_id,level,xp&#10;or MEE6 leaderboard URL"></textarea>
+            <textarea id="f-import" placeholder="user_id,level,xp&#10;or leaderboard URL / copied text"></textarea>
             <button type="button" class="btn" id="btnImport">Import levels</button>
           </div>
         </div>
@@ -132,19 +132,18 @@
   <script>
   (async function () {
     try {
-      var urls = ["/guild-level-app-0.b64?v=2","/guild-level-app-1.b64?v=2","/guild-level-app-2.b64?v=2"];
-      var parts = await Promise.all(urls.map(function (u) {
-        return fetch(u, { cache: "no-store" }).then(function (r) {
-          if (!r.ok) throw new Error(u + " " + r.status);
+      var parts = await Promise.all([
+        fetch("/guild-level-app-a.js?v=3", { cache: "no-store" }).then(function (r) {
+          if (!r.ok) throw new Error("a " + r.status);
           return r.text();
-        });
-      }));
-      var b64 = parts.join("").replace(/\s+/g, "");
-      var bin = Uint8Array.from(atob(b64), function (c) { return c.charCodeAt(0); });
-      var stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"));
-      var code = await new Response(stream).text();
+        }),
+        fetch("/guild-level-app-b.js?v=3", { cache: "no-store" }).then(function (r) {
+          if (!r.ok) throw new Error("b " + r.status);
+          return r.text();
+        })
+      ]);
       var s = document.createElement("script");
-      s.textContent = code;
+      s.textContent = parts[0] + "\n" + parts[1];
       document.body.appendChild(s);
     } catch (e) {
       var el = document.getElementById("loadingBox");
