@@ -12,22 +12,16 @@
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
   <link rel="stylesheet" href="/shared-nav.css" />
   <style>
-    :root {
-      --nav:#f7b0b8; --bg0:#1a0508; --btn:#5b4dff; --btn-hover:#6e63ff;
-      --text:#e8eaed; --muted:#9aa0a6; --card:#16181d; --line:#2a2d36;
-    }
+    :root{--nav:#f7b0b8;--bg0:#1a0508;--btn:#5b4dff;--btn-hover:#6e63ff;--text:#e8eaed;--muted:#9aa0a6;--card:#16181d;--line:#2a2d36}
     *{box-sizing:border-box;margin:0;padding:0}
-    html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);
-      background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);
-      background-attachment:fixed;background-color:#0a0204}
+    html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
     h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin-bottom:4px}
     .material-symbols-outlined{font-family:"Material Symbols Outlined";font-size:20px;line-height:1}
     .wrap{max-width:640px;margin:0 auto;padding:20px 16px 140px}
     .sub{color:var(--muted);font-size:.9rem;margin-bottom:20px}
     .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
     .field-label{font-size:.85rem;font-weight:600;color:#fff;margin-bottom:8px;display:block}
-    input,textarea,select{width:100%;background:#0e1014;border:1px solid var(--line);border-radius:10px;
-      color:var(--text);padding:10px 12px;font:inherit;margin-bottom:12px}
+    input,textarea,select{width:100%;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;margin-bottom:12px}
     textarea{min-height:72px;resize:vertical}
     .hint{font-size:.78rem;color:var(--muted);line-height:1.4;margin-bottom:8px}
     .btn{border:none;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer;background:var(--btn);color:#fff;font:inherit}
@@ -42,22 +36,16 @@
     .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
     @keyframes spin{to{transform:rotate(360deg)}}
     #mainContent[hidden],.picker-sheet[hidden]{display:none!important}
-    .unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);
-      width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;
-      padding:12px 16px;background:#1e1f22;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;
-      opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
+    .unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;background:#1e1f22;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
     .unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
     .unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;cursor:pointer}
     .unsaved-reset{border:none;background:transparent;color:#00a8fc;font:inherit;cursor:pointer;padding:8px}
-    .toast{position:fixed;bottom:88px;left:50%;transform:translateX(-50%);background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;
-      padding:10px 16px;border-radius:10px;font-size:.9rem;display:none;z-index:90;max-width:90%}
+    .toast{position:fixed;bottom:88px;left:50%;transform:translateX(-50%);background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;padding:10px 16px;border-radius:10px;font-size:.9rem;display:none;z-index:90;max-width:90%}
     .toast.show{display:block}.toast.err{background:#2a1a1e;border-color:#5a3038;color:#ffb0b8}
-    .picker-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:#0e1014;border:1px solid var(--line);
-      border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;cursor:pointer;margin-bottom:12px;text-align:left;min-height:42px}
+    .picker-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;cursor:pointer;margin-bottom:12px;text-align:left;min-height:42px}
     .picker-sheet{position:fixed;inset:0;z-index:80}
     .picker-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.55)}
-    .picker-panel{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:min(520px,100%);max-height:min(70vh,520px);
-      background:#16181d;border:1px solid var(--line);border-radius:16px 16px 0 0;display:flex;flex-direction:column;padding:12px 12px 20px}
+    .picker-panel{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:min(520px,100%);max-height:min(70vh,520px);background:#16181d;border:1px solid var(--line);border-radius:16px 16px 0 0;display:flex;flex-direction:column;padding:12px 12px 20px}
     .picker-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;color:#fff;font-weight:600}
     .picker-close{border:none;background:transparent;color:var(--muted);font-size:1.4rem;cursor:pointer}
     .picker-list{overflow:auto;flex:1}
@@ -97,22 +85,27 @@
         <div id="roleList"></div>
       </div>
       <div class="card">
-        <div class="field-label">Export & Import</div>
-        <p class="hint">Export current config. Import overwrites the form (Save still required). Arcane/MEE6 public leaderboards are XP ranks only — they cannot overwrite role rewards. Use .json/.csv of level,role_id.</p>
+        <div class="field-label">Player levels — Export & Import</div>
+        <p class="hint">Player XP table (user_id, level, xp), not role settings. <b>Replace</b> clears this server then writes the file. <b>Merge</b> updates matching users. MEE6 public JSON often works; Arcane public pages usually do not.</p>
         <div class="row" style="margin-bottom:12px">
           <button type="button" class="btn row" id="btnExportJson">Export .json</button>
           <button type="button" class="btn row ghost" id="btnExportCsv">Export .csv</button>
           <button type="button" class="btn row ghost" id="btnExportTxt">Export .txt</button>
         </div>
+        <label class="field-label" for="f-import-mode">Import mode</label>
+        <select id="f-import-mode">
+          <option value="replace">Replace entire table</option>
+          <option value="merge">Merge (update / insert)</option>
+        </select>
         <div class="io-grid">
           <div>
-            <label class="field-label">Import file (.json / .csv / .txt)</label>
+            <label class="field-label">Import file</label>
             <input type="file" id="f-file" accept=".json,.csv,.txt,text/plain,text/csv,application/json" />
           </div>
           <div>
-            <label class="field-label">Or paste config / URL</label>
-            <textarea id="f-import" placeholder="JSON, CSV lines level,role_id, or https://…"></textarea>
-            <button type="button" class="btn" id="btnImport">Analyze & apply</button>
+            <label class="field-label">Or paste table / URL</label>
+            <textarea id="f-import" placeholder="user_id,level,xp&#10;or MEE6 leaderboard URL"></textarea>
+            <button type="button" class="btn" id="btnImport">Import levels</button>
           </div>
         </div>
         <p class="hint" id="importHint"></p>
@@ -139,11 +132,7 @@
   <script>
   (async function () {
     try {
-      var urls = [
-        "/guild-level-app-0.b64?v=1",
-        "/guild-level-app-1.b64?v=1",
-        "/guild-level-app-2.b64?v=1"
-      ];
+      var urls = ["/guild-level-app-0.b64?v=2","/guild-level-app-1.b64?v=2","/guild-level-app-2.b64?v=2"];
       var parts = await Promise.all(urls.map(function (u) {
         return fetch(u, { cache: "no-store" }).then(function (r) {
           if (!r.ok) throw new Error(u + " " + r.status);
