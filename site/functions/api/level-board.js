@@ -75,7 +75,7 @@ function normalizeList(list) {
     out.push(e);
   }
   out.sort((a, b) => b.level - a.level || b.xp - a.xp);
-  return out;
+  return out.slice(0, 1000);
 }
 
 function parseJsonBoard(text) {
@@ -129,25 +129,156 @@ function parseDelimitedBoard(text) {
   return { entries, format: "delimited" };
 }
 
+function htmlToText(html) {
+  let s = String(html || "");
+  s = s.replace(/<script[\s\S]*?<\/script>/gi, "\n");
+  s = s.replace(/<style[\s\S]*?<\/style>/gi, "\n");
+  s = s.replace(/<br\s*\/?>/gi, "\n");
+  s = s.replace(/<\/(p|div|tr|li|h[1-6])>/gi, "\n");
+  s = s.replace(/<[^>]+>/g, " ");
+  s = s.replace(/&nbsp;/g, " ").replace(/&/g, "&");
+  s = s.replace(/[ \t]+/g, " ");
+  s = s.replace(/\n+/g, "\n");
+  return s;
+}
+
+function extractEmbeddedJson(html) {
+  const found = [];
+  const re = /<script[^>]*>([\s\S]*?)<\/script>/gi;
+  let m;
+  while ((m = re.exec(html))) {
+    const body = m[1].trim();
+    if (!body || body.length < 20) continue;
+    const assigns = body.match(
+      /(?:window\.__[A-Z_]+|__NEXT_DATA__)\s*=\s*(\{[\s\S]*?\})\s*;?\s*$/m
+    );
+    if (assigns) {
+      try {
+        found.push(JSON.parse(assigns[1]));
+      } catch (_) {}
+    }
+    if (body.startsWith("{") || body.startsWith("[")) {
+      try {
+        found.push(JSON.parse(body));
+      } catch (_) {}
+    }
+    const players = body.match(/"players"\s*:\s*(\[[\s\S]*?\])/);
+    if (players) {
+      try {
+        found.push({ players: JSON.parse(players[1]) });
+      } catch (_) {}
+    }
+  }
+  return found;
+}
+
+function parseLooseBoardText(text) {
+  const plain = htmlToText(text);
+  const lines = plain.split(/\n/).map((l) => l.trim()).filter(Boolean);
+  const rows = [];
+
+  for (const line of lines) {
+    const ids = line.match(/\b\d{17,20}\b/g);
+    if (!ids || !ids.length) continue;
+    const user_id = ids[0];
+    let level = null;
+    let xp = null;
+    const lvM = line.match(/(?:level|lvl|lv\.?)\s*[:#]?\s*(\d{1,5})/i);
+    if (lvM) level = parseInt(lvM[1], 10);
+    const xpM = line.match(/(?:xp|exp)\s*[:#]?\s*([\d,]+)/i);
+    if (xpM) xp = parseInt(xpM[1].replace(/,/g, ""), 10);
+    if (level == null || xp == null) {
+      const after = line.slice(line.indexOf(user_id) + user_id.length);
+      const nums = (after.match(/\d[\d,]*/g) || []).map((n) =>
+        parseInt(n.replace(/,/g, ""), 10)
+      );
+      if (level == null && nums[0] != null && nums[0] <= 100000) level = nums[0];
+      if (xp == null && nums[1] != null) xp = nums[1];
+      if (xp == null) xp = 0;
+    }
+    if (level == null) continue;
+    rows.push({ user_id, level, xp: xp || 0 });
+  }
+
+  if (rows.length < 3) {
+    const idRe = /\b(\d{17,20})\b/g;
+    let im;
+    const positions = [];
+    while ((im = idRe.exec(plain))) {
+      positions.push({ id: im[1], index: im.index });
+    }
+    for (const p of positions) {
+      const window = plain.slice(p.index, p.index + 120);
+      const lvM = window.match(/(?:level|lvl|lv\.?)\s*[:#]?\s*(\d{1,5})/i);
+      const xpM = window.match(/(?:xp|exp)\s*[:#]?\s*([\d,]+)/i);
+      let level = lvM ? parseInt(lvM[1], 10) : null;
+      let xp = xpM ? parseInt(xpM[1].replace(/,/g, ""), 10) : 0;
+      if (level == null) {
+        const nums = (window.match(/\d[\d,]*/g) || [])
+          .map((n) => parseInt(n.replace(/,/g, ""), 10))
+          .filter((n) => String(n) !== p.id);
+        if (nums[0] != null && nums[0] <= 100000) level = nums[0];
+        if (nums[1] != null) xp = nums[1];
+      }
+      if (level != null) rows.push({ user_id: p.id, level, xp: xp || 0 });
+    }
+  }
+
+  const entries = normalizeList(rows);
+  if (!entries.length) return null;
+  return { entries, format: "loose-text" };
+}
+
 function tryParseBoard(text) {
   const t = String(text || "").trim();
   if (!t) return { error: "empty" };
+
   const j = parseJsonBoard(t);
   if (j && j.entries.length) return { ok: true, ...j };
-  const d = parseDelimitedBoard(t);
-  if (d && d.entries.length) return { ok: true, ...d };
+
+  if (/<html|<script|<!doctype/i.test(t)) {
+    for (const blob of extractEmbeddedJson(t)) {
+      const p = parseJsonBoard(JSON.stringify(blob));
+      if (p && p.entries.length) return { ok: true, ...p, format: "embedded-json" };
+      const stack = [blob];
+      while (stack.length) {
+        const cur = stack.pop();
+        if (!cur || typeof cur !== "object") continue;
+        if (Array.isArray(cur)) {
+          const n = normalizeList(cur);
+          if (n.length >= 1 && n[0].user_id) {
+            return { ok: true, entries: n, format: "embedded-array" };
+          }
+          cur.forEach((x) => stack.push(x));
+        } else {
+          for (const v of Object.values(cur)) stack.push(v);
+        }
+      }
+    }
+  }
+
+  const delim = parseDelimitedBoard(t);
+  if (delim && delim.entries.length) return { ok: true, ...delim };
+
+  const loose = parseLooseBoardText(t);
+  if (loose && loose.entries.length) return { ok: true, ...loose };
+
   if (j) return { ok: true, entries: [], format: j.format, warning: "no_valid_rows" };
+
   return {
     error: "unrecognized_format",
-    message: "Need CSV user_id,level,xp or JSON players/entries list",
+    message:
+      "No player rows found. Paste table text (user_id + level), CSV, or a page that embeds IDs in HTML. Empty SPA shells need copy-paste of the visible list.",
   };
 }
 
 async function fetchUrl(url) {
   const res = await fetch(url, {
     headers: {
-      "user-agent": "67-bot-level-board/1.0",
-      accept: "application/json, text/plain, */*",
+      "user-agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      accept: "text/html,application/json,text/plain,*/*",
+      "accept-language": "en-US,en;q=0.9",
     },
     redirect: "follow",
   });
@@ -181,7 +312,7 @@ export async function onRequestGet(context) {
       `SELECT user_id, xp, level, count_67 FROM levels
        WHERE guild_id = ?
        ORDER BY level DESC, xp DESC
-       LIMIT 5000`,
+       LIMIT 1000`,
       [guildId]
     );
     const entries = (rr.rows || []).map((row) => {
@@ -227,8 +358,18 @@ export async function onRequestPost(context) {
   } else if (body.text != null && String(body.text).trim()) {
     const parsed = tryParseBoard(String(body.text));
     if (parsed.error) return json(parsed, 400);
-    entries = parsed.entries;
+    entries = parsed.entries || [];
     meta = { source: "text", format: parsed.format };
+    if (!entries.length) {
+      return json(
+        {
+          ok: false,
+          error: "no_rows",
+          message: parsed.message || "No player rows parsed from text",
+        },
+        422
+      );
+    }
   } else if (body.url) {
     const url = String(body.url).trim();
     if (!/^https?:\/\//i.test(url)) return json({ error: "bad_url" }, 400);
@@ -247,27 +388,33 @@ export async function onRequestPost(context) {
     }
     if (host.includes("arcane.bot") && gid) {
       candidates.push(
-        `https://api.arcane.bot/leaderboard/${gid}`,
+        `https://arcane.bot/api/guilds/${gid}/leaderboard`,
         `https://arcane.bot/api/leaderboard/${gid}`
       );
     }
 
     const attempts = [];
-    for (const cand of candidates.slice(0, 5)) {
+    for (const cand of candidates.slice(0, 6)) {
       try {
         const { status, ct, text } = await fetchUrl(cand);
-        attempts.push({ url: cand, status, bytes: text.length });
-        if (status >= 400) continue;
-        if (ct.includes("html") || text.includes("<!doctype html")) {
-          attempts[attempts.length - 1].note = "html_spa";
-          continue;
-        }
+        attempts.push({
+          url: cand,
+          status,
+          bytes: text.length,
+          ct: (ct || "").slice(0, 40),
+        });
         const parsed = tryParseBoard(text);
         if (parsed.ok && parsed.entries && parsed.entries.length) {
           entries = parsed.entries;
-          meta = { source: "url", fetched: cand, format: parsed.format, attempts };
+          meta = {
+            source: "url",
+            fetched: cand,
+            format: parsed.format,
+            attempts,
+          };
           break;
         }
+        attempts[attempts.length - 1].parse = parsed.error || "no_rows";
       } catch (e) {
         attempts.push({ url: cand, error: String(e && e.message ? e.message : e) });
       }
@@ -278,8 +425,8 @@ export async function onRequestPost(context) {
           ok: false,
           error: "import_failed",
           message:
-            "Could not read a player level table from that URL. Try MEE6 JSON API, or export CSV: user_id,level,xp",
-          attempts: meta.attempts || attempts,
+            "Could not extract player rows from that URL. SPA pages (Arcane) often ship empty HTML — open the page, select the list (≤1000), copy, and paste into the box instead.",
+          attempts,
         },
         422
       );
@@ -294,7 +441,7 @@ export async function onRequestPost(context) {
       dry_run: true,
       guild_id: guildId,
       count: entries.length,
-      sample: entries.slice(0, 5),
+      sample: entries.slice(0, 8),
       mode,
       ...meta,
     });
@@ -342,7 +489,7 @@ export async function onRequestPost(context) {
       mode,
       imported: entries.length,
       updated_at,
-      sample: entries.slice(0, 5),
+      sample: entries.slice(0, 8),
       ...meta,
     });
   } catch (e) {
