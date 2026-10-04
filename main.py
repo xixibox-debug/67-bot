@@ -8306,7 +8306,7 @@ async def on_message(message: discord.Message):
                             )
 
                 # ───【Agent 失敗 → NVIDIA 輕量】───
-                    if is_agent and (nvidia_client is not None) and not ai_reply and not image_url:
+                if is_agent and (nvidia_client is not None) and not ai_reply and not image_url:
                     for model_name in (
                         "nvidia/nemotron-3-super-120b-a12b",
                         "deepseek-ai/deepseek-v4.1-flash",
