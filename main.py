@@ -8092,51 +8092,10 @@ async def on_message(message: discord.Message):
                 except Exception as e:
                     logger.warning(f"頻道近訊線索失敗: {e}")
 
-                # 回覆鏈太短或 assistant 本文曾挖空：再用 user↔bot 近訊補強正式 history
-                if history_count < 2:
-                    try:
-                        extra = []
-                        async for msg in message.channel.history(limit=12, before=message):
-                            if msg.author.id not in (message.author.id, bot.user.id):
-                                continue
-                            text = extract_message_text(msg)
-                            if not text:
-                                continue
-                            role = (
-                                "assistant"
-                                if msg.author.id == bot.user.id
-                                else "user"
-                            )
-                            if role == "user":
-                                text = (
-                                    text.replace(f"<@{bot.user.id}>", "")
-                                    .replace(f"<@!{bot.user.id}>", "")
-                                    .strip()
-                                )
-                            text = MentionResolver.resolve(text, message.guild)
-                            text = PromptGuard.sanitize(text)
-                            extra.append({"role": role, "content": text})
-                            if len(extra) >= 8:
-                                break
-                        extra.reverse()
-                        existing = {
-                            (m["role"], (m.get("content") or "")[:80])
-                            for m in conversation_history
-                        }
-                        merged = []
-                        for m in extra:
-                            key = (m["role"], (m.get("content") or "")[:80])
-                            if key not in existing:
-                                merged.append(m)
-                                existing.add(key)
-                        conversation_history = (
-                            merged + conversation_history
-                        )[-ConversationManager.MAX_HISTORY_MSGS :]
-                        logger.info(
-                            f"✨ 頻道近訊補強後共 {len(conversation_history)} 則上下文"
-                        )
-                    except Exception as e:
-                        logger.warning(f"近訊補強失敗: {e}")
+                # 🎯 移除「近訊補強」機制：它會把跟現在這次回覆鏈無關的舊訊息混進正式 history，
+                # 造成 AI 把不相干的話題接在一起（回溯錯亂的根因）。
+                # 回覆鏈太短時，就讓 conversation_history 保持短，channel_clues 已經有
+                # 「僅供參考、不當正式歷史」的頻道近況可以用，不需要再額外硬塞。
 
                 conversation_history = ConversationManager.summarize_prefix(
                     conversation_history
@@ -8244,7 +8203,9 @@ async def on_message(message: discord.Message):
 
                 # ───【防線 A：非 Agent → NVIDIA】───
 # 原本：if (not is_agent) and (nvidia_client is not None) and not ai_reply:
-                if (nvidia_client is not None) and not ai_reply:
+                # 🎯 NVIDIA 清單目前沒有任何一個模型確定支援視覺輸入，有圖片時這條防線整個跳過，
+                # 優先交給確定能看圖的 Gemini，避免模型「默默收下圖片但完全忽略」的隱性失敗
+                if (nvidia_client is not None) and not ai_reply and not image_url:
                     nvidia_models = []
                     env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
                     if env_m:
@@ -8263,6 +8224,10 @@ async def on_message(message: discord.Message):
                         m for m in nvidia_models if not (m in seen or seen.add(m))
                     ]
 
+                    # 🎯 大型推理模型（DeepSeek v4.1、GLM 5.3）天生較慢，給它們獨立較長的逾時上限，
+                    # 輕量模型維持較短逾時，不管哪種都不會卡住整條防線
+                    SLOW_NVIDIA_MODELS = {"deepseek-ai/deepseek-v4.1-flash", "z-ai/glm-5.3"}
+
                     for model_name in nvidia_models:
                         if (
                             model_name in CHINA_NVIDIA_MODELS
@@ -8272,21 +8237,27 @@ async def on_message(message: discord.Message):
                                 f"🚫 政治相關，跳過中國模型 NVIDIA ({model_name})"
                             )
                             continue
+                        per_model_timeout = 20 if model_name in SLOW_NVIDIA_MODELS else 20
                         try:
                             logger.info(f"🤖 [chat/NV] ({model_name})...")
-                            ai_reply, tool_embeds, tool_views = await run_agent_completion(
-                                nvidia_client,
-                                model_name,
-                                ai_messages,
-                                message.guild,
-                                message.author,
-                                use_tools,
-                                max_tokens=800,
+                            ai_reply, tool_embeds, tool_views = await asyncio.wait_for(
+                                run_agent_completion(
+                                    nvidia_client,
+                                    model_name,
+                                    ai_messages,
+                                    message.guild,
+                                    message.author,
+                                    use_tools,
+                                    max_tokens=800,
+                                ),
+                                timeout=per_model_timeout,
                             )
                             if ai_reply:
                                 logger.info(f"✨ NVIDIA ({model_name}) 成功")
                                 used_provider = "nvidia"
                                 break
+                        except asyncio.TimeoutError:
+                            logger.warning(f"⏱️ NVIDIA ({model_name}) 逾時（{per_model_timeout}s），換下一個")
                         except Exception as nv_err:
                             logger.warning(f"⚠️ NVIDIA ({model_name}) 失敗: {nv_err}")
 
@@ -8335,7 +8306,7 @@ async def on_message(message: discord.Message):
                             )
 
                 # ───【Agent 失敗 → NVIDIA 輕量】───
-                if is_agent and (nvidia_client is not None) and not ai_reply:
+                    if is_agent and (nvidia_client is not None) and not ai_reply and not image_url:
                     for model_name in (
                         "nvidia/nemotron-3-super-120b-a12b",
                         "deepseek-ai/deepseek-v4.1-flash",
@@ -8346,20 +8317,26 @@ async def on_message(message: discord.Message):
                         ):
                             logger.info(f"🚫 政治相關，跳過 {model_name}")
                             continue
+                        per_model_timeout = 20 if model_name in SLOW_NVIDIA_MODELS else 20
                         try:
                             logger.info(f"🤖 [agent/NV fallback] ({model_name})...")
-                            ai_reply, tool_embeds, tool_views = await run_agent_completion(
-                                nvidia_client,
-                                model_name,
-                                ai_messages,
-                                message.guild,
-                                message.author,
-                                use_tools,
-                                max_tokens=800,
+                            ai_reply, tool_embeds, tool_views = await asyncio.wait_for(
+                                run_agent_completion(
+                                    nvidia_client,
+                                    model_name,
+                                    ai_messages,
+                                    message.guild,
+                                    message.author,
+                                    use_tools,
+                                    max_tokens=800,
+                                ),
+                                timeout=per_model_timeout,
                             )
                             if ai_reply:
                                 used_provider = "nvidia"
                                 break
+                        except asyncio.TimeoutError:
+                            logger.warning(f"⏱️ NVIDIA fallback ({model_name}) 逾時，換下一個")
                         except Exception as nv_err:
                             logger.warning(f"⚠️ NVIDIA fallback 失敗: {nv_err}")
 
