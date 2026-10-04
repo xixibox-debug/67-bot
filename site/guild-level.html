@@ -86,7 +86,7 @@
       </div>
       <div class="card">
         <div class="field-label">Role rewards</div>
-        <p class="hint">Same role cannot be used on two levels (legacy /settings rules kept). Pick roles from the live list.</p>
+        <p class="hint">Same role cannot be used on two levels (legacy /settings rules kept).</p>
         <div class="row" style="margin-bottom:10px">
           <input type="number" id="f-role-level" min="1" max="10000" placeholder="Level" style="width:100px;margin:0" />
           <button type="button" class="btn ghost" id="btnPickRole">Pick role</button>
@@ -98,7 +98,7 @@
       </div>
       <div class="card">
         <div class="field-label">Export & Import</div>
-        <p class="hint">Export current level config. Import overwrites the form (Save still required). Public Arcane/MEE6 leaderboard URLs only show XP ranks — they cannot overwrite role rewards. Use .json/.csv of level,role_id.</p>
+        <p class="hint">Export current config. Import overwrites the form (Save still required). Arcane/MEE6 public leaderboards are XP ranks only — they cannot overwrite role rewards. Use .json/.csv of level,role_id.</p>
         <div class="row" style="margin-bottom:12px">
           <button type="button" class="btn row" id="btnExportJson">Export .json</button>
           <button type="button" class="btn row ghost" id="btnExportCsv">Export .csv</button>
@@ -139,15 +139,27 @@
   <script>
   (async function () {
     try {
-      var parts = await Promise.all([
-        fetch("/guild-level-app-a.js?v=1", { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("a " + r.status); return r.text(); }),
-        fetch("/guild-level-app-b.js?v=1", { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("b " + r.status); return r.text(); })
-      ]);
+      var urls = [
+        "/guild-level-app-0.b64?v=1",
+        "/guild-level-app-1.b64?v=1",
+        "/guild-level-app-2.b64?v=1"
+      ];
+      var parts = await Promise.all(urls.map(function (u) {
+        return fetch(u, { cache: "no-store" }).then(function (r) {
+          if (!r.ok) throw new Error(u + " " + r.status);
+          return r.text();
+        });
+      }));
+      var b64 = parts.join("").replace(/\s+/g, "");
+      var bin = Uint8Array.from(atob(b64), function (c) { return c.charCodeAt(0); });
+      var stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"));
+      var code = await new Response(stream).text();
       var s = document.createElement("script");
-      s.textContent = parts[0] + parts[1];
+      s.textContent = code;
       document.body.appendChild(s);
     } catch (e) {
-      document.getElementById("loadingBox").innerHTML = "<span>Failed to load app: " + e + "</span>";
+      var el = document.getElementById("loadingBox");
+      if (el) el.innerHTML = "<span>Failed to load app: " + e + "</span>";
     }
   })();
   </script>
