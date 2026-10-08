@@ -4,10 +4,27 @@ html {
   background-color: #0a0204;
 }
 
+/* Pin entire nav chrome to viewport — does not change bar markup/look */
+#nav-root {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 110;
+  /* reserve space for notch / home indicator on iOS */
+  padding-top: env(safe-area-inset-top, 0px);
+  box-sizing: border-box;
+}
+
+/* Offset page content so it is not hidden under the fixed bar */
+body {
+  padding-top: calc(68px + env(safe-area-inset-top, 0px));
+}
+
 .nav-wrap {
   padding: 12px 16px 0;
-  position: sticky;
-  top: 0;
+  position: relative;
+  top: auto;
   z-index: 110;
   width: 100%;
   box-sizing: border-box;
@@ -429,7 +446,7 @@ body.mob-menu-open .nav-mobile .mob-icon-btn {
   display: flex;
   flex-direction: column;
   /* same top offset as closed bar area so content starts under fixed icons */
-  padding-top: 76px;
+  padding-top: calc(76px + env(safe-area-inset-top, 0px));
   box-sizing: border-box;
   opacity: 0;
   visibility: hidden;
