@@ -61,21 +61,45 @@ function renderRoles() {
   });
   updateBar();
 }
+function paintMode() {
+  const reply = Number(levelup.reply_mode) === 1;
+  const msgBtn = document.getElementById("modeMsg");
+  const replyBtn = document.getElementById("modeReply");
+  if (msgBtn) msgBtn.classList.toggle("on", !reply);
+  if (replyBtn) replyBtn.classList.toggle("on", reply);
+  const replyBox = document.getElementById("replyBox");
+  if (replyBox) replyBox.hidden = reply;
+  const hint = document.getElementById("modeHint");
+  if (hint) {
+    hint.textContent = reply
+      ? "Reply mode answers the message that leveled up. No extra reply switch."
+      : "Message mode posts in the channel below.";
+  }
+}
 function syncFormFromState() {
   document.getElementById("f-channel").value = levelup.channel_id || "";
   document.getElementById("channelLabel").textContent = channelName(levelup.channel_id);
   document.getElementById("f-message").value = levelup.message || "";
-  document.getElementById("f-reply").checked = Number(levelup.reply_mode) === 1;
+  const box = document.getElementById("f-reply");
+  if (box) box.checked = Number(levelup.reply_mode) === 1;
   document.getElementById("f-xp").value = levelup.admin_xp_per_level || 500;
+  paintMode();
   renderRoles();
 }
 function readFormToState() {
   levelup = {
     channel_id: document.getElementById("f-channel").value.trim(),
     message: document.getElementById("f-message").value.slice(0, 500),
-    reply_mode: document.getElementById("f-reply").checked ? 1 : 0,
+    reply_mode: Number(levelup.reply_mode) === 1 ? 1 : 0,
     admin_xp_per_level: parseInt(document.getElementById("f-xp").value, 10) || 500,
   };
+}
+function setMode(mode) {
+  levelup.reply_mode = mode === 1 ? 1 : 0;
+  const box = document.getElementById("f-reply");
+  if (box) box.checked = levelup.reply_mode === 1;
+  paintMode();
+  updateBar();
 }
 function openPicker(mode) {
   pickerMode = mode;
