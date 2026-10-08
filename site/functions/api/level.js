@@ -23,6 +23,9 @@ function json(data, status = 200) {
 
 function normalizeLevelup(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
+  const enabledRaw = o.enabled;
+  const enabled =
+    enabledRaw === false || enabledRaw === 0 || enabledRaw === "0" ? 0 : 1;
   return {
     channel_id: String(o.channel_id || "").trim(),
     message: String(o.message || "").slice(0, 500),
@@ -31,6 +34,7 @@ function normalizeLevelup(raw) {
       1,
       Math.min(100000, parseInt(o.admin_xp_per_level, 10) || 500)
     ),
+    enabled,
   };
 }
 
@@ -64,7 +68,7 @@ async function readLevelFromTurso(env, guildId) {
   await ensureLevelSchema(env);
   const up = await tursoExecute(
     env,
-    "SELECT channel_id, message, reply_mode, admin_xp_per_level FROM levelup WHERE guild_id = ?",
+    "SELECT channel_id, message, reply_mode, admin_xp_per_level, enabled FROM levelup WHERE guild_id = ?",
     [guildId]
   );
   let levelup = normalizeLevelup({});
@@ -86,19 +90,21 @@ async function writeLevelToTurso(env, guildId, levelup, roles, source) {
   await ensureLevelSchema(env);
   const stmts = [
     {
-      sql: `INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level)
-            VALUES (?, ?, ?, ?, ?)
+      sql: `INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level, enabled)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id) DO UPDATE SET
               channel_id = excluded.channel_id,
               message = excluded.message,
               reply_mode = excluded.reply_mode,
-              admin_xp_per_level = excluded.admin_xp_per_level`,
+              admin_xp_per_level = excluded.admin_xp_per_level,
+              enabled = excluded.enabled`,
       args: [
         guildId,
         levelup.channel_id,
         levelup.message,
         levelup.reply_mode,
         levelup.admin_xp_per_level,
+        levelup.enabled,
       ],
     },
     {
