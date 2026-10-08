@@ -15,11 +15,18 @@
     :root{--nav:#f7b0b8;--bg0:#1a0508;--btn:#5b4dff;--btn-hover:#6e63ff;--text:#e8eaed;--muted:#9aa0a6;--card:#16181d;--line:#2a2d36}
     *{box-sizing:border-box;margin:0;padding:0}
     html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
-    h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin-bottom:4px}
+    h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:0}
+    .title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+    .sys-switch{position:relative;width:48px;height:28px;flex-shrink:0}
+    .sys-switch input{opacity:0;width:0;height:0;position:absolute}
+    .sys-switch .track{position:absolute;inset:0;background:#3a3d46;border-radius:999px;transition:background .25s ease;cursor:pointer}
+    .sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s ease}
+    .sys-switch input:checked + .track{background:#248046}
+    .sys-switch input:checked + .track::after{transform:translateX(20px)}
     .material-symbols-outlined{font-family:"Material Symbols Outlined";font-size:20px;line-height:1}
     .wrap{max-width:640px;margin:0 auto;padding:20px 16px 140px}
     .sub{color:var(--muted);font-size:.9rem;margin-bottom:20px}
-    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px;transition:opacity .28s ease,filter .28s ease}
     .field-label{font-size:.85rem;font-weight:600;color:#fff;margin-bottom:8px;display:block}
     input,textarea,select{width:100%;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;margin-bottom:12px}
     textarea{min-height:72px;resize:vertical}
@@ -32,12 +39,17 @@
     .role-chip{font-weight:600;font-size:.9rem}
     .role-del{border:none;background:#2a1a1e;color:#ff8aa0;width:36px;height:36px;border-radius:8px;cursor:pointer}
     .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
-    #loadingBox[hidden],#mainContent[hidden],.picker-sheet[hidden],#replyBox[hidden]{display:none!important}
+    #loadingBox[hidden],#mainContent[hidden],.picker-sheet[hidden],#channelBlock[hidden]{display:none!important}
     .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
     @keyframes spin{to{transform:rotate(360deg)}}
     .mode-toggle{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#0e1014;border:1px solid var(--line);border-radius:12px;padding:4px;margin-bottom:8px}
     .mode-btn{border:none;background:transparent;color:var(--muted);border-radius:9px;padding:10px 8px;font:inherit;font-weight:600;cursor:pointer}
     .mode-btn.on{background:#5b4dff;color:#fff}
+    /* master off → grey out all cards with transition */
+    #mainContent.is-disabled .card{
+      opacity:.45;filter:grayscale(.85);
+      pointer-events:none;user-select:none;
+    }
     .unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;background:#1e1f22;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
     .unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
     .unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;cursor:pointer}
@@ -60,7 +72,13 @@
 <body class="is-logged-in">
   <div id="nav-root"></div>
   <div class="wrap">
-    <h1>Level system</h1>
+    <div class="title-row">
+      <h1>Level system</h1>
+      <label class="sys-switch" title="Enable level system">
+        <input type="checkbox" id="sysEnabled" checked />
+        <span class="track"></span>
+      </label>
+    </div>
     <p class="sub" id="guildLabel">Loading…</p>
     <div id="loadingBox" class="card loading-box"><div class="spinner"></div><span>Loading level settings…</span></div>
     <div id="mainContent" hidden>
@@ -70,15 +88,14 @@
           <button type="button" class="mode-btn on" id="modeMsg" data-mode="0">Message</button>
           <button type="button" class="mode-btn" id="modeReply" data-mode="1">Reply</button>
         </div>
-        <p class="hint" id="modeHint">Message mode posts in the channel below.</p>
-        <label class="field-label">Level-up channel</label>
-        <button type="button" class="picker-btn" id="btnPickChannel"><span id="channelLabel">Select channel…</span><span class="material-symbols-outlined">expand_more</span></button>
-        <input type="hidden" id="f-channel" value="" />
+        <p class="hint" id="modeHint">Message mode: post the level-up text in the channel below.</p>
+        <div id="channelBlock">
+          <label class="field-label">Level-up channel</label>
+          <button type="button" class="picker-btn" id="btnPickChannel"><span id="channelLabel">Select channel…</span><span class="material-symbols-outlined">expand_more</span></button>
+          <input type="hidden" id="f-channel" value="" />
+        </div>
         <label class="field-label" for="f-message">Level-up message</label>
         <textarea id="f-message" maxlength="500" placeholder="{user} reached level {level}"></textarea>
-        <div id="replyBox">
-          <label class="field-label"><input type="checkbox" id="f-reply" style="width:auto;margin-right:8px" /> Reply in context</label>
-        </div>
         <label class="field-label" for="f-xp">XP per level (admin curve)</label>
         <input type="number" id="f-xp" min="1" max="100000" value="500" />
       </div>
@@ -96,7 +113,7 @@
       </div>
       <div class="card">
         <div class="field-label">Player levels — Export & Import</div>
-        <p class="hint">Paste Arcane text (@name, level, xp like 1.1K). Names are matched only against members of this server.</p>
+        <p class="hint">Paste Arcane text (@name, level, xp like 1.1K). Names matched only in this server.</p>
         <div class="row" style="margin-bottom:12px">
           <button type="button" class="btn row" id="btnExportJson">Export .json</button>
           <button type="button" class="btn row ghost" id="btnExportCsv">Export .csv</button>
@@ -143,11 +160,11 @@
   (async function () {
     try {
       var parts = await Promise.all([
-        fetch("/guild-level-app-a.js?v=5", { cache: "no-store" }).then(function (r) {
+        fetch("/guild-level-app-a.js?v=6", { cache: "no-store" }).then(function (r) {
           if (!r.ok) throw new Error("a " + r.status);
           return r.text();
         }),
-        fetch("/guild-level-app-b.js?v=5", { cache: "no-store" }).then(function (r) {
+        fetch("/guild-level-app-b.js?v=6", { cache: "no-store" }).then(function (r) {
           if (!r.ok) throw new Error("b " + r.status);
           return r.text();
         })
@@ -155,7 +172,8 @@
       var s = document.createElement("script");
       s.textContent = parts[0] + "\n" + parts[1];
       document.body.appendChild(s);
-      document.getElementById("modeToggle").addEventListener("click", function (e) {
+      var mt = document.getElementById("modeToggle");
+      if (mt) mt.addEventListener("click", function (e) {
         var b = e.target.closest("[data-mode]");
         if (!b || typeof setMode !== "function") return;
         setMode(Number(b.getAttribute("data-mode")));
