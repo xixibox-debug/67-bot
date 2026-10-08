@@ -1,0 +1,58 @@
+/* Kill iOS/Android tap flash (blue/gray) without removing pointer cursor */
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+*,
+*::before,
+*::after {
+  -webkit-tap-highlight-color: transparent;
+}
+
+a,
+button,
+label,
+summary,
+select,
+[role="button"],
+[role="menuitem"],
+.btn,
+.picker-btn,
+.mob-icon-btn,
+.nav-account,
+.nav-links a,
+.menu-item,
+.menu-logout {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+.mob-icon-btn,
+.nav-account {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+button:focus,
+button:active,
+a:focus,
+a:active,
+.mob-icon-btn:focus,
+.mob-icon-btn:active,
+.nav-account:focus,
+.nav-account:active,
+.btn:focus,
+.btn:active {
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* icon buttons must not flash a system square */
+.mob-icon-btn,
+.mob-icon-btn:hover,
+.mob-icon-btn:active,
+.mob-icon-btn:focus {
+  background: transparent !important;
+  box-shadow: none;
+}
