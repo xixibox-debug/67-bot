@@ -112,7 +112,8 @@ export async function ensureLevelSchema(env) {
         channel_id TEXT,
         message TEXT,
         reply_mode INTEGER DEFAULT 0,
-        admin_xp_per_level INTEGER DEFAULT 500
+        admin_xp_per_level INTEGER DEFAULT 500,
+        enabled INTEGER DEFAULT 1
       )`,
     },
     {
@@ -133,6 +134,10 @@ export async function ensureLevelSchema(env) {
       )`,
     },
   ]);
+  // migrate existing DBs that predate `enabled`
+  try {
+    await tursoExecute(env, "ALTER TABLE levelup ADD COLUMN enabled INTEGER DEFAULT 1");
+  } catch (_) {}
 }
 
 export async function touchSyncMeta(env, scope, guildId, source) {
