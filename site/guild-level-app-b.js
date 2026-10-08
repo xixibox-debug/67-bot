@@ -1,34 +1,67 @@
 document.getElementById("btnExportJson").onclick = async function () {
   try {
     const entries = await loadBoard();
-    downloadBlob("67-levels-" + guildId + ".json", JSON.stringify({
-      version: 1, type: "67-level-board", guild_id: guildId, entries: entries,
-      exported_at: new Date().toISOString(),
-    }, null, 2), "application/json");
+    downloadBlob(
+      "67-levels-" + guildId + ".json",
+      JSON.stringify(
+        {
+          version: 1,
+          type: "67-level-board",
+          guild_id: guildId,
+          entries: entries,
+          exported_at: new Date().toISOString(),
+        },
+        null,
+        2
+      ),
+      "application/json"
+    );
     toast("Exported " + entries.length + " players");
-  } catch (e) { toast(String(e.message || e), true); }
+  } catch (e) {
+    toast(String(e.message || e), true);
+  }
 };
 document.getElementById("btnExportCsv").onclick = async function () {
   try {
     const entries = await loadBoard();
     let csv = "user_id,level,xp,count_67\n";
     entries.forEach(function (r) {
-      csv += r.user_id + "," + r.level + "," + r.xp + "," + (r.count_67 || 0) + "\n";
+      csv +=
+        r.user_id +
+        "," +
+        r.level +
+        "," +
+        r.xp +
+        "," +
+        (r.count_67 || 0) +
+        "\n";
     });
     downloadBlob("67-levels-" + guildId + ".csv", csv, "text/csv");
     toast("Exported " + entries.length + " players");
-  } catch (e) { toast(String(e.message || e), true); }
+  } catch (e) {
+    toast(String(e.message || e), true);
+  }
 };
 document.getElementById("btnExportTxt").onclick = async function () {
   try {
     const entries = await loadBoard();
     let t = "# user_id,level,xp,count_67\n";
     entries.forEach(function (r) {
-      t += r.user_id + "," + r.level + "," + r.xp + "," + (r.count_67 || 0) + "\n";
+      t +=
+        r.user_id +
+        "," +
+        r.level +
+        "," +
+        r.xp +
+        "," +
+        (r.count_67 || 0) +
+        "\n";
     });
     downloadBlob("67-levels-" + guildId + ".txt", t, "text/plain");
     toast("Exported " + entries.length + " players");
-  } catch (e) { toast(String(e.message || e), true); }
+  } catch (e) {
+    toast(String(e.message || e), true);
+  }
 };
 document.getElementById("f-file").onchange = async function () {
   const f = this.files && this.files[0];
@@ -37,7 +70,10 @@ document.getElementById("f-file").onchange = async function () {
 };
 document.getElementById("btnImport").onclick = async function () {
   const raw = document.getElementById("f-import").value.trim();
-  if (!raw) { toast("Paste level table or URL", true); return; }
+  if (!raw) {
+    toast("Paste level table or URL", true);
+    return;
+  }
   document.getElementById("importHint").textContent = "Importing player levels…";
   const modeEl = document.getElementById("f-import-mode");
   const mode = modeEl ? modeEl.value : "replace";
@@ -46,18 +82,31 @@ document.getElementById("btnImport").onclick = async function () {
     if (/^https?:\/\//i.test(raw)) body.url = raw;
     else body.text = raw;
     const res = await fetch("/api/level-board", {
-      method: "POST", credentials: "include",
+      method: "POST",
+      credentials: "include",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    const data = await res.json().catch(function () { return {}; });
+    const data = await res.json().catch(function () {
+      return {};
+    });
     if (!res.ok || !data.ok) {
-      document.getElementById("importHint").textContent = data.message || data.error || "Import failed";
+      document.getElementById("importHint").textContent =
+        data.message || data.error || "Import failed";
       toast(data.message || data.error || "Import failed", true);
       return;
     }
+    var unmatched = (data.unmatched || []).length
+      ? " Unmatched: " + data.unmatched.slice(0, 5).join(", ")
+      : "";
     document.getElementById("importHint").textContent =
-      "Imported " + (data.imported || 0) + " players (" + (data.mode || mode) + "). Bot pulls Turso levels on next sync.";
+      "Imported " +
+      (data.imported || 0) +
+      " players (" +
+      (data.mode || mode) +
+      ")." +
+      unmatched +
+      " Bot needs Turso levels pull to show in /level.";
     toast("Imported " + (data.imported || 0) + " players");
   } catch (e) {
     toast("Network error", true);
@@ -65,26 +114,62 @@ document.getElementById("btnImport").onclick = async function () {
   }
 };
 
-["f-message", "f-xp", "f-reply"].forEach(function (id) {
-  document.getElementById(id).addEventListener("input", function () { readFormToState(); updateBar(); });
-  document.getElementById(id).addEventListener("change", function () { readFormToState(); updateBar(); });
+["f-message", "f-xp"].forEach(function (id) {
+  var el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener("input", function () {
+    readFormToState();
+    updateBar();
+  });
+  el.addEventListener("change", function () {
+    readFormToState();
+    updateBar();
+  });
 });
-document.getElementById("btnPickChannel").onclick = function () { openPicker("channel"); };
-document.getElementById("btnPickRole").onclick = function () { openPicker("role"); };
+
+var sysSw = document.getElementById("sysEnabled");
+if (sysSw) {
+  sysSw.addEventListener("change", function () {
+    setEnabled(!!sysSw.checked);
+  });
+}
+
+document.getElementById("btnPickChannel").onclick = function () {
+  openPicker("channel");
+};
+document.getElementById("btnPickRole").onclick = function () {
+  openPicker("role");
+};
 document.getElementById("pickerClose").onclick = closePicker;
 document.getElementById("pickerBackdrop").onclick = closePicker;
 document.getElementById("pickerSearch").oninput = renderPicker;
 document.getElementById("btnAddRole").onclick = function () {
   const level = parseInt(document.getElementById("f-role-level").value, 10);
   const role_id = document.getElementById("f-role-id").value.trim();
-  if (!level || level < 1) { toast("Level required", true); return; }
-  if (!role_id) { toast("Pick a role", true); return; }
-  if (roles.some(function (r) { return Number(r.level) === level; })) {
-    toast("Level already has a reward", true); return;
+  if (!level || level < 1) {
+    toast("Level required", true);
+    return;
   }
-  if (roleBlockedForNew(role_id)) { toast("Role already used on another level", true); return; }
+  if (!role_id) {
+    toast("Pick a role", true);
+    return;
+  }
+  if (
+    roles.some(function (r) {
+      return Number(r.level) === level;
+    })
+  ) {
+    toast("Level already has a reward", true);
+    return;
+  }
+  if (roleBlockedForNew(role_id)) {
+    toast("Role already used on another level", true);
+    return;
+  }
   roles.push({ level: level, role_id: role_id });
-  roles.sort(function (a, b) { return a.level - b.level; });
+  roles.sort(function (a, b) {
+    return a.level - b.level;
+  });
   document.getElementById("f-role-level").value = "";
   document.getElementById("f-role-id").value = "";
   document.getElementById("rolePickLabel").textContent = "No role";
@@ -109,11 +194,14 @@ document.getElementById("btnSave").onclick = async function () {
   btn.disabled = true;
   try {
     const res = await fetch("/api/level", {
-      method: "POST", credentials: "include",
+      method: "POST",
+      credentials: "include",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ guild_id: guildId, levelup: levelup, roles: roles }),
     });
-    const data = await res.json().catch(function () { return {}; });
+    const data = await res.json().catch(function () {
+      return {};
+    });
     if (!res.ok) toast(data.message || data.error || "Save failed", true);
     else {
       levelup = data.levelup || levelup;
@@ -122,7 +210,9 @@ document.getElementById("btnSave").onclick = async function () {
       syncFormFromState();
       toast("Saved");
     }
-  } catch (e) { toast("Network error", true); }
+  } catch (e) {
+    toast("Network error", true);
+  }
   btn.disabled = false;
 };
 
@@ -130,36 +220,73 @@ document.getElementById("btnSave").onclick = async function () {
   let me = {};
   try {
     if (window.Nav67 && Nav67.mount) {
-      me = (await Nav67.mount({
-        mode: "guild", guildId: guildId, guildIcon: guildIcon,
-        guildName: guildName, pageTitle: "Level",
-      })) || {};
+      me =
+        (await Nav67.mount({
+          mode: "guild",
+          guildId: guildId,
+          guildIcon: guildIcon,
+          guildName: guildName,
+          pageTitle: "Level",
+        })) || {};
     }
   } catch (e) {}
-  if (!me.loggedIn) { location.href = "/api/me?go=login"; return; }
+  if (!me.loggedIn) {
+    location.href = "/api/me?go=login";
+    return;
+  }
   if (!guildId) {
     document.getElementById("guildLabel").textContent = "Missing server id";
-    document.getElementById("loadingBox").innerHTML = "<span>Missing server id</span>";
+    document.getElementById("loadingBox").innerHTML =
+      "<span>Missing server id</span>";
     return;
   }
   document.getElementById("guildLabel").textContent = guildName + " · loading";
   try {
-    const lvRes = await fetch("/api/level?guild_id=" + encodeURIComponent(guildId), {
-      credentials: "include", cache: "no-store",
+    const lvRes = await fetch(
+      "/api/level?guild_id=" + encodeURIComponent(guildId),
+      {
+        credentials: "include",
+        cache: "no-store",
+      }
+    );
+    const grRes = await fetch(
+      "/api/guild-resources?guild_id=" + encodeURIComponent(guildId),
+      {
+        credentials: "include",
+        cache: "no-store",
+      }
+    );
+    const lv = await lvRes.json().catch(function () {
+      return {};
     });
-    const grRes = await fetch("/api/guild-resources?guild_id=" + encodeURIComponent(guildId), {
-      credentials: "include", cache: "no-store",
+    const gr = await grRes.json().catch(function () {
+      return {};
     });
-    const lv = await lvRes.json().catch(function () { return {}; });
-    const gr = await grRes.json().catch(function () { return {}; });
     if (!lvRes.ok) {
       document.getElementById("loadingBox").innerHTML =
-        "<span>Could not load level (" + (lv.error || lvRes.status) + ")</span>";
+        "<span>Could not load level (" +
+        (lv.error || lvRes.status) +
+        ")</span>";
       return;
     }
-    levelup = lv.levelup || levelup;
+    levelup = Object.assign(
+      {
+        channel_id: "",
+        message: "",
+        reply_mode: 0,
+        admin_xp_per_level: 500,
+        enabled: 1,
+      },
+      lv.levelup || {}
+    );
+    if (levelup.enabled === undefined || levelup.enabled === null)
+      levelup.enabled = 1;
     roles = Array.isArray(lv.roles) ? lv.roles : [];
-    legacyRoleIds = new Set(roles.map(function (r) { return String(r.role_id); }));
+    legacyRoleIds = new Set(
+      roles.map(function (r) {
+        return String(r.role_id);
+      })
+    );
     channels = gr.channels || [];
     guildRoles = gr.roles || [];
     saved = snap();
@@ -168,6 +295,7 @@ document.getElementById("btnSave").onclick = async function () {
     document.getElementById("guildLabel").textContent = guildName + " · loaded";
     syncFormFromState();
   } catch (e) {
-    document.getElementById("loadingBox").innerHTML = "<span>Network error</span>";
+    document.getElementById("loadingBox").innerHTML =
+      "<span>Network error</span>";
   }
 })();
