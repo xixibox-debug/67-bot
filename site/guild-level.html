@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Level system · 67</title>
   <meta name="theme-color" content="#f7b0b8" />
-  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <link rel="icon" href="/67-logo.png" type="image/png" />
   <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
   <link rel="stylesheet" href="/shared-nav.css" />
+  <link rel="stylesheet" href="/tap-reset.css" />
   <style>
     :root{--nav:#f7b0b8;--bg0:#1a0508;--btn:#5b4dff;--btn-hover:#6e63ff;--text:#e8eaed;--muted:#9aa0a6;--card:#16181d;--line:#2a2d36}
     *{box-sizing:border-box;margin:0;padding:0}
@@ -25,7 +25,6 @@
     textarea{min-height:72px;resize:vertical}
     .hint{font-size:.78rem;color:var(--muted);line-height:1.4;margin-bottom:8px}
     .btn{border:none;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer;background:var(--btn);color:#fff;font:inherit}
-    .btn:hover{background:var(--btn-hover)}
     .btn.ghost{background:#1e2128;border:1px solid var(--line)}
     .btn.row{display:inline-flex;align-items:center;gap:6px;margin:4px 6px 4px 0}
     .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -33,9 +32,9 @@
     .role-chip{font-weight:600;font-size:.9rem}
     .role-del{border:none;background:#2a1a1e;color:#ff8aa0;width:36px;height:36px;border-radius:8px;cursor:pointer}
     .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
+    #loadingBox[hidden],#mainContent[hidden],.picker-sheet[hidden]{display:none!important}
     .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
     @keyframes spin{to{transform:rotate(360deg)}}
-    #mainContent[hidden],.picker-sheet[hidden]{display:none!important}
     .unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;background:#1e1f22;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
     .unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
     .unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;cursor:pointer}
@@ -86,7 +85,7 @@
       </div>
       <div class="card">
         <div class="field-label">Player levels — Export & Import</div>
-        <p class="hint">Player XP table (user_id, level, xp). Replace clears this server then writes. Merge updates matching users. SPA leaderboard URLs may need copy-paste of the visible list.</p>
+        <p class="hint">Paste Arcane text (@name, level, xp like 1.1K). Names are matched only against members of this server. A URL for another server is rejected.</p>
         <div class="row" style="margin-bottom:12px">
           <button type="button" class="btn row" id="btnExportJson">Export .json</button>
           <button type="button" class="btn row ghost" id="btnExportCsv">Export .csv</button>
@@ -104,7 +103,7 @@
           </div>
           <div>
             <label class="field-label">Or paste table / URL</label>
-            <textarea id="f-import" placeholder="user_id,level,xp&#10;or leaderboard URL / copied text"></textarea>
+            <textarea id="f-import" placeholder="@name then level then xp, or user_id,level,xp"></textarea>
             <button type="button" class="btn" id="btnImport">Import levels</button>
           </div>
         </div>
@@ -133,11 +132,11 @@
   (async function () {
     try {
       var parts = await Promise.all([
-        fetch("/guild-level-app-a.js?v=3", { cache: "no-store" }).then(function (r) {
+        fetch("/guild-level-app-a.js?v=4", { cache: "no-store" }).then(function (r) {
           if (!r.ok) throw new Error("a " + r.status);
           return r.text();
         }),
-        fetch("/guild-level-app-b.js?v=3", { cache: "no-store" }).then(function (r) {
+        fetch("/guild-level-app-b.js?v=4", { cache: "no-store" }).then(function (r) {
           if (!r.ok) throw new Error("b " + r.status);
           return r.text();
         })
