@@ -1,10 +1,5 @@
 /**
  * 67 shared top bar — single source of truth.
- * Desktop: logo | links + Add + account dropdown
- * Mobile: hamburger | 67 | account → full-screen sheet
- *   - 67 logo never moves
- *   - X crossfades in the same slot as the control that opened the menu
- * Guild breadcrumb only on desktop (data-mode=guild).
  */
 (function () {
   var INVITE =
@@ -55,7 +50,7 @@
         '<a href="/dashboard" title="Dashboard">' +
         '<img class="nav-logo" src="/67-logo.png" alt="67" width="36" height="36" />' +
         "</a>" +
-        '<span class="nav-sep">›</span>';
+        '<span class="nav-sep">\u203a</span>';
       if (pageTitle) {
         html +=
           '<a href="' +
@@ -67,7 +62,7 @@
           esc(iconSrc) +
           '" alt="" width="36" height="36" onerror="this.src=\'/67-logo.png\'" />' +
           "</a>" +
-          '<span class="nav-sep">›</span>' +
+          '<span class="nav-sep">\u203a</span>' +
           '<span class="nav-page-title">' +
           esc(pageTitle) +
           "</span>";
@@ -338,11 +333,18 @@
   }
 
   function ensureCss() {
-    if (document.querySelector('link[href="/shared-nav.css"]')) return;
-    var link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = "/shared-nav.css";
-    document.head.appendChild(link);
+    if (!document.querySelector('link[href="/shared-nav.css"]') && !document.querySelector('link[href^="/shared-nav.css"]')) {
+      var link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = "/shared-nav.css";
+      document.head.appendChild(link);
+    }
+    if (!document.querySelector('link[href^="/tap-reset.css"]')) {
+      var tap = document.createElement("link");
+      tap.rel = "stylesheet";
+      tap.href = "/tap-reset.css?v=1";
+      document.head.appendChild(tap);
+    }
   }
 
   function getRoot() {
@@ -392,6 +394,7 @@
     return mount();
   }
 
+  ensureCss();
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", autoMount);
   } else {
