@@ -268,6 +268,159 @@ def schedule_settings_sync() -> None:
         except Exception as e:
             logger.warning(f"[Turso] schedule settings: {e}")
 
+def schedule_progress_sync() -> None:
+    """levels 等高頻表：背景推到 Turso（給官網 /level 排行用）。"""
+    if not turso_enabled():
+        return
+    try:
+        asyncio.get_event_loop().create_task(asyncio.to_thread(sync_progress_to_turso))
+    except Exception:
+        try:
+            sync_progress_to_turso()
+        except Exception as e:
+            logger.warning(f"[Turso] schedule progress: {e}")
+
+
+def turso_ensure_sync_meta():
+    """Dashboard 用的 sync_meta；Bot pull 時讀 updated_at / source。"""
+    client = _get_turso()
+    if client is None:
+        return
+    try:
+        client.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sync_meta (
+                scope TEXT NOT NULL,
+                guild_id TEXT NOT NULL,
+                updated_at TEXT,
+                source TEXT,
+                PRIMARY KEY (scope, guild_id)
+            )
+            """
+        )
+    except Exception as e:
+        logger.warning(f"[Turso] sync_meta: {e}")
+
+
+def _turso_query_all(sql: str, args: list | None = None) -> list[dict]:
+    client = _get_turso()
+    if client is None:
+        return []
+    rs = client.execute(sql, args or [])
+    cols = list(getattr(rs, "columns", None) or [])
+    rows = list(getattr(rs, "rows", None) or [])
+    out = []
+    for row in rows:
+        if isinstance(row, dict):
+            out.append(row)
+        else:
+            out.append({cols[i]: row[i] for i in range(min(len(cols), len(row)))})
+    return out
+
+
+def pull_level_settings_from_turso(guild_id: str | None = None) -> int:
+    """
+    Turso → 本地 SQLite（levelup / level_roles / feature_toggles:level）。
+    Dashboard 寫入後 Bot 用這段吃回來。回傳更新的 guild 數。
+    """
+    if not turso_enabled():
+        return 0
+    try:
+        turso_ensure_schema()
+        turso_ensure_sync_meta()
+    except Exception as e:
+        logger.warning(f"[Turso] pull level prep: {e}")
+        return 0
+
+    updated = 0
+    try:
+        if guild_id:
+            gids = [str(guild_id)]
+        else:
+            rows = _turso_query_all("SELECT DISTINCT guild_id FROM levelup")
+            gids = [str(r.get("guild_id")) for r in rows if r.get("guild_id")]
+            # 也掃有改過 level 的 meta
+            meta = _turso_query_all(
+                "SELECT guild_id FROM sync_meta WHERE scope IN ('level','levelup','level_roles') AND source = 'dashboard'"
+            )
+            for r in meta:
+                g = str(r.get("guild_id") or "")
+                if g and g not in gids:
+                    gids.append(g)
+
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+
+        for gid in gids:
+            # levelup
+            up = _turso_query_all(
+                "SELECT channel_id, message, reply_mode, admin_xp_per_level FROM levelup WHERE guild_id = ?",
+                [gid],
+            )
+            if up:
+                u = up[0]
+                cur.execute(
+                    """
+                    INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(guild_id) DO UPDATE SET
+                        channel_id = excluded.channel_id,
+                        message = excluded.message,
+                        reply_mode = excluded.reply_mode,
+                        admin_xp_per_level = excluded.admin_xp_per_level
+                    """,
+                    (
+                        gid,
+                        u.get("channel_id"),
+                        u.get("message") or "Level up to {level}!",
+                        int(u.get("reply_mode") or 0),
+                        int(u.get("admin_xp_per_level") or 500),
+                    ),
+                )
+
+            # level_roles：以 Turso 為準整表置換該 guild
+            roles = _turso_query_all(
+                "SELECT level, role_id FROM level_roles WHERE guild_id = ? ORDER BY level ASC",
+                [gid],
+            )
+            cur.execute("DELETE FROM level_roles WHERE guild_id = ?", (gid,))
+            for r in roles:
+                try:
+                    lvl = int(r.get("level"))
+                    rid = str(r.get("role_id") or "")
+                    if lvl >= 1 and rid.isdigit():
+                        cur.execute(
+                            "INSERT OR REPLACE INTO level_roles (guild_id, level, role_id) VALUES (?, ?, ?)",
+                            (gid, lvl, rid),
+                        )
+                except Exception:
+                    continue
+
+            # 可選：若 dashboard 也寫 feature_toggles
+            ft = _turso_query_all(
+                "SELECT enabled FROM feature_toggles WHERE guild_id = ? AND feature = 'level'",
+                [gid],
+            )
+            if ft:
+                en = 1 if int(ft[0].get("enabled") or 0) else 0
+                cur.execute(
+                    """
+                    INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'level', ?)
+                    ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled
+                    """,
+                    (gid, en),
+                )
+
+            updated += 1
+
+        conn.commit()
+        conn.close()
+        if updated:
+            logger.info(f"[Turso] pulled level settings for {updated} guild(s)")
+    except Exception as e:
+        logger.warning(f"[Turso] pull level settings: {e}")
+    return updated
+
 # ---------- Turso 雙向：Level（dashboard ↔ 本機）----------
 _turso_last_pull_ms = 0
 
