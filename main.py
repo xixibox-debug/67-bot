@@ -3658,6 +3658,7 @@ class LevelMessageModal(ui.Modal, title="Set Level Up Message"):
         reply_mode = row[1] if row else 0
         cursor.execute("INSERT OR REPLACE INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, ?)", (str(interaction.guild_id), cid, self.level_msg.value, reply_mode))
         conn.commit(); conn.close()
+        schedule_settings_sync()
         schedule_level_push(interaction.guild_id)
         preview = parse_placeholders(
             self.level_msg.value,
@@ -3689,6 +3690,7 @@ class AdminXpModal(ui.Modal, title="Set Admin XP Per Level"):
             (str(interaction.guild_id), val)
         )
         conn.commit(); conn.close()
+        schedule_settings_sync()
         schedule_level_push(interaction.guild_id)
         embed = self.view.build_embed(interaction.guild)
         await interaction.response.edit_message(embed=embed, view=self.view)
@@ -3711,6 +3713,7 @@ class LevelSettingsView(ui.View):
             cursor.execute("SELECT channel_id, reply_mode FROM levelup WHERE guild_id = ?", (str(guild_id),))
             row = cursor.fetchone()
             conn.close()
+            
             cid, reply_mode = row if row else (None, 0)
             if cid and not reply_mode:
                 self.select_level_channel.default_values = [discord.Object(id=int(cid))]
@@ -3769,6 +3772,7 @@ class LevelSettingsView(ui.View):
         # 🎯 選了頻道 = 自動切回「頻道模式」，跟回覆模式互斥
         cursor.execute("INSERT OR REPLACE INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, 0)", (str(interaction.guild_id), str(cid), msg))
         conn.commit(); conn.close()
+        schedule_settings_sync()
         schedule_level_push(interaction.guild_id)
         new_view = LevelSettingsView(interaction.guild_id)
         await interaction.response.edit_message(
@@ -3787,6 +3791,7 @@ class LevelSettingsView(ui.View):
         new_mode = 0 if cur_mode else 1
         cursor.execute("INSERT OR REPLACE INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, ?)", (str(interaction.guild_id), cid, msg, new_mode))
         conn.commit(); conn.close()
+        schedule_settings_sync()
         schedule_level_push(interaction.guild_id)
         new_view = LevelSettingsView(interaction.guild_id)
         await interaction.response.edit_message(
@@ -3831,6 +3836,7 @@ class LevelRoleModal(ui.Modal, title="Set give role to select level"):
         cursor.execute("INSERT OR REPLACE INTO level_roles (guild_id, level, role_id) VALUES (?, ?, ?)", 
                        (str(interaction.guild.id), lvl, str(self.role.id)))
         conn.commit(); conn.close()
+        schedule_settings_sync()
         schedule_level_push(interaction.guild.id)
         await interaction.response.send_message(
             f"✅ Saved. When user reach **Lv. {lvl}** will received role {self.role.mention}",
