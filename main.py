@@ -1615,6 +1615,90 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
     return None, "❌ Unknown action."
 
 
+_NV_FAMILY_KEYS = ("deepseek", "nemotron", "nvidia", "kimi", "glm")
+
+
+def _has_visible_text(raw: str) -> bool:
+    """去掉已閉合與尚未閉合的 <think> 區塊後，還有沒有實際正文"""
+    s = re.sub(r"<think(?:ing)?>[\s\S]*?</think(?:ing)?>", "", raw, flags=re.I)
+    s = re.sub(r"<think(?:ing)?>[\s\S]*$", "", s, flags=re.I)
+    return bool(s.strip())
+
+
+async def _stream_once(client, kwargs: dict, first_token_timeout: float, total_timeout: float = 60.0):
+    """
+    串流請求。思考片段（reasoning_content / <think>）不算「第一個字」，
+    first_token_timeout 秒內沒有正文或工具呼叫就丟 TimeoutError。
+    回傳 (content, calls, assistant_msg)。
+    """
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    stream = await asyncio.wait_for(
+        client.chat.completions.create(stream=True, **kwargs),
+        timeout=first_token_timeout,
+    )
+    parts, tools, got_first = [], {}, False
+    it = stream.__aiter__()
+    try:
+        while True:
+            elapsed = loop.time() - start
+            if not got_first:
+                limit = first_token_timeout - elapsed
+            else:
+                limit = min(15.0, total_timeout - elapsed)  # 出字後：片段間隔最多 15 秒、總長最多 60 秒
+            if limit <= 0:
+                raise TimeoutError(
+                    f"no first token within {first_token_timeout:.0f}s" if not got_first else "stream stalled"
+                )
+            try:
+                chunk = await asyncio.wait_for(it.__anext__(), timeout=limit)
+            except StopAsyncIteration:
+                break
+
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+
+            text = getattr(delta, "content", None)
+            if text:
+                parts.append(text)
+                if not got_first and _has_visible_text("".join(parts)):
+                    got_first = True
+
+            for tc in (getattr(delta, "tool_calls", None) or []):
+                got_first = True
+                idx = tc.index if getattr(tc, "index", None) is not None else (
+                    len(tools) - 1 if (tools and not tc.id) else len(tools)
+                )
+                slot = tools.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                if tc.id:
+                    slot["id"] = tc.id
+                fn = getattr(tc, "function", None)
+                if fn:
+                    if fn.name:
+                        slot["name"] = fn.name
+                    if fn.arguments:
+                        slot["arguments"] += fn.arguments
+    finally:
+        try:
+            await stream.close()
+        except Exception:
+            pass
+
+    content = "".join(parts)
+    calls = []
+    for i, k in enumerate(sorted(tools)):
+        t = tools[k]
+        calls.append({"id": t["id"] or f"call_{i}", "name": t["name"], "arguments": t["arguments"]})
+    assistant_msg = {"role": "assistant", "content": content or None}
+    if calls:
+        assistant_msg["tool_calls"] = [
+            {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}}
+            for c in calls
+        ]
+    return content, calls, assistant_msg
+
+
 async def run_agent_completion(
     client,
     model: str,
@@ -1623,51 +1707,61 @@ async def run_agent_completion(
     invoker,
     use_tools: bool,
     max_tokens: int = None,
+    first_token_timeout: float = 20.0,
 ):
     """
     回傳 (ai_reply_text, embeds_list, views_list)
+    NVIDIA 系模型走串流，first_token_timeout 秒內沒出正文/工具呼叫就丟 TimeoutError。
     """
-    # 預設上限：約 1500～2000 字量級，避免狂生成
     if max_tokens is None:
         max_tokens = 800
 
-    kwargs = {
+    base_kwargs = {
         "model": model,
         "messages": messages,
         "temperature": 0.6,
         "max_tokens": max_tokens,
     }
     if use_tools:
-        kwargs["tools"] = AGENT_TOOLS
+        base_kwargs["tools"] = AGENT_TOOLS
 
-    # 關掉 reasoning / thinking（NVIDIA / DeepSeek 常見寫法）
-    extra = {}
     m = (model or "").lower()
-    if "deepseek" in m or "nemotron" in m or "nvidia" in m or "kimi" in m or "glm" in m:
-        extra["chat_template_kwargs"] = {
-            "thinking": False,
-            "enable_thinking": False,
-        }
-        # 部分 NIM 用這個
-        extra["reasoning_effort"] = "none"
-    if extra:
-        kwargs["extra_body"] = extra
+    is_nv_family = any(k in m for k in _NV_FAMILY_KEYS)
 
-    async def _once(**kw):
-        return await client.chat.completions.create(**kw)
+    # 關閉思考的參數：被模型拒絕（400/422）就依序降級重試
+    variants = [{}]
+    if is_nv_family:
+        ctk = {"thinking": False, "enable_thinking": False}
+        variants = [
+            {"chat_template_kwargs": ctk, "reasoning_effort": "none"},
+            {"chat_template_kwargs": ctk},
+            {},
+        ]
 
-    # 單一請求最多 45 秒，逾時換下一個模型
-    try:
-        response = await asyncio.wait_for(_once(**kwargs), timeout=45)
-    except asyncio.TimeoutError:
-        raise TimeoutError(f"model timeout: {model}")
+    async def _request(kw: dict):
+        """回傳 (content, calls, assistant_msg_for_history)"""
+        last_err = None
+        for extra in variants:
+            kw2 = dict(kw)
+            if extra:
+                kw2["extra_body"] = extra
+            try:
+                if is_nv_family:
+                    return await _stream_once(client, kw2, first_token_timeout)
+                resp = await asyncio.wait_for(client.chat.completions.create(**kw2), timeout=30)
+                msg = resp.choices[0].message
+                calls = [
+                    {"id": tc.id, "name": tc.function.name, "arguments": tc.function.arguments}
+                    for tc in (getattr(msg, "tool_calls", None) or [])
+                ]
+                return msg.content, calls, msg  # 非串流路徑：原樣保留 SDK 訊息物件，不丟供應商附帶欄位
+            except Exception as e:
+                if extra and getattr(e, "status_code", None) in (400, 422):
+                    last_err = e
+                    continue
+                raise
+        raise last_err
 
-    msg = response.choices[0].message
-    tool_calls = getattr(msg, "tool_calls", None)
-    embeds = []
-    views = []
-
-    # 有些模型把思考塞在 content 前後，清掉
     def _strip_think(s: str | None) -> str | None:
         if not s:
             return s
@@ -1675,14 +1769,18 @@ async def run_agent_completion(
         s = re.sub(r"<thinking>[\s\S]*?</thinking>", "", s, flags=re.I)
         return s.strip() or None
 
-    if use_tools and tool_calls:
-        messages.append(msg)
-        for tc in tool_calls:
+    content, calls, assistant_msg = await _request(base_kwargs)
+    embeds = []
+    views = []
+
+    if use_tools and calls:
+        messages.append(assistant_msg)
+        for c in calls:
             try:
-                args = json.loads(tc.function.arguments)
+                args = json.loads(c["arguments"] or "{}")
             except Exception:
                 args = {}
-            result, err = await execute_agent_tool(tc.function.name, args, invoker, guild)
+            result, err = await execute_agent_tool(c["name"], args, invoker, guild)
             if result is not None:
                 if isinstance(result, ui.Container):
                     views.append(result)
@@ -1691,26 +1789,28 @@ async def run_agent_completion(
                 result_text = "Action completed successfully."
             else:
                 result_text = err or "Action failed."
-            messages.append(
-                {"role": "tool", "tool_call_id": tc.id, "content": result_text}
-            )
+            messages.append({"role": "tool", "tool_call_id": c["id"], "content": result_text})
+
         follow_kw = {
             "model": model,
             "messages": messages,
             "temperature": 0.6,
             "max_tokens": max_tokens,
         }
-        if extra:
-            follow_kw["extra_body"] = extra
-        follow_up = await asyncio.wait_for(
-            client.chat.completions.create(**follow_kw),
-            timeout=45,
-        )
-        ai_reply_text = _strip_think(follow_up.choices[0].message.content)
+        try:
+            text, _, _ = await _request(follow_kw)
+            ai_reply_text = _strip_think(text)
+        except Exception as e:
+            logger.warning(f"⚠️ 工具執行後的總結回覆失敗（{model}）: {e}")
+            ai_reply_text = None
+        # 動作已經執行了，就算總結失敗也不能把結果丟掉
+        if not ai_reply_text and (embeds or views):
+            ai_reply_text = "Done."
     else:
-        ai_reply_text = _strip_think(msg.content)
+        ai_reply_text = _strip_think(content)
 
     return ai_reply_text, embeds, views
+ai_cooldowns = {}
 ai_cooldowns = {}
 
 # =====================================================
@@ -8385,8 +8485,7 @@ async def on_message(message: discord.Message):
 
                     # 🎯 大型推理模型（DeepSeek v4.1、GLM 5.3）天生較慢，給它們獨立較長的逾時上限，
                     # 輕量模型維持較短逾時，不管哪種都不會卡住整條防線
-                    SLOW_NVIDIA_MODELS = {"deepseek-ai/deepseek-v4.1-flash", "z-ai/glm-5.3"}
-
+                    nv_deadline = time.monotonic() + 25  # 整個 NVIDIA 階段最多 25 秒
                     for model_name in nvidia_models:
                         if (
                             model_name in CHINA_NVIDIA_MODELS
@@ -8396,20 +8495,22 @@ async def on_message(message: discord.Message):
                                 f"🚫 政治相關，跳過中國模型 NVIDIA ({model_name})"
                             )
                             continue
-                        per_model_timeout = 20 if model_name in SLOW_NVIDIA_MODELS else 20
+                        remaining = nv_deadline - time.monotonic()
+                        if remaining <= 1:
+                            logger.warning("⏱️ NVIDIA 階段總預算用完，直接進下一防線")
+                            break
+                        per_model_timeout = min(20, remaining)
                         try:
                             logger.info(f"🤖 [chat/NV] ({model_name})...")
-                            ai_reply, tool_embeds, tool_views = await asyncio.wait_for(
-                                run_agent_completion(
-                                    nvidia_client,
-                                    model_name,
-                                    ai_messages,
-                                    message.guild,
-                                    message.author,
-                                    use_tools,
-                                    max_tokens=800,
-                                ),
-                                timeout=per_model_timeout,
+                            ai_reply, tool_embeds, tool_views = await run_agent_completion(
+                                nvidia_client,
+                                model_name,
+                                ai_messages,
+                                message.guild,
+                                message.author,
+                                use_tools,
+                                max_tokens=800,
+                                first_token_timeout=per_model_timeout,
                             )
                             if ai_reply:
                                 logger.info(f"✨ NVIDIA ({model_name}) 成功")
@@ -8466,6 +8567,7 @@ async def on_message(message: discord.Message):
 
                 # ───【Agent 失敗 → NVIDIA 輕量】───
                 if is_agent and (nvidia_client is not None) and not ai_reply and not image_url:
+                    nv_deadline = time.monotonic() + 25
                     for model_name in (
                         "nvidia/nemotron-3-super-120b-a12b",
                         "deepseek-ai/deepseek-v4.1-flash",
@@ -8476,20 +8578,22 @@ async def on_message(message: discord.Message):
                         ):
                             logger.info(f"🚫 政治相關，跳過 {model_name}")
                             continue
-                        per_model_timeout = 20 if model_name in SLOW_NVIDIA_MODELS else 20
+                        remaining = nv_deadline - time.monotonic()
+                        if remaining <= 1:
+                            logger.warning("⏱️ NVIDIA 階段總預算用完，直接進下一防線")
+                            break
+                        per_model_timeout = min(20, remaining)
                         try:
                             logger.info(f"🤖 [agent/NV fallback] ({model_name})...")
-                            ai_reply, tool_embeds, tool_views = await asyncio.wait_for(
-                                run_agent_completion(
-                                    nvidia_client,
-                                    model_name,
-                                    ai_messages,
-                                    message.guild,
-                                    message.author,
-                                    use_tools,
-                                    max_tokens=800,
-                                ),
-                                timeout=per_model_timeout,
+                            ai_reply, tool_embeds, tool_views = await run_agent_completion(
+                                nvidia_client,
+                                model_name,
+                                ai_messages,
+                                message.guild,
+                                message.author,
+                                use_tools,
+                                max_tokens=800,
+                                first_token_timeout=per_model_timeout,
                             )
                             if ai_reply:
                                 used_provider = "nvidia"
