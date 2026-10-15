@@ -8475,21 +8475,21 @@ async def on_message(message: discord.Message):
                     }
                 ]
                 ai_messages.extend(conversation_history)
-                if image_url:
-                    ai_messages.append(
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": clean_for_model},
-                                {
-                                    "type": "image_url",
-                                    "image_url": {"url": image_url},
-                                },
-                            ],
-                        }
-                    )
-                else:
-                    ai_messages.append({"role": "user", "content": clean_for_model})
+
+                def _user_payload(text: str, urls: list[str]):
+                    if not urls:
+                        return text
+                    parts = [{"type": "text", "text": text}]
+                    for u in urls[:4]:
+                        parts.append(
+                            {"type": "image_url", "image_url": {"url": u}}
+                        )
+                    return parts
+                    
+                ai_messages.append({
+                    "role": "user",
+                    "content": _user_payload(clean_for_model, image_urls),
+                })
 
                 ai_reply = None
                 used_provider = None
