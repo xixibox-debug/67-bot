@@ -3024,6 +3024,7 @@ def save_guild_bot_profile(guild_id, nick: str | None, bio: str | None):
     )
     conn.commit()
     conn.close()
+    schedule_settings_sync()
 
 def _validate_profile_image(data: bytes, filename: str, content_type: str | None) -> str | None:
     if not data:
@@ -3505,8 +3506,9 @@ class SixSevenBot(commands.Bot):
                     self.turso_progress_sync.start()
                 if not self.turso_settings_pull.is_running():
                     self.turso_settings_pull.start()
-                # 啟動時可選：整表推一次（已不含 levelup/level_roles）
+                # 啟動：先推本機備份 → Turso，再拉 Turso（Dashboard）→ 本機
                 asyncio.create_task(asyncio.to_thread(sync_settings_to_turso))
+                asyncio.create_task(asyncio.to_thread(pull_settings_from_turso))
             except Exception as e:
                 logger.warning(f"[Turso] setup skip: {e}")
 
