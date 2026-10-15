@@ -8183,12 +8183,44 @@ async def on_message(message: discord.Message):
         # 🧹 拔除訊息中的機器人標籤與前後空格
         clean_content = message.content.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "").strip()
 
-        # 🖼️ 檢查有沒有附帶圖片（附件本身是圖片，或圖片以連結形式貼上都算）
-        image_url = None
-        for att in message.attachments:
-            if att.content_type and att.content_type.startswith("image/"):
-                image_url = att.url
-                break
+        # 🖼️ 本則附件／embed + 被回覆訊息的圖都要帶給模型
+        def _image_urls_from_msg(msg: discord.Message) -> list[str]:
+            urls = []
+            for att in getattr(msg, "attachments", []) or []:
+                ct = (att.content_type or "")
+                name = (att.filename or "").lower()
+                if ct.startswith("image/") or name.endswith(
+                    (".png", ".jpg", ".jpeg", ".gif", ".webp")
+                ):
+                    if att.url:
+                        urls.append(att.url)
+            for emb in getattr(msg, "embeds", []) or []:
+                if emb.image and emb.image.url:
+                    urls.append(emb.image.url)
+                if emb.thumbnail and emb.thumbnail.url:
+                    urls.append(emb.thumbnail.url)
+            return urls
+
+        image_urls: list[str] = _image_urls_from_msg(message)
+        if message.reference and message.reference.message_id:
+            ref_msg = (
+                message.reference.resolved
+                if isinstance(message.reference.resolved, discord.Message)
+                else None
+            )
+            if ref_msg is None:
+                try:
+                    ref_msg = await message.channel.fetch_message(
+                        message.reference.message_id
+                    )
+                except Exception:
+                    ref_msg = None
+            if ref_msg:
+                for u in _image_urls_from_msg(ref_msg):
+                    if u not in image_urls:
+                        image_urls.append(u)
+        # 相容後面舊變數：第一張圖
+        image_url = image_urls[0] if image_urls else None
 
         # 狀況 A：完全沒有文字、也沒有圖片 -> 觸發原本的極度厭世英文回覆
         if not clean_content and not image_url:
@@ -8369,9 +8401,17 @@ async def on_message(message: discord.Message):
                         + "\n".join(channel_clues)
                     )
 
-                use_tools = message.guild is not None and isinstance(
-                    message.author, discord.Member
+                # 純聊天不要掛 tools（會誤判成 Agent、各種 API 報錯再掉到 Gemini lite）
+                # 有圖時也不掛 tools（vision + tools 更容易炸）
+                can_mod = (
+                    message.guild is not None
+                    and isinstance(message.author, discord.Member)
+                    and (
+                        message.author.guild_permissions.moderate_members
+                        or message.author.guild_permissions.administrator
+                    )
                 )
+                use_tools = bool(can_mod and not image_urls)
 
                 clean_for_model = MentionResolver.resolve(clean_content, message.guild)
                 clean_for_model = PromptGuard.sanitize(clean_for_model)
