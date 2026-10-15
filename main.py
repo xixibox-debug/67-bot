@@ -145,8 +145,12 @@ def turso_ensure_schema():
         """CREATE TABLE IF NOT EXISTS guild_bot_profile (
             guild_id TEXT PRIMARY KEY, nick TEXT, bio TEXT)""",
         """CREATE TABLE IF NOT EXISTS streaks_settings (
-            guild_id TEXT PRIMARY KEY, messages_needed INTEGER DEFAULT 20,
-            notify_channel_id TEXT, nick_threshold INTEGER DEFAULT 3, nick_emoji TEXT DEFAULT '🔥')""",
+            guild_id TEXT PRIMARY KEY,
+            messages_needed INTEGER DEFAULT 20,
+            notify_channel_id TEXT,
+            nick_threshold INTEGER DEFAULT 3,
+            nick_emoji TEXT DEFAULT '🔥',
+            notify_message TEXT)""",
         """CREATE TABLE IF NOT EXISTS streaks_data (
             guild_id TEXT, user_id TEXT, current_streak INTEGER DEFAULT 0,
             longest_streak INTEGER DEFAULT 0, messages_today INTEGER DEFAULT 0,
@@ -183,6 +187,14 @@ def turso_ensure_schema():
     try:
         for s in stmts:
             client.execute(s)
+        # 舊庫相容：補上本機已有的欄位
+        for _alter in (
+            "ALTER TABLE streaks_settings ADD COLUMN notify_message TEXT",
+        ):
+            try:
+                client.execute(_alter)
+            except Exception:
+                pass  # 欄位已存在等錯誤可忽略
         _turso_init_done = True
         logger.info("[Turso] schema ensured")
     except Exception as e:
