@@ -3467,6 +3467,7 @@ class SixSevenBot(commands.Bot):
 
     async def setup_hook(self):
         self.rotate_status.start()
+        asyncio.create_task(asyncio.to_thread(pull_settings_from_turso))
         if hasattr(self, "status_heartbeat") and not self.status_heartbeat.is_running():
             self.status_heartbeat.start()
         self.check_time_announcements.start()
@@ -4425,6 +4426,7 @@ class TimeMessageActionView(ui.View):
         cursor.execute("DELETE FROM announcements WHERE id = ?", (self.row_id,))
         conn.commit()
         conn.close()
+        schedule_settings_sync()
         main = TimeMessageConfigView(self.parent.guild_id)
         await interaction.response.edit_message(
             embed=main.build_embed(interaction.guild),
