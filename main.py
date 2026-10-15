@@ -587,6 +587,79 @@ def schedule_level_push(guild_id) -> None:
             push_level_guild_to_turso(str(guild_id))
         except Exception as e:
             logger.warning(f"[Turso] schedule_level_push: {e}")
+
+def pull_settings_from_turso() -> None:
+    """
+    Dashboard / 他端寫入 Turso 後，把設定表整表拉回本機 SQLite（備份）。
+    levelup / level_roles 仍走 pull_level_from_turso，避免互蓋。
+    """
+    if not turso_enabled():
+        return
+    client = _get_turso()
+    if client is None:
+        return
+    skip = {"levelup", "level_roles"}  # 專用 pull
+    try:
+        turso_ensure_schema()
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        for table in TURSO_SETTINGS_TABLES:
+            if table in skip:
+                continue
+            try:
+                rr = client.execute(f"SELECT * FROM {table}")
+                rows = list(getattr(rr, "rows", None) or [])
+                # 欄位名
+                cols = None
+                if rows:
+                    r0 = rows[0]
+                    if hasattr(r0, "keys"):
+                        cols = list(r0.keys())
+                    else:
+                        # 後備：本機 schema
+                        cur.execute(f"PRAGMA table_info({table})")
+                        cols = [c[1] for c in cur.fetchall()]
+                else:
+                    cur.execute(f"PRAGMA table_info({table})")
+                    cols = [c[1] for c in cur.fetchall()]
+                if not cols:
+                    continue
+                cur.execute(f"DELETE FROM {table}")
+                if not rows:
+                    continue
+                placeholders = ", ".join("?" for _ in cols)
+                col_list = ", ".join(cols)
+                sql = f"INSERT INTO {table} ({col_list}) VALUES ({placeholders})"
+                for r in rows:
+                    if hasattr(r, "keys"):
+                        vals = [r[c] for c in cols]
+                    else:
+                        vals = list(r)[: len(cols)]
+                    cur.execute(sql, vals)
+            except Exception as te:
+                logger.warning(f"[Turso] pull_settings {table}: {te}")
+        conn.commit()
+        conn.close()
+        # Level 設定專用增量 pull
+        pull_level_from_turso()
+        logger.info("[Turso] settings pull ok")
+    except Exception as e:
+        logger.warning(f"[Turso] pull_settings_from_turso: {e}")
+
+
+def schedule_settings_pull() -> None:
+    if not turso_enabled():
+        return
+    try:
+        asyncio.get_event_loop().create_task(
+            asyncio.to_thread(pull_settings_from_turso)
+        )
+    except Exception:
+        try:
+            pull_settings_from_turso()
+        except Exception as e:
+            logger.warning(f"[Turso] schedule_settings_pull: {e}")
+            
 # =================================================================
 # 🤖 AI 用戶端初始化 (保留 Gemini 直連與 Groq 備援設定)
 # =================================================================
@@ -1569,6 +1642,7 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
             (str(guild.id), str(target.id), 0, int(level), current_67),
         )
         conn.commit()
+        schedule_progress_sync()
         conn.close()
         if isinstance(target, discord.Member):
             await check_level_roles(target, int(level), from_level=None)
@@ -2612,13 +2686,22 @@ def is_feature_enabled(guild_id, feature: str) -> bool:
 
 
 def set_feature_enabled(guild_id, feature: str, enabled: bool):
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
     cursor.execute(
         "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, ?, ?) "
         "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled",
-        (str(guild_id), feature, 1 if enabled else 0)
+        (str(guild_id), feature, 1 if enabled else 0),
     )
-    conn.commit(); conn.close()
+    conn.commit()
+    conn.close()
+    # SQLite 當備份；正式以 Turso 為準
+    schedule_settings_sync()
+    if feature == "level":
+        try:
+            schedule_level_push(guild_id)
+        except Exception:
+            pass
 
 
 
@@ -3502,13 +3585,13 @@ class SixSevenBot(commands.Bot):
         except Exception as e:
             logger.warning(f"[Turso] progress loop: {e}")
 
-    @tasks.loop(seconds=20)
+    @tasks.loop(seconds=8)
     async def turso_settings_pull(self):
         await self.wait_until_ready()
         if not turso_enabled():
             return
         try:
-            await asyncio.to_thread(pull_level_from_turso)
+            await asyncio.to_thread(pull_settings_from_turso)
         except Exception as e:
             logger.warning(f"[Turso] settings pull: {e}")
 
@@ -4291,6 +4374,7 @@ class AnnouncementModal(ui.Modal, title="Add Time Message"):
             )
         conn.commit()
         conn.close()
+        schedule_settings_sync()
 
         main = TimeMessageConfigView(self.parent_view.guild_id)
         await interaction.response.edit_message(
@@ -6234,6 +6318,7 @@ async def setlevel(interaction: discord.Interaction, user: discord.Member, level
     # 變更等級，並將目前 XP 歸零重算
     cursor.execute("INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)", (gid, str(user.id), 0, level, current_67))
     conn.commit()
+    schedule_progress_sync()
     
     # 回應操作的管理員（僅限管理員看見）
     await interaction.response.send_message(f"✅ Set {user.name}'s level to Lv. {level}.", ephemeral=True)
@@ -8941,6 +9026,7 @@ async def on_message(message: discord.Message):
 
         cursor.execute("INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)", (gid, uid, new_xp, new_lvl, count_67))
         conn.commit()
+        schedule_progress_sync()
 
         if new_lvl > lvl:
             await check_level_roles(message.author, new_lvl, from_level=lvl)
