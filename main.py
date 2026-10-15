@@ -3256,11 +3256,12 @@ async def send_text_announce(
     reply_to: discord.Message | None = None,
     accent_color: int | None = None,
 ):
-    view = build_text_announce_view(body, accent_color=accent_color)
+    # 純文字；accent_color 保留參數以免呼叫端改簽名，暫不使用
+    text = (body or "").strip() or "—"
     if reply_to is not None:
-        await reply_to.reply(view=view)
+        await reply_to.reply(text)
     else:
-        await target.send(view=view)
+        await target.send(text)
 
 def parse_mute_duration(duration_str: str):
     cleaned = duration_str.strip().lower()
@@ -8467,10 +8468,26 @@ async def on_message(message: discord.Message):
                 conversation_history = []
                 current_ref = message.reference
                 history_count = 0
+                walked = 0
                 logger.info("🔍 開始追溯單獨連貫的回覆鏈...")
-                while current_ref and current_ref.message_id and history_count < 10:
+                while (
+                    current_ref
+                    and current_ref.message_id
+                    and history_count < 10
+                    and walked < 25
+                ):
+                    walked += 1
                     try:
-                        ref_msg = await message.channel.fetch_message(current_ref.message_id)
+                        ref_msg = None
+                        if isinstance(
+                            getattr(current_ref, "resolved", None), discord.Message
+                        ):
+                            ref_msg = current_ref.resolved
+                        if ref_msg is None:
+                            ref_msg = await message.channel.fetch_message(
+                                current_ref.message_id
+                            )
+
                         if ref_msg.author.id == bot.user.id:
                             role = "assistant"
                             content = extract_message_text(ref_msg)
@@ -8483,19 +8500,18 @@ async def on_message(message: discord.Message):
                                 .strip()
                             )
 
-                        if not content:
-                            # V2 空殼：不塞空字串，繼續往上爬
-                            current_ref = ref_msg.reference
-                            continue
+                        if content:
+                            content = MentionResolver.resolve(content, message.guild)
+                            content = PromptGuard.sanitize(content)
+                            conversation_history.insert(
+                                0, {"role": role, "content": content}
+                            )
+                            history_count += 1
 
-                        content = MentionResolver.resolve(content, message.guild)
-                        content = PromptGuard.sanitize(content)
-                        conversation_history.insert(0, {"role": role, "content": content})
-                        history_count += 1
                         current_ref = ref_msg.reference
                     except Exception as chain_err:
                         logger.warning(
-                            f"⚠️ 無法獲取回覆鏈中某個節點的訊息 (可能被刪除): {chain_err}"
+                            f"⚠️ 回覆鏈節點略過: {chain_err}"
                         )
                         break
                 logger.info(f"✨ 成功載入 {history_count} 則連貫上下文記憶！")
