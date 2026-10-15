@@ -2037,6 +2037,9 @@ def init_db():
             nick_emoji TEXT DEFAULT '🔥'
         )
     """)
+    
+    ensure_column(cursor, "streaks_settings", "notify_message", "TEXT")
+    
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS streaks_data (
             guild_id TEXT,
@@ -3122,6 +3125,46 @@ def parse_placeholders(text: str, member: discord.Member, guild: discord.Guild, 
     for p, v in reps.items(): 
         text = text.replace(p, v)
     return text
+
+# 僅在「DB 尚無模板」時寫入用，真正發送時一律讀 DB，不在 send 路徑寫死文案
+DEFAULT_LEVEL_UP_TEMPLATE = "Level up to {level}!"
+DEFAULT_STREAK_UP_TEMPLATE = "{user.mention}, Streak up! 🔥{streak}"
+
+
+def build_text_announce_view(
+    body: str,
+    *,
+    accent_color: int | None = None,
+) -> ui.LayoutView:
+    """
+    Components V2 公告殼：內容由呼叫端傳入（已 parse 過）。
+    之後 Dashboard 可改成多段 TextDisplay / Section，仍走這個入口。
+    """
+    view = ui.LayoutView(timeout=None)
+    kwargs = {}
+    if accent_color is not None:
+        kwargs["accent_color"] = accent_color
+    view.add_item(
+        ui.Container(
+            ui.TextDisplay(body or "—"),
+            **kwargs,
+        )
+    )
+    return view
+
+
+async def send_text_announce(
+    target: discord.abc.Messageable,
+    body: str,
+    *,
+    reply_to: discord.Message | None = None,
+    accent_color: int | None = None,
+):
+    view = build_text_announce_view(body, accent_color=accent_color)
+    if reply_to is not None:
+        await reply_to.reply(view=view)
+    else:
+        await target.send(view=view)
 
 def parse_mute_duration(duration_str: str):
     cleaned = duration_str.strip().lower()
@@ -8906,13 +8949,23 @@ async def on_message(message: discord.Message):
             if lvl_row:
                 cid, msg_template, reply_mode = lvl_row
                 try:
-                    announce_msg = parse_placeholders(msg_template, message.author, message.guild, extra={"level": new_lvl})
+                    template = (msg_template or "").strip() or DEFAULT_LEVEL_UP_TEMPLATE
+                    announce_msg = parse_placeholders(
+                        template,
+                        message.author,
+                        message.guild,
+                        extra={"level": new_lvl},
+                    )
                     if reply_mode:
-                        await message.reply(announce_msg)
+                        await send_text_announce(
+                            message.channel,
+                            announce_msg,
+                            reply_to=message,
+                        )
                     elif cid:
-                        channel = message.guild.get_channel(int(cid)) or await message.fetch_channel(int(cid))
+                        channel = message.guild.get_channel(int(cid)) or await message.guild.fetch_channel(int(cid))
                         if channel:
-                            await channel.send(announce_msg)
+                            await send_text_announce(channel, announce_msg)
                 except Exception as e:
                     logger.error(f"[發送升等訊息失敗]: {e}")
 
@@ -8920,9 +8973,15 @@ async def on_message(message: discord.Message):
     # 🔥 4. Streaks 系統：連續發言天數統計（每個伺服器獨立）
     # =================================================================
     if is_feature_enabled(gid, "streaks"):
-        cursor.execute("SELECT messages_needed, notify_channel_id FROM streaks_settings WHERE guild_id = ?", (gid,))
+        cursor.execute(
+            "SELECT messages_needed, notify_channel_id, notify_message FROM streaks_settings WHERE guild_id = ?",
+            (gid,),
+        )
         s_row = cursor.fetchone()
-        s_msgneeded, s_channel_id = s_row if s_row else (20, None)
+        if s_row:
+            s_msgneeded, s_channel_id, s_notify_tpl = s_row[0], s_row[1], s_row[2]
+        else:
+            s_msgneeded, s_channel_id, s_notify_tpl = 20, None, None
 
         s_tz = datetime.timezone(datetime.timedelta(hours=0))
         s_now = datetime.datetime.now(s_tz)
@@ -8964,8 +9023,16 @@ async def on_message(message: discord.Message):
                 try:
                     notify_channel = message.guild.get_channel(int(s_channel_id)) or await message.guild.fetch_channel(int(s_channel_id))
                     if notify_channel:
-                        await notify_channel.send(f"{message.author.mention}, Streak up! 🔥{cur_streak}")
-                except Exception as e:
+                        tpl = (s_notify_tpl or "").strip() or DEFAULT_STREAK_UP_TEMPLATE
+                        body = parse_placeholders(
+                            tpl,
+                            message.author,
+                            message.guild,
+                            extra={"streak": cur_streak, "level": cur_streak},  # streak 為主；level 可選相容
+                        )
+                        # 若 parse 不支援 {streak}，可再：
+                        body = body.replace("{streak}", str(cur_streak)).replace("{streaks}", str(cur_streak))
+                        await send_text_announce(notify_channel, body)                except Exception as e:
                     logger.error(f"[Streak 通知發送失敗]: {e}")
 
         cursor.execute(
