@@ -6251,8 +6251,9 @@ async def setlevel(interaction: discord.Interaction, user: discord.Member, level
             chan = bot.get_channel(int(lrow[0])) or await bot.fetch_channel(int(lrow[0]))
             if chan:
                 # 完全沿用一般升等的解析與發送邏輯，渲染出你自訂的升等訊息
-                txt = parse_placeholders(lrow[1], user, interaction.guild, extra={"level": level})
-                await chan.send(txt)
+                template = (lrow[1] or "").strip() or DEFAULT_LEVEL_UP_TEMPLATE
+                txt = parse_placeholders(template, user, interaction.guild, extra={"level": level})
+                await send_text_announce(chan, txt)
         except Exception as e:
             logger.error(f"[setlevel 發送升等訊息出錯]: {e}")
 
@@ -9032,7 +9033,8 @@ async def on_message(message: discord.Message):
                         )
                         # 若 parse 不支援 {streak}，可再：
                         body = body.replace("{streak}", str(cur_streak)).replace("{streaks}", str(cur_streak))
-                        await send_text_announce(notify_channel, body)                except Exception as e:
+                        await send_text_announce(notify_channel, body)                
+                except Exception as e:
                     logger.error(f"[Streak 通知發送失敗]: {e}")
 
         cursor.execute(
