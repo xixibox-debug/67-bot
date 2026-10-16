@@ -9089,7 +9089,10 @@ async def on_message(message: discord.Message):
     # 📈 3. 經驗值更新、升等檢查、身分組與通知發放
     # =================================================================
     if is_feature_enabled(gid, "level"):
-        cursor.execute("SELECT xp, level, count_67 FROM levels WHERE guild_id = ? AND user_id = ?", (gid, uid))
+        cursor.execute(
+            "SELECT xp, level, count_67 FROM levels WHERE guild_id = ? AND user_id = ?",
+            (gid, uid),
+        )
         row = cursor.fetchone()
         xp, lvl, count_67 = row if row else (0, 1, 0)
 
@@ -9098,25 +9101,42 @@ async def on_message(message: discord.Message):
             xp_gained = (occurrences * 20) + random.randint(15, 25)
         else:
             xp_gained = random.randint(15, 25)
-            
+
         new_xp = xp + xp_gained
         new_lvl = lvl
-        
-        is_admin = message.author.guild_permissions.administrator if isinstance(message.author, discord.Member) else False
+
+        is_admin = (
+            message.author.guild_permissions.administrator
+            if isinstance(message.author, discord.Member)
+            else False
+        )
         admin_xp = get_admin_xp_per_level(gid)
-        
+
         while new_xp >= get_xp_needed(new_lvl, is_admin, admin_xp):
             new_xp -= get_xp_needed(new_lvl, is_admin, admin_xp)
             new_lvl += 1
 
-        cursor.execute("INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)", (gid, uid, new_xp, new_lvl, count_67))
-        conn.commit()
+        for _attempt in range(5):
+            try:
+                cursor.execute(
+                    "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)",
+                    (gid, uid, new_xp, new_lvl, count_67),
+                )
+                conn.commit()
+                break
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e).lower() or _attempt == 4:
+                    raise
+                time.sleep(0.05 * (_attempt + 1))
         schedule_progress_sync()
 
         if new_lvl > lvl:
             await check_level_roles(message.author, new_lvl, from_level=lvl)
-                
-            cursor.execute("SELECT channel_id, message, reply_mode FROM levelup WHERE guild_id = ?", (gid,))
+
+            cursor.execute(
+                "SELECT channel_id, message, reply_mode FROM levelup WHERE guild_id = ?",
+                (gid,),
+            )
             lvl_row = cursor.fetchone()
             if lvl_row:
                 cid, msg_template, reply_mode = lvl_row
@@ -9135,25 +9155,13 @@ async def on_message(message: discord.Message):
                             reply_to=message,
                         )
                     elif cid:
-                        channel = message.guild.get_channel(int(cid)) or await message.guild.fetch_channel(int(cid))
+                        channel = message.guild.get_channel(int(cid)) or await message.guild.fetch_channel(
+                            int(cid)
+                        )
                         if channel:
                             await send_text_announce(channel, announce_msg)
                 except Exception as e:
                     logger.error(f"[發送升等訊息失敗]: {e}")
-
-            for _attempt in range(5):
-            try:
-                cursor.execute(
-                    "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)",
-                    (gid, uid, new_xp, new_lvl, count_67),
-                )
-                conn.commit()
-                break
-            except sqlite3.OperationalError as e:
-                if "locked" not in str(e).lower() or _attempt == 4:
-                    raise
-                time.sleep(0.05 * (_attempt + 1))
-        schedule_progress_sync()
 
     # =================================================================
     # 🔥 4. Streaks 系統：連續發言天數統計（每個伺服器獨立）
