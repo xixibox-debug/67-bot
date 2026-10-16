@@ -105,7 +105,7 @@ TURSO_SETTINGS_TABLES = (
     # levelup / level_roles 改走 push_level_guild / pull_level，勿整表 DELETE
     "streaks_settings",
     "streaks_roles",
-    "counting_settings",
+    # "counting_settings",  # 改走 push/pull_counting_settings（進度欄位不同步）
     "ai_settings",
     "mutes",
     "auto_reactions",
@@ -620,6 +620,87 @@ def schedule_level_push(guild_id) -> None:
         except Exception as e:
             logger.warning(f"[Turso] schedule_level_push: {e}")
 
+def push_counting_settings_to_turso(guild_id: str | None = None) -> None:
+    """只同步頻道／禁言等設定，不同步 current_count、last_user_id。"""
+    if not turso_enabled():
+        return
+    client = _get_turso()
+    if client is None:
+        return
+    conn = db_connect()
+    cur = conn.cursor()
+    if guild_id:
+        cur.execute(
+            "SELECT guild_id, channel_id, mute_duration FROM counting_settings WHERE guild_id = ?",
+            (str(guild_id),),
+        )
+    else:
+        cur.execute(
+            "SELECT guild_id, channel_id, mute_duration FROM counting_settings"
+        )
+    rows = cur.fetchall()
+    conn.close()
+    try:
+        for gid, channel_id, mute_duration in rows:
+            client.execute(
+                """
+                INSERT INTO counting_settings (guild_id, channel_id, mute_duration, current_count, last_user_id)
+                VALUES (?, ?, ?, 0, NULL)
+                ON CONFLICT(guild_id) DO UPDATE SET
+                  channel_id = excluded.channel_id,
+                  mute_duration = excluded.mute_duration
+                """,
+                # 注意：ON CONFLICT 不要更新 current_count / last_user_id
+                [str(gid), channel_id or "", mute_duration],
+            )
+    except Exception as e:
+        logger.warning(f"[Turso] push_counting: {e}")
+
+def pull_counting_settings_from_turso() -> None:
+    """官網改頻道／mute → 寫入本機；不覆蓋數到哪。"""
+    if not turso_enabled():
+        return
+    client = _get_turso()
+    if client is None:
+        return
+    try:
+        rr = client.execute(
+            "SELECT guild_id, channel_id, mute_duration FROM counting_settings"
+        )
+        rows = list(getattr(rr, "rows", None) or [])
+        conn = db_connect()
+        cur = conn.cursor()
+        for r in rows:
+            if hasattr(r, "keys"):
+                gid, ch, mute = r["guild_id"], r["channel_id"], r["mute_duration"]
+            else:
+                gid, ch, mute = r[0], r[1], r[2]
+            cur.execute(
+                "SELECT 1 FROM counting_settings WHERE guild_id = ?",
+                (str(gid),),
+            )
+            if cur.fetchone():
+                cur.execute(
+                    """
+                    UPDATE counting_settings
+                    SET channel_id = ?, mute_duration = ?
+                    WHERE guild_id = ?
+                    """,
+                    (ch or "", mute, str(gid)),
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO counting_settings (guild_id, channel_id, current_count, last_user_id, mute_duration)
+                    VALUES (?, ?, 0, NULL, ?)
+                    """,
+                    (str(gid), ch or "", mute),
+                )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.warning(f"[Turso] pull_counting: {e}")
+
 def pull_settings_from_turso() -> None:
     """
     Dashboard / 他端寫入 Turso 後，把設定表整表拉回本機 SQLite（備份）。
@@ -630,8 +711,7 @@ def pull_settings_from_turso() -> None:
     client = _get_turso()
     if client is None:
         return
-    skip = {"levelup", "level_roles"}  # 專用 pull
-    try:
+    skip = {"levelup", "level_roles", "counting_settings"}    try:
         turso_ensure_schema()
         conn = sqlite3.connect(DB_PATH)
         cur = conn.cursor()
@@ -674,6 +754,7 @@ def pull_settings_from_turso() -> None:
         conn.close()
         # Level 設定專用增量 pull
         pull_level_from_turso()
+        pull_counting_settings_from_turso()
         logger.info("[Turso] settings pull ok")
     except Exception as e:
         logger.warning(f"[Turso] pull_settings_from_turso: {e}")
@@ -5500,6 +5581,7 @@ class CountingMuteDurationModal(ui.Modal, title="Set Mute Duration for Wrong Num
             (str(interaction.guild_id), self.duration.value)
         )
         conn.commit(); conn.close()
+        push_counting_settings_to_turso(str(interaction.guild_id))
         new_view = CountingConfigView(interaction.guild_id)
         await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
 
@@ -5567,6 +5649,7 @@ class CountingConfigView(ui.View):
             (str(interaction.guild_id), str(cid))
         )
         conn.commit(); conn.close()
+        push_counting_settings_to_turso(str(interaction.guild_id))
         new_view = CountingConfigView(interaction.guild_id)
         await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
 
