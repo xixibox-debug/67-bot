@@ -35,8 +35,28 @@ DB_PATH = os.getenv("DATABASE_PATH", "data/bot.db")
 if os.path.dirname(DB_PATH):
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
 
+def db_connect() -> sqlite3.Connection:
+    """所有 SQLite 讀寫都走這裡，避免 database is locked 立刻失敗。"""
+    conn = sqlite3.connect(DB_PATH, timeout=30.0)
+    try:
+        conn.execute("PRAGMA busy_timeout=30000")  # 毫秒，等鎖最多 30 秒
+        conn.execute("PRAGMA journal_mode=WAL")
+    except Exception:
+        pass
+    return conn
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("SixSevenBot")
+
+def db_connect() -> sqlite3.Connection:
+    """所有 SQLite 讀寫都走這裡，避免 database is locked 立刻失敗。"""
+    conn = sqlite3.connect(DB_PATH, timeout=30.0)
+    try:
+        conn.execute("PRAGMA busy_timeout=30000")  # 毫秒，等鎖最多 30 秒
+        conn.execute("PRAGMA journal_mode=WAL")
+    except Exception:
+        pass
+    return conn
 
 # ===== Turso（可選；沒設就不連，不影響啟動）=====
 TURSO_URL = (os.getenv("TURSO_DATABASE_URL") or "").strip()
@@ -3613,7 +3633,7 @@ class SixSevenBot(commands.Bot):
         except Exception as e:
             logger.warning(f"[Turso] progress loop: {e}")
 
-    @tasks.loop(seconds=8)
+    @tasks.loop(seconds=15)
     async def turso_settings_pull(self):
         await self.wait_until_ready()
         if not turso_enabled():
@@ -8935,7 +8955,7 @@ async def on_message(message: discord.Message):
     # 🔒 自動禁言已改用 Discord 原生 AutoMod 處理，訊息在送出前就會被擋下，
     # 不需要再自己掃描 message.content，這裡直接建立資料庫連線給後面的區塊用
     # =================================================================
-    conn = sqlite3.connect(DB_PATH)
+    conn = db_connect()
     cursor = conn.cursor()
 
     gid = str(message.guild.id)
@@ -9120,6 +9140,20 @@ async def on_message(message: discord.Message):
                             await send_text_announce(channel, announce_msg)
                 except Exception as e:
                     logger.error(f"[發送升等訊息失敗]: {e}")
+
+            for _attempt in range(5):
+            try:
+                cursor.execute(
+                    "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)",
+                    (gid, uid, new_xp, new_lvl, count_67),
+                )
+                conn.commit()
+                break
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e).lower() or _attempt == 4:
+                    raise
+                time.sleep(0.05 * (_attempt + 1))
+        schedule_progress_sync()
 
     # =================================================================
     # 🔥 4. Streaks 系統：連續發言天數統計（每個伺服器獨立）
