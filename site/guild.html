@@ -122,9 +122,12 @@
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
-        <button type="button" class="row soon">
+        <button type="button" class="row" data-href="auto-reply">
           <div class="row-ico"><span class="material-symbols-outlined">reply</span></div>
-          <div class="row-body"><div class="row-title">Auto reply <span class="badge">Soon</span></div></div>
+          <div class="row-body">
+            <div class="row-title">Auto reply</div>
+            <div class="row-desc">Reply when someone says 67</div>
+          </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
       </div>
@@ -210,6 +213,7 @@
         if (href === "auto-mute") location.href = "/guild-auto-mute.html?" + q();
         if (href === "ai") location.href = "/guild-ai.html?" + q();
         if (href === "warn") location.href = "/guild-warn.html?" + q();
+        if (href === "auto-reply") location.href = "/guild-auto-reply.html?" + q();
       });
     });
   </script>

@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Auto reply · 67</title>
+  <meta name="theme-color" content="#f7b0b8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <link rel="icon" href="/67-logo.png" type="image/png" />
+  <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/shared-nav.css" />
+  <link rel="stylesheet" href="/tap-reset.css" />
+  <style>
+    :root{--nav:#f7b0b8;--bg0:#1a0508;--text:#e8eaed;--muted:#9aa0a6;--card:#16181d;--line:#2a2d36}
+    *{box-sizing:border-box;margin:0;padding:0}
+    html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
+    h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:0}
+    .title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+    .sys-switch{position:relative;width:48px;height:28px;flex-shrink:0}
+    .sys-switch input{opacity:0;width:0;height:0;position:absolute}
+    .sys-switch .track{position:absolute;inset:0;background:#3a3d46;border-radius:999px;transition:background .25s ease;cursor:pointer}
+    .sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s ease}
+    .sys-switch input:checked + .track{background:#248046}
+    .sys-switch input:checked + .track::after{transform:translateX(20px)}
+    .wrap{max-width:640px;margin:0 auto;padding:20px 16px 140px}
+    .sub{color:var(--muted);font-size:.9rem;margin-bottom:20px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px;transition:opacity .28s ease,filter .28s ease}
+    .hint{font-size:.85rem;color:var(--muted);line-height:1.5}
+    .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
+    #loadingBox[hidden],#mainContent[hidden]{display:none!important}
+    .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    #mainContent.is-disabled .card{opacity:.45;filter:grayscale(.85);pointer-events:none;user-select:none}
+    .unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;background:#1e1f22;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
+    .unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
+    .unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+    .unsaved-reset{border:none;background:transparent;color:#00a8fc;font:inherit;cursor:pointer;padding:8px}
+    .toast{position:fixed;bottom:88px;left:50%;transform:translateX(-50%);background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;padding:10px 16px;border-radius:10px;font-size:.9rem;display:none;z-index:90;max-width:90%}
+    .toast.show{display:block}.toast.err{background:#2a1a1e;border-color:#5a3038;color:#ffb0b8}
+    code{font-size:.9em}
+  </style>
+</head>
+<body class="is-logged-in">
+  <div id="nav-root"></div>
+  <div class="wrap">
+    <div class="title-row">
+      <h1>Auto reply</h1>
+      <label class="sys-switch" title="Enable auto reply">
+        <input type="checkbox" id="sysEnabled" checked />
+        <span class="track"></span>
+      </label>
+    </div>
+    <p class="sub" id="guildLabel">Loading…</p>
+
+    <div id="loadingBox" class="card loading-box">
+      <div class="spinner"></div>
+      <span>Loading auto reply…</span>
+    </div>
+
+    <div id="mainContent" hidden>
+      <div class="card">
+        <p class="hint">
+          When <strong>on</strong>, if a message contains <code>67</code> (and is not an AI trigger),
+          the bot replies with a short “67!!!!!” ping — same as Discord /settings Auto Reply.
+        </p>
+        <p class="hint" style="margin-top:12px">
+          On Discord, turning this <strong>off</strong> may require <strong>67+Silent</strong> for that server.
+          This dashboard only stores the preference in KV until the bot syncs.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <div class="unsaved-bar" id="unsavedBar">
+    <span>Careful – you have unsaved changes!</span>
+    <div>
+      <button type="button" class="unsaved-reset" id="btnReset">Reset</button>
+      <button type="button" class="unsaved-save" id="btnSave">Save Changes</button>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script src="/shared-nav.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const guildId = params.get("id") || "";
+    const guildName = params.get("name") || "Server";
+    const guildIcon = params.get("icon") || "";
+
+    let enabled = 1;
+    let saved = null;
+
+    function toast(msg, isErr) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.toggle("err", !!isErr);
+      t.classList.add("show");
+      setTimeout(function () { t.classList.remove("show"); }, 2800);
+    }
+
+    function snap() {
+      return JSON.stringify({ enabled: enabled });
+    }
+    function isDirty() {
+      return saved != null && snap() !== saved;
+    }
+    function updateBar() {
+      document.getElementById("unsavedBar").classList.toggle("show", isDirty());
+    }
+
+    function paint() {
+      const on = Number(enabled) !== 0;
+      document.getElementById("sysEnabled").checked = on;
+      document.getElementById("mainContent").classList.toggle("is-disabled", !on);
+      updateBar();
+    }
+
+    document.getElementById("sysEnabled").addEventListener("change", function () {
+      enabled = this.checked ? 1 : 0;
+      paint();
+    });
+
+    document.getElementById("btnReset").onclick = function () {
+      if (!saved) return;
+      enabled = JSON.parse(saved).enabled;
+      paint();
+    };
+
+    document.getElementById("btnSave").onclick = async function () {
+      const btn = document.getElementById("btnSave");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/auto-reply", {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ guild_id: guildId, enabled: enabled }),
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) toast(data.message || data.error || "Save failed", true);
+        else {
+          enabled = data.enabled !== 0 && data.enabled !== false ? 1 : 0;
+          saved = snap();
+          paint();
+          toast("Saved");
+        }
+      } catch (e) {
+        toast("Network error", true);
+      }
+      btn.disabled = false;
+    };
+
+    (async function init() {
+      let me = {};
+      try {
+        if (window.Nav67 && Nav67.mount) {
+          me =
+            (await Nav67.mount({
+              mode: "guild",
+              guildId: guildId,
+              guildIcon: guildIcon,
+              guildName: guildName,
+              pageTitle: "Auto reply",
+            })) || {};
+        }
+      } catch (e) {}
+      if (!me.loggedIn) {
+        location.href = "/api/me?go=login";
+        return;
+      }
+      if (!guildId) {
+        document.getElementById("guildLabel").textContent = "Missing server id";
+        document.getElementById("loadingBox").innerHTML =
+          "<span>Missing server id</span>";
+        return;
+      }
+      document.getElementById("guildLabel").textContent = guildName + " · loading";
+
+      try {
+        const res = await fetch(
+          "/api/auto-reply?guild_id=" + encodeURIComponent(guildId),
+          { credentials: "include", cache: "no-store" }
+        );
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          document.getElementById("loadingBox").innerHTML =
+            "<span>Could not load (" + (data.error || res.status) + ")</span>";
+          return;
+        }
+        enabled = data.enabled !== 0 && data.enabled !== false ? 1 : 0;
+        saved = snap();
+        document.getElementById("loadingBox").hidden = true;
+        document.getElementById("mainContent").hidden = false;
+        document.getElementById("guildLabel").textContent =
+          guildName + " · loaded" + (data.warning ? " · " + data.warning : "");
+        paint();
+      } catch (e) {
+        document.getElementById("loadingBox").innerHTML =
+          "<span>Network error</span>";
+      }
+    })();
+  </script>
+</body>
+</html>
