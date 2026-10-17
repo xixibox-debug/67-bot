@@ -243,7 +243,11 @@
       document.getElementById("f-msgneeded").value = settings.messages_needed || 20;
       document.getElementById("f-channel").value = settings.notify_channel_id || "";
       document.getElementById("channelLabel").textContent = channelName(settings.notify_channel_id);
-      document.getElementById("f-message").value = settings.notify_message || "";
+      document.getElementById("f-message").value = (typeof settings.notify_message === "string"
+        ? settings.notify_message
+        : (settings.notify_message && typeof settings.notify_message.text === "string"
+            ? settings.notify_message.text
+            : "")) || "";
       document.getElementById("f-nick-th").value = settings.nick_threshold ?? 3;
       document.getElementById("f-nick-emoji").value = settings.nick_emoji || "🔥";
       document.getElementById("f-tz").value = String(settings.timezone_offset ?? 0);
@@ -379,13 +383,16 @@
       document.getElementById("f-role-days").value = "";
       document.getElementById("f-role-id").value = "";
       document.getElementById("rolePickLabel").textContent = "No role";
+      document.getElementById("rolePickLabel").style.color = "";
       renderRoles();
     };
 
     document.getElementById("roleList").onclick = function (e) {
       const btn = e.target.closest(".role-del");
       if (!btn) return;
-      roles.splice(Number(btn.dataset.i), 1);
+      const i = parseInt(btn.getAttribute("data-i"), 10);
+      if (!Number.isFinite(i)) return;
+      roles.splice(i, 1);
       renderRoles();
     };
 
@@ -395,115 +402,88 @@
       settings = o.settings;
       roles = o.roles;
       syncFormFromState();
+      updateBar();
     };
 
     document.getElementById("btnSave").onclick = async function () {
       readFormToState();
-      const btn = document.getElementById("btnSave");
-      btn.disabled = true;
       try {
         const res = await fetch("/api/streaks", {
           method: "POST",
           credentials: "include",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            guild_id: guildId,
-            settings: settings,
-            roles: roles,
-          }),
+          body: JSON.stringify({ guild_id: guildId, settings: settings, roles: roles }),
         });
         const data = await res.json().catch(function () { return {}; });
-        if (!res.ok) toast(data.message || data.error || "Save failed", true);
+        if (!res.ok || data.error) toast(data.message || data.error || "Save failed", true);
         else {
           settings = data.settings || settings;
+          if (settings && typeof settings.notify_message !== "string") {
+            if (settings.notify_message && typeof settings.notify_message.text === "string")
+              settings.notify_message = settings.notify_message.text;
+            else
+              settings.notify_message = "";
+          }
           roles = data.roles || roles;
           saved = snap();
           syncFormFromState();
+          updateBar();
           toast("Saved");
         }
       } catch (e) {
-        toast("Network error", true);
+        toast(String(e), true);
       }
-      btn.disabled = false;
     };
 
-    (async function init() {
-      let me = {};
-      try {
-        if (window.Nav67 && Nav67.mount) {
-          me =
-            (await Nav67.mount({
-              mode: "guild",
-              guildId: guildId,
-              guildIcon: guildIcon,
-              guildName: guildName,
-              pageTitle: "Streaks",
-            })) || {};
-        }
-      } catch (e) {}
-      if (!me.loggedIn) {
-        location.href = "/api/me?go=login";
-        return;
-      }
+    async function boot() {
       if (!guildId) {
         document.getElementById("guildLabel").textContent = "Missing server id";
-        document.getElementById("loadingBox").innerHTML =
-          "<span>Missing server id</span>";
         return;
       }
-      document.getElementById("guildLabel").textContent = guildName + " · loading";
+      document.getElementById("guildLabel").textContent = guildName;
+      try {
+        if (window.SharedNav) {
+          SharedNav.mount({
+            root: document.getElementById("nav-root"),
+            active: "dashboard",
+            guild: { id: guildId, name: guildName, icon: guildIcon },
+          });
+        }
+      } catch (_) {}
 
       try {
         const [stRes, grRes] = await Promise.all([
-          fetch("/api/streaks?guild_id=" + encodeURIComponent(guildId), {
-            credentials: "include",
-            cache: "no-store",
-          }),
-          fetch("/api/guild-resources?guild_id=" + encodeURIComponent(guildId), {
-            credentials: "include",
-            cache: "no-store",
-          }),
+          fetch("/api/streaks?guild_id=" + encodeURIComponent(guildId), { credentials: "include" }),
+          fetch("/api/guild-resources?guild_id=" + encodeURIComponent(guildId), { credentials: "include" }),
         ]);
-        const st = await stRes.json().catch(function () { return {}; });
+        const data = await stRes.json().catch(function () { return {}; });
         const gr = await grRes.json().catch(function () { return {}; });
+        if (gr.channels) channels = gr.channels;
+        if (gr.roles) guildRoles = gr.roles;
 
-        if (!stRes.ok) {
-          document.getElementById("loadingBox").innerHTML =
-            "<span>Could not load streaks (" +
-            (st.error || stRes.status) +
-            ")</span>";
-          return;
+        if (data.settings) {
+          settings = Object.assign({}, settings, data.settings);
+          if (typeof settings.notify_message !== "string") {
+            if (settings.notify_message && typeof settings.notify_message.text === "string")
+              settings.notify_message = settings.notify_message.text;
+            else settings.notify_message = "";
+          }
         }
-
-        settings = Object.assign(
-          {
-            enabled: 1,
-            messages_needed: 20,
-            notify_channel_id: "",
-            notify_message: "",
-            nick_threshold: 3,
-            nick_emoji: "🔥",
-            timezone_offset: 0,
-          },
-          st.settings || {}
-        );
+        if (Array.isArray(data.roles)) roles = data.roles;
         if (settings.enabled === undefined || settings.enabled === null)
           settings.enabled = 1;
-        roles = Array.isArray(st.roles) ? st.roles : [];
-        channels = gr.channels || [];
-        guildRoles = gr.roles || [];
-        saved = snap();
 
         document.getElementById("loadingBox").hidden = true;
         document.getElementById("mainContent").hidden = false;
-        document.getElementById("guildLabel").textContent =
-          guildName + " · loaded" + (st.warning ? " · " + st.warning : "");
         syncFormFromState();
+        saved = snap();
+        updateBar();
       } catch (e) {
         document.getElementById("loadingBox").innerHTML =
-          "<span>Network error</span>";
+          "<span>Failed to load: " + String(e) + "</span>";
       }
-    })();
+    }
+    boot();
   </script>
 </body>
 </html>
