@@ -93,11 +93,11 @@
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
-        <button type="button" class="row soon">
+        <button type="button" class="row" data-href="streaks">
           <div class="row-ico"><span class="material-symbols-outlined">local_fire_department</span></div>
           <div class="row-body">
-            <div class="row-title">Streaks <span class="badge">Soon</span></div>
-            <div class="row-desc">Daily check-in timezone</div>
+            <div class="row-title">Streaks</div>
+            <div class="row-desc">Daily messages, notify channel, nickname badge, roles</div>
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
@@ -197,6 +197,7 @@
         if (href === "time-message") location.href = "/guild-time-message.html?" + q();
         if (href === "level") location.href = "/guild-level.html?" + q();
         if (href === "counting") location.href = "/guild-counting.html?" + q();
+        if (href === "streaks") location.href = "/guild-streaks.html?" + q();
       });
     });
   </script>
