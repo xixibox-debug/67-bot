@@ -48,16 +48,6 @@ def db_connect() -> sqlite3.Connection:
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("SixSevenBot")
 
-def db_connect() -> sqlite3.Connection:
-    """所有 SQLite 讀寫都走這裡，避免 database is locked 立刻失敗。"""
-    conn = sqlite3.connect(DB_PATH, timeout=30.0)
-    try:
-        conn.execute("PRAGMA busy_timeout=30000")  # 毫秒，等鎖最多 30 秒
-        conn.execute("PRAGMA journal_mode=WAL")
-    except Exception:
-        pass
-    return conn
-
 # ===== Turso（可選；沒設就不連，不影響啟動）=====
 TURSO_URL = (os.getenv("TURSO_DATABASE_URL") or "").strip()
 TURSO_TOKEN = (os.getenv("TURSO_AUTH_TOKEN") or "").strip()
