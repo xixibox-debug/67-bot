@@ -91,8 +91,8 @@
         <input type="hidden" id="f-channel" value="" />
 
         <label class="field-label" for="f-message">Streak-up message</label>
-        <textarea id="f-message" maxlength="500" placeholder="{user} is on a {streak}-day streak!"></textarea>
-        <p class="hint">Placeholders like <code>{user}</code> / <code>{streak}</code> depend on the bot template parser.</p>
+        <textarea id="f-message" maxlength="500" placeholder="{user.mention}, Streak up! 🔥{streak}"></textarea>
+        <p class="hint">Empty = bot default <code>{user.mention}, Streak up! 🔥{streak}</code>. Also supports <code>{user}</code>, <code>{streak}</code>, <code>{guild.name}</code>.</p>
 
         <label class="field-label" for="f-tz">Day reset timezone (UTC offset)</label>
         <select id="f-tz">
@@ -157,6 +157,8 @@
     const guildId = params.get("id") || "";
     const guildName = params.get("name") || "Server";
     const guildIcon = params.get("icon") || "";
+
+    const DEFAULT_STREAK_UP = "{user.mention}, Streak up! 🔥{streak}";
 
     let settings = {
       enabled: 1,
@@ -243,11 +245,13 @@
       document.getElementById("f-msgneeded").value = settings.messages_needed || 20;
       document.getElementById("f-channel").value = settings.notify_channel_id || "";
       document.getElementById("channelLabel").textContent = channelName(settings.notify_channel_id);
-      document.getElementById("f-message").value = (typeof settings.notify_message === "string"
-        ? settings.notify_message
-        : (settings.notify_message && typeof settings.notify_message.text === "string"
+      var msg =
+        typeof settings.notify_message === "string"
+          ? settings.notify_message
+          : settings.notify_message && typeof settings.notify_message.text === "string"
             ? settings.notify_message.text
-            : "")) || "";
+            : "";
+      document.getElementById("f-message").value = msg || "";
       document.getElementById("f-nick-th").value = settings.nick_threshold ?? 3;
       document.getElementById("f-nick-emoji").value = settings.nick_emoji || "🔥";
       document.getElementById("f-tz").value = String(settings.timezone_offset ?? 0);
