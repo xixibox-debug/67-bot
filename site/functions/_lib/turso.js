@@ -35,10 +35,6 @@ function arg(value) {
   return { type: "text", value: String(value) };
 }
 
-/**
- * Execute one or more statements. Each item: { sql, args?: any[] }
- * Returns array of result objects: { columns, rows } (rows as arrays)
- */
 export async function tursoBatch(env, statements) {
   if (!tursoConfigured(env)) {
     throw new Error("turso_not_configured");
@@ -103,7 +99,6 @@ export async function tursoExecute(env, sql, args = []) {
   return results[0] || { columns: [], rows: [] };
 }
 
-/** Ensure sync_meta + level tables exist (idempotent). */
 export async function ensureLevelSchema(env) {
   await tursoBatch(env, [
     {
@@ -113,7 +108,7 @@ export async function ensureLevelSchema(env) {
         message TEXT,
         reply_mode INTEGER DEFAULT 0,
         admin_xp_per_level INTEGER DEFAULT 500,
-        enabled INTEGER DEFAULT 1
+        enabled INTEGER DEFAULT 0
       )`,
     },
     {
@@ -135,11 +130,10 @@ export async function ensureLevelSchema(env) {
     },
   ]);
   try {
-    await tursoExecute(env, "ALTER TABLE levelup ADD COLUMN enabled INTEGER DEFAULT 1");
+    await tursoExecute(env, "ALTER TABLE levelup ADD COLUMN enabled INTEGER DEFAULT 0");
   } catch (_) {}
 }
 
-/** Ensure streaks settings tables + sync_meta (idempotent). */
 export async function ensureStreaksSchema(env) {
   await tursoBatch(env, [
     {
@@ -150,7 +144,7 @@ export async function ensureStreaksSchema(env) {
         nick_threshold INTEGER DEFAULT 3,
         nick_emoji TEXT DEFAULT '🔥',
         notify_message TEXT,
-        enabled INTEGER DEFAULT 1
+        enabled INTEGER DEFAULT 0
       )`,
     },
     {
@@ -175,7 +169,7 @@ export async function ensureStreaksSchema(env) {
     await tursoExecute(env, "ALTER TABLE streaks_settings ADD COLUMN notify_message TEXT");
   } catch (_) {}
   try {
-    await tursoExecute(env, "ALTER TABLE streaks_settings ADD COLUMN enabled INTEGER DEFAULT 1");
+    await tursoExecute(env, "ALTER TABLE streaks_settings ADD COLUMN enabled INTEGER DEFAULT 0");
   } catch (_) {}
 }
 
@@ -191,4 +185,52 @@ export async function touchSyncMeta(env, scope, guildId, source) {
     [scope, String(guildId), now, source || "dashboard"]
   );
   return now;
+}
+
+/** feature_toggles — same table the bot uses for /settings switches. */
+export async function ensureFeatureTogglesSchema(env) {
+  await tursoBatch(env, [
+    {
+      sql: `CREATE TABLE IF NOT EXISTS feature_toggles (
+        guild_id TEXT NOT NULL,
+        feature TEXT NOT NULL,
+        enabled INTEGER DEFAULT 0,
+        PRIMARY KEY (guild_id, feature)
+      )`,
+    },
+  ]);
+}
+
+/** No row → 0 (matches bot is_feature_enabled). */
+export async function readFeatureToggle(env, guildId, feature) {
+  await ensureFeatureTogglesSchema(env);
+  const r = await tursoExecute(
+    env,
+    "SELECT enabled FROM feature_toggles WHERE guild_id = ? AND feature = ?",
+    [String(guildId), String(feature)]
+  );
+  if (!r.rows || !r.rows[0]) return 0;
+  const cols = r.columns || [];
+  const row = r.rows[0];
+  let en;
+  if (Array.isArray(row)) {
+    const i = cols.indexOf("enabled");
+    en = i >= 0 ? row[i] : row[0];
+  } else {
+    en = row.enabled;
+  }
+  return en === false || en === 0 || en === "0" ? 0 : 1;
+}
+
+export async function writeFeatureToggle(env, guildId, feature, enabled) {
+  await ensureFeatureTogglesSchema(env);
+  const en = enabled ? 1 : 0;
+  await tursoExecute(
+    env,
+    `INSERT INTO feature_toggles (guild_id, feature, enabled)
+     VALUES (?, ?, ?)
+     ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled`,
+    [String(guildId), String(feature), en]
+  );
+  return en;
 }
