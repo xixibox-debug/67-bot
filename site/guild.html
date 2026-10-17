@@ -114,9 +114,12 @@
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
-        <button type="button" class="row soon">
+        <button type="button" class="row" data-href="ai">
           <div class="row-ico"><span class="material-symbols-outlined">smart_toy</span></div>
-          <div class="row-body"><div class="row-title">67+AI <span class="badge">Soon</span></div></div>
+          <div class="row-body">
+            <div class="row-title">67+AI</div>
+            <div class="row-desc">Who can use AI, selected-channel mode</div>
+          </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
         <button type="button" class="row soon">
@@ -202,6 +205,7 @@
         if (href === "counting") location.href = "/guild-counting.html?" + q();
         if (href === "streaks") location.href = "/guild-streaks.html?" + q();
         if (href === "auto-mute") location.href = "/guild-auto-mute.html?" + q();
+        if (href === "ai") location.href = "/guild-ai.html?" + q();
       });
     });
   </script>
