@@ -20,24 +20,53 @@ function json(data, status = 200) {
   });
 }
 
-function normalizePayload(raw) {
-  let enabled = true;
-  let channel_id = "";
-  let mute_duration = "10m";
-  if (raw) {
-    try {
-      const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
-      if (typeof parsed.enabled === "boolean") enabled = parsed.enabled;
-      else if (parsed.enabled === 0 || parsed.enabled === "0") enabled = false;
-      else if (parsed.enabled === 1 || parsed.enabled === "1") enabled = true;
-      if (parsed.channel_id != null) channel_id = String(parsed.channel_id);
-      if (parsed.mute_duration != null) mute_duration = String(parsed.mute_duration);
-    } catch (_) {}
-  }
-  return { enabled, channel_id, mute_duration };
+/** Same shape as Discord /settings Counting (minus live progress from bot host). */
+function normalize(raw) {
+  const o = raw && typeof raw === "object" ? raw : {};
+  let enabled = 1;
+  if (o.enabled === false || o.enabled === 0 || o.enabled === "0") enabled = 0;
+  else if (o.enabled === true || o.enabled === 1 || o.enabled === "1") enabled = 1;
+
+  let channel_id = String(o.channel_id || "").trim();
+  if (channel_id && !/^\d{5,20}$/.test(channel_id)) channel_id = "";
+
+  let mute_duration = String(o.mute_duration || "10m").trim().slice(0, 20);
+  if (!mute_duration) mute_duration = "10m";
+
+  // Display / reset signal only — authoritative count stays on bot SQLite
+  let current_count = parseInt(o.current_count, 10);
+  if (!Number.isFinite(current_count) || current_count < 0) current_count = 0;
+
+  return {
+    enabled,
+    channel_id,
+    mute_duration,
+    current_count,
+    reset_requested_at: o.reset_requested_at != null ? Number(o.reset_requested_at) || 0 : 0,
+  };
 }
 
-/** Queue for bot heartbeat (same pattern as auto-reactions). */
+async function loadGuild(env, guildId) {
+  if (!env.STATUS_KV) return normalize({});
+  const raw = await env.STATUS_KV.get(kvKey(guildId));
+  if (!raw) return normalize({});
+  try {
+    return normalize(JSON.parse(raw));
+  } catch {
+    return normalize({});
+  }
+}
+
+async function saveGuild(env, guildId, data, sessionId) {
+  const payload = {
+    ...normalize(data),
+    updated_at: Date.now(),
+    updated_by: String(sessionId || ""),
+  };
+  await env.STATUS_KV.put(kvKey(guildId), JSON.stringify(payload));
+  return payload;
+}
+
 async function queuePending(env, guildId, payload) {
   let pending = { auto_reactions: {}, time_messages: {}, counting: {} };
   try {
@@ -46,9 +75,11 @@ async function queuePending(env, guildId, payload) {
     if (!pending.counting) pending.counting = {};
   } catch (_) {}
   pending.counting[guildId] = {
-    enabled: !!payload.enabled,
+    enabled: payload.enabled,
     channel_id: payload.channel_id || "",
     mute_duration: payload.mute_duration || "10m",
+    current_count: payload.current_count || 0,
+    reset_requested_at: payload.reset_requested_at || 0,
   };
   pending.updated_at = Date.now();
   await env.STATUS_KV.put(PENDING_KEY, JSON.stringify(pending));
@@ -67,17 +98,20 @@ export async function onRequestGet(context) {
     return json({
       ok: true,
       guild_id: guildId,
-      enabled: true,
-      channel_id: "",
-      mute_duration: "10m",
+      counting: normalize({}),
       warning: "no_kv",
+      source: "empty",
     });
   }
 
   try {
-    const raw = await env.STATUS_KV.get(kvKey(guildId));
-    const data = normalizePayload(raw);
-    return json({ ok: true, guild_id: guildId, ...data });
+    const counting = await loadGuild(env, guildId);
+    return json({
+      ok: true,
+      guild_id: guildId,
+      counting,
+      source: "kv",
+    });
   } catch (e) {
     return json({ error: "kv_read_failed", message: String(e) }, 500);
   }
@@ -102,45 +136,39 @@ export async function onRequestPost(context) {
     return json({ error: "no_kv", message: "STATUS_KV binding missing" }, 500);
   }
 
-  let prev = { enabled: true, channel_id: "", mute_duration: "10m" };
   try {
-    const raw = await env.STATUS_KV.get(kvKey(guildId));
-    prev = normalizePayload(raw);
-  } catch (_) {}
+    const prev = await loadGuild(env, guildId);
+    const incoming = body.counting && typeof body.counting === "object" ? body.counting : body;
 
-  const enabled =
-    typeof body.enabled === "boolean"
-      ? body.enabled
-      : body.enabled === 0 || body.enabled === "0"
-        ? false
-        : body.enabled === 1 || body.enabled === "1"
-          ? true
-          : prev.enabled;
+    let next = normalize({
+      enabled: incoming.enabled !== undefined ? incoming.enabled : prev.enabled,
+      channel_id:
+        incoming.channel_id !== undefined ? incoming.channel_id : prev.channel_id,
+      mute_duration:
+        incoming.mute_duration !== undefined
+          ? incoming.mute_duration
+          : prev.mute_duration,
+      current_count:
+        incoming.current_count !== undefined
+          ? incoming.current_count
+          : prev.current_count,
+      reset_requested_at: prev.reset_requested_at,
+    });
 
-  const channel_id =
-    body.channel_id != null ? String(body.channel_id).trim() : prev.channel_id;
-  const mute_duration =
-    body.mute_duration != null
-      ? String(body.mute_duration).trim().slice(0, 20) || "10m"
-      : prev.mute_duration;
+    // action: reset_count → zero display + stamp for bot pending
+    if (body.action === "reset_count" || incoming.reset_count === true) {
+      next.current_count = 0;
+      next.reset_requested_at = Date.now();
+    }
 
-  const payload = {
-    enabled,
-    channel_id,
-    mute_duration,
-    updated_at: Date.now(),
-    updated_by: String(session.id),
-  };
-
-  try {
-    await env.STATUS_KV.put(kvKey(guildId), JSON.stringify(payload));
-    await queuePending(env, guildId, payload);
+    const saved = await saveGuild(env, guildId, next, session.id);
+    await queuePending(env, guildId, saved);
     return json({
       ok: true,
       guild_id: guildId,
-      enabled: payload.enabled,
-      channel_id: payload.channel_id,
-      mute_duration: payload.mute_duration,
+      counting: saved,
+      source: "kv",
+      updated_by: String(session.id),
     });
   } catch (e) {
     return json({ error: "kv_write_failed", message: String(e) }, 500);
