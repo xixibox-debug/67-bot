@@ -129,9 +129,12 @@
     <div class="cat">
       <div class="cat-title">Moderation</div>
       <div class="card">
-        <button type="button" class="row soon">
+        <button type="button" class="row" data-href="auto-mute">
           <div class="row-ico"><span class="material-symbols-outlined">volume_off</span></div>
-          <div class="row-body"><div class="row-title">Auto mute <span class="badge">Soon</span></div></div>
+          <div class="row-body">
+            <div class="row-title">Auto mute</div>
+            <div class="row-desc">Banned words, mute duration, delete message</div>
+          </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
         <button type="button" class="row" data-href="auto-reaction">
@@ -198,6 +201,7 @@
         if (href === "level") location.href = "/guild-level.html?" + q();
         if (href === "counting") location.href = "/guild-counting.html?" + q();
         if (href === "streaks") location.href = "/guild-streaks.html?" + q();
+        if (href === "auto-mute") location.href = "/guild-auto-mute.html?" + q();
       });
     });
   </script>
