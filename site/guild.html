@@ -156,9 +156,12 @@
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
-        <button type="button" class="row soon">
+        <button type="button" class="row" data-href="warn">
           <div class="row-ico"><span class="material-symbols-outlined">warning</span></div>
-          <div class="row-body"><div class="row-title">Warn <span class="badge">Soon</span></div></div>
+          <div class="row-body">
+            <div class="row-title">Warn</div>
+            <div class="row-desc">Dashboard log, reply channel, overview</div>
+          </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
       </div>
@@ -206,6 +209,7 @@
         if (href === "streaks") location.href = "/guild-streaks.html?" + q();
         if (href === "auto-mute") location.href = "/guild-auto-mute.html?" + q();
         if (href === "ai") location.href = "/guild-ai.html?" + q();
+        if (href === "warn") location.href = "/guild-warn.html?" + q();
       });
     });
   </script>
