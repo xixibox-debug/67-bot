@@ -1,10 +1,11 @@
 import { getCookie, openSession } from "../_lib/session.js";
-
-function kvKey(guildId) {
-  return "streaks:" + guildId;
-}
-
-const PENDING_KEY = "sync_pending";
+import {
+  tursoConfigured,
+  tursoExecute,
+  tursoBatch,
+  ensureStreaksSchema,
+  touchSyncMeta,
+} from "../_lib/turso.js";
 
 async function requireSession(request, env) {
   const raw = getCookie(request, "session");
@@ -20,7 +21,6 @@ function json(data, status = 200) {
   });
 }
 
-/** Align with Discord /settings Streaks (+ optional reset timezone for later bot). */
 function normalizeSettings(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
   let enabled = 1;
@@ -43,11 +43,6 @@ function normalizeSettings(raw) {
   let nick_emoji = String(o.nick_emoji || "🔥").trim().slice(0, 80);
   if (!nick_emoji) nick_emoji = "🔥";
 
-  let timezone_offset = parseInt(o.timezone_offset, 10);
-  if (!Number.isFinite(timezone_offset) || timezone_offset < -12 || timezone_offset > 14) {
-    timezone_offset = 0;
-  }
-
   return {
     enabled,
     messages_needed,
@@ -55,7 +50,6 @@ function normalizeSettings(raw) {
     notify_message,
     nick_threshold,
     nick_emoji,
-    timezone_offset,
   };
 }
 
@@ -77,52 +71,78 @@ function normalizeRoles(list) {
   return out;
 }
 
-async function loadGuild(env, guildId) {
-  if (!env.STATUS_KV) {
-    return { settings: normalizeSettings({}), roles: [] };
-  }
-  const raw = await env.STATUS_KV.get(kvKey(guildId));
-  if (!raw) return { settings: normalizeSettings({}), roles: [] };
-  try {
-    const parsed = JSON.parse(raw);
-    return {
-      settings: normalizeSettings(parsed.settings || parsed),
-      roles: normalizeRoles(parsed.roles || parsed.streaks_roles || []),
-    };
-  } catch {
-    return { settings: normalizeSettings({}), roles: [] };
-  }
+function rowToObj(columns, row) {
+  const o = {};
+  columns.forEach((c, i) => {
+    o[c] = row[i];
+  });
+  return o;
 }
 
-async function saveGuild(env, guildId, settings, roles, sessionId) {
-  const payload = {
-    settings: normalizeSettings(settings),
-    roles: normalizeRoles(roles),
-    updated_at: Date.now(),
-    updated_by: String(sessionId || ""),
-  };
-  await env.STATUS_KV.put(kvKey(guildId), JSON.stringify(payload));
-  return payload;
+async function readStreaksFromTurso(env, guildId) {
+  await ensureStreaksSchema(env);
+  const up = await tursoExecute(
+    env,
+    `SELECT messages_needed, notify_channel_id, nick_threshold, nick_emoji,
+            notify_message, enabled FROM streaks_settings WHERE guild_id = ?`,
+    [guildId]
+  );
+  let settings = normalizeSettings({});
+  if (up.rows && up.rows[0]) {
+    settings = normalizeSettings(rowToObj(up.columns, up.rows[0]));
+  }
+  const rr = await tursoExecute(
+    env,
+    "SELECT streak_count, role_id FROM streaks_roles WHERE guild_id = ? ORDER BY streak_count ASC",
+    [guildId]
+  );
+  const roles = normalizeRoles(
+    (rr.rows || []).map((row) => rowToObj(rr.columns, row))
+  );
+  return { settings, roles };
 }
 
-async function queuePending(env, guildId, payload) {
-  let pending = {
-    auto_reactions: {},
-    time_messages: {},
-    counting: {},
-    streaks: {},
-  };
-  try {
-    const raw = await env.STATUS_KV.get(PENDING_KEY);
-    if (raw) pending = { ...pending, ...JSON.parse(raw) };
-    if (!pending.streaks) pending.streaks = {};
-  } catch (_) {}
-  pending.streaks[guildId] = {
-    settings: payload.settings,
-    roles: payload.roles,
-  };
-  pending.updated_at = Date.now();
-  await env.STATUS_KV.put(PENDING_KEY, JSON.stringify(pending));
+async function writeStreaksToTurso(env, guildId, settings, roles, source) {
+  await ensureStreaksSchema(env);
+  const stmts = [
+    {
+      sql: `INSERT INTO streaks_settings (
+              guild_id, messages_needed, notify_channel_id, nick_threshold,
+              nick_emoji, notify_message, enabled
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id) DO UPDATE SET
+              messages_needed = excluded.messages_needed,
+              notify_channel_id = excluded.notify_channel_id,
+              nick_threshold = excluded.nick_threshold,
+              nick_emoji = excluded.nick_emoji,
+              notify_message = excluded.notify_message,
+              enabled = excluded.enabled`,
+      args: [
+        guildId,
+        settings.messages_needed,
+        settings.notify_channel_id,
+        settings.nick_threshold,
+        settings.nick_emoji,
+        settings.notify_message,
+        settings.enabled,
+      ],
+    },
+    {
+      sql: "DELETE FROM streaks_roles WHERE guild_id = ?",
+      args: [guildId],
+    },
+  ];
+  for (const r of roles) {
+    stmts.push({
+      sql: "INSERT INTO streaks_roles (guild_id, streak_count, role_id) VALUES (?, ?, ?)",
+      args: [guildId, r.streak_count, r.role_id],
+    });
+  }
+  await tursoBatch(env, stmts);
+  await touchSyncMeta(env, "streaks", guildId, source);
+  await touchSyncMeta(env, "streaks_settings", guildId, source);
+  await touchSyncMeta(env, "streaks_roles", guildId, source);
+  return Date.now();
 }
 
 export async function onRequestGet(context) {
@@ -134,28 +154,31 @@ export async function onRequestGet(context) {
   const guildId = (url.searchParams.get("guild_id") || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!env.STATUS_KV) {
+  if (!tursoConfigured(env)) {
     return json({
       ok: true,
       guild_id: guildId,
       settings: normalizeSettings({}),
       roles: [],
-      warning: "no_kv",
+      warning: "turso_not_configured",
       source: "empty",
     });
   }
 
   try {
-    const { settings, roles } = await loadGuild(env, guildId);
+    const { settings, roles } = await readStreaksFromTurso(env, guildId);
     return json({
       ok: true,
       guild_id: guildId,
       settings,
       roles,
-      source: "kv",
+      source: "turso",
     });
   } catch (e) {
-    return json({ error: "kv_read_failed", message: String(e) }, 500);
+    return json(
+      { error: "turso_read_failed", message: String(e && e.message ? e.message : e) },
+      500
+    );
   }
 }
 
@@ -174,24 +197,40 @@ export async function onRequestPost(context) {
   const guildId = String(body.guild_id || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!env.STATUS_KV) {
-    return json({ error: "no_kv", message: "STATUS_KV binding missing" }, 500);
+  const settings = normalizeSettings(body.settings || body);
+  const roles = normalizeRoles(body.roles || body.streaks_roles || []);
+
+  if (!tursoConfigured(env)) {
+    return json(
+      {
+        error: "turso_not_configured",
+        message: "Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN on Pages",
+      },
+      500
+    );
   }
 
   try {
-    const settings = normalizeSettings(body.settings || body);
-    const roles = normalizeRoles(body.roles || body.streaks_roles || []);
-    const saved = await saveGuild(env, guildId, settings, roles, session.id);
-    await markPending(env, guildId, saved);
+    const updated_at = await writeStreaksToTurso(
+      env,
+      guildId,
+      settings,
+      roles,
+      "dashboard"
+    );
     return json({
       ok: true,
       guild_id: guildId,
-      settings: saved.settings,
-      roles: saved.roles,
-      source: "kv",
+      settings,
+      roles,
+      source: "turso",
+      updated_at,
       updated_by: String(session.id),
     });
   } catch (e) {
-    return json({ error: "kv_write_failed", message: String(e) }, 500);
+    return json(
+      { error: "turso_write_failed", message: String(e && e.message ? e.message : e) },
+      500
+    );
   }
 }

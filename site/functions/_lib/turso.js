@@ -134,9 +134,48 @@ export async function ensureLevelSchema(env) {
       )`,
     },
   ]);
-  // migrate existing DBs that predate `enabled`
   try {
     await tursoExecute(env, "ALTER TABLE levelup ADD COLUMN enabled INTEGER DEFAULT 1");
+  } catch (_) {}
+}
+
+/** Ensure streaks settings tables + sync_meta (idempotent). */
+export async function ensureStreaksSchema(env) {
+  await tursoBatch(env, [
+    {
+      sql: `CREATE TABLE IF NOT EXISTS streaks_settings (
+        guild_id TEXT PRIMARY KEY,
+        messages_needed INTEGER DEFAULT 20,
+        notify_channel_id TEXT,
+        nick_threshold INTEGER DEFAULT 3,
+        nick_emoji TEXT DEFAULT '🔥',
+        notify_message TEXT,
+        enabled INTEGER DEFAULT 1
+      )`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS streaks_roles (
+        guild_id TEXT,
+        streak_count INTEGER,
+        role_id TEXT,
+        PRIMARY KEY (guild_id, streak_count)
+      )`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS sync_meta (
+        scope TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        source TEXT,
+        PRIMARY KEY (scope, guild_id)
+      )`,
+    },
+  ]);
+  try {
+    await tursoExecute(env, "ALTER TABLE streaks_settings ADD COLUMN notify_message TEXT");
+  } catch (_) {}
+  try {
+    await tursoExecute(env, "ALTER TABLE streaks_settings ADD COLUMN enabled INTEGER DEFAULT 1");
   } catch (_) {}
 }
 
