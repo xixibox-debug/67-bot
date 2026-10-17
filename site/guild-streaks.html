@@ -18,7 +18,8 @@
     html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
     h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:0}
     .title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
-    .sys-switch{position:relative;width:48px;height:28px;flex-shrink:0}
+    .sys-switch{position:relative;width:48px;height:28px;flex-shrink:0;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .35s ease,visibility .35s ease}
+    .sys-switch.is-ready{opacity:1;visibility:visible;pointer-events:auto}
     .sys-switch input{opacity:0;width:0;height:0;position:absolute}
     .sys-switch .track{position:absolute;inset:0;background:#3a3d46;border-radius:999px;transition:background .25s ease;cursor:pointer}
     .sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s ease}
@@ -65,8 +66,8 @@
   <div class="wrap">
     <div class="title-row">
       <h1>Streaks</h1>
-      <label class="sys-switch" title="Enable streaks">
-        <input type="checkbox" id="sysEnabled" checked />
+      <label class="sys-switch" id="sysSwitchWrap" title="Enable streaks" aria-hidden="true">
+        <input type="checkbox" id="sysEnabled" disabled />
         <span class="track"></span>
       </label>
     </div>
@@ -161,7 +162,7 @@
     const DEFAULT_STREAK_UP = "{user.mention}, Streak up! 🔥{streak}";
 
     let settings = {
-      enabled: 1,
+      enabled: 0,
       messages_needed: 20,
       notify_channel_id: "",
       notify_message: "",
@@ -206,6 +207,23 @@
       const c = r && r.color ? Number(r.color) : 0;
       if (!c) return "#b9bbbe";
       return "#" + c.toString(16).padStart(6, "0");
+    }
+
+    function revealSysSwitch() {
+      var sw = document.getElementById("sysEnabled");
+      var wrap = document.getElementById("sysSwitchWrap");
+      if (sw) {
+        sw.disabled = false;
+        sw.checked = Number(settings.enabled) !== 0;
+      }
+      if (wrap) {
+        wrap.setAttribute("aria-hidden", "false");
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () {
+            wrap.classList.add("is-ready");
+          });
+        });
+      }
     }
 
     function paintEnabled() {
@@ -439,9 +457,10 @@
       }
     };
 
-    async function boot() {
+    (async function boot() {
       if (!guildId) {
-        document.getElementById("guildLabel").textContent = "Missing server id";
+        document.getElementById("loadingBox").innerHTML =
+          "<span>Missing server id</span>";
         return;
       }
       document.getElementById("guildLabel").textContent = guildName;
@@ -457,37 +476,46 @@
 
       try {
         const [stRes, grRes] = await Promise.all([
-          fetch("/api/streaks?guild_id=" + encodeURIComponent(guildId), { credentials: "include" }),
-          fetch("/api/guild-resources?guild_id=" + encodeURIComponent(guildId), { credentials: "include" }),
+          fetch("/api/streaks?guild_id=" + encodeURIComponent(guildId), { credentials: "include", cache: "no-store" }),
+          fetch("/api/guild-resources?guild_id=" + encodeURIComponent(guildId), { credentials: "include", cache: "no-store" }),
         ]);
-        const data = await stRes.json().catch(function () { return {}; });
+        const st = await stRes.json().catch(function () { return {}; });
         const gr = await grRes.json().catch(function () { return {}; });
-        if (gr.channels) channels = gr.channels;
-        if (gr.roles) guildRoles = gr.roles;
 
-        if (data.settings) {
-          settings = Object.assign({}, settings, data.settings);
+        if (!stRes.ok) {
+          document.getElementById("loadingBox").innerHTML =
+            "<span>Could not load streaks (" +
+            (st.error || stRes.status) +
+            ")</span>";
+          return;
+        }
+
+        if (st.settings) {
+          settings = Object.assign({}, settings, st.settings);
           if (typeof settings.notify_message !== "string") {
             if (settings.notify_message && typeof settings.notify_message.text === "string")
               settings.notify_message = settings.notify_message.text;
             else settings.notify_message = "";
           }
         }
-        if (Array.isArray(data.roles)) roles = data.roles;
         if (settings.enabled === undefined || settings.enabled === null)
-          settings.enabled = 1;
+          settings.enabled = 0;
+        if (Array.isArray(st.roles)) roles = st.roles;
+        channels = gr.channels || [];
+        guildRoles = gr.roles || [];
+        saved = snap();
 
         document.getElementById("loadingBox").hidden = true;
         document.getElementById("mainContent").hidden = false;
+        document.getElementById("guildLabel").textContent =
+          guildName + " · loaded" + (st.warning ? " · " + st.warning : "");
         syncFormFromState();
-        saved = snap();
-        updateBar();
+        revealSysSwitch();
       } catch (e) {
         document.getElementById("loadingBox").innerHTML =
-          "<span>Failed to load: " + String(e) + "</span>";
+          "<span>Network error</span>";
       }
-    }
-    boot();
+    })();
   </script>
 </body>
 </html>
