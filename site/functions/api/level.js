@@ -5,6 +5,8 @@ import {
   tursoBatch,
   ensureLevelSchema,
   touchSyncMeta,
+  readFeatureToggle,
+  writeFeatureToggle,
 } from "../_lib/turso.js";
 
 async function requireSession(request, env) {
@@ -23,9 +25,9 @@ function json(data, status = 200) {
 
 function normalizeLevelup(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
-  const enabledRaw = o.enabled;
-  const enabled =
-    enabledRaw === false || enabledRaw === 0 || enabledRaw === "0" ? 0 : 1;
+  let enabled = 0;
+  if (o.enabled === true || o.enabled === 1 || o.enabled === "1") enabled = 1;
+  else if (o.enabled === false || o.enabled === 0 || o.enabled === "0") enabled = 0;
   return {
     channel_id: String(o.channel_id || "").trim(),
     message: String(o.message || "").slice(0, 500),
@@ -75,6 +77,7 @@ async function readLevelFromTurso(env, guildId) {
   if (up.rows && up.rows[0]) {
     levelup = normalizeLevelup(rowToObj(up.columns, up.rows[0]));
   }
+  levelup.enabled = await readFeatureToggle(env, guildId, "level");
   const rr = await tursoExecute(
     env,
     "SELECT level, role_id FROM level_roles WHERE guild_id = ? ORDER BY level ASC",
@@ -119,6 +122,7 @@ async function writeLevelToTurso(env, guildId, levelup, roles, source) {
     });
   }
   await tursoBatch(env, stmts);
+  await writeFeatureToggle(env, guildId, "level", levelup.enabled);
   const ts = await touchSyncMeta(env, "level", guildId, source);
   await touchSyncMeta(env, "levelup", guildId, source);
   await touchSyncMeta(env, "level_roles", guildId, source);

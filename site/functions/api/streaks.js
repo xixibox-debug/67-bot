@@ -5,6 +5,8 @@ import {
   tursoBatch,
   ensureStreaksSchema,
   touchSyncMeta,
+  readFeatureToggle,
+  writeFeatureToggle,
 } from "../_lib/turso.js";
 
 async function requireSession(request, env) {
@@ -23,9 +25,9 @@ function json(data, status = 200) {
 
 function normalizeSettings(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
-  let enabled = 1;
-  if (o.enabled === false || o.enabled === 0 || o.enabled === "0") enabled = 0;
-  else if (o.enabled === true || o.enabled === 1 || o.enabled === "1") enabled = 1;
+  let enabled = 0;
+  if (o.enabled === true || o.enabled === 1 || o.enabled === "1") enabled = 1;
+  else if (o.enabled === false || o.enabled === 0 || o.enabled === "0") enabled = 0;
 
   let messages_needed = parseInt(o.messages_needed, 10);
   if (!Number.isFinite(messages_needed) || messages_needed < 1) messages_needed = 20;
@@ -100,6 +102,7 @@ async function readStreaksFromTurso(env, guildId) {
   if (up.rows && up.rows[0]) {
     settings = normalizeSettings(rowToObj(up.columns, up.rows[0]));
   }
+  settings.enabled = await readFeatureToggle(env, guildId, "streaks");
   const rr = await tursoExecute(
     env,
     "SELECT streak_count, role_id FROM streaks_roles WHERE guild_id = ? ORDER BY streak_count ASC",
@@ -148,6 +151,7 @@ async function writeStreaksToTurso(env, guildId, settings, roles, source) {
     });
   }
   await tursoBatch(env, stmts);
+  await writeFeatureToggle(env, guildId, "streaks", settings.enabled);
   await touchSyncMeta(env, "streaks", guildId, source);
   await touchSyncMeta(env, "streaks_settings", guildId, source);
   await touchSyncMeta(env, "streaks_roles", guildId, source);
