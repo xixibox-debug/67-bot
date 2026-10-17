@@ -711,7 +711,8 @@ def pull_settings_from_turso() -> None:
     client = _get_turso()
     if client is None:
         return
-    skip = {"levelup", "level_roles", "counting_settings"}    try:
+    skip = {"levelup", "level_roles", "counting_settings"}
+    try:
         turso_ensure_schema()
         conn = sqlite3.connect(DB_PATH)
         cur = conn.cursor()
