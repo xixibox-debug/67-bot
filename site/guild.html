@@ -106,9 +106,12 @@
     <div class="cat">
       <div class="cat-title">Entertainment</div>
       <div class="card">
-        <button type="button" class="row soon">
+        <button type="button" class="row" data-href="counting">
           <div class="row-ico"><span class="material-symbols-outlined">pin</span></div>
-          <div class="row-body"><div class="row-title">Counting <span class="badge">Soon</span></div></div>
+          <div class="row-body">
+            <div class="row-title">Counting</div>
+            <div class="row-desc">Enable / disable the count channel feature</div>
+          </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
         <button type="button" class="row soon">
@@ -193,6 +196,7 @@
         if (href === "auto-reaction") location.href = "/guild-auto-reaction.html?" + q();
         if (href === "time-message") location.href = "/guild-time-message.html?" + q();
         if (href === "level") location.href = "/guild-level.html?" + q();
+        if (href === "counting") location.href = "/guild-counting.html?" + q();
       });
     });
   </script>
