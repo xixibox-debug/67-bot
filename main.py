@@ -8996,10 +8996,10 @@ async def on_message(message: discord.Message):
                             use_tools,
                             max_tokens=600,
                         )
-                            if ai_reply and not re.search(
-                                r"<tool_call>|<function\s*=", ai_reply, re.I
-                            ):
-                                used_provider = "groq"
+                        if ai_reply and not re.search(
+                            r"<tool_call>|<function\s*=", ai_reply, re.I
+                        ):
+                            used_provider = "groq"
                     except Exception as groq_err:
                         logger.error(f"❌ Groq 失敗: {groq_err}")
 
