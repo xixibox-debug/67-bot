@@ -7562,6 +7562,18 @@ async def stop_music(guild_id: int):
 
 # ---------- Slash 指令 ----------
 
+def _ui_lang(interaction: discord.Interaction) -> str:
+    """'zh' = 繁中優先；其餘英文。"""
+    loc = str(getattr(interaction, "locale", None) or "")
+    # Discord: zh-TW / zh-CN / en-US ...
+    if loc.lower().startswith("zh"):
+        return "zh"
+    return "en"
+
+
+def _t(interaction: discord.Interaction, en: str, zh: str) -> str:
+    return zh if _ui_lang(interaction) == "zh" else en
+
 @bot.tree.command(name="play", description="Play a song from YouTube in a voice channel")
 @app_commands.describe(query="Song name or YouTube link", channel="Voice channel (defaults to your current voice channel)")
 async def play(interaction: discord.Interaction, query: str, channel: Optional[discord.VoiceChannel] = None):
@@ -7708,53 +7720,153 @@ async def removerole(interaction: discord.Interaction, user: discord.Member, rol
         )
     except Exception as e:
         await interaction.followup.send(f"❌ Failed: {e}", ephemeral=True)
-@bot.tree.command(name="setstreaks", description="Flooding or reducing the number of Streaks days.")
-@app_commands.checks.has_permissions(administrator=True)
-@app_commands.describe(user="Users who are subject to spam or have their Streaks days reduced.", streaks="Set Streaks days. (>=0)")
-async def setstreaks(interaction: discord.Interaction, user: discord.Member, streaks: int):
-    if streaks < 0:
-        return await interaction.response.send_message("❌ Ur math teather is crying.", ephemeral=True)
-    
-    gid = str(interaction.guild_id)
-    uid = str(user.id)
+        
+set_group = app_commands.Group(
+    name="set",
+    description="Admin set commands",
+)
 
+@set_group.command(
+    name="streaks",
+    description="Set a member's streak days",
+)
+@app_commands.checks.has_permissions(administrator=True)
+@app_commands.describe(
+    user="Target member",
+    streaks="Streak days (>= 0)",
+)
+async def set_streaks_cmd(
+    interaction: discord.Interaction,
+    user: discord.Member,
+    streaks: int,
+):
+    if not interaction.guild:
+        return await interaction.response.send_message(
+            _t(interaction, "❌ Server only.", "❌ 僅限伺服器使用。"),
+            ephemeral=True,
+        )
+
+    gid = str(interaction.guild_id)
+
+    if not is_feature_enabled(gid, "streaks"):
+        return await interaction.response.send_message(
+            _t(
+                interaction,
+                "❌ Streaks is disabled on this server. Enable it in /settings or Dashboard first.",
+                "❌ 本伺服器尚未開啟 Streaks，請先在 /settings 或官網 Dashboard 開啟。",
+            ),
+            ephemeral=True,
+        )
+
+    if streaks < 0:
+        return await interaction.response.send_message(
+            _t(interaction, "❌ Streaks must be >= 0.", "❌ 天數不可為負。"),
+            ephemeral=True,
+        )
+
+    await interaction.response.defer(ephemeral=True)
+
+    uid = str(user.id)
     tz = datetime.timezone(datetime.timedelta(hours=0))
     today_str = datetime.datetime.now(tz).strftime("%Y-%m-%d")
-    
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    
-    # 📝 檢查該用戶在 streaks_data 是否已有資料，用以維護「最長連擊紀錄 (longest_streak)」
-    cursor.execute("SELECT longest_streak FROM streaks_data WHERE guild_id = ? AND user_id = ?", (gid, uid))
-    row = cursor.fetchone()
-    
-    if row:
-        old_longest = row[0]
-        new_longest = max(old_longest, streaks)  # 如果新設定的天數大於歷史紀錄，就同步更新最長紀錄
-        cursor.execute("""
-            UPDATE streaks_data 
-            SET current_streak = ?, longest_streak = ?, last_streak_date = ?
-            WHERE guild_id = ? AND user_id = ?
-        """, (streaks, new_longest, today_str, gid, uid))
-    else:
-        # 若無歷史資料，則直接新增一筆
-        cursor.execute("""
-            INSERT INTO streaks_data (guild_id, user_id, current_streak, longest_streak, last_streak_date) 
-            VALUES (?, ?, ?, ?, ?)
-        """, (gid, uid, streaks, streaks, today_str))
-        
-    conn.commit()
-    conn.close()
 
-    # 🎯 同步更新這一週的簽到表格，灌水補✅、砍掉的天數還原❌
-    recompute_current_week_status(gid, uid, streaks)
-    
-    # 🎯 自動補強：手動調天數後，自動觸發機器人內建的「身分組發放」與「暱稱表情符號」檢查
-    await check_streak_roles(user, streaks)
-    await apply_streak_nickname(user, streaks)
-    
-    await interaction.response.send_message(f"🔥 Now {user.mention}'s Streaks had setted to **{streaks}** days!", ephemeral=True)
-    
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT longest_streak FROM streaks_data WHERE guild_id = ? AND user_id = ?",
+            (gid, uid),
+        )
+        row = cursor.fetchone()
+        if row:
+            new_longest = max(row[0] or 0, streaks)
+            cursor.execute(
+                """
+                UPDATE streaks_data
+                SET current_streak = ?, longest_streak = ?, last_streak_date = ?
+                WHERE guild_id = ? AND user_id = ?
+                """,
+                (streaks, new_longest, today_str, gid, uid),
+            )
+        else:
+            cursor.execute(
+                """
+                INSERT INTO streaks_data
+                (guild_id, user_id, current_streak, longest_streak, last_streak_date)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (gid, uid, streaks, streaks, today_str),
+            )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.error(f"[/set streaks DB]: {e}")
+        return await interaction.followup.send(
+            _t(interaction, f"❌ Failed to save: {e}", f"❌ 寫入失敗：{e}"),
+            ephemeral=True,
+        )
+
+    try:
+        recompute_current_week_status(gid, uid, streaks)
+    except Exception as e:
+        logger.warning(f"[/set streaks week]: {e}")
+
+    try:
+        await check_streak_roles(user, streaks)
+    except Exception as e:
+        logger.warning(f"[/set streaks roles]: {e}")
+
+    try:
+        await apply_streak_nickname(user, streaks)
+    except Exception as e:
+        logger.warning(f"[/set streaks nick]: {e}")
+
+    # 公開 streaks up（跟一般達成同一頻道／模板）
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT notify_channel_id, notify_message FROM streaks_settings WHERE guild_id = ?",
+            (gid,),
+        )
+        nrow = cursor.fetchone()
+        conn.close()
+        if nrow and nrow[0]:
+            cid, tpl = nrow[0], nrow[1]
+            channel = interaction.guild.get_channel(int(cid))
+            if channel is None:
+                try:
+                    channel = await interaction.guild.fetch_channel(int(cid))
+                except Exception:
+                    channel = None
+            if channel:
+                body = parse_placeholders(
+                    (tpl or "").strip() or DEFAULT_STREAK_UP_TEMPLATE,
+                    user,
+                    interaction.guild,
+                    extra={"streak": streaks, "level": streaks},
+                )
+                body = body.replace("{streak}", str(streaks)).replace(
+                    "{streaks}", str(streaks)
+                )
+                await send_text_announce(channel, body)
+    except Exception as e:
+        logger.error(f"[/set streaks notify]: {e}")
+
+    await interaction.followup.send(
+        _t(
+            interaction,
+            f"🔥 Set {user.mention}'s streak to **{streaks}** day(s).",
+            f"🔥 已將 {user.mention} 的連續天數設為 **{streaks}** 天。",
+        ),
+        ephemeral=True,
+    )
+
+
+try:
+    bot.tree.add_command(set_group)
+except Exception:
+    pass
 @bot.tree.command(name="addpaidserver", description="[Owner Only] Add a server to a paid feature's whitelist")
 @app_commands.describe(guild_id="The server ID that has paid", feature="The paid feature key, e.g. 67silent")
 async def addpaidserver(interaction: discord.Interaction, guild_id: str, feature: str = "67silent"):
