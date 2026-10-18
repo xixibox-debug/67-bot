@@ -894,28 +894,80 @@ class ConversationManager:
 
     @classmethod
     def build_runtime_context(cls, message: discord.Message) -> str:
-        """告訴模型：你是誰、在哪、這則訊息性質"""
+        """告訴模型：提問者是誰、在哪、這則訊息性質；可回答 who/where 類問題。"""
         author = message.author
         name = getattr(author, "display_name", None) or author.name
+        uname = author.name
         parts = [
-            f"Current user: {name} (Discord ID: {author.id})",
-            f"Username: {author.name}",
+            "=== Current speaker (the person talking to you NOW) ===",
+            f"Display name: {name}",
+            f"Username: {uname}",
+            f"Discord user ID: {author.id}",
+            f"Bot account: {bool(getattr(author, 'bot', False))}",
         ]
+        if isinstance(author, discord.Member):
+            if author.joined_at:
+                parts.append(
+                    f"Joined this server: {author.joined_at.strftime('%Y-%m-%d')}"
+                )
+            if author.top_role and author.top_role.name != "@everyone":
+                parts.append(f"Highest role: {author.top_role.name}")
+            roles = [
+                r.name
+                for r in getattr(author, "roles", [])
+                if r.name != "@everyone"
+            ]
+            if roles:
+                # 最多列 12 個，避免爆 token
+                shown = ", ".join(roles[:12])
+                if len(roles) > 12:
+                    shown += f" (+{len(roles) - 12} more)"
+                parts.append(f"Roles: {shown}")
+            perms = author.guild_permissions
+            flags = []
+            if perms.administrator:
+                flags.append("administrator")
+            if perms.manage_guild:
+                flags.append("manage_guild")
+            if perms.moderate_members:
+                flags.append("moderate_members")
+            if perms.manage_messages:
+                flags.append("manage_messages")
+            if flags:
+                parts.append(f"Key permissions: {', '.join(flags)}")
+
         if message.guild:
-            parts.append(f"Server: {message.guild.name} (ID: {message.guild.id})")
+            g = message.guild
+            parts.append("=== Current location ===")
+            parts.append(f"Server name: {g.name}")
+            parts.append(f"Server ID: {g.id}")
+            mc = g.member_count
+            if mc is not None:
+                parts.append(f"Members in this server: {mc}")
+            if g.owner_id:
+                parts.append(f"Server owner ID: {g.owner_id}")
             if message.channel:
                 ch = message.channel
                 ch_name = getattr(ch, "name", str(ch.id))
-                parts.append(f"Channel: #{ch_name} (ID: {ch.id})")
+                ch_type = getattr(getattr(ch, "type", None), "name", str(getattr(ch, "type", "")))
+                parts.append(f"Channel: #{ch_name} (ID: {ch.id}, type: {ch_type})")
         else:
-            parts.append("Context: DM / no guild")
+            parts.append("=== Current location ===")
+            parts.append("DM (no server)")
+
+        try:
+            parts.append(f"Gateway latency (ping): {round(bot.latency * 1000)} ms")
+        except Exception:
+            pass
+
         parts.append(
-            "If the user sends a short follow-up (e.g. only a model number), "
-            "continue the SAME topic as the recent conversation — "
-            "do not switch domains (e.g. truck vs keyboard) unless they clearly change subject."
+            "When the user asks who they are, where they are, what server this is, "
+            "or your ping: answer from THIS block. Do not say you don't know."
+        )
+        parts.append(
+            "Short follow-ups stay on the same topic as the reply-chain unless they clearly change subject."
         )
         return "\n".join(parts)
-
     @classmethod
     async def recent_channel_context(
         cls,
@@ -1265,10 +1317,62 @@ async def get_bot_identity_blurb(guild: discord.Guild | None = None) -> str:
     global_name = getattr(u, "global_name", None) or u.display_name
     avatar = u.display_avatar.url if u.display_avatar else ""
     lines = [
+        "=== About this bot (you) — use when asked who you are / how many servers / ping ===",
         f"Bot username: {name}",
         f"Bot display name: {global_name}",
         f"Bot user ID: {u.id}",
+        "Public name users call you: 67",
     ]
+    if avatar:
+        lines.append(f"Avatar URL: {avatar}")
+
+    bio = ""
+    approx_guilds = None
+    approx_user_installs = None
+    try:
+        app = bot.application
+        if app is None or not getattr(app, "description", None):
+            app = await bot.application_info()
+        if app:
+            bio = (app.description or "").strip()
+            approx_guilds = getattr(app, "approximate_guild_count", None)
+            approx_user_installs = getattr(app, "approximate_user_install_count", None)
+    except Exception as e:
+        logger.warning(f"application_info failed: {e}")
+
+    if bio:
+        lines.append(f"Application bio/description: {bio}")
+    else:
+        lines.append("Application bio/description: (empty)")
+
+    if approx_guilds is not None:
+        lines.append(f"Discord approximate guild install count: {approx_guilds}")
+    if approx_user_installs is not None:
+        lines.append(f"Discord approximate user-install count: {approx_user_installs}")
+
+    try:
+        gcount = len(bot.guilds)
+        mcount = sum(getattr(g, "member_count", 0) or 0 for g in bot.guilds)
+        lines.append(f"Servers connected right now (gateway): {gcount}")
+        lines.append(f"Approx. total members across those servers: {mcount}")
+    except Exception:
+        pass
+
+    if guild and guild.me:
+        nick = guild.me.nick
+        lines.append(
+            f"Your nickname in THIS server: {nick if nick else '(none, using global display name)'}"
+        )
+
+    try:
+        lines.append(f"Gateway latency (ping): {round(bot.latency * 1000)} ms")
+    except Exception:
+        pass
+
+    lines.append(
+        "If asked 你有幾服 / how many servers / ping / 延遲 / who are you: "
+        "answer with the numbers above. Prefer gateway counts for 'right now'."
+    )
     if avatar:
         lines.append(f"Avatar URL: {avatar}")
 
@@ -8826,6 +8930,9 @@ async def on_message(message: discord.Message):
                             "Do not mix up different people. "
                             "When referring to someone, prefer their display_name; use @mention only if the id is clear. "
                             "The current question is from the speaker labeled on the latest user message.\n\n"
+                            "【Facts】Runtime context and bot identity blocks are authoritative. "
+                            "When asked who the user is, which server/channel this is, how many servers you are in, "
+                            "member counts, or ping/latency: answer with those facts. Never claim you cannot see them.\n\n"
                         ),
                     }
                 ]
