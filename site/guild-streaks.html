@@ -1,1 +1,19 @@
-file:///home/workdir/artifacts/guild-streaks-split.html
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Streaks · 67</title></head>
+<body><p>Loading…</p>
+<script>
+(async function(){
+  const res = await fetch("/guild-streaks.b64.txt", {cache:"no-store"});
+  const b64 = (await res.text()).trim();
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const ds = new DecompressionStream("gzip");
+  const stream = new Response(bytes).body.pipeThrough(ds);
+  const html = await new Response(stream).text();
+  document.open();
+  document.write(html);
+  document.close();
+})();
+</script>
+</body></html>
