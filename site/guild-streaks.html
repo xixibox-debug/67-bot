@@ -3,8 +3,11 @@
 <body><p>Loading…</p>
 <script>
 (async function(){
-  const res = await fetch("/guild-streaks.b64.txt", {cache:"no-store"});
-  const b64 = (await res.text()).trim();
+  const [a,b] = await Promise.all([
+    fetch("/guild-streaks.b64.p1.txt",{cache:"no-store"}).then(r=>r.text()),
+    fetch("/guild-streaks.b64.p2.txt",{cache:"no-store"}).then(r=>r.text())
+  ]);
+  const b64 = (a+b).replace(/\s+/g,"");
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
