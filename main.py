@@ -2358,6 +2358,7 @@ def init_db():
         )
     """)
     
+    ensure_column(cursor, "streaks_settings", "notify_message", "TEXT")
     ensure_column(cursor, "streaks_settings", "timezone_offset", "INTEGER DEFAULT 0")
 
     cursor.execute("""
