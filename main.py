@@ -160,7 +160,7 @@ def turso_ensure_schema():
             notify_channel_id TEXT,
             nick_threshold INTEGER DEFAULT 3,
             nick_emoji TEXT DEFAULT '🔥',
-            notify_message TEXT
+            notify_message TEXT,
             timezone_offset INTEGER DEFAULT 0)""",
         """CREATE TABLE IF NOT EXISTS streaks_data (
             guild_id TEXT, user_id TEXT, current_streak INTEGER DEFAULT 0,
@@ -1879,7 +1879,7 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
             return None, "❌ Streak days cannot be negative."
         days = int(days)
         gid_str, uid_str = str(guild.id), str(target.id)
-        tz = get_guild_streak_tz(gid)
+        tz = get_guild_streak_tz(gid_str)   # ← gid 未定義，應為 gid_str
         today_str = datetime.datetime.now(tz).strftime("%Y-%m-%d")
         conn = sqlite3.connect(DB_PATH)
         cursor = conn.cursor()
@@ -2353,13 +2353,13 @@ def init_db():
             messages_needed INTEGER DEFAULT 20,
             notify_channel_id TEXT,
             nick_threshold INTEGER DEFAULT 3,
-            nick_emoji TEXT DEFAULT '🔥'
+            nick_emoji TEXT DEFAULT '🔥',
             timezone_offset INTEGER DEFAULT 0
         )
     """)
     
-    ensure_column(cursor, "streaks_settings", "notify_message", "TEXT")
-    
+    ensure_column(cursor, "streaks_settings", "timezone_offset", "INTEGER DEFAULT 0")
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS streaks_data (
             guild_id TEXT,
