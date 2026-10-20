@@ -3810,8 +3810,8 @@ class SixSevenBot(commands.Bot):
     @tasks.loop(seconds=60)
     async def check_time_announcements(self):
         await self.wait_until_ready()
-        # 概念：讀該公告所屬 guild 的時區，或獨立欄位
-        tz = datetime.timezone(datetime.timedelta(hours=guild_tz_offset))
+        # Time Message 暫用 UTC（尚未接 per-guild 時區）
+        tz = datetime.timezone(datetime.timedelta(hours=0))
         now = datetime.datetime.now(tz).strftime("%H:%M")
         if now == self.last_announced_minute:
             return
@@ -6964,8 +6964,7 @@ def ensure_eco_user(guild_id: str, user_id: str):
 eco_group = app_commands.Group(name="eco", description="Economy")
 bot.tree.add_command(eco_group)
 
-ECO_TAX_RATE = 0.10  # 轉帳稅率（與截圖一致：10%）
-ECO_OK_COLOR = 0x00CB6A
+ECO_TAX_RATE = 0.05  # 轉帳稅率
 ECO_FAIL_COLOR = 0xFF6B6B
 ECO_DAILY_EMOJI = "<:eco_daily:1561940271678226564>"
 ECO_PAY_EMOJI = "<:eco_pay:1561940228116062278>"
@@ -6974,7 +6973,7 @@ ECO_ROB_EMOJI = "<:eco_rob:1561944216442118194>"
 ECO_TEXT = {
     "daily_title": {"en-US": "Eco Daily", "zh-TW": "金融｜每日"},
     "daily_main": {
-        "en-US": "**You successsfully claimed your `$100` daily reward and `1` server coin! **",
+        "en-US": "**You successfully claimed your `$100` daily reward and `1` server coin!**",
         "zh-TW": "**你成功領到了 `$100` 每日獎勵跟 `1` 伺服器代幣！**",
     },
     "daily_back": {"en-US": "Come back in {when}", "zh-TW": "{when} 回來"},
@@ -6985,7 +6984,7 @@ ECO_TEXT = {
     },
     "rob_title": {"en-US": "Eco Rob", "zh-TW": "金融｜偷"},
     "rob_body": {
-        "en-US": "**You have successfully rob `${amount}` from {target} !**",
+        "en-US": "**You have successfully robbed `${amount}` from {target}!**",
         "zh-TW": "**你成功偷了 {target} 的 `${amount}` ！**",
     },
 }
