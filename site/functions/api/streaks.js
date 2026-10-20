@@ -54,6 +54,11 @@ function normalizeSettings(raw) {
   let nick_emoji = String(o.nick_emoji || "🔥").trim().slice(0, 80);
   if (!nick_emoji) nick_emoji = "🔥";
 
+  let timezone_offset = parseInt(o.timezone_offset, 10);
+  if (!Number.isFinite(timezone_offset)) timezone_offset = 0;
+  if (timezone_offset < -12) timezone_offset = -12;
+  if (timezone_offset > 14) timezone_offset = 14;
+
   return {
     enabled,
     messages_needed,
@@ -61,6 +66,7 @@ function normalizeSettings(raw) {
     notify_message,
     nick_threshold,
     nick_emoji,
+    timezone_offset,
   };
 }
 
@@ -95,7 +101,7 @@ async function readStreaksFromTurso(env, guildId) {
   const up = await tursoExecute(
     env,
     `SELECT messages_needed, notify_channel_id, nick_threshold, nick_emoji,
-            notify_message, enabled FROM streaks_settings WHERE guild_id = ?`,
+            notify_message, enabled, timezone_offset FROM streaks_settings WHERE guild_id = ?`,
     [guildId]
   );
   let settings = normalizeSettings({});
@@ -120,15 +126,16 @@ async function writeStreaksToTurso(env, guildId, settings, roles, source) {
     {
       sql: `INSERT INTO streaks_settings (
               guild_id, messages_needed, notify_channel_id, nick_threshold,
-              nick_emoji, notify_message, enabled
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+              nick_emoji, notify_message, enabled, timezone_offset
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id) DO UPDATE SET
               messages_needed = excluded.messages_needed,
               notify_channel_id = excluded.notify_channel_id,
               nick_threshold = excluded.nick_threshold,
               nick_emoji = excluded.nick_emoji,
               notify_message = excluded.notify_message,
-              enabled = excluded.enabled`,
+              enabled = excluded.enabled,
+              timezone_offset = excluded.timezone_offset`,
       args: [
         guildId,
         settings.messages_needed,
@@ -137,6 +144,7 @@ async function writeStreaksToTurso(env, guildId, settings, roles, source) {
         settings.nick_emoji,
         settings.notify_message,
         settings.enabled,
+        settings.timezone_offset,
       ],
     },
     {
