@@ -8,6 +8,8 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <link rel="icon" href="/67-logo.png" type="image/png" />
   <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
   <link href="/shared-nav.css" rel="stylesheet" />
   <link href="/tap-reset.css" rel="stylesheet" />
   <style>
@@ -22,18 +24,20 @@
       --ok: #3ddc97;
       --danger: #ff6b6b;
       --kb: 0px;
+      --btn: #5b4dff;
     }
-    * { box-sizing: border-box; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      margin: 0;
-      font-family: Chillax, system-ui, -apple-system, sans-serif;
-      background: var(--bg);
+      font-family: Ubuntu, system-ui, -apple-system, sans-serif;
+      background: radial-gradient(120% 90% at 50% 15%, #3a1018 0%, #1a0508 50%, #0a0204 100%);
+      background-attachment: fixed;
+      background-color: #0a0204;
       color: var(--text);
       min-height: 100dvh;
       padding-bottom: env(safe-area-inset-bottom);
     }
-    .wrap { max-width: 720px; margin: 0 auto; padding: 16px 16px 80px; }
-    h1 { font-size: 1.35rem; margin: 0 0 4px; font-weight: 600; }
+    .wrap { max-width: 640px; margin: 0 auto; padding: 20px 16px 100px; }
+    h1 { font-family: Chillax, system-ui, sans-serif; font-size: 1.35rem; margin: 0 0 4px; font-weight: 600; color: #fff; }
     .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 20px; }
     .card {
       background: var(--card);
@@ -42,7 +46,7 @@
       padding: 16px;
       margin-bottom: 14px;
     }
-    .card h2 { font-size: 1rem; margin: 0 0 12px; font-weight: 600; }
+    .card h2 { font-size: 1rem; margin: 0 0 12px; font-weight: 600; color: #fff; }
     label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
     input[type="text"], input[type="number"], input[type="search"], select, textarea {
       width: 100%; background: #0e1014; border: 1px solid var(--line); border-radius: 10px;
@@ -53,13 +57,11 @@
     .row > * { flex: 1; min-width: 120px; }
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      background: linear-gradient(135deg, var(--accent), var(--accent2));
-      color: #1a0a0c; border: none; border-radius: 10px; padding: 10px 16px;
+      background: var(--btn); color: #fff; border: none; border-radius: 10px; padding: 10px 16px;
       font: inherit; font-weight: 600; cursor: pointer; text-decoration: none;
     }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
-    .btn.danger { background: var(--danger); color: #fff; }
     .switch {
       position: relative; width: 48px; height: 28px; flex-shrink: 0;
     }
@@ -71,7 +73,7 @@
       content: ""; position: absolute; width: 22px; height: 22px; left: 3px; top: 3px;
       background: #fff; border-radius: 50%; transition: 0.2s;
     }
-    .switch input:checked + .slider { background: var(--accent); }
+    .switch input:checked + .slider { background: #248046; }
     .switch input:checked + .slider:before { transform: translateX(20px); }
     .toast {
       position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
@@ -122,12 +124,16 @@
       padding: 12px 10px; border-radius: 8px; cursor: pointer; font: inherit;
     }
     .picker-item:hover, .picker-item.active { background: #1e2128; }
+    .loading-box { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 16px; color: var(--muted); }
+    .spinner { width: 28px; height: 28px; border: 3px solid #2a2d36; border-top-color: #f7b0b8; border-radius: 50%; animation: spin .7s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
   </style>
 </head>
 <body>
   <div id="nav-root"></div>
   <div class="wrap">
-    <div id="loadingBox">
+    <div id="loadingBox" class="loading-box">
+      <div class="spinner"></div>
       <p class="sub">Loading…</p>
     </div>
     <div id="mainContent" hidden>
@@ -143,31 +149,32 @@
             <span class="slider"></span>
           </label>
         </div>
-        <label>Channel</label>
+        <label>Notify channel</label>
         <button type="button" class="picker-btn" id="btnPickChannel">
           <span id="channelLabel">Select channel…</span>
           <span>▾</span>
         </button>
-        <label>Timezone</label>
-        <select id="timezone">
-          <option value="UTC">UTC</option>
-          <option value="Asia/Taipei">Asia/Taipei (UTC+8)</option>
-          <option value="Asia/Hong_Kong">Asia/Hong_Kong</option>
-          <option value="Asia/Tokyo">Asia/Tokyo</option>
-          <option value="America/New_York">America/New_York</option>
-          <option value="America/Los_Angeles">America/Los_Angeles</option>
-          <option value="Europe/London">Europe/London</option>
-        </select>
-        <label>Reset hour (0–23)</label>
-        <input type="number" id="resetHour" min="0" max="23" value="0" />
-        <p class="hint">Daily streak resets at this hour in the selected timezone.</p>
+        <label>Messages needed per day</label>
+        <input type="number" id="messagesNeeded" min="1" max="10000" value="20" />
+        <p class="hint">How many messages a user must send each day to keep their streak.</p>
+        <label>Notify message</label>
+        <textarea id="notifyMessage" rows="2" placeholder="{user.mention}, Streak up! 🔥{streak}"></textarea>
+        <p class="hint">Use {user.mention} and {streak}. Leave blank for default.</p>
+        <label>Nickname badge threshold</label>
+        <input type="number" id="nickThreshold" min="0" max="10000" value="3" />
+        <label>Nickname emoji</label>
+        <input type="text" id="nickEmoji" value="🔥" maxlength="80" />
         <button type="button" class="btn" id="btnSave">Save</button>
         <p class="err" id="saveErr" hidden></p>
       </div>
 
       <div class="card">
-        <h2>Leaderboard</h2>
-        <div id="lbBox"><p class="sub">—</p></div>
+        <h2>Role rewards</h2>
+        <div id="rolesBox"><p class="sub">No role rewards yet</p></div>
+        <div class="row" style="margin-top:10px">
+          <input type="number" id="newRoleStreak" placeholder="Streak count" min="1" />
+          <button type="button" class="btn ghost" id="btnAddRole">Add role…</button>
+        </div>
       </div>
     </div>
   </div>
@@ -189,17 +196,24 @@
   <script>
     (function () {
       const params = new URLSearchParams(location.search);
-      const guildId = params.get("guild") || params.get("g") || "";
+      // Match every other guild page: ?id=…&name=…&icon=…
+      const guildId = params.get("id") || params.get("guild") || params.get("g") || "";
+      const guildName = params.get("name") || "Server";
+      const guildIcon = params.get("icon") || "";
+
       let channels = [];
+      let guildRoles = [];
       let selectedChannelId = "";
+      let roles = [];
       let pickerMode = "channel";
       let pickerItems = [];
+      let pickerTarget = null;
 
       function toast(msg) {
         const el = document.getElementById("toast");
         el.textContent = msg;
         el.classList.add("show");
-        setTimeout(() => el.classList.remove("show"), 2200);
+        setTimeout(function () { el.classList.remove("show"); }, 2200);
       }
 
       function foldText(s) {
@@ -209,9 +223,7 @@
 
       function matchesQuery(name, q) {
         if (!q) return true;
-        var n = foldText(name);
-        var query = foldText(q);
-        return n.indexOf(query) !== -1;
+        return foldText(name).indexOf(foldText(q)) !== -1;
       }
 
       function syncPickerToKeyboard() {
@@ -219,18 +231,15 @@
         if (!sheet || !sheet.classList.contains("is-open")) return;
         var kb = 0;
         if (window.visualViewport) {
-          kb = Math.max(
-            0,
-            window.innerHeight - window.visualViewport.height - window.visualViewport.offsetTop
-          );
+          kb = Math.max(0, window.innerHeight - window.visualViewport.height - window.visualViewport.offsetTop);
         }
         document.documentElement.style.setProperty("--kb", kb + "px");
       }
 
-      function openPicker(mode) {
+      function openPicker(mode, items, title) {
         pickerMode = mode;
-        document.getElementById("pickerTitle").textContent =
-          mode === "channel" ? "Select channel" : "Select";
+        pickerItems = items || [];
+        document.getElementById("pickerTitle").textContent = title || "Select";
         var sheet = document.getElementById("pickerSheet");
         sheet.hidden = false;
         document.getElementById("pickerSearch").value = "";
@@ -255,9 +264,7 @@
       function renderPickerList(q) {
         var list = document.getElementById("pickerList");
         list.innerHTML = "";
-        var items = pickerItems.filter(function (it) {
-          return matchesQuery(it.name, q);
-        });
+        var items = pickerItems.filter(function (it) { return matchesQuery(it.name, q); });
         if (!items.length) {
           list.innerHTML = '<p class="sub" style="padding:12px">No results</p>';
           return;
@@ -265,12 +272,17 @@
         items.forEach(function (it) {
           var btn = document.createElement("button");
           btn.type = "button";
-          btn.className = "picker-item" + (it.id === selectedChannelId ? " active" : "");
+          var active = (pickerMode === "channel" && it.id === selectedChannelId) ||
+                       (pickerMode === "role" && pickerTarget && it.id === pickerTarget.role_id);
+          btn.className = "picker-item" + (active ? " active" : "");
           btn.textContent = it.name;
           btn.onclick = function () {
             if (pickerMode === "channel") {
               selectedChannelId = it.id;
               document.getElementById("channelLabel").textContent = it.name;
+            } else if (pickerMode === "role" && pickerTarget) {
+              pickerTarget.role_id = it.id;
+              renderRoles();
             }
             closePicker();
           };
@@ -278,17 +290,54 @@
         });
       }
 
-      document.getElementById("btnPickChannel").onclick = function () {
-        pickerItems = channels.map(function (c) {
-          return { id: c.id, name: "#" + (c.name || c.id) };
+      function renderRoles() {
+        var box = document.getElementById("rolesBox");
+        if (!roles.length) {
+          box.innerHTML = '<p class="sub">No role rewards yet</p>';
+          return;
+        }
+        box.innerHTML = roles.map(function (r, i) {
+          var roleName = (guildRoles.find(function (gr) { return gr.id === r.role_id; }) || {}).name || r.role_id || "Pick role";
+          return '<div class="row" style="margin-bottom:8px;align-items:center">' +
+            '<span class="pill">' + r.streak_count + ' days</span>' +
+            '<button type="button" class="picker-btn" style="margin:0;flex:1" data-role-idx="' + i + '">' +
+            '<span>@' + roleName + '</span><span>▾</span></button>' +
+            '<button type="button" class="btn ghost" data-del-idx="' + i + '" style="flex:0;padding:8px 10px">×</button></div>';
+        }).join("");
+        box.querySelectorAll("[data-role-idx]").forEach(function (btn) {
+          btn.onclick = function () {
+            var idx = parseInt(btn.getAttribute("data-role-idx"), 10);
+            pickerTarget = roles[idx];
+            openPicker("role", guildRoles.map(function (r) {
+              return { id: r.id, name: "@" + (r.name || r.id) };
+            }), "Select role");
+          };
         });
-        openPicker("channel");
+        box.querySelectorAll("[data-del-idx]").forEach(function (btn) {
+          btn.onclick = function () {
+            var idx = parseInt(btn.getAttribute("data-del-idx"), 10);
+            roles.splice(idx, 1);
+            renderRoles();
+          };
+        });
+      }
+
+      document.getElementById("btnPickChannel").onclick = function () {
+        openPicker("channel", channels.map(function (c) {
+          return { id: c.id, name: "#" + (c.name || c.id) };
+        }), "Select channel");
+      };
+      document.getElementById("btnAddRole").onclick = function () {
+        var n = parseInt(document.getElementById("newRoleStreak").value, 10);
+        if (!Number.isFinite(n) || n < 1) { toast("Enter a valid streak count"); return; }
+        roles.push({ streak_count: n, role_id: "" });
+        roles.sort(function (a, b) { return a.streak_count - b.streak_count; });
+        document.getElementById("newRoleStreak").value = "";
+        renderRoles();
       };
       document.getElementById("pickerClose").onclick = closePicker;
       document.getElementById("pickerBackdrop").onclick = closePicker;
-      document.getElementById("pickerSearch").oninput = function (e) {
-        renderPickerList(e.target.value);
-      };
+      document.getElementById("pickerSearch").oninput = function (e) { renderPickerList(e.target.value); };
       document.getElementById("pickerSearch").onfocus = function () {
         setTimeout(syncPickerToKeyboard, 50);
         setTimeout(syncPickerToKeyboard, 300);
@@ -306,58 +355,62 @@
           return;
         }
         try {
+          if (window.Nav67 && Nav67.mount) {
+            await Nav67.mount({
+              mode: "guild",
+              guildId: guildId,
+              guildIcon: guildIcon,
+              guildName: guildName,
+              pageTitle: "Streaks",
+            });
+          }
+        } catch (_) {}
+
+        try {
           const [res, chRes] = await Promise.all([
-            fetch("/api/streaks?guild=" + encodeURIComponent(guildId), { credentials: "include" }),
-            fetch("/api/guild-resources?guild=" + encodeURIComponent(guildId) + "&type=channels", {
-              credentials: "include",
-            }),
+            fetch("/api/streaks?guild_id=" + encodeURIComponent(guildId), { credentials: "include", cache: "no-store" }),
+            fetch("/api/guild-resources?guild_id=" + encodeURIComponent(guildId), { credentials: "include", cache: "no-store" }),
           ]);
           if (res.status === 401 || chRes.status === 401) {
-            location.href = "/api/auth-login?redirect=" + encodeURIComponent(location.href);
+            location.href = "/api/me?go=login";
             return;
           }
-          const data = await res.json();
-          const chData = await chRes.json();
+          const data = await res.json().catch(function () { return {}; });
+          const chData = await chRes.json().catch(function () { return {}; });
+
+          if (!res.ok) {
+            document.getElementById("loadingBox").innerHTML =
+              '<p class="err">Failed to load: ' + (data.error || data.message || res.status) + "</p>";
+            return;
+          }
+
           channels = (chData.channels || chData.items || []).filter(function (c) {
             return c.type === 0 || c.type === undefined;
           });
-          document.getElementById("guildName").textContent =
-            data.guild_name || data.name || guildId;
-          document.getElementById("enabled").checked = !!data.enabled;
-          selectedChannelId = data.channel_id || "";
+          guildRoles = chData.roles || [];
+
+          document.getElementById("guildName").textContent = guildName || data.guild_id || guildId;
+
+          var s = data.settings || data || {};
+          document.getElementById("enabled").checked = !!(s.enabled === 1 || s.enabled === true);
+          selectedChannelId = s.notify_channel_id || "";
           var chName = channels.find(function (c) { return c.id === selectedChannelId; });
           document.getElementById("channelLabel").textContent = chName
             ? "#" + chName.name
             : selectedChannelId
             ? "#" + selectedChannelId
             : "Select channel…";
-          if (data.timezone) document.getElementById("timezone").value = data.timezone;
-          if (data.reset_hour != null) document.getElementById("resetHour").value = data.reset_hour;
+          if (s.messages_needed != null) document.getElementById("messagesNeeded").value = s.messages_needed;
+          if (s.notify_message != null) document.getElementById("notifyMessage").value =
+            typeof s.notify_message === "string" ? s.notify_message : (s.notify_message.text || "");
+          if (s.nick_threshold != null) document.getElementById("nickThreshold").value = s.nick_threshold;
+          if (s.nick_emoji) document.getElementById("nickEmoji").value = s.nick_emoji;
 
-          var lb = data.leaderboard || data.top || [];
-          var lbBox = document.getElementById("lbBox");
-          if (!lb.length) {
-            lbBox.innerHTML = '<p class="sub">No streaks yet</p>';
-          } else {
-            lbBox.innerHTML = lb
-              .map(function (row, i) {
-                return (
-                  '<div class="row" style="margin-bottom:8px">' +
-                  '<span class="pill">#' +
-                  (i + 1) +
-                  "</span> " +
-                  (row.name || row.user_id || "?") +
-                  ' <span class="pill">' +
-                  (row.streak || row.count || 0) +
-                  " days</span></div>"
-                );
-              })
-              .join("");
-          }
+          roles = Array.isArray(data.roles) ? data.roles.slice() : [];
+          renderRoles();
 
           document.getElementById("loadingBox").hidden = true;
           document.getElementById("mainContent").hidden = false;
-          if (window.renderNav) window.renderNav({ active: "guild", guildId: guildId });
         } catch (e) {
           document.getElementById("loadingBox").innerHTML =
             '<p class="err">Failed to load: ' + (e.message || e) + "</p>";
@@ -372,10 +425,15 @@
         try {
           var body = {
             guild_id: guildId,
-            enabled: document.getElementById("enabled").checked,
-            channel_id: selectedChannelId || null,
-            timezone: document.getElementById("timezone").value,
-            reset_hour: parseInt(document.getElementById("resetHour").value, 10) || 0,
+            settings: {
+              enabled: document.getElementById("enabled").checked ? 1 : 0,
+              notify_channel_id: selectedChannelId || "",
+              messages_needed: parseInt(document.getElementById("messagesNeeded").value, 10) || 20,
+              notify_message: document.getElementById("notifyMessage").value || "",
+              nick_threshold: parseInt(document.getElementById("nickThreshold").value, 10) || 0,
+              nick_emoji: document.getElementById("nickEmoji").value || "🔥",
+            },
+            roles: roles.filter(function (r) { return r.role_id; }),
           };
           var res = await fetch("/api/streaks", {
             method: "POST",
@@ -384,7 +442,7 @@
             body: JSON.stringify(body),
           });
           if (res.status === 401) {
-            location.href = "/api/auth-login?redirect=" + encodeURIComponent(location.href);
+            location.href = "/api/me?go=login";
             return;
           }
           var data = await res.json().catch(function () { return {}; });
