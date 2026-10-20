@@ -144,7 +144,8 @@ export async function ensureStreaksSchema(env) {
         nick_threshold INTEGER DEFAULT 3,
         nick_emoji TEXT DEFAULT '🔥',
         notify_message TEXT,
-        enabled INTEGER DEFAULT 0
+        enabled INTEGER DEFAULT 0,
+        timezone_offset INTEGER DEFAULT 0
       )`,
     },
     {
@@ -170,6 +171,12 @@ export async function ensureStreaksSchema(env) {
   } catch (_) {}
   try {
     await tursoExecute(env, "ALTER TABLE streaks_settings ADD COLUMN enabled INTEGER DEFAULT 0");
+  } catch (_) {}
+  try {
+    await tursoExecute(
+      env,
+      "ALTER TABLE streaks_settings ADD COLUMN timezone_offset INTEGER DEFAULT 0"
+    );
   } catch (_) {}
 }
 
