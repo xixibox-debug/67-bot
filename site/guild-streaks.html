@@ -103,9 +103,37 @@
         <div class="field-label">Nickname emoji</div>
         <input type="text" id="f-nick-emoji" value="🔥" maxlength="80" />
 
-        <div class="field-label">Timezone offset (hours from UTC)</div>
-        <input type="number" id="f-tz" min="-12" max="14" value="0" />
-        <p class="hint">e.g. 8 for Asia/Taipei. Day resets at midnight in this offset.</p>
+        <div class="field-label">Day reset timezone</div>
+        <select id="f-tz">
+          <option value="14">UTC+14</option>
+          <option value="13">UTC+13</option>
+          <option value="12">UTC+12</option>
+          <option value="11">UTC+11</option>
+          <option value="10">UTC+10 · Sydney</option>
+          <option value="9">UTC+9 · Tokyo / Seoul</option>
+          <option value="8">UTC+8 · Taipei / Singapore / Beijing</option>
+          <option value="7">UTC+7 · Bangkok</option>
+          <option value="6">UTC+6</option>
+          <option value="5">UTC+5</option>
+          <option value="4">UTC+4</option>
+          <option value="3">UTC+3</option>
+          <option value="2">UTC+2</option>
+          <option value="1">UTC+1 · CET</option>
+          <option value="0" selected>UTC+0</option>
+          <option value="-1">UTC-1</option>
+          <option value="-2">UTC-2</option>
+          <option value="-3">UTC-3</option>
+          <option value="-4">UTC-4</option>
+          <option value="-5">UTC-5 · US Eastern</option>
+          <option value="-6">UTC-6 · US Central</option>
+          <option value="-7">UTC-7 · US Mountain</option>
+          <option value="-8">UTC-8 · US Pacific</option>
+          <option value="-9">UTC-9</option>
+          <option value="-10">UTC-10 · Hawaii</option>
+          <option value="-11">UTC-11</option>
+          <option value="-12">UTC-12</option>
+        </select>
+        <p class="hint">Streak day boundary is midnight in this offset (synced with the bot via Turso).</p>
       </div>
 
       <div class="card">
@@ -166,7 +194,6 @@
     let pickerTarget = null;
 
     function toast(msg, isErr) {
-      /* minimal */
       console.log(isErr ? "err" : "ok", msg);
     }
 
@@ -273,7 +300,16 @@
       document.getElementById("f-message").value = msg || "";
       document.getElementById("f-nick-th").value = settings.nick_threshold ?? 3;
       document.getElementById("f-nick-emoji").value = settings.nick_emoji || "🔥";
-      document.getElementById("f-tz").value = String(settings.timezone_offset ?? 0);
+      var tzEl = document.getElementById("f-tz");
+      var tzVal = String(settings.timezone_offset ?? 0);
+      tzEl.value = tzVal;
+      if (tzEl.value !== tzVal) {
+        var opt = document.createElement("option");
+        opt.value = tzVal;
+        opt.textContent = "UTC" + (Number(tzVal) >= 0 ? "+" : "") + tzVal;
+        tzEl.appendChild(opt);
+        tzEl.value = tzVal;
+      }
       paintEnabled();
       renderRoles();
     }
@@ -287,8 +323,11 @@
       if (!Number.isFinite(settings.nick_threshold)) settings.nick_threshold = 3;
       settings.nick_emoji =
         document.getElementById("f-nick-emoji").value.trim().slice(0, 80) || "🔥";
-      settings.timezone_offset =
-        parseInt(document.getElementById("f-tz").value, 10) || 0;
+      var tzOff = parseInt(document.getElementById("f-tz").value, 10);
+      if (!Number.isFinite(tzOff)) tzOff = 0;
+      if (tzOff < -12) tzOff = -12;
+      if (tzOff > 14) tzOff = 14;
+      settings.timezone_offset = tzOff;
       settings.enabled = Number(settings.enabled) === 0 ? 0 : 1;
     }
 
@@ -399,15 +438,13 @@
       document.getElementById("newRoleStreak").value = "";
       renderRoles();
     };
+
     document.getElementById("pickerClose").onclick = closePicker;
     document.getElementById("pickerBackdrop").onclick = closePicker;
     document.getElementById("pickerSearch").oninput = function (e) {
       renderPickerList(e.target.value);
     };
-    document.getElementById("pickerSearch").onfocus = function () {
-      setTimeout(syncPickerToKeyboard, 50);
-      setTimeout(syncPickerToKeyboard, 300);
-    };
+
     if (window.visualViewport) {
       window.visualViewport.addEventListener("resize", syncPickerToKeyboard);
       window.visualViewport.addEventListener("scroll", syncPickerToKeyboard);
