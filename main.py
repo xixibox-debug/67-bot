@@ -3800,7 +3800,8 @@ class SixSevenBot(commands.Bot):
     @tasks.loop(seconds=60)
     async def check_time_announcements(self):
         await self.wait_until_ready()
-        tz = datetime.timezone(datetime.timedelta(hours=0))
+        # 概念：讀該公告所屬 guild 的時區，或獨立欄位
+        tz = datetime.timezone(datetime.timedelta(hours=guild_tz_offset))
         now = datetime.datetime.now(tz).strftime("%H:%M")
         if now == self.last_announced_minute:
             return
@@ -6966,7 +6967,7 @@ async def ecodaily(interaction: discord.Interaction):
     
     if last_daily == current_day:
         conn.close()
-        return await interaction.response.send_message("❌ You have already claimed your daily reward today! (Resets at UTC+8 midnight)", ephemeral=True)
+        return await interaction.response.send_message("❌ You have already claimed your daily reward today!", ephemeral=True)
         
     cursor.execute("UPDATE economy SET balance = balance + 100, last_daily = ? WHERE guild_id = ? AND user_id = ?", (current_day, gid, uid))
     conn.commit(); conn.close()
