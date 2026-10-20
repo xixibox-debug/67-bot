@@ -2210,18 +2210,8 @@ def ensure_column(cursor, table: str, column: str, col_def: str):
     if column not in [c[1] for c in cursor.fetchall()]:
         cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
 
-init_db()
-
-
-def _eco_migrate():
-    """舊資料庫補上伺服器代幣欄位（已存在就跳過）"""
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    ensure_column(cursor, "economy", "server_coins", "INTEGER DEFAULT 0")
-    conn.commit(); conn.close()
-
-
-_eco_migrate()
-conn = sqlite3.connect(DB_PATH)
+def init_db():
+    conn = sqlite3.connect(DB_PATH)
     # 🎯 開啟 WAL 模式：讀取不會被寫入卡住，大幅降低多個連線互搶造成的阻塞
     # 這是寫進資料庫檔案本身的設定，只需要在啟動時設一次，之後所有 sqlite3.connect() 都會自動套用
     conn.execute("PRAGMA journal_mode=WAL;")
@@ -2484,8 +2474,19 @@ conn = sqlite3.connect(DB_PATH)
         "CREATE INDEX IF NOT EXISTS idx_warns_target ON warns(guild_id, target_id)"
     )
     
-    conn.commit()
     conn.close()
+
+init_db()
+
+
+def _eco_migrate():
+    """舊資料庫補上伺服器代幣欄位（已存在就跳過）"""
+    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+    ensure_column(cursor, "economy", "server_coins", "INTEGER DEFAULT 0")
+    conn.commit(); conn.close()
+
+
+_eco_migrate()
 
 init_db()
 
@@ -3856,6 +3857,36 @@ class SixSevenBot(commands.Bot):
             await asyncio.to_thread(pull_settings_from_turso)
         except Exception as e:
             logger.warning(f"[Turso] settings pull: {e}")
+
+
+bot = SixSevenBot()
+
+# ---------- 指令說明翻譯（依使用者語言）----------
+COMMAND_I18N = {
+    "Economy": {"zh-TW": "經濟系統"},
+    "Claim your daily reward": {"zh-TW": "領取每日獎勵"},
+    "Go to work and earn money": {"zh-TW": "去工作賺錢"},
+    "Pay money to another user": {"zh-TW": "轉帳給別人"},
+    "Attempt to rob money from another user": {"zh-TW": "試著幹走別人的錢"},
+    "Check balance or view leaderboard": {"zh-TW": "查看餘額或排行榜"},
+    "The member to pay": {"zh-TW": "要轉帳的對象"},
+    "Amount to pay": {"zh-TW": "轉帳金額"},
+    "The member to rob": {"zh-TW": "要被偷的對象"},
+    "The member to check (leave empty for yourself)": {"zh-TW": "要查看的對象（留空看自己）"},
+}
+
+
+class EcoTranslator(app_commands.Translator):
+    async def translate(self, string, locale, context):
+        table = COMMAND_I18N.get(str(string))
+        if not table:
+            return None
+        loc = locale.value
+        if loc in table:
+            return table[loc]
+        if loc.startswith("zh"):  # 簡中沒有單獨翻譯時退回繁中
+            return table.get("zh-TW")
+        return None
 
 
 bot = SixSevenBot()
@@ -6965,6 +6996,7 @@ eco_group = app_commands.Group(name="eco", description="Economy")
 bot.tree.add_command(eco_group)
 
 ECO_TAX_RATE = 0.05  # 轉帳稅率
+ECO_OK_COLOR = 0x00CB6A
 ECO_FAIL_COLOR = 0xFF6B6B
 ECO_DAILY_EMOJI = "<:eco_daily:1561940271678226564>"
 ECO_PAY_EMOJI = "<:eco_pay:1561940228116062278>"
