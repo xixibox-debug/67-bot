@@ -350,7 +350,9 @@ def pull_level_settings_from_turso(guild_id: str | None = None) -> int:
         return 0
     try:
         turso_ensure_schema()
-        turso_ensure_sync_meta()
+        _c = _get_turso()
+        if _c is not None:
+            turso_ensure_sync_meta(_c)
     except Exception as e:
         logger.warning(f"[Turso] pull level prep: {e}")
         return 0
@@ -3733,6 +3735,7 @@ class SixSevenBot(commands.Bot):
         self.check_time_announcements.start()
         self.update_server_stats_task.start()
         self.add_view(MusicControlView())  # 🎯 讓控制面板按鈕重啟後依然有效
+        await self.tree.set_translator(EcoTranslator())
         await self.tree.sync()
 
         # ===== Lavalink（公開節點 / 自架）=====
@@ -7232,7 +7235,7 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
     amount = int(my_bal * rate) if my_bal > 0 else random.randint(50, 200)
     cursor.execute("UPDATE economy SET balance = MAX(0, balance - ?), last_rob = ? WHERE guild_id = ? AND user_id = ?", (amount, now, gid, uid))
     conn.commit(); conn.close()
-    embed = discord.Embed(title="Rob", color=0xff6b6b, description=f"The police showed up and u losted **${amount}**")
+    embed = discord.Embed(title="Rob", color=0xff6b6b, description=f"The police showed up and u lost **${amount}**")
     embed.set_footer(text=f"{interaction.guild.name}｜67" if interaction.guild else "Personal Wallet｜67")
     await interaction.response.send_message(embed=embed)
 
