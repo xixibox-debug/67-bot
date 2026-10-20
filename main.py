@@ -1,1 +1,1 @@
-PLACEHOLDER
+@/tmp/main_for_push.txt
