@@ -3416,7 +3416,7 @@ def recompute_current_week_status(gid: str, uid: str, streak: int):
     每一天是否該顯示 ✅，整段覆蓋寫入 streaks_weekly，灌水補上✅、砍掉的天數還原成❌。
     """
     conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    tz = datetime.timezone(datetime.timedelta(hours=0))
+    tz = get_guild_streak_tz(gid)
     today = datetime.datetime.now(tz)
     week_start_str = get_week_start(today)
     monday = today - datetime.timedelta(days=today.weekday())
@@ -7799,7 +7799,7 @@ async def set_streaks_cmd(
     await interaction.response.defer(ephemeral=True)
 
     uid = str(user.id)
-    tz = get_guild_streak_tz(gid)
+    tz = get_guild_streak_tz(gid)   # gid 上面已是 str(interaction.guild_id)
     today_str = datetime.datetime.now(tz).strftime("%Y-%m-%d")
 
     try:
