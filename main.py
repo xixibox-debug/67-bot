@@ -160,7 +160,8 @@ def turso_ensure_schema():
             notify_channel_id TEXT,
             nick_threshold INTEGER DEFAULT 3,
             nick_emoji TEXT DEFAULT '🔥',
-            notify_message TEXT)""",
+            notify_message TEXT
+            timezone_offset INTEGER DEFAULT 0)""",
         """CREATE TABLE IF NOT EXISTS streaks_data (
             guild_id TEXT, user_id TEXT, current_streak INTEGER DEFAULT 0,
             longest_streak INTEGER DEFAULT 0, messages_today INTEGER DEFAULT 0,
@@ -1878,7 +1879,7 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
             return None, "❌ Streak days cannot be negative."
         days = int(days)
         gid_str, uid_str = str(guild.id), str(target.id)
-        tz = datetime.timezone(datetime.timedelta(hours=0))
+        tz = get_guild_streak_tz(gid)
         today_str = datetime.datetime.now(tz).strftime("%Y-%m-%d")
         conn = sqlite3.connect(DB_PATH)
         cursor = conn.cursor()
@@ -2353,6 +2354,7 @@ def init_db():
             notify_channel_id TEXT,
             nick_threshold INTEGER DEFAULT 3,
             nick_emoji TEXT DEFAULT '🔥'
+            timezone_offset INTEGER DEFAULT 0
         )
     """)
     
@@ -7574,6 +7576,28 @@ def _ui_lang(interaction: discord.Interaction) -> str:
 def _t(interaction: discord.Interaction, en: str, zh: str) -> str:
     return zh if _ui_lang(interaction) == "zh" else en
 
+def get_guild_streak_tz(guild_id: str) -> datetime.timezone:
+    """讀 streaks_settings.timezone_offset（小時，預設 0），與官網同步。"""
+    offset = 0
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT timezone_offset FROM streaks_settings WHERE guild_id = ?",
+            (str(guild_id),),
+        )
+        row = cur.fetchone()
+        conn.close()
+        if row and row[0] is not None:
+            offset = int(row[0])
+    except Exception:
+        offset = 0
+    if offset < -12:
+        offset = -12
+    if offset > 14:
+        offset = 14
+    return datetime.timezone(datetime.timedelta(hours=offset))
+
 @bot.tree.command(name="play", description="Play a song from YouTube in a voice channel")
 @app_commands.describe(query="Song name or YouTube link", channel="Voice channel (defaults to your current voice channel)")
 async def play(interaction: discord.Interaction, query: str, channel: Optional[discord.VoiceChannel] = None):
@@ -7724,11 +7748,19 @@ async def removerole(interaction: discord.Interaction, user: discord.Member, rol
 set_group = app_commands.Group(
     name="set",
     description="Admin set commands",
+    description_localizations={
+        "zh-TW": "管理員設定指令",
+        "zh-CN": "管理員設定指令",
+    },
 )
 
 @set_group.command(
     name="streaks",
     description="Set a member's streak days",
+    description_localizations={
+        "zh-TW": "灌水或砍掉某人的連擊天數",
+        "zh-CN": "灌水或砍掉某人的連擊天數",
+    },
 )
 @app_commands.checks.has_permissions(administrator=True)
 @app_commands.describe(
@@ -7767,7 +7799,7 @@ async def set_streaks_cmd(
     await interaction.response.defer(ephemeral=True)
 
     uid = str(user.id)
-    tz = datetime.timezone(datetime.timedelta(hours=0))
+    tz = get_guild_streak_tz(gid)
     today_str = datetime.datetime.now(tz).strftime("%Y-%m-%d")
 
     try:
@@ -7865,7 +7897,8 @@ async def set_streaks_cmd(
 
 try:
     bot.tree.add_command(set_group)
-except Exception:
+except Exception as e:
+    logger.exception(f"[set_group register]: {e}")
     pass
 @bot.tree.command(name="addpaidserver", description="[Owner Only] Add a server to a paid feature's whitelist")
 @app_commands.describe(guild_id="The server ID that has paid", feature="The paid feature key, e.g. 67silent")
@@ -9542,7 +9575,7 @@ async def on_message(message: discord.Message):
         else:
             s_msgneeded, s_channel_id, s_notify_tpl = 20, None, None
 
-        s_tz = datetime.timezone(datetime.timedelta(hours=0))
+        s_tz = get_guild_streak_tz(gid)
         s_now = datetime.datetime.now(s_tz)
         today_str = s_now.strftime("%Y-%m-%d")
         yesterday_str = (s_now - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
@@ -9646,7 +9679,7 @@ class StreaksBoardView(ui.View):
         srow = cursor.fetchone()
         msgneeded = srow[0] if srow else 20
 
-        s_tz = datetime.timezone(datetime.timedelta(hours=0))
+        s_tz = get_guild_streak_tz(gid)
         s_now = datetime.datetime.now(s_tz)
         today_str = s_now.strftime("%Y-%m-%d")
         week_start = get_week_start(s_now)
