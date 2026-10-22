@@ -8270,12 +8270,28 @@ async def set_level_cmd(
         except Exception as e:
             logger.error(f"[set level 發送升等訊息出錯]: {e}")
 
-@set_group.command(name="balance", description="Admin command to modify user balance")
+@set_group.command(
+    name="balance",
+    description="Admin command to modify user balance",
+    description_localizations={
+        "zh-TW": "灌水或砍掉某人的餘額",
+        "zh-CN": "灌水或砍掉某人的餘額",
+    },
+)
 @app_commands.checks.has_permissions(administrator=True)
+@app_commands.describe(
+    user="Target member",
+    value="New balance (>= 0)",
+)
 async def setbalance(interaction: discord.Interaction, user: discord.Member, value: int):
     if value < 0:
         return await interaction.response.send_message(
-            "❌ Balance cannot be negative!", ephemeral=True
+            _t(
+                interaction,
+                "❌ Ur math teacher is crying. The balance cannot be negative!",
+                "❌ 把你數學老師抓來罵，餘額不可為負數。",
+            ),
+            ephemeral=True,
         )
     gid = str(interaction.guild_id)
     uid = str(user.id)
@@ -8294,15 +8310,14 @@ async def setbalance(interaction: discord.Interaction, user: discord.Member, val
     )
 
     await interaction.response.send_message(
-        f"💵 Successfully set {user.name}'s balance to **${value}**.",
+        _t(
+            interaction,
+            f"💵 Successfully set {user.name}'s balance to **${value}**.",
+            f"💵 已將 {user.name} 的餘額設為 **${value}**。",
+        ),
         ephemeral=True,
     )
-
-try:
-    bot.tree.add_command(set_group)
-except Exception as e:
-    logger.exception(f"[set_group register]: {e}")
-    pass
+    
 @bot.tree.command(name="addpaidserver", description="[Owner Only] Add a server to a paid feature's whitelist")
 @app_commands.describe(guild_id="The server ID that has paid", feature="The paid feature key, e.g. 67silent")
 async def addpaidserver(interaction: discord.Interaction, guild_id: str, feature: str = "67silent"):
