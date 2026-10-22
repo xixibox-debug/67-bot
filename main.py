@@ -7529,9 +7529,10 @@ async def ecobalance(interaction: discord.Interaction, user: Optional[discord.Me
         await interaction.response.send_message(embed=embed)
 
 
+afk_group = app_commands.Group(name="afk", description="AFK")
+bot.tree.add_command(afk_group)
 
 @afk_group.command(name="voice", description="Let the bot afk in the selected voice channel.")
-@app_commands.describe(channel="Choose the target channel, blank means cancelled.")
 @app_commands.describe(channel="Choose the target channel, blank means cancelled.")
 @app_commands.checks.has_permissions(administrator=True)
 async def afkvoice(interaction: discord.Interaction, channel: Optional[discord.VoiceChannel] = None):
