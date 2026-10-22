@@ -1137,8 +1137,7 @@ class ConversationManager:
 
 
 CHINA_NVIDIA_MODELS = (
-    "moonshotai/kimi-k3",
-    "z-ai/glm-5.3",
+    "z-ai/glm-5.3-flash",
     "deepseek-ai/deepseek-v4.1-flash",
 )
 
@@ -1943,15 +1942,20 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
         amount = args.get("amount")
         if amount is None or int(amount) < 0:
             return None, "❌ Balance cannot be negative."
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        ensure_eco_user(str(guild.id), str(target.id))
-        cursor.execute(
-            "UPDATE economy SET balance = ? WHERE guild_id = ? AND user_id = ?",
-            (int(amount), str(guild.id), str(target.id)),
+        gid = str(guild.id)
+        uid = str(target.id)
+        ensure_eco_user(gid, uid)
+        _bal, ld, lw, lp, lr, sc = eco_get_row(gid, uid)
+        eco_save_row(
+            gid,
+            uid,
+            balance=int(amount),
+            last_daily=ld,
+            last_work=lw,
+            last_pay=lp,
+            last_rob=lr,
+            server_coins=sc,
         )
-        conn.commit()
-        conn.close()
         embed = discord.Embed(title=f"💵 Set {target.name}'s balance to ${int(amount)}", color=0x2ecc71)
         embed.set_footer(text=f"{guild.name}｜67")
         return embed, None
@@ -2409,6 +2413,7 @@ def init_db():
             last_work INTEGER DEFAULT 0,
             last_pay INTEGER DEFAULT 0,
             last_rob INTEGER DEFAULT 0,
+            server_coins INTEGER DEFAULT 0,
             PRIMARY KEY (guild_id, user_id)
         )
     """)
@@ -7065,31 +7070,54 @@ class EcoBalanceView(ui.View):
     @ui.button(label="Leaderboard / Balance 🔄", style=discord.ButtonStyle.primary)
     async def toggle(self, interaction: discord.Interaction, button: ui.Button):
         gid = str(self.guild.id)
-        conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+
         if self.mode == "balance":
             self.mode = "leaderboard"
-            cursor.execute("SELECT user_id, balance FROM economy WHERE guild_id = ? ORDER BY balance DESC LIMIT 10", (gid,))
-            rows = cursor.fetchall(); conn.close()
-            
+            rows = []
+            if turso_enabled():
+                try:
+                    turso_rows = _turso_query_all(
+                        "SELECT user_id, balance FROM economy WHERE guild_id = ? "
+                        "ORDER BY balance DESC LIMIT 10",
+                        [gid],
+                    )
+                    rows = [
+                        (str(r.get("user_id")), int(r.get("balance") or 0))
+                        for r in turso_rows
+                    ]
+                except Exception as e:
+                    logger.warning(f"[Turso] eco leaderboard: {e}")
+            if not rows:
+                conn = sqlite3.connect(DB_PATH)
+                cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT user_id, balance FROM economy WHERE guild_id = ? "
+                    "ORDER BY balance DESC LIMIT 10",
+                    (gid,),
+                )
+                rows = cursor.fetchall()
+                conn.close()
+
             desc = ""
             for idx, (uid, bal) in enumerate(rows, 1):
                 user = bot.get_user(int(uid))
                 name = user.name if user else f"User {uid}"
                 desc += f"{idx}. **{name}**: ${bal}\n"
-            
-            embed = discord.Embed(title=f"🏆 {self.guild.name} Leaderboard", description=desc or "No data available.", color=0xffa500)
+
+            embed = discord.Embed(
+                title=f"🏆 {self.guild.name} Leaderboard",
+                description=desc or "No data available.",
+                color=0xFFA500,
+            )
         else:
             self.mode = "balance"
-            cursor.execute("SELECT balance FROM economy WHERE guild_id = ? AND user_id = ?", (gid, str(self.target.id)))
-            row = cursor.fetchone(); conn.close()
-            bal = row[0] if row else 0
-            
+            bal, *_ = eco_get_row(gid, str(self.target.id))
             embed = discord.Embed(
                 title=f"{self.target.name}'s balance",
-                color=0xffa500,
-                description=f"💰 Balance\n**${bal}**"
+                color=0xFFA500,
+                description=f"💰 Balance\n**${bal}**",
             )
-            
+
         embed.set_footer(text=f"{self.guild.name}｜67")
         await interaction.response.edit_message(embed=embed, view=self)
 
@@ -9556,7 +9584,7 @@ async def on_message(message: discord.Message):
                 if is_agent and (nvidia_client is not None) and not ai_reply and not image_url:
                     nv_deadline = time.monotonic() + 25
                     for model_name in (
-                        "nvidia/nemotron-3-super-120b-a12b",
+                        "nvidia/nemotron-3.5-super-vl-120b-a12b",
                         "deepseek-ai/deepseek-v4.1-flash",
                     ):
                         if (
