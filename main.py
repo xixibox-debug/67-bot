@@ -2005,6 +2005,7 @@ async def run_agent_completion(
     use_tools: bool,
     max_tokens: int = None,
     first_token_timeout: float = 20.0,
+    enable_google_search: bool = False,  # ← 新增
 ):
     """
     回傳 (ai_reply_text, embeds_list, views_list)
@@ -2019,8 +2020,21 @@ async def run_agent_completion(
         "temperature": 0.6,
         "max_tokens": max_tokens,
     }
+    
     if use_tools:
         base_kwargs["tools"] = AGENT_TOOLS
+
+    if use_tools:
+        enable_google_search = False  # Agent 自訂 tools 不跟原生 google_search 混
+
+    m = (model or "").lower()
+    is_nv_family = any(k in m for k in _NV_FAMILY_KEYS)
+    is_gemini = (not is_nv_family) and (
+        "gemini" in m
+        or "generativelanguage.googleapis.com" in str(getattr(client, "base_url", "") or "")
+    )
+    if enable_google_search and is_gemini:
+        base_kwargs["extra_body"] = {"tools": [{"google_search": {}}]}
 
     m = (model or "").lower()
     is_nv_family = any(k in m for k in _NV_FAMILY_KEYS)
@@ -2039,9 +2053,10 @@ async def run_agent_completion(
         """回傳 (content, calls, assistant_msg_for_history)"""
         last_err = None
         for extra in variants:
-            kw2 = dict(kw)
             if extra:
-                kw2["extra_body"] = extra
+                merged = dict(kw2.get("extra_body") or {})
+                merged.update(extra)
+                kw2["extra_body"] = merged
             try:
                 if is_nv_family:
                     return await _stream_once(client, kw2, first_token_timeout)
@@ -9105,14 +9120,14 @@ async def on_message(message: discord.Message):
                     m in search_context for m in _no_search_markers
                 )
                 web_search_instruction = (
-                    "You ARE given real-time web search results below (from Tavily). "
-                    "Treat them as current internet information when answering. "
-                    "NEVER say you cannot browse the web, cannot search the internet, or lack internet access. "
-                    "If the block says no data / search failed / key missing, say you don't have enough live info — "
-                    "do NOT claim you have no browsing ability. "
+                    "You may receive optional web snippets below (Tavily, for non-Gemini fallbacks). "
+                    "If your provider already has live web search / grounding, prefer that over the snippets. "
+                    "NEVER say you cannot browse the web when live search is available. "
+                    "If the block says no data / failed and you have no other live source, "
+                    "say you don't have enough live info — do NOT claim you have no browsing ability. "
                     "If conversation history already established a topic, do NOT switch domains "
                     "just because web results suggest another product with a similar code.\n\n"
-                    f"【請優先參考以下網路即時資訊回答】：\n{search_context}"
+                    f"【參考網路資訊（可選）】：\n{search_context}"
                 )
 
                 identity = await get_bot_identity_blurb(message.guild)
@@ -9282,11 +9297,14 @@ async def on_message(message: discord.Message):
                                 message.guild,
                                 message.author,
                                 use_tools,
+                                enable_google_search=(not use_tools),  # ← 新增：一般聊天才開
                             )
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
                             ):
                                 logger.info(f"✨ Gemini ({model_name}) 成功")
+                                if not use_tools:
+                                    has_web_search = True  # 原生 grounding → 浮水印不要顯示 No internet search
                                 if model_name in (
                                     "gemini-3.8-flash",
                                     "gemini-3.7-flash",
