@@ -7529,33 +7529,7 @@ async def ecobalance(interaction: discord.Interaction, user: Optional[discord.Me
         await interaction.response.send_message(embed=embed)
 
 
-@set_group.command(name="balance", description="Admin command to modify user balance")
-@app_commands.checks.has_permissions(administrator=True)
-async def setbalance(interaction: discord.Interaction, user: discord.Member, value: int):
-    if value < 0:
-        return await interaction.response.send_message(
-            "❌ Balance cannot be negative!", ephemeral=True
-        )
-    gid = str(interaction.guild_id)
-    uid = str(user.id)
-    ensure_eco_user(gid, uid)
 
-    _bal, ld, lw, lp, lr, sc = eco_get_row(gid, uid)
-    eco_save_row(
-        gid,
-        uid,
-        balance=value,
-        last_daily=ld,
-        last_work=lw,
-        last_pay=lp,
-        last_rob=lr,
-        server_coins=sc,
-    )
-
-    await interaction.response.send_message(
-        f"💵 Successfully set {user.name}'s balance to **${value}**.",
-        ephemeral=True,
-    )
 @afk_group.command(name="voice", description="Let the bot afk in the selected voice channel.")
 @app_commands.describe(channel="Choose the target channel, blank means cancelled.")
 @app_commands.describe(channel="Choose the target channel, blank means cancelled.")
@@ -8259,6 +8233,33 @@ async def set_streaks_cmd(
         ephemeral=True,
     )
 
+@set_group.command(name="balance", description="Admin command to modify user balance")
+@app_commands.checks.has_permissions(administrator=True)
+async def setbalance(interaction: discord.Interaction, user: discord.Member, value: int):
+    if value < 0:
+        return await interaction.response.send_message(
+            "❌ Balance cannot be negative!", ephemeral=True
+        )
+    gid = str(interaction.guild_id)
+    uid = str(user.id)
+    ensure_eco_user(gid, uid)
+
+    _bal, ld, lw, lp, lr, sc = eco_get_row(gid, uid)
+    eco_save_row(
+        gid,
+        uid,
+        balance=value,
+        last_daily=ld,
+        last_work=lw,
+        last_pay=lp,
+        last_rob=lr,
+        server_coins=sc,
+    )
+
+    await interaction.response.send_message(
+        f"💵 Successfully set {user.name}'s balance to **${value}**.",
+        ephemeral=True,
+    )
 
 try:
     bot.tree.add_command(set_group)
