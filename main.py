@@ -2053,6 +2053,7 @@ async def run_agent_completion(
         """回傳 (content, calls, assistant_msg_for_history)"""
         last_err = None
         for extra in variants:
+            kw2 = dict(kw)  # ← 每輪從原始 kw 複製
             if extra:
                 merged = dict(kw2.get("extra_body") or {})
                 merged.update(extra)
@@ -2060,13 +2061,19 @@ async def run_agent_completion(
             try:
                 if is_nv_family:
                     return await _stream_once(client, kw2, first_token_timeout)
-                resp = await asyncio.wait_for(client.chat.completions.create(**kw2), timeout=30)
+                resp = await asyncio.wait_for(
+                    client.chat.completions.create(**kw2), timeout=30
+                )
                 msg = resp.choices[0].message
                 calls = [
-                    {"id": tc.id, "name": tc.function.name, "arguments": tc.function.arguments}
+                    {
+                        "id": tc.id,
+                        "name": tc.function.name,
+                        "arguments": tc.function.arguments,
+                    }
                     for tc in (getattr(msg, "tool_calls", None) or [])
                 ]
-                return msg.content, calls, msg  # 非串流路徑：原樣保留 SDK 訊息物件，不丟供應商附帶欄位
+                return msg.content, calls, msg
             except Exception as e:
                 if extra and getattr(e, "status_code", None) in (400, 422):
                     last_err = e
