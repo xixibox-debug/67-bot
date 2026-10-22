@@ -2201,8 +2201,11 @@ async def start_voice_keepalive(guild_id: int, voice_client: discord.VoiceClient
     async def _loop():
         try:
             while voice_client.is_connected():
-                voice_client.send_audio_packet(b'\xF8\xFF\xFE', encode=False)
-                await asyncio.sleep(15)
+                # 🔇 持續送 Opus 靜音框（機器人已 self_mute + self_deaf，聽不到）
+                # 音樂播放中就不插靜音，避免封包交錯造成爆音；播完會自動繼續
+                if not voice_client.is_playing():
+                    voice_client.send_audio_packet(b'\xF8\xFF\xFE', encode=False)
+                await asyncio.sleep(0.02)
         except asyncio.CancelledError:
             pass
         except Exception as e:
@@ -3891,6 +3894,9 @@ COMMAND_I18N = {
     "Amount to pay": {"zh-TW": "轉帳金額"},
     "The member to rob": {"zh-TW": "要被偷的對象"},
     "The member to check (leave empty for yourself)": {"zh-TW": "要查看的對象（留空看自己）"},
+    "AFK": {"zh-TW": "掛機"},
+    "Let the bot afk in the selected voice channel.": {"zh-TW": "讓機器人在指定的語音頻道掛機"},
+    "Choose the target channel, blank means cancelled.": {"zh-TW": "選擇要掛機的頻道，空白就取消掛機"},
 }
 
 
@@ -7298,7 +7304,11 @@ async def setbalance(interaction: discord.Interaction, user: discord.Member, val
     
     await interaction.response.send_message(f"💵 Successfully set {user.name}'s balance to **${value}**.", ephemeral=True)
 
-@bot.tree.command(name="afkvoice", description="Let the bot afk in the selected voice channel.")
+afk_group = app_commands.Group(name="afk", description="AFK")
+bot.tree.add_command(afk_group)
+
+@afk_group.command(name="voice", description="Let the bot afk in the selected voice channel.")
+@app_commands.describe(channel="Choose the target channel, blank means cancelled.")
 @app_commands.describe(channel="Choose the target channel, blank means cancelled.")
 @app_commands.checks.has_permissions(administrator=True)
 async def afkvoice(interaction: discord.Interaction, channel: Optional[discord.VoiceChannel] = None):
@@ -7325,7 +7335,7 @@ async def afkvoice(interaction: discord.Interaction, channel: Optional[discord.V
 
     if not existing_vc and active_count >= MAX_VOICE_WATCH:
         conn.close()
-        return await interaction.followup.send(f"❌ Maximum number of channels available for AFK ({MAX_VOICE_WATCH} channels), use `/afkvoice` to cancel some channels and try again later", ephemeral=True)
+        return await interaction.followup.send(f"❌ Maximum number of channels available for AFK ({MAX_VOICE_WATCH} channels), use `/afk voice` to cancel some channels and try again later", ephemeral=True)
 
     try:
         if existing_vc:
@@ -9224,7 +9234,6 @@ async def on_message(message: discord.Message):
                             # "nvidia/nemotron-3-ultra-550b-a55b",
                             "nvidia/nemotron-3.5-super-vl-120b-a12b",
                             "deepseek-ai/deepseek-v4.1-flash",
-                            "moonshotai/kimi-k3",
                             "z-ai/glm-5.3",
                         ]
                     )
