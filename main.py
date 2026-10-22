@@ -6731,46 +6731,6 @@ async def unban_error(interaction: discord.Interaction, error: app_commands.AppC
     if isinstance(error, app_commands.errors.MissingPermissions): 
         await interaction.response.send_message("❌ Bro don't have the ban permission.", ephemeral=True)
 
-@bot.tree.command(name="setlevel", description="Manually set a member's level")
-@app_commands.checks.has_permissions(administrator=True)
-async def setlevel(interaction: discord.Interaction, user: discord.Member, level: int):
-    if level < 1: return await interaction.response.send_message("❌ Ur math suck. Don't set level under 1.", ephemeral=True)
-    
-    gid = str(interaction.guild_id)
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute("SELECT count_67 FROM levels WHERE guild_id = ? AND user_id = ?", (gid, str(user.id)))
-    row = cursor.fetchone()
-    current_67 = row[0] if row else 0
-    
-    # 變更等級，並將目前 XP 歸零重算
-    cursor.execute("INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)", (gid, str(user.id), 0, level, current_67))
-    conn.commit()
-    schedule_progress_sync()
-    
-    # 回應操作的管理員（僅限管理員看見）
-    await interaction.response.send_message(f"✅ Set {user.name}'s level to Lv. {level}.", ephemeral=True)
-    # 🎯 新增：手動調等後，自動補上對應等級的身分組獎勵
-    # 灌到目標等：補齊所有 <= 該等的獎勵身分組
-    await check_level_roles(user, level, from_level=None)
-    
-    # 🎯 核心修正：直接抓取與一般升等完全相同的頻道與訊息設定
-    cursor.execute("SELECT channel_id, message FROM levelup WHERE guild_id = ?", (str(interaction.guild.id),))
-    lrow = cursor.fetchone()
-    conn.close()
-    
-    if lrow and lrow[0]:
-        try:
-            chan = bot.get_channel(int(lrow[0])) or await bot.fetch_channel(int(lrow[0]))
-            if chan:
-                # 完全沿用一般升等的解析與發送邏輯，渲染出你自訂的升等訊息
-                template = (lrow[1] or "").strip() or DEFAULT_LEVEL_UP_TEMPLATE
-                txt = parse_placeholders(template, user, interaction.guild, extra={"level": level})
-                await send_text_announce(chan, txt)
-        except Exception as e:
-            logger.error(f"[setlevel 發送升等訊息出錯]: {e}")
-
-
-
 # 🛠️ 修正點：完全遵循圖 6 藍圖重製的 /level 面板，無任何自創欄位或隱藏修改
 class LevelBoardView(ui.View):
     def __init__(self, target: discord.User, guild: discord.Guild):
@@ -8233,6 +8193,82 @@ async def set_streaks_cmd(
         ),
         ephemeral=True,
     )
+
+
+@set_group.command(
+    name="level",
+    description="Manually set a member's level",
+    description_localizations={
+        "zh-TW": "灌水或砍掉某人的等級",
+        "zh-CN": "灌水或砍掉某人的等級",
+    },
+)
+@app_commands.checks.has_permissions(administrator=True)
+@app_commands.describe(
+    user="Target member",
+    level="Level to set (>= 1)",
+)
+async def set_level_cmd(
+    interaction: discord.Interaction,
+    user: discord.Member,
+    level: int,
+):
+    if level < 1:
+        return await interaction.response.send_message(
+            _t(
+                interaction,
+                "❌ Ur math teacher is crying. Don't set level under 1.",
+                "❌ 把你數學老師抓來罵，等級不能小於1。",
+            ),
+            ephemeral=True,
+        )
+
+    gid = str(interaction.guild_id)
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT count_67 FROM levels WHERE guild_id = ? AND user_id = ?",
+        (gid, str(user.id)),
+    )
+    row = cursor.fetchone()
+    current_67 = row[0] if row else 0
+
+    cursor.execute(
+        "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)",
+        (gid, str(user.id), 0, level, current_67),
+    )
+    conn.commit()
+    schedule_progress_sync()
+
+    await interaction.response.send_message(
+        _t(
+            interaction,
+            f"✅ Set {user.name}'s level to Lv. {level}.",
+            f"✅ 已將 {user.name} 的等級設為 Lv. {level}。",
+        ),
+        ephemeral=True,
+    )
+
+    await check_level_roles(user, level, from_level=None)
+
+    cursor.execute(
+        "SELECT channel_id, message FROM levelup WHERE guild_id = ?",
+        (str(interaction.guild.id),),
+    )
+    lrow = cursor.fetchone()
+    conn.close()
+
+    if lrow and lrow[0]:
+        try:
+            chan = bot.get_channel(int(lrow[0])) or await bot.fetch_channel(int(lrow[0]))
+            if chan:
+                template = (lrow[1] or "").strip() or DEFAULT_LEVEL_UP_TEMPLATE
+                txt = parse_placeholders(
+                    template, user, interaction.guild, extra={"level": level}
+                )
+                await send_text_announce(chan, txt)
+        except Exception as e:
+            logger.error(f"[set level 發送升等訊息出錯]: {e}")
 
 @set_group.command(name="balance", description="Admin command to modify user balance")
 @app_commands.checks.has_permissions(administrator=True)
