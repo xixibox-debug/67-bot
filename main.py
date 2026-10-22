@@ -110,7 +110,6 @@ TURSO_SETTINGS_TABLES = (
 # 高頻進度表（定時同步）
 TURSO_PROGRESS_TABLES = (
     "levels",
-    "economy",
     "streaks_data",
     "streaks_weekly",
 )
@@ -144,6 +143,7 @@ def turso_ensure_schema():
         """CREATE TABLE IF NOT EXISTS economy (
             guild_id TEXT, user_id TEXT, balance INTEGER DEFAULT 0,
             last_daily TEXT DEFAULT '', last_work INTEGER DEFAULT 0, last_pay INTEGER DEFAULT 0,
+            last_rob INTEGER DEFAULT 0, server_coins INTEGER DEFAULT 0,
             PRIMARY KEY (guild_id, user_id))""",
         """CREATE TABLE IF NOT EXISTS level_roles (
             guild_id TEXT, level INTEGER, role_id TEXT, PRIMARY KEY (guild_id, level))""",
@@ -200,7 +200,8 @@ def turso_ensure_schema():
             client.execute(s)
         # 舊庫相容：補上本機已有的欄位
         for _alter in (
-            "ALTER TABLE streaks_settings ADD COLUMN notify_message TEXT",
+            "ALTER TABLE economy ADD COLUMN last_rob INTEGER DEFAULT 0",
+            "ALTER TABLE economy ADD COLUMN server_coins INTEGER DEFAULT 0",
         ):
             try:
                 client.execute(_alter)
@@ -339,6 +340,115 @@ def _turso_query_all(sql: str, args: list | None = None) -> list[dict]:
         else:
             out.append({cols[i]: row[i] for i in range(min(len(cols), len(row)))})
     return out
+
+def eco_get_row(guild_id: str, user_id: str) -> tuple:
+    """
+    回傳 (balance, last_daily, last_work, last_pay, last_rob, server_coins)
+    優先 Turso；失敗或未開 → 本機 SQLite。
+    """
+    gid, uid = str(guild_id), str(user_id)
+    if turso_enabled():
+        try:
+            turso_ensure_schema()
+            rows = _turso_query_all(
+                "SELECT balance, last_daily, last_work, last_pay, last_rob, server_coins "
+                "FROM economy WHERE guild_id = ? AND user_id = ?",
+                [gid, uid],
+            )
+            if rows:
+                r = rows[0]
+                return (
+                    int(r.get("balance") or 0),
+                    r.get("last_daily") or "",
+                    int(r.get("last_work") or 0),
+                    int(r.get("last_pay") or 0),
+                    int(r.get("last_rob") or 0),
+                    int(r.get("server_coins") or 0),
+                )
+        except Exception as e:
+            logger.warning(f"[Turso] eco_get_row: {e}")
+
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT balance, last_daily, last_work, last_pay, "
+        "COALESCE(last_rob,0), COALESCE(server_coins,0) "
+        "FROM economy WHERE guild_id = ? AND user_id = ?",
+        (gid, uid),
+    )
+    row = cur.fetchone()
+    conn.close()
+    if not row:
+        return (0, "", 0, 0, 0, 0)
+    return (
+        int(row[0] or 0),
+        row[1] or "",
+        int(row[2] or 0),
+        int(row[3] or 0),
+        int(row[4] or 0),
+        int(row[5] or 0),
+    )
+
+
+def eco_save_row(
+    guild_id: str,
+    user_id: str,
+    balance: int,
+    last_daily: str = "",
+    last_work: int = 0,
+    last_pay: int = 0,
+    last_rob: int = 0,
+    server_coins: int = 0,
+) -> None:
+    """單列 upsert：Turso（若有）+ 本機。绝不 DELETE 整表。"""
+    gid, uid = str(guild_id), str(user_id)
+    bal = int(balance)
+    ld = last_daily or ""
+    lw, lp, lr = int(last_work), int(last_pay), int(last_rob)
+    sc = int(server_coins)
+
+    # 本機
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        """INSERT INTO economy
+           (guild_id, user_id, balance, last_daily, last_work, last_pay, last_rob, server_coins)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(guild_id, user_id) DO UPDATE SET
+             balance=excluded.balance,
+             last_daily=excluded.last_daily,
+             last_work=excluded.last_work,
+             last_pay=excluded.last_pay,
+             last_rob=excluded.last_rob,
+             server_coins=excluded.server_coins""",
+        (gid, uid, bal, ld, lw, lp, lr, sc),
+    )
+    conn.commit()
+    conn.close()
+
+    # Turso
+    if not turso_enabled():
+        return
+    try:
+        turso_ensure_schema()
+        client = _get_turso()
+        if client is None:
+            return
+        client.execute(
+            """INSERT INTO economy
+               (guild_id, user_id, balance, last_daily, last_work, last_pay, last_rob, server_coins)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                 balance=excluded.balance,
+                 last_daily=excluded.last_daily,
+                 last_work=excluded.last_work,
+                 last_pay=excluded.last_pay,
+                 last_rob=excluded.last_rob,
+                 server_coins=excluded.server_coins""",
+            [gid, uid, bal, ld, lw, lp, lr, sc],
+        )
+    except Exception as e:
+        logger.warning(f"[Turso] eco_save_row: {e}")
 
 
 def pull_level_settings_from_turso(guild_id: str | None = None) -> int:
@@ -2302,32 +2412,15 @@ def init_db():
             PRIMARY KEY (guild_id, user_id)
         )
     """)
-    # 🎯 舊版 economy 表沒有 guild_id，資料無法安全歸屬到特定伺服器，偵測到舊結構就重建（歸零）
-    cursor.execute("PRAGMA table_info(economy)")
-    if 'guild_id' not in [c[1] for c in cursor.fetchall()]:
-        cursor.execute("ALTER TABLE economy RENAME TO economy_old")
-        cursor.execute("""
-            CREATE TABLE economy (
-                guild_id TEXT,
-                user_id TEXT,
-                balance INTEGER DEFAULT 0,
-                last_daily TEXT DEFAULT '',
-                last_work INTEGER DEFAULT 0,
-                last_pay INTEGER DEFAULT 0,
-                last_rob INTEGER DEFAULT 0,
-                PRIMARY KEY (guild_id, user_id)
-            )
-        """)
-        cursor.execute("DROP TABLE economy_old")
-        conn.commit()
 
         # 舊 DB 已有 economy + guild_id，但沒有 last_rob → 補欄（不重建、不歸零）
     cursor.execute("PRAGMA table_info(economy)")
     eco_cols = {c[1] for c in cursor.fetchall()}
     if "last_rob" not in eco_cols:
-        cursor.execute(
-            "ALTER TABLE economy ADD COLUMN last_rob INTEGER DEFAULT 0"
-        )
+        cursor.execute("ALTER TABLE economy ADD COLUMN last_rob INTEGER DEFAULT 0")
+        conn.commit()
+    if "server_coins" not in eco_cols:
+        cursor.execute("ALTER TABLE economy ADD COLUMN server_coins INTEGER DEFAULT 0")
         conn.commit()
         
     # 🎯 新增：建立等級身分組獎勵配置表
@@ -3892,6 +3985,8 @@ bot = SixSevenBot()
 # ---------- 指令說明翻譯（依使用者語言）----------
 COMMAND_I18N = {
     "Economy": {"zh-TW": "經濟系統"},
+    "Admin settings": {"zh-TW": "管理設定"},
+    "Admin command to modify user balance": {"zh-TW": "管理員修改使用者餘額"},
     "Claim your daily reward": {"zh-TW": "領取每日獎勵"},
     "Go to work and earn money": {"zh-TW": "去工作賺錢"},
     "Pay money to another user": {"zh-TW": "轉帳給別人"},
@@ -7012,15 +7107,22 @@ def resolve_eco_gid(interaction: discord.Interaction) -> str:
     return PERSONAL_ECO_GID
 
 def ensure_eco_user(guild_id: str, user_id: str):
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute("SELECT balance, last_daily, last_work, last_pay, last_rob FROM economy WHERE guild_id = ? AND user_id = ?", (guild_id, user_id))
-    row = cursor.fetchone()
-    if not row:
-        cursor.execute("INSERT INTO economy (guild_id, user_id, balance) VALUES (?, ?, 0)", (guild_id, user_id))
-        conn.commit()
-        row = (0, '', 0, 0, 0)
+    row = eco_get_row(guild_id, user_id)
+    # 本機/Turso 都沒列：建立 0 分列
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT 1 FROM economy WHERE guild_id = ? AND user_id = ?",
+        (str(guild_id), str(user_id)),
+    )
+    exists_local = cur.fetchone() is not None
     conn.close()
-    return row
+
+    if not exists_local and row == (0, "", 0, 0, 0, 0):
+        eco_save_row(guild_id, user_id, 0, "", 0, 0, 0, 0)
+        return (0, "", 0, 0, 0)
+    # 舊呼叫端多半只解 5 欄；維持相容
+    return (row[0], row[1], row[2], row[3], row[4])
 
 # ---------- /eco 指令群組 ----------
 eco_group = app_commands.Group(name="eco", description="Economy")
@@ -7082,29 +7184,46 @@ async def ecodaily(interaction: discord.Interaction):
     uid = str(interaction.user.id)
     ensure_eco_user(gid, uid)
 
-    tz = datetime.timezone(datetime.timedelta(hours=0))
-    now_utc = datetime.datetime.now(tz)
-    current_day = now_utc.strftime("%Y-%m-%d")
-    reset_ts = int(datetime.datetime.combine((now_utc + datetime.timedelta(days=1)).date(), datetime.time(0), tzinfo=tz).timestamp())
+    tz = datetime.timezone(datetime.timedelta(hours=8))
+    now_local = datetime.datetime.now(tz)
+    current_day = now_local.strftime("%Y-%m-%d")
+    reset_ts = int(
+        datetime.datetime.combine(
+            (now_local + datetime.timedelta(days=1)).date(),
+            datetime.time(0),
+            tzinfo=tz,
+        ).timestamp()
+    )
 
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute("SELECT last_daily FROM economy WHERE guild_id = ? AND user_id = ?", (gid, uid))
-    last_daily = cursor.fetchone()[0]
+    bal, last_daily, last_work, last_pay, last_rob, server_coins = eco_get_row(gid, uid)
 
     if last_daily == current_day:
-        conn.close()
-        return await interaction.response.send_message("❌ You have already claimed your daily reward today! (Resets at UTC+8 midnight)", ephemeral=True)
+        return await interaction.response.send_message(
+            "❌ You have already claimed your daily reward today! (Resets at UTC+8 midnight)",
+            ephemeral=True,
+        )
 
-    cursor.execute("UPDATE economy SET balance = balance + 100, server_coins = server_coins + 1, last_daily = ? WHERE guild_id = ? AND user_id = ?", (current_day, gid, uid))
-    conn.commit(); conn.close()
+    eco_save_row(
+        gid,
+        uid,
+        balance=bal + 100,
+        last_daily=current_day,
+        last_work=last_work,
+        last_pay=last_pay,
+        last_rob=last_rob,
+        server_coins=server_coins + 1,
+    )
 
-    view = eco_view(eco_card(
-        ECO_DAILY_EMOJI,
-        L(interaction, "daily_title"),
-        L(interaction, "daily_main"),
-        L(interaction, "daily_back", when=f"<t:{reset_ts}:R>"),
-    ))
+    view = eco_view(
+        eco_card(
+            ECO_DAILY_EMOJI,
+            L(interaction, "daily_title"),
+            L(interaction, "daily_main"),
+            L(interaction, "daily_back", when=f"<t:{reset_ts}:R>"),
+        )
+    )
     await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
+
 
 @eco_group.command(name="work", description="Go to work and earn money")
 @app_commands.allowed_installs(guilds=True, users=True)
@@ -7114,16 +7233,16 @@ async def ecowork(interaction: discord.Interaction):
     uid = str(interaction.user.id)
     ensure_eco_user(gid, uid)
     now = int(datetime.datetime.now().timestamp())
-    
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute("SELECT last_work FROM economy WHERE guild_id = ? AND user_id = ?", (gid, uid))
-    last_work = cursor.fetchone()[0]
-    
+
+    bal, last_daily, last_work, last_pay, last_rob, server_coins = eco_get_row(gid, uid)
+
     if now - last_work < 3600:
-        conn.close()
         rem = 3600 - (now - last_work)
-        return await interaction.response.send_message(f"❌ You are exhausted! Please wait {rem // 60}m {rem % 60}s before working again.", ephemeral=True)
-        
+        return await interaction.response.send_message(
+            f"❌ You are exhausted! Please wait {rem // 60}m {rem % 60}s before working again.",
+            ephemeral=True,
+        )
+
     success = random.random() > 0.1
     work_success_reasons = [
         "help ur neighbor walked the dog",
@@ -7137,9 +7256,8 @@ async def ecowork(interaction: discord.Interaction):
         "found a lost wallet and returned it for a reward",
         "wrote a Discord bot for a friend",
         "mowed ur neighbor's lawn",
-        "streamed on Twitch and got some generous donations"
+        "streamed on Twitch and got some generous donations",
     ]
-
     work_fail_reasons = [
         "run the red light while delivering the package",
         "dropped and broke a set of expensive coffee cups at work",
@@ -7152,32 +7270,44 @@ async def ecowork(interaction: discord.Interaction):
         "got caught playing games during working hours",
         "accidentally deleted the company's database",
         "broke the soft-serve ice cream machine at work",
-        "lost ur wallet while running to catch the bus"
+        "lost ur wallet while running to catch the bus",
     ]
 
     if success:
         amount = random.randint(200, 2000)
-        # 🎯 修正：原本漏了 guild_id 篩選，會導致同時更新這個使用者在所有伺服器的餘額
-        cursor.execute("UPDATE economy SET balance = balance + ?, last_work = ? WHERE guild_id = ? AND user_id = ?", (amount, now, gid, uid))
+        new_bal = bal + amount
         reason = random.choice(work_success_reasons)
         embed = discord.Embed(
             title="Work",
-            color=0x00ffff,
-            description=f"You **{reason}** and earned **${amount}** !"
+            color=0x00FFFF,
+            description=f"You **{reason}** and earned **${amount}** !",
         )
     else:
         amount = random.randint(50, 100)
-        cursor.execute("UPDATE economy SET balance = MAX(0, balance - ?), last_work = ? WHERE guild_id = ? AND user_id = ?", (amount, now, gid, uid))
+        new_bal = max(0, bal - amount)
         reason = random.choice(work_fail_reasons)
         embed = discord.Embed(
             title="Work",
-            color=0xff6b6b,
-            description=f"You **{reason}** and losted **${amount}** !"
+            color=0xFF6B6B,
+            description=f"You **{reason}** and lost **${amount}** !",
         )
-        
-    conn.commit(); conn.close()
-    embed.set_footer(text=f"{interaction.guild.name}｜67" if interaction.guild else "Personal Wallet｜67")
+
+    eco_save_row(
+        gid,
+        uid,
+        balance=new_bal,
+        last_daily=last_daily,
+        last_work=now,
+        last_pay=last_pay,
+        last_rob=last_rob,
+        server_coins=server_coins,
+    )
+
+    embed.set_footer(
+        text=f"{interaction.guild.name}｜67" if interaction.guild else "Personal Wallet｜67"
+    )
     await interaction.response.send_message(embed=embed)
+
 
 @eco_group.command(name="pay", description="Pay money to another user")
 @app_commands.describe(user="The member to pay", value="Amount to pay")
@@ -7185,9 +7315,13 @@ async def ecowork(interaction: discord.Interaction):
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ecopay(interaction: discord.Interaction, user: discord.Member, value: int):
     if user.id == interaction.user.id:
-        return await interaction.response.send_message("❌ You cannot pay money to yourself!", ephemeral=True)
+        return await interaction.response.send_message(
+            "❌ You cannot pay money to yourself!", ephemeral=True
+        )
     if value <= 0:
-        return await interaction.response.send_message("❌ Payment amount must be positive!", ephemeral=True)
+        return await interaction.response.send_message(
+            "❌ Payment amount must be positive!", ephemeral=True
+        )
 
     gid = resolve_eco_gid(interaction)
     uid = str(interaction.user.id)
@@ -7196,27 +7330,59 @@ async def ecopay(interaction: discord.Interaction, user: discord.Member, value: 
     ensure_eco_user(gid, tid)
     now = int(datetime.datetime.now().timestamp())
 
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute("SELECT balance, last_pay FROM economy WHERE guild_id = ? AND user_id = ?", (gid, uid))
-    bal, last_pay = cursor.fetchone()
+    bal, last_daily, last_work, last_pay, last_rob, server_coins = eco_get_row(gid, uid)
+    t_bal, t_ld, t_lw, t_lp, t_lr, t_sc = eco_get_row(gid, tid)
 
     if now - last_pay < 3600:
-        conn.close()
         rem = 3600 - (now - last_pay)
-        return await interaction.response.send_message(f"❌ Bank transfers are throttled. Wait {rem // 60}m {rem % 60}s.", ephemeral=True)
+        return await interaction.response.send_message(
+            f"❌ Bank transfers are throttled. Wait {rem // 60}m {rem % 60}s.",
+            ephemeral=True,
+        )
     if bal < value:
-        conn.close()
-        return await interaction.response.send_message(f"❌ Insufficient funds! You only have ${bal}.", ephemeral=True)
+        return await interaction.response.send_message(
+            f"❌ Insufficient funds! You only have ${bal}.", ephemeral=True
+        )
 
     tax = int(value * ECO_TAX_RATE)
     net_value = value - tax
 
-    cursor.execute("UPDATE economy SET balance = balance - ? , last_pay = ? WHERE guild_id = ? AND user_id = ?", (value, now, gid, uid))
-    cursor.execute("UPDATE economy SET balance = balance + ? WHERE guild_id = ? AND user_id = ?", (net_value, gid, tid))
-    conn.commit(); conn.close()
+    eco_save_row(
+        gid,
+        uid,
+        balance=bal - value,
+        last_daily=last_daily,
+        last_work=last_work,
+        last_pay=now,
+        last_rob=last_rob,
+        server_coins=server_coins,
+    )
+    eco_save_row(
+        gid,
+        tid,
+        balance=t_bal + net_value,
+        last_daily=t_ld,
+        last_work=t_lw,
+        last_pay=t_lp,
+        last_rob=t_lr,
+        server_coins=t_sc,
+    )
 
-    view = eco_view(eco_card(ECO_PAY_EMOJI, L(interaction, "pay_title"), L(interaction, "pay_body", target=user.mention, value=value, tax=int(ECO_TAX_RATE * 100))))
+    view = eco_view(
+        eco_card(
+            ECO_PAY_EMOJI,
+            L(interaction, "pay_title"),
+            L(
+                interaction,
+                "pay_body",
+                target=user.mention,
+                value=value,
+                tax=int(ECO_TAX_RATE * 100),
+            ),
+        )
+    )
     await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
+
 
 @eco_group.command(name="rob", description="Attempt to rob money from another user")
 @app_commands.describe(user="The member to rob")
@@ -7224,7 +7390,9 @@ async def ecopay(interaction: discord.Interaction, user: discord.Member, value: 
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ecorob(interaction: discord.Interaction, user: discord.Member):
     if user.id == interaction.user.id:
-        return await interaction.response.send_message("❌ You cannot rob yourself!", ephemeral=True)
+        return await interaction.response.send_message(
+            "❌ You cannot rob yourself!", ephemeral=True
+        )
 
     gid = resolve_eco_gid(interaction)
     uid = str(interaction.user.id)
@@ -7233,39 +7401,77 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
     ensure_eco_user(gid, tid)
     now = int(datetime.datetime.now().timestamp())
 
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute("SELECT balance, last_rob FROM economy WHERE guild_id = ? AND user_id = ?", (gid, uid))
-    my_bal, last_rob = cursor.fetchone()
+    my_bal, my_ld, my_lw, my_lp, last_rob, my_sc = eco_get_row(gid, uid)
+    target_bal, t_ld, t_lw, t_lp, t_lr, t_sc = eco_get_row(gid, tid)
 
     if now - last_rob < 3600:
-        conn.close()
         rem = 3600 - (now - last_rob)
-        return await interaction.response.send_message(f"❌ You are laying low. Try robbing again in {rem // 60}m {rem % 60}s.", ephemeral=True)
-
-    cursor.execute("SELECT balance FROM economy WHERE guild_id = ? AND user_id = ?", (gid, tid))
-    target_bal = cursor.fetchone()[0]
-
+        return await interaction.response.send_message(
+            f"❌ You are laying low. Try robbing again in {rem // 60}m {rem % 60}s.",
+            ephemeral=True,
+        )
     if target_bal <= 0:
-        conn.close()
-        return await interaction.response.send_message("❌ That user is completely broke! Nothing worth stealing.", ephemeral=True)
+        return await interaction.response.send_message(
+            "❌ That user is completely broke! Nothing worth stealing.", ephemeral=True
+        )
 
     success = random.random() < (1 / 3)
     rate = random.uniform(0.1, 0.25)
 
     if success:
         amount = int(target_bal * rate)
-        cursor.execute("UPDATE economy SET balance = balance + ?, last_rob = ? WHERE guild_id = ? AND user_id = ?", (amount, now, gid, uid))
-        cursor.execute("UPDATE economy SET balance = MAX(0, balance - ?) WHERE guild_id = ? AND user_id = ?", (amount, gid, tid))
-        conn.commit(); conn.close()
-        view = eco_view(eco_card(ECO_ROB_EMOJI, L(interaction, "rob_title"), L(interaction, "rob_body", amount=amount, target=user.mention)))
-        return await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
+        eco_save_row(
+            gid,
+            uid,
+            balance=my_bal + amount,
+            last_daily=my_ld,
+            last_work=my_lw,
+            last_pay=my_lp,
+            last_rob=now,
+            server_coins=my_sc,
+        )
+        eco_save_row(
+            gid,
+            tid,
+            balance=max(0, target_bal - amount),
+            last_daily=t_ld,
+            last_work=t_lw,
+            last_pay=t_lp,
+            last_rob=t_lr,
+            server_coins=t_sc,
+        )
+        view = eco_view(
+            eco_card(
+                ECO_ROB_EMOJI,
+                L(interaction, "rob_title"),
+                L(interaction, "rob_body", amount=amount, target=user.mention),
+            )
+        )
+        return await interaction.response.send_message(
+            view=view, allowed_mentions=SAFE_MENTIONS
+        )
 
     amount = int(my_bal * rate) if my_bal > 0 else random.randint(50, 200)
-    cursor.execute("UPDATE economy SET balance = MAX(0, balance - ?), last_rob = ? WHERE guild_id = ? AND user_id = ?", (amount, now, gid, uid))
-    conn.commit(); conn.close()
-    embed = discord.Embed(title="Rob", color=0xff6b6b, description=f"The police showed up and u lost **${amount}**")
-    embed.set_footer(text=f"{interaction.guild.name}｜67" if interaction.guild else "Personal Wallet｜67")
+    eco_save_row(
+        gid,
+        uid,
+        balance=max(0, my_bal - amount),
+        last_daily=my_ld,
+        last_work=my_lw,
+        last_pay=my_lp,
+        last_rob=now,
+        server_coins=my_sc,
+    )
+    embed = discord.Embed(
+        title="Rob",
+        color=0xFF6B6B,
+        description=f"The police showed up and u lost **${amount}**",
+    )
+    embed.set_footer(
+        text=f"{interaction.guild.name}｜67" if interaction.guild else "Personal Wallet｜67"
+    )
     await interaction.response.send_message(embed=embed)
+
 
 @eco_group.command(name="balance", description="Check balance or view leaderboard")
 @app_commands.describe(user="The member to check (leave empty for yourself)")
@@ -7276,44 +7482,52 @@ async def ecobalance(interaction: discord.Interaction, user: Optional[discord.Me
     gid = resolve_eco_gid(interaction)
     uid = str(target.id)
     ensure_eco_user(gid, uid)
-    
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute("SELECT balance FROM economy WHERE guild_id = ? AND user_id = ?", (gid, uid))
-    bal = cursor.fetchone()[0]
-    conn.close()
-    
+
+    bal, *_ = eco_get_row(gid, uid)
+
     embed = discord.Embed(
         title=f"{target.name}'s balance",
-        color=0xffa500,
-        description=f"💰 Balance\n**${bal}**"
+        color=0xFFA500,
+        description=f"💰 Balance\n**${bal}**",
     )
-    embed.set_footer(text=f"{interaction.guild.name}｜67" if interaction.guild else "Personal Wallet｜67")
-    
-    # 🎯 排行榜按鈕只有「真的在伺服器內」才有意義，個人備份沒有排行榜可比較
+    embed.set_footer(
+        text=f"{interaction.guild.name}｜67" if interaction.guild else "Personal Wallet｜67"
+    )
+
     if interaction.guild is not None and interaction.guild.me is not None:
         view = EcoBalanceView(target, interaction.guild)
         await interaction.response.send_message(embed=embed, view=view)
     else:
         await interaction.response.send_message(embed=embed)
-    
-@bot.tree.command(name="setbalance", description="Admin command to modify user balance")
+
+
+@set_group.command(name="balance", description="Admin command to modify user balance")
 @app_commands.checks.has_permissions(administrator=True)
 async def setbalance(interaction: discord.Interaction, user: discord.Member, value: int):
     if value < 0:
-        return await interaction.response.send_message("❌ Balance cannot be negative!", ephemeral=True)
+        return await interaction.response.send_message(
+            "❌ Balance cannot be negative!", ephemeral=True
+        )
     gid = str(interaction.guild_id)
     uid = str(user.id)
     ensure_eco_user(gid, uid)
-    
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute("UPDATE economy SET balance = ? WHERE guild_id = ? AND user_id = ?", (value, gid, uid))
-    conn.commit(); conn.close()
-    
-    await interaction.response.send_message(f"💵 Successfully set {user.name}'s balance to **${value}**.", ephemeral=True)
 
-afk_group = app_commands.Group(name="afk", description="AFK")
-bot.tree.add_command(afk_group)
+    _bal, ld, lw, lp, lr, sc = eco_get_row(gid, uid)
+    eco_save_row(
+        gid,
+        uid,
+        balance=value,
+        last_daily=ld,
+        last_work=lw,
+        last_pay=lp,
+        last_rob=lr,
+        server_coins=sc,
+    )
 
+    await interaction.response.send_message(
+        f"💵 Successfully set {user.name}'s balance to **${value}**.",
+        ephemeral=True,
+    )
 @afk_group.command(name="voice", description="Let the bot afk in the selected voice channel.")
 @app_commands.describe(channel="Choose the target channel, blank means cancelled.")
 @app_commands.describe(channel="Choose the target channel, blank means cancelled.")
