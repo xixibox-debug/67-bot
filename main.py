@@ -3015,7 +3015,7 @@ async def check_level_roles(
     """
     發放等級身分組。
     - from_level 有給：只補 (from_level, level] 之間設定過的角色（一般升等）
-    - from_level 為 None：補所有 level <= 目前等級的角色（/setlevel、Agent 灌等）
+    - from_level 為 None：補所有 level <= 目前等級的角色（/set level、Agent 灌等）
     """
     if not isinstance(member, discord.Member):
         return
@@ -6509,7 +6509,7 @@ def set_ai_channel(guild_id, channel_id: str | None):
 @bot.tree.command(name="help", description="Show help menu")
 async def help_cmd(interaction: discord.Interaction):
     embed = discord.Embed(title="Bot Help Menu", color=discord.Color.gold())
-    embed.add_field(name="Admin Commands", value="`/settings`, `/mute`, `/unmute`, `/kick`, `/setlevel`, `/manualmsg`")
+    embed.add_field(name="Admin Commands", value="`/settings`, `/mute`, `/unmute`, `/kick`, `/set level`, `/manualmsg`")
     embed.add_field(name="User Commands", value="`/level`, `/random67`, `/help`")
     embed.set_footer(text=f"{interaction.guild.name}｜67" if interaction.guild else "67")
     await interaction.response.send_message(embed=embed, ephemeral=True)
