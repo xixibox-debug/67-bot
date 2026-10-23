@@ -7113,7 +7113,13 @@ def ensure_eco_user(guild_id: str, user_id: str):
     return (row[0], row[1], row[2], row[3], row[4])
 
 # ---------- /eco 指令群組 ----------
-eco_group = app_commands.Group(name="eco", description="Economy")
+eco_group = app_commands.Group(
+    name="eco",
+    description=app_commands.locale_str(
+        "Economy",
+        **{"zh-TW": "經濟", "zh-CN": "經濟"},
+    ),
+)
 bot.tree.add_command(eco_group)
 
 ECO_TAX_RATE = 0.05  # 轉帳稅率
@@ -7164,7 +7170,13 @@ def eco_view(*cards: ui.Container) -> ui.LayoutView:
     return view
 
 
-@eco_group.command(name="daily", description="Claim your daily reward")
+@eco_group.command(
+    name="daily",
+    description=app_commands.locale_str(
+        "Claim your daily reward",
+        **{"zh-TW": "領取每日獎勵", "zh-CN": "領取每日獎勵"},
+    ),
+)
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ecodaily(interaction: discord.Interaction):
@@ -7213,7 +7225,13 @@ async def ecodaily(interaction: discord.Interaction):
     await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
 
 
-@eco_group.command(name="work", description="Go to work and earn money")
+@eco_group.command(
+    name="work",
+    description=app_commands.locale_str(
+        "Go to work and earn money",
+        **{"zh-TW": "工作", "zh-CN": "工作"},
+    ),
+)
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ecowork(interaction: discord.Interaction):
@@ -7297,8 +7315,24 @@ async def ecowork(interaction: discord.Interaction):
     await interaction.response.send_message(embed=embed)
 
 
-@eco_group.command(name="pay", description="Pay money to another user")
-@app_commands.describe(user="The member to pay", value="Amount to pay")
+@eco_group.command(
+    name="pay",
+    description=app_commands.locale_str(
+        "Pay money to another user",
+        **{"zh-TW": "轉帳給某人", "zh-CN": "轉帳給某人"},
+    ),
+)
+
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "The member to pay",
+        **{"zh-TW": "收款對象", "zh-CN": "收款對象"},
+    ),
+    value=app_commands.locale_str(
+        "Amount to pay",
+        **{"zh-TW": "金額", "zh-CN": "金額"},
+    ),
+)
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ecopay(interaction: discord.Interaction, user: discord.Member, value: int):
@@ -7372,8 +7406,19 @@ async def ecopay(interaction: discord.Interaction, user: discord.Member, value: 
     await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
 
 
-@eco_group.command(name="rob", description="Attempt to rob money from another user")
-@app_commands.describe(user="The member to rob")
+@eco_group.command(
+    name="rob",
+    description=app_commands.locale_str(
+        "Attempt to rob money from another user",
+        **{"zh-TW": "幹走某人的錢", "zh-CN": "幹走某人的錢"},
+    ),
+)
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "The member to rob",
+        **{"zh-TW": "要被偷的人", "zh-CN": "要被偷的人"},
+    ),
+)
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ecorob(interaction: discord.Interaction, user: discord.Member):
@@ -7461,8 +7506,19 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
     await interaction.response.send_message(embed=embed)
 
 
-@eco_group.command(name="balance", description="Check balance or view leaderboard")
-@app_commands.describe(user="The member to check (leave empty for yourself)")
+@eco_group.command(
+    name="balance",
+    description=app_commands.locale_str(
+        "Check balance",
+        **{"zh-TW": "查看餘額", "zh-CN": "查看餘額"},
+    ),
+)
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "The member to check (leave empty for yourself)",
+        **{"zh-TW": "要查的成員", "zh-CN": "要查的成員"},
+    ),
+)
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ecobalance(interaction: discord.Interaction, user: Optional[discord.Member] = None):
