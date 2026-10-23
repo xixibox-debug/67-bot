@@ -8047,25 +8047,33 @@ async def removerole(interaction: discord.Interaction, user: discord.Member, rol
         
 set_group = app_commands.Group(
     name="set",
-    description="Admin set commands",
-    description_localizations={
-        "zh-TW": "管理員設定指令",
-        "zh-CN": "管理員設定指令",
-    },
+    description=app_commands.locale_str(
+        "Admin set commands",
+        **{
+            "zh-TW": "管理員設定指令",
+            "zh-CN": "管理員設定指令",
+        },
+    ),
 )
+bot.tree.add_command(set_group)  # 若還沒註冊
 
 @set_group.command(
     name="streaks",
-    description="Set a member's streak days",
-    description_localizations={
-        "zh-TW": "灌水或砍掉某人的連擊天數",
-        "zh-CN": "灌水或砍掉某人的連擊天數",
-    },
+    description=app_commands.locale_str(
+        "Inflate or stripping someone's streaks manually.",
+        **{"zh-TW": "灌水或砍掉某個人的連擊天數", "zh-CN": "灌水或砍掉某個人的連擊天數"},
+    ),
 )
 @app_commands.checks.has_permissions(administrator=True)
 @app_commands.describe(
-    user="Target member",
-    streaks="Streak days (>= 0)",
+    user=app_commands.locale_str(
+        "Target member",
+        **{"zh-TW": "目標成員", "zh-CN": "目標成員"},
+    ),
+    streaks=app_commands.locale_str(
+        "Streak days (>= 0)",
+        **{"zh-TW": "連擊天數（≥0）", "zh-CN": "連擊天數（≥0）"},
+    ),
 )
 async def set_streaks_cmd(
     interaction: discord.Interaction,
@@ -8085,7 +8093,7 @@ async def set_streaks_cmd(
             _t(
                 interaction,
                 "❌ Streaks is disabled on this server. Enable it in /settings or Dashboard first.",
-                "❌ 本伺服器尚未開啟 Streaks，請先在 /settings 或官網 Dashboard 開啟。",
+                "❌ 本伺服器尚未開啟 Streaks，請先去官網 Dashboard 開啟。",
             ),
             ephemeral=True,
         )
@@ -8197,17 +8205,26 @@ async def set_streaks_cmd(
 
 @set_group.command(
     name="level",
-    description="Manually set a member's level",
-    description_localizations={
-        "zh-TW": "灌水或砍掉某人的等級",
-        "zh-CN": "灌水或砍掉某人的等級",
-    },
+    description=app_commands.locale_str(
+        "Inflate or stripping someone's level manually.",
+        **{
+            "zh-TW": "灌水或砍掉某個人的等級",
+            "zh-CN": "灌水或砍掉某個人的等級",
+        },
+    ),
 )
 @app_commands.checks.has_permissions(administrator=True)
 @app_commands.describe(
-    user="Target member",
-    level="Level to set (>= 1)",
+    user=app_commands.locale_str(
+        "Target member",
+        **{"zh-TW": "目標成員", "zh-CN": "目標成員"},
+    ),
+    level=app_commands.locale_str(
+        "Level to set (>= 1)",
+        **{"zh-TW": "要設定的等級（≥1）", "zh-CN": "要設定的等級（≥1）"},
+    ),
 )
+
 async def set_level_cmd(
     interaction: discord.Interaction,
     user: discord.Member,
@@ -8272,24 +8289,29 @@ async def set_level_cmd(
 
 @set_group.command(
     name="balance",
-    description="Admin command to modify user balance",
-    description_localizations={
-        "zh-TW": "灌水或砍掉某人的餘額",
-        "zh-CN": "灌水或砍掉某人的餘額",
-    },
+    description=app_commands.locale_str(
+        "Inflate or stripping someone's balance manually.",
+        **{"zh-TW": "灌水或砍掉某個人的餘額", "zh-CN": "灌水或砍掉某個人的餘額"},
+    ),
 )
 @app_commands.checks.has_permissions(administrator=True)
 @app_commands.describe(
-    user="Target member",
-    value="New balance (>= 0)",
+    user=app_commands.locale_str(
+        "Target member",
+        **{"zh-TW": "目標成員", "zh-CN": "目標成員"},
+    ),
+    value=app_commands.locale_str(
+        "New balance (>= 0)",
+        **{"zh-TW": "新餘額（≥0）", "zh-CN": "新餘額（≥0）"},
+    ),
 )
 async def setbalance(interaction: discord.Interaction, user: discord.Member, value: int):
     if value < 0:
         return await interaction.response.send_message(
             _t(
                 interaction,
-                "❌ Ur math teacher is crying. The balance cannot be negative!",
-                "❌ 把你數學老師抓來罵，餘額不可為負數。",
+                "❌ Sorry, there is no debt here.",
+                "❌ 很抱歉，這裡沒有負債。",
             ),
             ephemeral=True,
         )
