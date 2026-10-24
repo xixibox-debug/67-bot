@@ -2829,7 +2829,11 @@ class PlaneRCApproveView(ui.View):
             return False
         return True
 
-    @ui.button(label="同意", style=discord.ButtonStyle.success)
+    @ui.button(
+            label="同意",
+            style=discord.ButtonStyle.success,
+            custom_id="plane:rc:approve",  # 持久化用；下方用 view 狀態區分 thread
+        )
     async def approve(self, interaction: discord.Interaction, button: ui.Button):
         await interaction.response.defer()
         thread = interaction.guild.get_thread(self.thread_id)
@@ -2864,7 +2868,11 @@ class PlaneRCApproveView(ui.View):
             ephemeral=True,
         )
 
-    @ui.button(label="不同意", style=discord.ButtonStyle.danger)
+    @ui.button(
+            label="不同意",
+            style=discord.ButtonStyle.danger,
+            custom_id="plane:rc:deny",
+        )
     async def deny(self, interaction: discord.Interaction, button: ui.Button):
         await interaction.response.defer()
         # Disable Transfer button on original order message if we can find it
@@ -2977,6 +2985,31 @@ class PlaneAssignSelect(ui.Select):
             taken_by=str(uid),
             prev_status="open",
         )
+
+                # 反映到原訂單訊息
+        try:
+            order_msg = await thread.fetch_message(self.order_message_id)
+            await _plane_edit_status_line(
+                order_msg,
+                f"【Status: RC {self.period} approved】",
+            )
+            await order_msg.edit(
+                view=PlaneOrderView(
+                    thread_id=self.thread_id,
+                    layout="full",
+                    transfer_disabled=True,  # 已轉定期，關掉 Transfer
+                )
+            )
+            plane_order_upsert(
+                self.thread_id,
+                interaction.guild.id,
+                message_id=str(order_msg.id),
+                status=f"rc_{self.period}",
+                rc_period=self.period,
+            )
+        except discord.HTTPException as e:
+            logger.warning(f"[plane RC approve reflect]: {e}")
+            
         await interaction.followup.send(f"✅ Assigned to <@{uid}>.", ephemeral=True)
 
 
