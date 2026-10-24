@@ -7735,6 +7735,8 @@ FFMPEG_OPTS = {
 
 
 def _ytdlp_extract(query: str) -> dict:
+    if not YTDLP_OK or yt_dlp is None:
+        raise RuntimeError("yt-dlp is not available on this host")
     with yt_dlp.YoutubeDL(_build_ytdlp_opts()) as ydl:
         info = ydl.extract_info(query, download=False)
         if "entries" in info:
