@@ -10036,7 +10036,7 @@ async def on_message(message: discord.Message):
     cleaned = re.sub(r'<@!?\d+>|<@&\d+>|<#\d+>|<a?:[a-zA-Z0-9_]+:\d+>|<t:\d+(?::[a-zA-Z])?>', '', message.content)
     cleaned = re.sub(r'https?://\S+', '', cleaned)  # 🎯 核心修正：利用正規表達式將所有 http/https 網址抹除，防範網址內含 67 造成誤判
     
-    occurrences = cleaned.count("67") + cleaned.count("6️⃣ 7️⃣")
+    occurrences = cleaned.count("67") + cleaned.count("6️⃣ 7️⃣") + cleaned.count("６７") + cleaned.count("6️⃣7️⃣")
     # 有觸發 AI 就不要再 Auto Reply 67!!!!!
     if (
         occurrences > 0
