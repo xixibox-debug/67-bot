@@ -7700,8 +7700,14 @@ async def nggyu_error(interaction: discord.Interaction, error: app_commands.AppC
 # =================================================================
 # 🎵 點歌系統
 # =================================================================
-import yt_dlp
-
+try:
+    import yt_dlp
+    YTDLP_OK = True
+except Exception as e:
+    yt_dlp = None  # type: ignore
+    YTDLP_OK = False
+    logger.warning(f"[optional] yt-dlp unavailable: {e}")
+    
 def _build_ytdlp_opts() -> dict:
     """每次呼叫時才檢查 cookies.txt 存不存在，不用改了 cookies 就要重啟 bot"""
     opts = {
