@@ -8,7 +8,13 @@ import datetime
 import logging
 import os
 import random
-import wavelink
+try:
+    import wavelink
+    WAVELINK_OK = True
+except Exception as _wl_err:
+    wavelink = None  # type: ignore
+    WAVELINK_OK = False
+    # logger 若尚未建立，可先不 log；或在 logger = ... 之後再 warning
 import re
 import json
 import sqlite3
@@ -7969,6 +7975,12 @@ def get_guild_streak_tz(guild_id: str) -> datetime.timezone:
 @app_commands.describe(query="Song name or YouTube link", channel="Voice channel (defaults to your current voice channel)")
 async def play(interaction: discord.Interaction, query: str, channel: Optional[discord.VoiceChannel] = None):
     await interaction.response.defer()
+
+    if not YTDLP_OK or yt_dlp is None:
+        return await interaction.followup.send(
+            "❌ Music extract (yt-dlp) is unavailable on this host.",
+            ephemeral=True,
+        )
 
     target_channel = channel or (interaction.user.voice.channel if interaction.user.voice else None)
     if not target_channel:
