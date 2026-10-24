@@ -2321,6 +2321,149 @@ def get_counting_lock(guild_id) -> asyncio.Lock:
         counting_locks[guild_id] = asyncio.Lock()
     return counting_locks[guild_id]
 
+async def handle_counting_message(message: discord.Message) -> bool:
+    """
+    數數快速路徑。若本則在數數頻道並已處理完，回傳 True（呼叫端應 return）。
+    非數數頻道／功能關閉 → False。
+    """
+    if message.guild is None:
+        return False
+
+    gid = str(message.guild.id)
+    if not is_feature_enabled(gid, "counting"):
+        return False
+
+    conn = db_connect()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            "SELECT channel_id, current_count, last_user_id, mute_duration "
+            "FROM counting_settings WHERE guild_id = ?",
+            (gid,),
+        )
+        row = cursor.fetchone()
+        if not row or not row[0] or str(row[0]) != str(message.channel.id):
+            return False
+
+        # 已確認是數數頻道；後面無論對錯都算 handled
+        content = (message.content or "").strip()
+        is_admin = (
+            message.author.guild_permissions.administrator
+            if isinstance(message.author, discord.Member)
+            else False
+        )
+
+        def _parse_count_int(s: str):
+            if not s:
+                return None
+            if s.isdigit():
+                return int(s)
+            if s[0] == "-" and len(s) > 1 and s[1:].isdigit():
+                return int(s)
+            return None
+
+        number = _parse_count_int(content)
+        if number is None:
+            if not is_admin:
+                try:
+                    await message.delete()
+                except discord.Forbidden:
+                    logger.error(
+                        f"[Counting] 沒有權限刪除 {message.author} 在 {message.guild.name} 的非數字訊息"
+                    )
+                except discord.NotFound:
+                    pass
+            return True
+
+        # 鎖內只做 DB
+        do_ok = False
+        do_fail = False
+        reason = ""
+        mute_dur = "10m"
+
+        async with get_counting_lock(message.guild.id):
+            cursor.execute(
+                "SELECT current_count, last_user_id, mute_duration "
+                "FROM counting_settings WHERE guild_id = ?",
+                (gid,),
+            )
+            s_row = cursor.fetchone()
+            current_count, last_user_id, mute_dur = (
+                s_row if s_row else (0, None, "10m")
+            )
+            mute_dur = mute_dur or "10m"
+
+            if current_count == 0:
+                valid = number in (1, -1)
+                expected_hint = "1 or -1"
+            elif current_count > 0:
+                valid = number == current_count + 1
+                expected_hint = str(current_count + 1)
+            else:
+                valid = number == current_count - 1
+                expected_hint = str(current_count - 1)
+
+            same_user = (
+                last_user_id is not None
+                and str(message.author.id) == str(last_user_id)
+            )
+
+            if valid and not same_user:
+                cursor.execute(
+                    "UPDATE counting_settings SET current_count = ?, last_user_id = ? WHERE guild_id = ?",
+                    (number, str(message.author.id), gid),
+                )
+                conn.commit()
+                do_ok = True
+            else:
+                if same_user and valid:
+                    reason = "connected two numbers in a row"
+                else:
+                    reason = f"wrong number (expected {expected_hint})"
+                cursor.execute(
+                    "UPDATE counting_settings SET current_count = 0, last_user_id = NULL WHERE guild_id = ?",
+                    (gid,),
+                )
+                conn.commit()
+                do_fail = True
+        # 鎖已釋放
+
+        if do_ok:
+            try:
+                await message.add_reaction("✅")
+            except discord.Forbidden:
+                pass
+        elif do_fail:
+            try:
+                await message.add_reaction("❌")
+            except discord.Forbidden:
+                pass
+            delta, _ = parse_mute_duration(mute_dur or "10m")
+            if delta:
+                try:
+                    await message.author.timeout(
+                        delta,
+                        reason=f"Broke the counting channel: {reason}",
+                    )
+                except discord.Forbidden:
+                    logger.error(
+                        f"[Counting] 沒有權限禁言 {message.author} in {message.guild.name}"
+                    )
+            try:
+                await message.channel.send(
+                    f"💥 {message.author.mention} broke the count at **{number}** ({reason})! "
+                    f"Count reset to **0**. Next: **1** or **-1**."
+                )
+            except Exception as e:
+                logger.error(f"[Counting 重置訊息發送失敗]: {e}")
+
+        return True
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
 async def start_voice_keepalive(guild_id: int, voice_client: discord.VoiceClient):
     """啟動（或重啟）指定伺服器的語音保活任務"""
     stop_voice_keepalive(guild_id)  # 先確保沒有殘留的舊任務
@@ -9083,6 +9226,8 @@ async def handle_plane_prefix(message: discord.Message, rest: str):
         )
         return await message.reply("✅ Returned to normal order.")
 
+
+
 @bot.event  # 🎯 已將 @client.event 修改為 @bot.event
 async def on_message_delete(message):
     """當使用者刪除（收回）訊息時，檢查是否有正在執行的 AI 任務，有則立即強制取消"""
@@ -9097,7 +9242,12 @@ async def on_message(message: discord.Message):
     if message.author.bot:
         return
 
-    # 私訊：回覆 warn DM → 轉 Reply 頻道，不進 AI
+    # 🔢 數數優先（在 AI / level 之前）
+    if message.guild is not None:
+        if await handle_counting_message(message):
+            return
+
+    # 私訊：回覆 warn DM → ...
     if message.guild is None:
         ref_id = None
         if message.reference is not None:
@@ -9883,39 +10033,6 @@ async def on_message(message: discord.Message):
     # =================================================================
     # 🔢 數數頻道（...）
     # =================================================================
-    if is_feature_enabled(gid, "counting"):
-        cursor.execute("SELECT channel_id FROM counting_settings WHERE guild_id = ?", (gid,))
-        c_row = cursor.fetchone()
-        if c_row and c_row[0] and str(c_row[0]) == str(message.channel.id):
-            content = message.content.strip()
-            is_admin = (
-                message.author.guild_permissions.administrator
-                if isinstance(message.author, discord.Member)
-                else False
-            )
-
-            def _parse_count_int(s: str):
-                if not s:
-                    return None
-                if s.isdigit():
-                    return int(s)
-                if s[0] == "-" and len(s) > 1 and s[1:].isdigit():
-                    return int(s)
-                return None
-
-            number = _parse_count_int(content)
-            if number is None:
-                if not is_admin:
-                    try:
-                        await message.delete()
-                    except discord.Forbidden:
-                        logger.error(
-                            f"[Counting] 沒有權限刪除 {message.author} 在 {message.guild.name} 的非數字訊息"
-                        )
-                    except discord.NotFound:
-                        pass
-                conn.close()
-                return
 
             async with get_counting_lock(message.guild.id):
                 cursor.execute(
