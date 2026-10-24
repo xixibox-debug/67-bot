@@ -3862,27 +3862,30 @@ class SixSevenBot(commands.Bot):
         await self.tree.sync()
 
         # ===== Lavalink（公開節點 / 自架）=====
-        try:
-            host = (os.getenv("LAVALINK_HOST") or "").strip()
-            port = (os.getenv("LAVALINK_PORT") or "443").strip()
-            password = (os.getenv("LAVALINK_PASSWORD") or "").strip()
-            secure = (os.getenv("LAVALINK_SECURE") or "true").strip().lower() in (
-                "1",
-                "true",
-                "yes",
-            )
-            if host and password:
-                scheme = "https" if secure else "http"
-                uri = f"{scheme}://{host}:{port}"
-                await wavelink.Pool.connect(
-                    nodes=[wavelink.Node(uri=uri, password=password)],
-                    client=self,
+        if not WAVELINK_OK or wavelink is None:
+            logger.warning("[Lavalink] skipped (wavelink not installed / incompatible)")
+        else:
+            try:
+                host = (os.getenv("LAVALINK_HOST") or "").strip()
+                port = (os.getenv("LAVALINK_PORT") or "443").strip()
+                password = (os.getenv("LAVALINK_PASSWORD") or "").strip()
+                secure = (os.getenv("LAVALINK_SECURE") or "true").strip().lower() in (
+                    "1",
+                    "true",
+                    "yes",
                 )
-                logger.info(f"[Lavalink] connected → {uri}")
-            else:
-                logger.warning("[Lavalink] skipped (LAVALINK_HOST / PASSWORD not set)")
-        except Exception as e:
-            logger.warning(f"[Lavalink] connect failed: {e}")
+                if host and password:
+                    scheme = "https" if secure else "http"
+                    uri = f"{scheme}://{host}:{port}"
+                    await wavelink.Pool.connect(
+                        nodes=[wavelink.Node(uri=uri, password=password)],
+                        client=self,
+                    )
+                    logger.info(f"[Lavalink] connected → {uri}")
+                else:
+                    logger.warning("[Lavalink] skipped (LAVALINK_HOST / PASSWORD not set)")
+            except Exception as e:
+                logger.warning(f"[Lavalink] connect failed: {e}")
 
         if turso_enabled():
             try:
