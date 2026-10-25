@@ -3566,6 +3566,33 @@ _PROFILE_IMAGE_RULES = {
     ),
 }
 
+async def apply_auto_reactions_to_message(message: discord.Message) -> None:
+    """依 guild 的 auto_reactions 規則對一則訊息加反應。"""
+    if not message.guild or message.author.bot:
+        return
+    if not is_feature_enabled(str(message.guild.id), "autoreact"):
+        return
+
+    # 文字 + embed，避免純圖／只有 embed 時沒反應
+    parts = [(message.content or "")]
+    for emb in (message.embeds or []):
+        parts.append(emb.title or "")
+        parts.append(emb.description or "")
+    blob = " ".join(parts).lower().strip()
+    if not blob:
+        return
+
+    for _rid, trigger, emoji_raw in list_auto_reactions(message.guild.id):
+        if not trigger or trigger.lower() not in blob:
+            continue
+        em = parse_reaction_emoji(emoji_raw)
+        if em is None:
+            continue
+        try:
+            await message.add_reaction(em)
+        except (discord.HTTPException, discord.Forbidden):
+            pass
+            
 def get_guild_bot_profile(guild_id) -> tuple[str, str]:
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
@@ -9057,6 +9084,28 @@ async def handle_plane_forum_post(thread: discord.Thread):
     except Exception as e:
         logger.warning(f"[plane add_view on create]: {e}")
 
+    # 論壇首則自動反應（on_message 對新串不穩，這裡補）
+    try:
+        starter = getattr(thread, "starter_message", None)
+        if starter is None:
+            try:
+                # 論壇串：首則 message id 通常 = thread id
+                starter = await thread.fetch_message(thread.id)
+            except discord.HTTPException:
+                async for m in thread.history(limit=5, oldest_first=True):
+                    if not m.author.bot:
+                        starter = m
+                        break
+        if starter is not None:
+            await asyncio.sleep(0.5)
+            try:
+                starter = await thread.fetch_message(starter.id)
+            except discord.HTTPException:
+                pass
+            await apply_auto_reactions_to_message(starter)
+    except Exception as e:
+        logger.warning(f"[plane starter autoreact]: {e}")
+
 @bot.event
 async def on_thread_create(thread: discord.Thread):
     if thread.guild is None or thread.guild.id != PLANE_GUILD_ID:
@@ -9383,18 +9432,8 @@ async def on_message(message: discord.Message):
                 if not perms.manage_channels:
                     trigger_ai = False
 
-    if message.guild and is_feature_enabled(message.guild.id, "autoreact"):
-        content_lower = (message.content or "").lower()
-        if content_lower:
-            for _rid, trigger, emoji_raw in list_auto_reactions(message.guild.id):
-                if trigger.lower() in content_lower:
-                    em = parse_reaction_emoji(emoji_raw)
-                    if em is None:
-                        continue
-                    try:
-                        await message.add_reaction(em)
-                    except (discord.HTTPException, discord.Forbidden):
-                        pass
+    if message.guild:
+        await apply_auto_reactions_to_message(message)
     
     if trigger_ai:
         clean_content = (
