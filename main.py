@@ -348,11 +348,30 @@ def _turso_query_all(sql: str, args: list | None = None) -> list[dict]:
     return out
 
 def eco_get_row(guild_id: str, user_id: str) -> tuple:
-    """
-    回傳 (balance, last_daily, last_work, last_pay, last_rob, server_coins)
-    優先 Turso；失敗或未開 → 本機 SQLite。
-    """
+    """回傳 (balance, last_daily, last_work, last_pay, last_rob, server_coins)
+    指令熱路徑：本機優先；Turso 僅在本機沒列時備援。"""
     gid, uid = str(guild_id), str(user_id)
+
+    conn = db_connect()
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT balance, last_daily, last_work, last_pay, "
+        "COALESCE(last_rob,0), COALESCE(server_coins,0) "
+        "FROM economy WHERE guild_id = ? AND user_id = ?",
+        (gid, uid),
+    )
+    row = cur.fetchone()
+    conn.close()
+    if row:
+        return (
+            int(row[0] or 0),
+            row[1] or "",
+            int(row[2] or 0),
+            int(row[3] or 0),
+            int(row[4] or 0),
+            int(row[5] or 0),
+        )
+
     if turso_enabled():
         try:
             turso_ensure_schema()
@@ -374,26 +393,7 @@ def eco_get_row(guild_id: str, user_id: str) -> tuple:
         except Exception as e:
             logger.warning(f"[Turso] eco_get_row: {e}")
 
-    conn = sqlite3.connect(DB_PATH)
-    cur = conn.cursor()
-    cur.execute(
-        "SELECT balance, last_daily, last_work, last_pay, "
-        "COALESCE(last_rob,0), COALESCE(server_coins,0) "
-        "FROM economy WHERE guild_id = ? AND user_id = ?",
-        (gid, uid),
-    )
-    row = cur.fetchone()
-    conn.close()
-    if not row:
-        return (0, "", 0, 0, 0, 0)
-    return (
-        int(row[0] or 0),
-        row[1] or "",
-        int(row[2] or 0),
-        int(row[3] or 0),
-        int(row[4] or 0),
-        int(row[5] or 0),
-    )
+    return (0, "", 0, 0, 0, 0)
 
 
 def eco_save_row(
@@ -414,7 +414,7 @@ def eco_save_row(
     sc = int(server_coins)
 
     # 本機
-    conn = sqlite3.connect(DB_PATH)
+    conn = db_connect()  # 順便：不要裸 sqlite3.connect
     cur = conn.cursor()
     cur.execute(
         """INSERT INTO economy
@@ -432,29 +432,43 @@ def eco_save_row(
     conn.commit()
     conn.close()
 
-    # Turso
+    # Turso：背景寫，不擋 slash 回覆
     if not turso_enabled():
         return
+
+    def _push():
+        try:
+            turso_ensure_schema()
+            client = _get_turso()
+            if client is None:
+                return
+            client.execute(
+                """INSERT INTO economy
+                   (guild_id, user_id, balance, last_daily, last_work, last_pay, last_rob, server_coins)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                     balance=excluded.balance,
+                     last_daily=excluded.last_daily,
+                     last_work=excluded.last_work,
+                     last_pay=excluded.last_pay,
+                     last_rob=excluded.last_rob,
+                     server_coins=excluded.server_coins""",
+                (gid, uid, bal, ld, lw, lp, lr, sc),
+            )
+        except Exception as e:
+            logger.warning(f"[Turso] eco_save_row: {e}")
+
     try:
-        turso_ensure_schema()
-        client = _get_turso()
-        if client is None:
-            return
-        client.execute(
-            """INSERT INTO economy
-               (guild_id, user_id, balance, last_daily, last_work, last_pay, last_rob, server_coins)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(guild_id, user_id) DO UPDATE SET
-                 balance=excluded.balance,
-                 last_daily=excluded.last_daily,
-                 last_work=excluded.last_work,
-                 last_pay=excluded.last_pay,
-                 last_rob=excluded.last_rob,
-                 server_coins=excluded.server_coins""",
-            [gid, uid, bal, ld, lw, lp, lr, sc],
-        )
-    except Exception as e:
-        logger.warning(f"[Turso] eco_save_row: {e}")
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            loop.create_task(asyncio.to_thread(_push))
+        else:
+            _push()
+    except Exception:
+        try:
+            _push()
+        except Exception as e:
+            logger.warning(f"[Turso] eco_save_row schedule: {e}")
 
 
 def pull_level_settings_from_turso(guild_id: str | None = None) -> int:
@@ -7414,6 +7428,8 @@ def eco_view(*cards: ui.Container) -> ui.LayoutView:
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ecodaily(interaction: discord.Interaction):
+    # 先佔住 interaction（3 秒內必須）
+    await interaction.response.defer(thinking=False)  # 第一行
     gid = resolve_eco_gid(interaction)
     uid = str(interaction.user.id)
     ensure_eco_user(gid, uid)
@@ -7432,7 +7448,7 @@ async def ecodaily(interaction: discord.Interaction):
     bal, last_daily, last_work, last_pay, last_rob, server_coins = eco_get_row(gid, uid)
 
     if last_daily == current_day:
-        return await interaction.response.send_message(
+        return await interaction.followup.send(
             "❌ You have already claimed your daily reward today! (Resets at UTC+8 midnight)",
             ephemeral=True,
         )
@@ -7456,7 +7472,7 @@ async def ecodaily(interaction: discord.Interaction):
             L(interaction, "daily_back", when=f"<t:{reset_ts}:R>"),
         )
     )
-    await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
+    await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
 
 
 @eco_group.command(
@@ -8365,18 +8381,21 @@ bot.tree.add_command(set_group)  # 若還沒註冊
     name="streaks",
     description=app_commands.locale_str(
         "Inflate or stripping someone's streaks manually.",
-        **{"zh-TW": "灌水或砍掉某個人的連擊天數", "zh-CN": "灌水或砍掉某個人的連擊天數"},
+        zh_TW="灌水或砍掉某個人的連擊天數",
+        zh_CN="灌水或砍掉某個人的連擊天數",
     ),
 )
 @app_commands.checks.has_permissions(administrator=True)
 @app_commands.describe(
     user=app_commands.locale_str(
         "Target member",
-        **{"zh-TW": "目標成員", "zh-CN": "目標成員"},
+        zh_TW="目標成員",
+        zh_CN="目標成員",
     ),
     streaks=app_commands.locale_str(
         "Streak days (>= 0)",
-        **{"zh-TW": "連擊天數（≥0）", "zh-CN": "連擊天數（≥0）"},
+        zh_TW="連擊天數（≥0）",
+        zh_CN="連擊天數（≥0）",
     ),
 )
 async def set_streaks_cmd(
@@ -8521,11 +8540,13 @@ async def set_streaks_cmd(
 @app_commands.describe(
     user=app_commands.locale_str(
         "Target member",
-        **{"zh-TW": "目標成員", "zh-CN": "目標成員"},
+        ZH_TW="目標成員",
+        ZH_CN="目標成員",
     ),
     level=app_commands.locale_str(
         "Level to set (>= 1)",
-        **{"zh-TW": "要設定的等級（≥1）", "zh-CN": "要設定的等級（≥1）"},
+        ZH_TW="要設定的等級（≥1）",
+        ZH_CN="要設定的等級（≥1）",
     ),
 )
 
@@ -8595,18 +8616,21 @@ async def set_level_cmd(
     name="balance",
     description=app_commands.locale_str(
         "Inflate or stripping someone's balance manually.",
-        **{"zh-TW": "灌水或砍掉某個人的餘額", "zh-CN": "灌水或砍掉某個人的餘額"},
+        ZH_TW="灌水或砍掉某個人的餘額",
+        ZH_CN="灌水或砍掉某個人的餘額",
     ),
 )
 @app_commands.checks.has_permissions(administrator=True)
 @app_commands.describe(
     user=app_commands.locale_str(
         "Target member",
-        **{"zh-TW": "目標成員", "zh-CN": "目標成員"},
+        ZH_TW="目標成員",
+        ZH_CN="目標成員",
     ),
     value=app_commands.locale_str(
         "New balance (>= 0)",
-        **{"zh-TW": "新餘額（≥0）", "zh-CN": "新餘額（≥0）"},
+        ZH_TW="新餘額（≥0)",
+        ZH_CN="新餘額（≥0)",
     ),
 )
 async def setbalance(interaction: discord.Interaction, user: discord.Member, value: int):
