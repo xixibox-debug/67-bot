@@ -2958,16 +2958,22 @@ class PlaneRCPeriodSelect(ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         period = self.values[0]
+        rc_view = PlaneRCApproveView(self.thread_id, period, self.order_message_id)
         await interaction.response.send_message(
             f"<@{USER_RC_REVIEW_1}> Recurring **{period}** requested in <#{self.thread_id}>.\n"
             f"Reviewers: approve or deny.",
-            view=PlaneRCApproveView(self.thread_id, period, self.order_message_id),
+            view=rc_view,
         )
+        try:
+            bot.add_view(rc_view)
+        except Exception as e:
+            logger.warning(f"[plane RC approve add_view on send]: {e}")
         plane_order_upsert(
             self.thread_id,
             interaction.guild.id,
             status="rc_pending",
             rc_period=period,
+            message_id=str(self.order_message_id),  # 確保 restore 拿得到 order_message_id
         )
 
 
@@ -8741,6 +8747,24 @@ async def on_ready():
                 bot.add_view(PlaneOrderView(int(thread_id), layout=lay))
             except Exception as e:
                 logger.warning(f"[plane add_view] {thread_id}: {e}")
+
+        # C. 重啟還原：等待 RI 審核中的同意／不同意按鈕
+        cursor.execute(
+            "SELECT thread_id, rc_period, message_id FROM plane_orders "
+            "WHERE status = 'rc_pending' AND rc_period IS NOT NULL AND message_id IS NOT NULL"
+        )
+        for thread_id, period, order_message_id in cursor.fetchall():
+            try:
+                bot.add_view(
+                    PlaneRCApproveView(
+                        int(thread_id),
+                        str(period),
+                        int(order_message_id),
+                    )
+                )
+            except Exception as e:
+                logger.warning(f"[plane RC approve add_view] {thread_id}: {e}")
+
         conn.close()
     except Exception as e:
         logger.error(f"[plane restore views]: {e}")
