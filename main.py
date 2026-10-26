@@ -7378,21 +7378,24 @@ ECO_PAY_EMOJI = "<:eco_pay:1561940228116062278>"
 ECO_ROB_EMOJI = "<:eco_rob:1561944216442118194>"
 
 ECO_TEXT = {
-    "daily_title": {"en-US": "Eco Daily", "zh-TW": "金融｜每日"},
+    "daily_title": {"en-US": "Eco Daily", "zh-TW": "金融｜每日", "zh-CN": "金融｜每日"},
     "daily_main": {
         "en-US": "**You successfully claimed your `$100` daily reward and `1` server coin!**",
         "zh-TW": "**你成功領到了 `$100` 每日獎勵跟 `1` 伺服器代幣！**",
+        "zh-CN": "**你成功領到了 `$100` 每日獎勵跟 `1` 伺服器代幣！**",
     },
-    "daily_back": {"en-US": "Come back in {when}", "zh-TW": "{when} 回來"},
-    "pay_title": {"en-US": "Eco Pay", "zh-TW": "金融｜轉帳"},
+    "daily_back": {"en-US": "Come back {when}", "zh-TW": "{when} 回來", "zh-CN": "{when} 回來"},
+    "pay_title": {"en-US": "Eco Pay", "zh-TW": "金融｜轉帳", "zh-CN": "金融｜轉帳"},
     "pay_body": {
         "en-US": "**You have paid {target} `${value}`** (with {tax}% tax) **!**",
         "zh-TW": "**你成功轉了 `${value}` 給 {target}** (含 {tax}% 稅金) **!**",
+        "zh-CN": "**你成功轉了 `${value}` 給 {target}** (含 {tax}% 稅金) **!**",
     },
-    "rob_title": {"en-US": "Eco Rob", "zh-TW": "金融｜偷"},
+    "rob_title": {"en-US": "Eco Rob", "zh-TW": "金融｜偷", "zh-CN": "金融｜偷"},
     "rob_body": {
         "en-US": "**You have successfully robbed `${amount}` from {target}!**",
         "zh-TW": "**你成功偷了 {target} 的 `${amount}` ！**",
+        "zh-CN": "**你成功偷了 {target} 的 `${amount}` ！**",
     },
 }
 
@@ -7429,7 +7432,7 @@ def eco_view(*cards: ui.Container) -> ui.LayoutView:
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ecodaily(interaction: discord.Interaction):
     # 先佔住 interaction（3 秒內必須）
-    await interaction.response.defer(thinking=False)  # 第一行
+    await interaction.response.defer(thinking=False)  # ← 加這行（最早）    
     gid = resolve_eco_gid(interaction)
     uid = str(interaction.user.id)
     ensure_eco_user(gid, uid)
@@ -7448,8 +7451,8 @@ async def ecodaily(interaction: discord.Interaction):
     bal, last_daily, last_work, last_pay, last_rob, server_coins = eco_get_row(gid, uid)
 
     if last_daily == current_day:
-        return await interaction.followup.send(
-            "❌ You have already claimed your daily reward today! (Resets at UTC+8 midnight)",
+    return await interaction.followup.send(  # ← 7435
+        "❌ You have already claimed your daily reward today! (Resets at UTC+8 midnight)",
             ephemeral=True,
         )
 
@@ -7472,8 +7475,7 @@ async def ecodaily(interaction: discord.Interaction):
             L(interaction, "daily_back", when=f"<t:{reset_ts}:R>"),
         )
     )
-    await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
-
+    await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS) 
 
 @eco_group.command(
     name="work",
@@ -7485,6 +7487,7 @@ async def ecodaily(interaction: discord.Interaction):
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ecowork(interaction: discord.Interaction):
+    await interaction.response.defer(thinking=False)
     gid = resolve_eco_gid(interaction)
     uid = str(interaction.user.id)
     ensure_eco_user(gid, uid)
@@ -7494,7 +7497,7 @@ async def ecowork(interaction: discord.Interaction):
 
     if now - last_work < 3600:
         rem = 3600 - (now - last_work)
-        return await interaction.response.send_message(
+        return await interaction.followup.send(
             f"❌ You are exhausted! Please wait {rem // 60}m {rem % 60}s before working again.",
             ephemeral=True,
         )
@@ -7562,8 +7565,7 @@ async def ecowork(interaction: discord.Interaction):
     embed.set_footer(
         text=f"{interaction.guild.name}｜67" if interaction.guild else "Personal Wallet｜67"
     )
-    await interaction.response.send_message(embed=embed)
-
+    await interaction.followup.send(embed=embed)
 
 @eco_group.command(
     name="pay",
@@ -7594,6 +7596,7 @@ async def ecopay(interaction: discord.Interaction, user: discord.Member, value: 
         return await interaction.response.send_message(
             "❌ Payment amount must be positive!", ephemeral=True
         )
+    await interaction.response.defer(thinking=False)  # ← 進 DB 前
 
     gid = resolve_eco_gid(interaction)
     uid = str(interaction.user.id)
@@ -7607,12 +7610,12 @@ async def ecopay(interaction: discord.Interaction, user: discord.Member, value: 
 
     if now - last_pay < 3600:
         rem = 3600 - (now - last_pay)
-        return await interaction.response.send_message(
+        return await interaction.followup.send(
             f"❌ Bank transfers are throttled. Wait {rem // 60}m {rem % 60}s.",
             ephemeral=True,
         )
     if bal < value:
-        return await interaction.response.send_message(
+        return await interaction.followup.send(
             f"❌ Insufficient funds! You only have ${bal}.", ephemeral=True
         )
 
@@ -7653,7 +7656,7 @@ async def ecopay(interaction: discord.Interaction, user: discord.Member, value: 
             ),
         )
     )
-    await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
+    await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
 
 
 @eco_group.command(
