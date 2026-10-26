@@ -2813,13 +2813,28 @@ async def _plane_edit_status_line(message: discord.Message, line: str):
 
 
 class PlaneRCApproveView(ui.View):
-    """同意 / 不同意 for recurring transfer."""
+    """同意 / 不同意 for recurring transfer（動態 custom_id，可多串並行 + 持久化）。"""
 
     def __init__(self, thread_id: int, period: str, order_message_id: int):
         super().__init__(timeout=None)
         self.thread_id = thread_id
         self.period = period  # "weekly" | "monthly"
         self.order_message_id = order_message_id
+
+        ok = ui.Button(
+            label="同意",
+            style=discord.ButtonStyle.success,
+            custom_id=f"plane:rc:ok:{thread_id}:{order_message_id}",
+        )
+        no = ui.Button(
+            label="不同意",
+            style=discord.ButtonStyle.danger,
+            custom_id=f"plane:rc:no:{thread_id}:{order_message_id}",
+        )
+        ok.callback = self.approve
+        no.callback = self.deny
+        self.add_item(ok)
+        self.add_item(no)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not _plane_is_reviewer(interaction.user.id):
@@ -2829,19 +2844,16 @@ class PlaneRCApproveView(ui.View):
             return False
         return True
 
-    @ui.button(
-            label="同意",
-            style=discord.ButtonStyle.success,
-            custom_id="plane:rc:approve",  # 持久化用；下方用 view 狀態區分 thread
-        )
-    async def approve(self, interaction: discord.Interaction, button: ui.Button):
+    async def approve(self, interaction: discord.Interaction):
         await interaction.response.defer()
         thread = interaction.guild.get_thread(self.thread_id)
         if thread is None:
             try:
                 thread = await interaction.guild.fetch_channel(self.thread_id)
             except discord.HTTPException:
-                return await interaction.followup.send("❌ Thread not found.", ephemeral=True)
+                return await interaction.followup.send(
+                    "❌ Thread not found.", ephemeral=True
+                )
 
         prefix = "[Weekly] " if self.period == "weekly" else "[Monthly] "
         title = thread.name or ""
@@ -2850,7 +2862,9 @@ class PlaneRCApproveView(ui.View):
             try:
                 await thread.edit(name=new_title)
             except discord.HTTPException as e:
-                return await interaction.followup.send(f"❌ Cannot edit title: {e}", ephemeral=True)
+                return await interaction.followup.send(
+                    f"❌ Cannot edit title: {e}", ephemeral=True
+                )
 
         plane_order_upsert(
             self.thread_id,
@@ -2860,6 +2874,30 @@ class PlaneRCApproveView(ui.View):
             prev_title=title,
         )
 
+        # 反映到原訂單訊息
+        try:
+            order_msg = await thread.fetch_message(self.order_message_id)
+            await _plane_edit_status_line(
+                order_msg,
+                f"【Status: RC {self.period} approved】",
+            )
+            await order_msg.edit(
+                view=PlaneOrderView(
+                    thread_id=self.thread_id,
+                    layout="full",
+                    transfer_disabled=True,
+                )
+            )
+            plane_order_upsert(
+                self.thread_id,
+                interaction.guild.id,
+                message_id=str(order_msg.id),
+                status=f"rc_{self.period}",
+                rc_period=self.period,
+            )
+        except discord.HTTPException as e:
+            logger.warning(f"[plane RC approve reflect]: {e}")
+
         for child in self.children:
             child.disabled = True
         await interaction.message.edit(view=self)
@@ -2868,28 +2906,24 @@ class PlaneRCApproveView(ui.View):
             ephemeral=True,
         )
 
-    @ui.button(
-            label="不同意",
-            style=discord.ButtonStyle.danger,
-            custom_id="plane:rc:deny",
-        )
-    async def deny(self, interaction: discord.Interaction, button: ui.Button):
+    async def deny(self, interaction: discord.Interaction):
         await interaction.response.defer()
-        # Disable Transfer button on original order message if we can find it
         thread = interaction.guild.get_thread(self.thread_id)
+        if thread is None:
+            try:
+                thread = await interaction.guild.fetch_channel(self.thread_id)
+            except discord.HTTPException:
+                thread = None
+
         if thread:
             try:
                 order_msg = await thread.fetch_message(self.order_message_id)
-                if order_msg.view is None and order_msg.components:
-                    pass  # rebuild disabled transfer via new view snapshot
-                # Re-send state: disable only transfer by editing with a view flag in DB
                 plane_order_upsert(
                     self.thread_id,
                     interaction.guild.id,
                     status="open",
                     rc_period=None,
                 )
-                # Try to disable transfer on stored view by re-posting disabled state
                 view = PlaneOrderView(
                     thread_id=self.thread_id,
                     layout="full",
@@ -2902,7 +2936,10 @@ class PlaneRCApproveView(ui.View):
         for child in self.children:
             child.disabled = True
         await interaction.message.edit(view=self)
-        await interaction.followup.send("⛔ Transfer denied. Transfer button disabled.", ephemeral=True)
+        await interaction.followup.send(
+            "⛔ Transfer denied. Transfer button disabled.",
+            ephemeral=True,
+        )
 
 
 class PlaneRCPeriodSelect(ui.Select):
@@ -2986,30 +3023,6 @@ class PlaneAssignSelect(ui.Select):
             prev_status="open",
         )
 
-                # 反映到原訂單訊息
-        try:
-            order_msg = await thread.fetch_message(self.order_message_id)
-            await _plane_edit_status_line(
-                order_msg,
-                f"【Status: RC {self.period} approved】",
-            )
-            await order_msg.edit(
-                view=PlaneOrderView(
-                    thread_id=self.thread_id,
-                    layout="full",
-                    transfer_disabled=True,  # 已轉定期，關掉 Transfer
-                )
-            )
-            plane_order_upsert(
-                self.thread_id,
-                interaction.guild.id,
-                message_id=str(order_msg.id),
-                status=f"rc_{self.period}",
-                rc_period=self.period,
-            )
-        except discord.HTTPException as e:
-            logger.warning(f"[plane RC approve reflect]: {e}")
-            
         await interaction.followup.send(f"✅ Assigned to <@{uid}>.", ephemeral=True)
 
 
@@ -3573,11 +3586,14 @@ async def apply_auto_reactions_to_message(message: discord.Message) -> None:
     if not is_feature_enabled(str(message.guild.id), "autoreact"):
         return
 
-    # 文字 + embed，避免純圖／只有 embed 時沒反應
+    # 文字 + embed + 論壇標題
     parts = [(message.content or "")]
     for emb in (message.embeds or []):
         parts.append(emb.title or "")
         parts.append(emb.description or "")
+    ch = message.channel
+    if isinstance(ch, discord.Thread):
+        parts.append(ch.name or "")
     blob = " ".join(parts).lower().strip()
     if not blob:
         return
@@ -9003,29 +9019,33 @@ async def tavily_search(query: str) -> str:
 
 async def handle_plane_forum_post(thread: discord.Thread):
     """Validate tags, post order message + buttons, or error and delete."""
-    await asyncio.sleep(1.5)  # wait for applied_tags to settle
-
-    try:
-        thread = await thread.guild.fetch_channel(thread.id)
-    except discord.HTTPException:
-        pass
-
-    tag_ids = {t.id for t in (getattr(thread, "applied_tags", None) or [])}
     purpose_ids = {TAG_MAIN_A, TAG_MAIN_B, TAG_MAIN_C}
-    purpose = tag_ids & purpose_ids
-    locations = tag_ids & PLANE_LOCATION_TAGS
+    purpose = set()
+    locations = set()
+    tag_ids = set()
 
-    # exactly 1 purpose tag, at least 1 location tag
-    if len(purpose) != 1 or len(locations) < 1:
+    for attempt in range(5):
+        await asyncio.sleep(1.5 if attempt == 0 else 1.0)
+        try:
+            thread = await thread.guild.fetch_channel(thread.id)
+        except discord.HTTPException:
+            continue
+        tag_ids = {t.id for t in (getattr(thread, "applied_tags", None) or [])}
+        purpose = tag_ids & purpose_ids
+        locations = tag_ids & PLANE_LOCATION_TAGS
+        if len(purpose) == 1 and len(locations) >= 1:
+            break
+    else:
+        # 重試仍失敗才提示並刪
         try:
             await thread.send(
                 "❌ Invalid tags: need **exactly one** purpose tag "
                 "and **at least one** location tag.\n"
-                "This post will be deleted in 10 seconds."
+                "This post will be deleted in 15 seconds."
             )
         except discord.HTTPException:
             pass
-        await asyncio.sleep(10)
+        await asyncio.sleep(15)
         try:
             await thread.delete(reason="Invalid plane order tags")
         except discord.HTTPException:
