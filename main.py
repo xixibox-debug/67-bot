@@ -65,6 +65,9 @@ except ValueError:
 def turso_enabled() -> bool:
     return bool(TURSO_URL and TURSO_TOKEN)
 
+import threading
+_turso_pull_lock = threading.Lock()
+
 _turso_client = None
 _turso_init_done = False
 
@@ -831,57 +834,63 @@ def pull_settings_from_turso() -> None:
     """
     if not turso_enabled():
         return
-    client = _get_turso()
-    if client is None:
+    if not _turso_pull_lock.acquire(blocking=False):
         return
-    skip = {"levelup", "level_roles", "counting_settings"}
     try:
+        client = _get_turso()
+        if client is None:
+            return
+        skip = {"levelup", "level_roles", "counting_settings"}
         turso_ensure_schema()
-        conn = sqlite3.connect(DB_PATH)
+        conn = db_connect()
         cur = conn.cursor()
-        for table in TURSO_SETTINGS_TABLES:
-            if table in skip:
-                continue
-            try:
-                rr = client.execute(f"SELECT * FROM {table}")
-                rows = list(getattr(rr, "rows", None) or [])
-                # 欄位名
-                cols = None
-                if rows:
-                    r0 = rows[0]
-                    if hasattr(r0, "keys"):
-                        cols = list(r0.keys())
+        try:
+            for table in TURSO_SETTINGS_TABLES:
+                if table in skip:
+                    continue
+                try:
+                    rr = client.execute(f"SELECT * FROM {table}")
+                    rows = list(getattr(rr, "rows", None) or [])
+                    cols = None
+                    if rows:
+                        r0 = rows[0]
+                        if hasattr(r0, "keys"):
+                            cols = list(r0.keys())
+                        else:
+                            cur.execute(f"PRAGMA table_info({table})")
+                            cols = [c[1] for c in cur.fetchall()]
                     else:
-                        # 後備：本機 schema
                         cur.execute(f"PRAGMA table_info({table})")
                         cols = [c[1] for c in cur.fetchall()]
-                else:
-                    cur.execute(f"PRAGMA table_info({table})")
-                    cols = [c[1] for c in cur.fetchall()]
-                if not cols:
-                    continue
-                cur.execute(f"DELETE FROM {table}")
-                if not rows:
-                    continue
-                placeholders = ", ".join("?" for _ in cols)
-                col_list = ", ".join(cols)
-                sql = f"INSERT INTO {table} ({col_list}) VALUES ({placeholders})"
-                for r in rows:
-                    if hasattr(r, "keys"):
-                        vals = [r[c] for c in cols]
-                    else:
-                        vals = list(r)[: len(cols)]
-                    cur.execute(sql, vals)
-            except Exception as te:
-                logger.warning(f"[Turso] pull_settings {table}: {te}")
-        conn.commit()
-        conn.close()
-        # Level 設定專用增量 pull
+                    if not cols:
+                        continue
+                    cur.execute(f"DELETE FROM {table}")
+                    if not rows:
+                        continue
+                    placeholders = ", ".join("?" for _ in cols)
+                    col_list = ", ".join(cols)
+                    sql = f"INSERT INTO {table} ({col_list}) VALUES ({placeholders})"
+                    for r in rows:
+                        if hasattr(r, "keys"):
+                            vals = [r[c] for c in cols]
+                        else:
+                            vals = list(r)[: len(cols)]
+                        cur.execute(sql, vals)
+                except Exception as te:
+                    logger.warning(f"[Turso] pull_settings {table}: {te}")
+            conn.commit()
+        finally:
+            conn.close()
         pull_level_from_turso()
         pull_counting_settings_from_turso()
         logger.info("[Turso] settings pull ok")
     except Exception as e:
         logger.warning(f"[Turso] pull_settings_from_turso: {e}")
+    finally:
+        try:
+            _turso_pull_lock.release()
+        except Exception:
+            pass
 
 
 def schedule_settings_pull() -> None:
@@ -3277,10 +3286,15 @@ async def check_level_roles(
         logger.error(f"[check_level_roles bulk] {e}")
 
 def is_feature_enabled(guild_id, feature: str) -> bool:
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute("SELECT enabled FROM feature_toggles WHERE guild_id = ? AND feature = ?", (str(guild_id), feature))
-    row = cursor.fetchone(); conn.close()
-    return (row[0] == 1) if row else False  # 🎯 預設關閉
+    conn = db_connect()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT enabled FROM feature_toggles WHERE guild_id = ? AND feature = ?",
+        (str(guild_id), feature),
+    )
+    row = cursor.fetchone()
+    conn.close()
+    return (row[0] == 1) if row else False
 
 
 def set_feature_enabled(guild_id, feature: str, enabled: bool):
@@ -4222,7 +4236,7 @@ class SixSevenBot(commands.Bot):
         except Exception as e:
             logger.warning(f"[Turso] progress loop: {e}")
 
-    @tasks.loop(seconds=15)
+    @tasks.loop(seconds=120)
     async def turso_settings_pull(self):
         await self.wait_until_ready()
         if not turso_enabled():
@@ -7451,8 +7465,8 @@ async def ecodaily(interaction: discord.Interaction):
     bal, last_daily, last_work, last_pay, last_rob, server_coins = eco_get_row(gid, uid)
 
     if last_daily == current_day:
-    return await interaction.followup.send(  # ← 7435
-        "❌ You have already claimed your daily reward today! (Resets at UTC+8 midnight)",
+        return await interaction.followup.send(
+            "❌ You have already claimed your daily reward today! (Resets at UTC+8 midnight)",
             ephemeral=True,
         )
 
@@ -7676,9 +7690,10 @@ async def ecopay(interaction: discord.Interaction, user: discord.Member, value: 
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ecorob(interaction: discord.Interaction, user: discord.Member):
     if user.id == interaction.user.id:
-        return await interaction.response.send_message(
+        return await interaction.followup.send(
             "❌ You cannot rob yourself!", ephemeral=True
         )
+    await interaction.response.defer(thinking=False)  # ← 加在參數檢查後、ensure 前
 
     gid = resolve_eco_gid(interaction)
     uid = str(interaction.user.id)
@@ -7692,12 +7707,12 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
 
     if now - last_rob < 3600:
         rem = 3600 - (now - last_rob)
-        return await interaction.response.send_message(
+        return await interaction.followup.send(
             f"❌ You are laying low. Try robbing again in {rem // 60}m {rem % 60}s.",
             ephemeral=True,
         )
     if target_bal <= 0:
-        return await interaction.response.send_message(
+        return await interaction.followup.send(
             "❌ That user is completely broke! Nothing worth stealing.", ephemeral=True
         )
 
@@ -7733,7 +7748,7 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
                 L(interaction, "rob_body", amount=amount, target=user.mention),
             )
         )
-        return await interaction.response.send_message(
+        return await interaction.followup.send(
             view=view, allowed_mentions=SAFE_MENTIONS
         )
 
@@ -7756,7 +7771,7 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
     embed.set_footer(
         text=f"{interaction.guild.name}｜67" if interaction.guild else "Personal Wallet｜67"
     )
-    await interaction.response.send_message(embed=embed)
+    await interaction.followup.send(embed=embed)
 
 
 @eco_group.command(
@@ -7793,9 +7808,9 @@ async def ecobalance(interaction: discord.Interaction, user: Optional[discord.Me
 
     if interaction.guild is not None and interaction.guild.me is not None:
         view = EcoBalanceView(target, interaction.guild)
-        await interaction.response.send_message(embed=embed, view=view)
+        await interaction.followup.send(embed=embed, view=view)
     else:
-        await interaction.response.send_message(embed=embed)
+        await interaction.followup.send(embed=embed)
 
 
 afk_group = app_commands.Group(name="afk", description="AFK")
