@@ -133,7 +133,7 @@
         <button type="button" class="row soon" disabled aria-disabled="true">
           <div class="row-ico"><span class="material-symbols-outlined">savings</span></div>
           <div class="row-body">
-            <div class="row-title">Economy & Items <span class="badge">Soon</span></div>
+            <div class="row-title">Economy &amp; Items <span class="badge">Soon</span></div>
             <div class="row-desc">Currency, shop, inventory — coming later</div>
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
@@ -151,11 +151,11 @@
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
-        <button type="button" class="row soon" disabled aria-disabled="true">
+        <button type="button" class="row" data-href="auto-ban">
           <div class="row-ico"><span class="material-symbols-outlined">gavel</span></div>
           <div class="row-body">
-            <div class="row-title">Auto ban <span class="badge">Soon</span></div>
-            <div class="row-desc">Banned words / patterns, ban duration — coming later</div>
+            <div class="row-title">Auto ban</div>
+            <div class="row-desc">Channels where any message bans the author (except MODs)</div>
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
@@ -235,6 +235,7 @@
         if (href === "counting") location.href = "/guild-counting.html?" + q();
         if (href === "streaks") location.href = "/guild-streaks.html?" + q();
         if (href === "auto-mute") location.href = "/guild-auto-mute.html?" + q();
+        if (href === "auto-ban") location.href = "/guild-auto-ban.html?" + q();
         if (href === "ai") location.href = "/guild-ai.html?" + q();
         if (href === "warn") location.href = "/guild-warn.html?" + q();
         if (href === "auto-reply") location.href = "/guild-auto-reply.html?" + q();
