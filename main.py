@@ -2177,7 +2177,7 @@ async def run_agent_completion(
         or "generativelanguage.googleapis.com" in str(getattr(client, "base_url", "") or "")
     )
     if enable_google_search and is_gemini:
-        base_kwargs["extra_body"] = {"tools": [{"google_search": {}}]}
+        pass
 
     m = (model or "").lower()
     is_nv_family = any(k in m for k in _NV_FAMILY_KEYS)
@@ -9082,6 +9082,56 @@ async def tavily_search(query: str) -> str:
     except Exception as e:
         logger.error(f"[Tavily 執行錯誤]: {e}")
         return "搜尋時發生錯誤。"
+        
+async def gemini_native_search_reply(
+    model: str,
+    system: str,
+    user_text: str,
+    image_urls: list[str] | None = None,
+) -> str | None:
+    """原生 generateContent + google_search；失敗回 None（呼叫端改 Tavily/相容端點）。"""
+    key = os.getenv("GEMINI_API_KEY")
+    if not key:
+        return None
+    # 型號名不要帶 models/ 前綴以外的路徑錯置
+    model_id = model if model.startswith("models/") else model
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{model_id}:generateContent?key={key}"
+    )
+    parts = []
+    if user_text:
+        parts.append({"text": user_text})
+    for u in image_urls or []:
+        # 簡化：只支援 https 圖 URL（Gemini 可 fileData/inline；URL 用 file_uri 視 API 版本）
+        parts.append({"text": f"(image: {u})"})  # 穩妥起見先文字註記；要真看圖再補 inline base64
+
+    body = {
+        "system_instruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": parts}],
+        "tools": [{"google_search": {}}],
+        "generationConfig": {"temperature": 0.6, "maxOutputTokens": 800},
+    }
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(url, json=body, timeout=aiohttp.ClientTimeout(total=45)) as resp:
+                if resp.status != 200:
+                    err = await resp.text()
+                    logger.warning(f"[Gemini native search] {resp.status}: {err[:300]}")
+                    return None
+                data = await resp.json()
+        cands = data.get("candidates") or []
+        if not cands:
+            return None
+        out = []
+        for p in (cands[0].get("content") or {}).get("parts") or []:
+            if "text" in p:
+                out.append(p["text"])
+        text = "\n".join(out).strip()
+        return text or None
+    except Exception as e:
+        logger.warning(f"[Gemini native search] {e}")
+        return None
 
 async def handle_plane_forum_post(thread: discord.Thread):
     """Validate tags, post order message + buttons, or error and delete."""
