@@ -2065,30 +2065,42 @@ def _has_visible_text(raw: str) -> bool:
     return bool(s.strip())
 
 
-async def _stream_once(client, kwargs: dict, first_token_timeout: float, total_timeout: float = 60.0):
+async def _stream_once(
+    client,
+    kwargs: dict,
+    first_token_timeout: float,
+    total_timeout: float = 90.0,
+):
     """
-    串流請求。思考片段（reasoning_content / <think>）不算「第一個字」，
-    first_token_timeout 秒內沒有正文或工具呼叫就丟 TimeoutError。
+    串流請求。
+    - 開流：最多 min(25, first_token_timeout)
+    - 任一進度（reasoning_content / <think> / 可見正文 / tool_calls）後：
+      總長 total_timeout（預設 90s = 1.5 分），片段間隔最多 20s
     回傳 (content, calls, assistant_msg)。
     """
     loop = asyncio.get_running_loop()
     start = loop.time()
+
     stream = await asyncio.wait_for(
         client.chat.completions.create(stream=True, **kwargs),
-        timeout=first_token_timeout,
+        timeout=min(25.0, first_token_timeout),
     )
-    parts, tools, got_first = [], {}, False
+
+    parts, tools = [], {}
+    got_progress = False
     it = stream.__aiter__()
     try:
         while True:
             elapsed = loop.time() - start
-            if not got_first:
+            if not got_progress:
                 limit = first_token_timeout - elapsed
             else:
-                limit = min(15.0, total_timeout - elapsed)  # 出字後：片段間隔最多 15 秒、總長最多 60 秒
+                limit = min(20.0, total_timeout - elapsed)
             if limit <= 0:
                 raise TimeoutError(
-                    f"no first token within {first_token_timeout:.0f}s" if not got_first else "stream stalled"
+                    f"no progress within {first_token_timeout:.0f}s"
+                    if not got_progress
+                    else "stream stalled or total_timeout"
                 )
             try:
                 chunk = await asyncio.wait_for(it.__anext__(), timeout=limit)
@@ -2099,14 +2111,21 @@ async def _stream_once(client, kwargs: dict, first_token_timeout: float, total_t
                 continue
             delta = chunk.choices[0].delta
 
+            # 思考中 = 已在跑（不算進使用者可見正文）
+            reasoning = getattr(delta, "reasoning_content", None)
+            if reasoning:
+                got_progress = True
+
             text = getattr(delta, "content", None)
             if text:
                 parts.append(text)
-                if not got_first and _has_visible_text("".join(parts)):
-                    got_first = True
+                if "<think>" in text or "</think>" in text:
+                    got_progress = True
+                if _has_visible_text("".join(parts)):
+                    got_progress = True
 
             for tc in (getattr(delta, "tool_calls", None) or []):
-                got_first = True
+                got_progress = True
                 idx = tc.index if getattr(tc, "index", None) is not None else (
                     len(tools) - 1 if (tools and not tc.id) else len(tools)
                 )
@@ -2126,14 +2145,28 @@ async def _stream_once(client, kwargs: dict, first_token_timeout: float, total_t
             pass
 
     content = "".join(parts)
+    # 去掉常見思考包（若正文被包進 content）
+    content = re.sub(r"<think>[\s\S]*?</think>", "", content, flags=re.I)
+    content = re.sub(r"<thinking>[\s\S]*?</thinking>", "", content, flags=re.I).strip()
+
     calls = []
     for i, k in enumerate(sorted(tools)):
         t = tools[k]
-        calls.append({"id": t["id"] or f"call_{i}", "name": t["name"], "arguments": t["arguments"]})
+        calls.append(
+            {
+                "id": t["id"] or f"call_{i}",
+                "name": t["name"],
+                "arguments": t["arguments"],
+            }
+        )
     assistant_msg = {"role": "assistant", "content": content or None}
     if calls:
         assistant_msg["tool_calls"] = [
-            {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"]}}
+            {
+                "id": c["id"],
+                "type": "function",
+                "function": {"name": c["name"], "arguments": c["arguments"]},
+            }
             for c in calls
         ]
     return content, calls, assistant_msg
@@ -2185,12 +2218,36 @@ async def run_agent_completion(
     # 關閉思考的參數：被模型拒絕（400/422）就依序降級重試
     variants = [{}]
     if is_nv_family:
-        ctk = {"thinking": False, "enable_thinking": False}
-        variants = [
-            {"chat_template_kwargs": ctk, "reasoning_effort": "none"},
-            {"chat_template_kwargs": ctk},
-            {},
-        ]
+        ml = m  # 上面已有 m = (model or "").lower()
+        if "glm" in ml:
+            # 5.3-Flash 不能 disabled，只能 low
+            variants = [
+                {"thinking": {"type": "enabled"}, "reasoning_effort": "low"},
+                {
+                    "chat_template_kwargs": {"reasoning_effort": "low"},
+                    "reasoning_effort": "low",
+                },
+                {},
+            ]
+        elif "deepseek" in ml:
+            variants = [
+                {"reasoning_effort": "none"},
+                {
+                    "chat_template_kwargs": {
+                        "thinking": False,
+                        "enable_thinking": False,
+                    },
+                    "reasoning_effort": "none",
+                },
+                {},
+            ]
+        else:
+            ctk = {"thinking": False, "enable_thinking": False}
+            variants = [
+                {"chat_template_kwargs": ctk, "reasoning_effort": "none"},
+                {"chat_template_kwargs": ctk},
+                {},
+            ]
 
     async def _request(kw: dict):
         """回傳 (content, calls, assistant_msg_for_history)"""
@@ -10031,7 +10088,7 @@ async def on_message(message: discord.Message):
 
                     # 🎯 大型推理模型（DeepSeek v4.1、GLM 5.3）天生較慢，給它們獨立較長的逾時上限，
                     # 輕量模型維持較短逾時，不管哪種都不會卡住整條防線
-                    nv_deadline = time.monotonic() + 25  # 整個 NVIDIA 階段最多 25 秒
+                    nv_deadline = time.monotonic() + 90  # 整段最多約 1.5 分鐘                    
                     for model_name in nvidia_models:
                         if (
                             model_name in CHINA_NVIDIA_MODELS
@@ -10045,7 +10102,10 @@ async def on_message(message: discord.Message):
                         if remaining <= 1:
                             logger.warning("⏱️ NVIDIA 階段總預算用完，直接進下一防線")
                             break
-                        per_model_timeout = min(20, remaining)
+                        if "deepseek" in model_name or "glm" in model_name:
+                            per_model_timeout = min(90, remaining)  # 有思考也算進度時，這是「連第一個進度都沒有」才砍
+                        else:
+                            per_model_timeout = min(25, remaining)
                         try:
                             logger.info(f"🤖 [chat/NV] ({model_name})...")
                             ai_reply, tool_embeds, tool_views = await run_agent_completion(
