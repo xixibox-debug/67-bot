@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Auto ban · 67</title>
+  <meta name="theme-color" content="#f7b0b8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <link rel="icon" href="/67-logo.png" type="image/png" />
+  <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
+  <link rel="stylesheet" href="/shared-nav.css" />
+  <link rel="stylesheet" href="/tap-reset.css" />
+  <style>
+    :root{--nav:#f7b0b8;--bg0:#1a0508;--btn:#5b4dff;--text:#e8eaed;--muted:#9aa0a6;--card:#16181d;--line:#2a2d36;--danger:#f25858}
+    *{box-sizing:border-box;margin:0;padding:0}
+    html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
+    h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:0}
+    .title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+    .sys-switch{position:relative;width:48px;height:28px;flex-shrink:0}
+    .sys-switch input{opacity:0;width:0;height:0;position:absolute}
+    .sys-switch .track{position:absolute;inset:0;background:#3a3d46;border-radius:999px;transition:background .25s ease;cursor:pointer}
+    .sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s ease}
+    .sys-switch input:checked + .track{background:#248046}
+    .sys-switch input:checked + .track::after{transform:translateX(20px)}
+    .wrap{max-width:640px;margin:0 auto;padding:20px 16px 140px}
+    .sub{color:var(--muted);font-size:.9rem;margin-bottom:20px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px;transition:opacity .28s ease,filter .28s ease}
+    .field-label{font-size:.85rem;font-weight:600;color:#fff;margin-bottom:8px;display:block}
+    select,button.pick{width:100%;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;margin-bottom:12px;text-align:left;cursor:pointer}
+    select{appearance:auto}
+    .hint{font-size:.78rem;color:var(--muted);line-height:1.45;margin-bottom:8px}
+    .btn{border:none;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer;background:var(--btn);color:#fff;font:inherit}
+    .btn:disabled{opacity:.5;cursor:not-allowed}
+    .preview{border-left:4px solid var(--danger);background:#1a1214;border-radius:10px;padding:14px 14px 14px 16px;margin-top:8px}
+    .preview h3{font-size:1.05rem;color:#fff;margin-bottom:8px;font-family:Chillax,system-ui,sans-serif}
+    .preview .warn{color:#ffb4b4;font-weight:600;margin-bottom:8px;font-size:.92rem}
+    .preview p{font-size:.86rem;color:#c8ccd2;line-height:1.45}
+    .ch{display:flex;align-items:center;gap:10px;padding:12px;background:#12151a;border:1px solid var(--line);border-radius:10px;margin-bottom:8px}
+    .ch-body{flex:1;min-width:0}
+    .ch-name{font-weight:600;color:#fff}
+    .ch-id{font-size:.78rem;color:var(--muted);margin-top:2px}
+    .ch-del{border:none;background:#2a1a1e;color:#ff8aa0;width:36px;height:36px;border-radius:8px;cursor:pointer;flex-shrink:0}
+    .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
+    #loadingBox[hidden],#mainContent[hidden]{display:none!important}
+    .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    #mainContent.is-disabled .card.gated{opacity:.45;filter:grayscale(.85);pointer-events:none;user-select:none}
+    .unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;background:#1e1f22;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
+    .unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
+    .unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+    .unsaved-reset{border:none;background:transparent;color:#00a8fc;font:inherit;cursor:pointer;padding:8px}
+    .toast{position:fixed;bottom:88px;left:50%;transform:translateX(-50%);background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;padding:10px 16px;border-radius:10px;font-size:.9rem;display:none;z-index:90;max-width:90%}
+    .toast.show{display:block}.toast.err{background:#2a1a1e;border-color:#5a3038;color:#ffb0b8}
+  </style>
+</head>
+<body class="is-logged-in">
+  <div id="nav-root"></div>
+  <div class="wrap">
+    <div class="title-row">
+      <h1>Auto ban</h1>
+      <label class="sys-switch" title="Enable auto ban">
+        <input type="checkbox" id="sysEnabled" checked />
+        <span class="track"></span>
+      </label>
+    </div>
+    <p class="sub" id="guildLabel">Loading…</p>
+
+    <div id="loadingBox" class="card loading-box">
+      <div class="spinner"></div>
+      <span>Loading auto ban…</span>
+    </div>
+
+    <div id="mainContent" hidden>
+      <div class="card">
+        <p class="hint">
+          Anyone who sends a message in a listed channel is <strong>banned immediately</strong>, except moderators
+          (ban / admin / manage server / moderate members). When you save, the bot should post a red
+          <strong>DON'T type here</strong> notice in each channel (after bot side is wired).
+        </p>
+      </div>
+
+      <div class="card gated">
+        <label class="field-label" for="chSelect">Add channel</label>
+        <select id="chSelect">
+          <option value="">Loading channels…</option>
+        </select>
+        <button type="button" class="btn" id="btnAdd">Add channel</button>
+        <p class="hint">List loads from Discord via bot token. Text & announcement channels only.</p>
+      </div>
+
+      <div class="card gated">
+        <div class="field-label">Auto-ban channels</div>
+        <div id="list"></div>
+      </div>
+
+      <div class="card">
+        <div class="field-label">Notice preview</div>
+        <div class="preview">
+          <h3># DON'T type here.</h3>
+          <div class="warn">⚠️ Auto-ban System Enabled</div>
+          <p>
+            This channel has been set as an auto-ban channel.
+            This system prevents compromised user accounts from being used to spam messages, and also keeps
+            individuals with an excessively low level of intelligence from accessing the server.
+            <strong>Anyone who sends a message here will be banned immediately.</strong> (Except for MODs)
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="unsaved-bar" id="unsavedBar">
+    <span>Careful – you have unsaved changes!</span>
+    <div>
+      <button type="button" class="unsaved-reset" id="btnReset">Reset</button>
+      <button type="button" class="unsaved-save" id="btnSave">Save Changes</button>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script src="/shared-nav.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const guildId = params.get("id") || "";
+    const guildName = params.get("name") || "Server";
+    const guildIcon = params.get("icon") || "";
+
+    let enabled = 1;
+    let channels = [];
+    let discordChannels = [];
+    let saved = null;
+
+    function toast(msg, isErr) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.toggle("err", !!isErr);
+      t.classList.add("show");
+      setTimeout(function () { t.classList.remove("show"); }, 2800);
+    }
+
+    function snap() {
+      return JSON.stringify({ enabled: enabled, channels: channels });
+    }
+    function isDirty() {
+      return saved != null && snap() !== saved;
+    }
+    function updateBar() {
+      document.getElementById("unsavedBar").classList.toggle("show", isDirty());
+    }
+
+    function paintEnabled() {
+      const on = Number(enabled) !== 0;
+      document.getElementById("sysEnabled").checked = on;
+      document.getElementById("mainContent").classList.toggle("is-disabled", !on);
+    }
+
+    function channelLabel(id, name) {
+      if (name) return "#" + name;
+      const hit = discordChannels.find(function (c) { return c.id === id; });
+      return hit ? "#" + hit.name : "#" + id;
+    }
+
+    function fillSelect() {
+      const sel = document.getElementById("chSelect");
+      const used = new Set(channels.map(function (c) { return c.channel_id; }));
+      sel.innerHTML = "";
+      const opt0 = document.createElement("option");
+      opt0.value = "";
+      opt0.textContent = discordChannels.length ? "Select a channel…" : "No channels loaded";
+      sel.appendChild(opt0);
+      discordChannels.forEach(function (c) {
+        if (used.has(c.id)) return;
+        const o = document.createElement("option");
+        o.value = c.id;
+        o.textContent = "#" + c.name;
+        sel.appendChild(o);
+      });
+    }
+
+    function render() {
+      paintEnabled();
+      fillSelect();
+      const list = document.getElementById("list");
+      list.innerHTML = "";
+      if (!channels.length) {
+        list.innerHTML = '<p class="hint">No auto-ban channels yet.</p>';
+        updateBar();
+        return;
+      }
+      channels.forEach(function (c, i) {
+        const div = document.createElement("div");
+        div.className = "ch";
+        div.innerHTML =
+          '<div class="ch-body"><div class="ch-name"></div><div class="ch-id"></div></div>' +
+          '<button type="button" class="ch-del" data-i="' + i + '" aria-label="Remove">×</button>';
+        div.querySelector(".ch-name").textContent = channelLabel(c.channel_id, c.name);
+        div.querySelector(".ch-id").textContent = c.channel_id;
+        list.appendChild(div);
+      });
+      updateBar();
+    }
+
+    document.getElementById("sysEnabled").addEventListener("change", function () {
+      enabled = this.checked ? 1 : 0;
+      paintEnabled();
+      updateBar();
+    });
+
+    document.getElementById("list").onclick = function (e) {
+      const btn = e.target.closest(".ch-del");
+      if (!btn) return;
+      channels.splice(Number(btn.dataset.i), 1);
+      render();
+    };
+
+    document.getElementById("btnAdd").onclick = function () {
+      const sel = document.getElementById("chSelect");
+      const id = (sel.value || "").trim();
+      if (!id) {
+        toast("Pick a channel", true);
+        return;
+      }
+      if (channels.some(function (c) { return c.channel_id === id; })) {
+        toast("Already added", true);
+        return;
+      }
+      const hit = discordChannels.find(function (c) { return c.id === id; });
+      channels.push({ channel_id: id, name: hit ? hit.name : "" });
+      render();
+    };
+
+    document.getElementById("btnReset").onclick = function () {
+      if (!saved) return;
+      const o = JSON.parse(saved);
+      enabled = o.enabled;
+      channels = o.channels;
+      render();
+    };
+
+    document.getElementById("btnSave").onclick = async function () {
+      const btn = document.getElementById("btnSave");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/auto-ban", {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            guild_id: guildId,
+            enabled: enabled,
+            channels: channels,
+          }),
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          toast(data.message || data.error || "Save failed", true);
+        } else {
+          enabled = data.enabled !== 0 && data.enabled !== false ? 1 : 0;
+          channels = Array.isArray(data.channels) ? data.channels : channels;
+          saved = snap();
+          render();
+          toast("Saved (bot will sync when ready)");
+        }
+      } catch (e) {
+        toast("Network error", true);
+      }
+      btn.disabled = false;
+    };
+
+    (async function init() {
+      let me = {};
+      try {
+        if (window.Nav67 && Nav67.mount) {
+          me =
+            (await Nav67.mount({
+              mode: "guild",
+              guildId: guildId,
+              guildIcon: guildIcon,
+              guildName: guildName,
+              pageTitle: "Auto ban",
+            })) || {};
+        }
+      } catch (e) {}
+      if (!me.loggedIn) {
+        location.href = "/api/me?go=login";
+        return;
+      }
+      if (!guildId) {
+        document.getElementById("guildLabel").textContent = "Missing server id";
+        document.getElementById("loadingBox").innerHTML = "<span>Missing server id</span>";
+        return;
+      }
+      document.getElementById("guildLabel").textContent = guildName + " · loading";
+
+      try {
+        const [resSettings, resCh] = await Promise.all([
+          fetch("/api/auto-ban?guild_id=" + encodeURIComponent(guildId), {
+            credentials: "include",
+            cache: "no-store",
+          }),
+          fetch("/api/guild-resources?guild_id=" + encodeURIComponent(guildId), {
+            credentials: "include",
+            cache: "no-store",
+          }),
+        ]);
+        const data = await resSettings.json().catch(function () { return {}; });
+        const chData = await resCh.json().catch(function () { return {}; });
+
+        if (!resSettings.ok) {
+          document.getElementById("loadingBox").innerHTML =
+            "<span>Could not load (" + (data.error || resSettings.status) + ")</span>";
+          return;
+        }
+
+        discordChannels = Array.isArray(chData.channels) ? chData.channels : [];
+        enabled = data.enabled !== 0 && data.enabled !== false ? 1 : 0;
+        channels = Array.isArray(data.channels) ? data.channels : [];
+        saved = snap();
+        document.getElementById("loadingBox").hidden = true;
+        document.getElementById("mainContent").hidden = false;
+        document.getElementById("guildLabel").textContent =
+          guildName +
+          " · loaded" +
+          (data.warning ? " · " + data.warning : "") +
+          (!resCh.ok ? " · channels unavailable" : "");
+        render();
+      } catch (e) {
+        document.getElementById("loadingBox").innerHTML = "<span>Network error</span>";
+      }
+    })();
+  </script>
+</body>
+</html>
