@@ -2115,6 +2115,7 @@ async def _stream_once(
             reasoning = getattr(delta, "reasoning_content", None)
             if reasoning:
                 got_progress = True
+                logger.debug("[stream] reasoning chunk")
 
             text = getattr(delta, "content", None)
             if text:
@@ -10177,8 +10178,8 @@ async def on_message(message: discord.Message):
                             )
 
                 # ───【Agent 失敗 → NVIDIA 輕量】───
-                if is_agent and (nvidia_client is not None) and not ai_reply and not image_url:
-                    nv_deadline = time.monotonic() + 25
+                if is_agent and (nvidia_client is not None) and not ai_reply:  # 去掉 not image_url
+                    nv_deadline = time.monotonic() + 90
                     for model_name in (
                         "nvidia/nemotron-3.5-super-vl-120b-a12b",
                         "deepseek-ai/deepseek-v4.1-flash",
@@ -10193,7 +10194,10 @@ async def on_message(message: discord.Message):
                         if remaining <= 1:
                             logger.warning("⏱️ NVIDIA 階段總預算用完，直接進下一防線")
                             break
-                        per_model_timeout = min(20, remaining)
+                        if "deepseek" in model_name or "glm" in model_name or "nemotron" in model_name:
+                                per_model_timeout = min(90, remaining)
+                            else:
+                                per_model_timeout = min(25, remaining)
                         try:
                             logger.info(f"🤖 [agent/NV fallback] ({model_name})...")
                             ai_reply, tool_embeds, tool_views = await run_agent_completion(
