@@ -855,6 +855,23 @@ def pull_settings_from_turso() -> None:
         cur = conn.cursor()
         try:
             for table in TURSO_SETTINGS_TABLES:
+                if table == "auto_ban_settings":
+                    # 本機最新 updated_at
+                    cur.execute(
+                        "SELECT MAX(updated_at) FROM auto_ban_settings"
+                    )
+                    local_max = (cur.fetchone() or [None])[0]
+                    rr = client.execute(
+                        "SELECT MAX(updated_at) AS m FROM auto_ban_settings"
+                    )
+                    rows_m = list(getattr(rr, "rows", None) or [])
+                    remote_max = None
+                    if rows_m:
+                        r0 = rows_m[0]
+                        remote_max = r0["m"] if hasattr(r0, "keys") else r0[0]
+                    if remote_max is not None and local_max is not None and str(remote_max) <= str(local_max):
+                        continue  # 沒更新，跳過整表重灌
+                    # 否則走下面原本的 SELECT * / DELETE / INSERT
                 if table in skip:
                     continue
                 try:
@@ -2836,6 +2853,18 @@ def init_db():
     )
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_warns_target ON warns(guild_id, target_id)"
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS auto_ban_settings (
+            guild_id TEXT PRIMARY KEY,
+            enabled INTEGER DEFAULT 1,
+            ban_channel_id TEXT,
+            notify_channel_id TEXT,
+            set_by TEXT,
+            updated_at TEXT
+        )
+        """
     )
     
     conn.close()
@@ -10382,9 +10411,9 @@ async def on_message(message: discord.Message):
                             logger.warning("⏱️ NVIDIA 階段總預算用完，直接進下一防線")
                             break
                         if "deepseek" in model_name or "glm" in model_name or "nemotron" in model_name:
-                                per_model_timeout = min(90, remaining)
-                            else:
-                                per_model_timeout = min(25, remaining)
+                            per_model_timeout = min(90, remaining)
+                        else:
+                            per_model_timeout = min(25, remaining)
                         try:
                             logger.info(f"🤖 [agent/NV fallback] ({model_name})...")
                             ai_reply, tool_embeds, tool_views = await run_agent_completion(
