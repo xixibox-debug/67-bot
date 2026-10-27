@@ -7790,6 +7790,7 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ecobalance(interaction: discord.Interaction, user: Optional[discord.Member] = None):
+    await interaction.response.defer(thinking=False)  # ← 缺這行
     target = user or interaction.user
     gid = resolve_eco_gid(interaction)
     uid = str(target.id)
@@ -9976,6 +9977,31 @@ async def on_message(message: discord.Message):
                 used_provider = None
                 tool_embeds = []
                 tool_views = []
+
+                # ─── 原生 Gemini + google_search（非 Agent；失敗則走後面 Tavily 已塞好的 context + 三陣營）───
+                if (not use_tools) and os.getenv("GEMINI_API_KEY") and not ai_reply:
+                    try:
+                        # system：從 ai_messages 第一則拿（你組的 system role）
+                        sys_txt = ""
+                        for m in ai_messages:
+                            if m.get("role") == "system":
+                                c = m.get("content") or ""
+                                sys_txt = c if isinstance(c, str) else str(c)
+                                break
+                        native = await gemini_native_search_reply(
+                            "gemini-2.5-flash",  # 或 gemini-3.8-flash，用你帳號還活的
+                            sys_txt or "You are 67+AI in Discord.",
+                            clean_for_model,
+                            image_urls=image_urls if image_urls else None,
+                        )
+                        if native and native.strip():
+                            ai_reply = native.strip()
+                            used_provider = "gemini_native"
+                            has_web_search = True
+                            logger.info("✨ Gemini native search 成功")
+                    except Exception as e:
+                        logger.warning(f"⚠️ Gemini native search 失敗，改走三陣營: {e}")
+
                 # ===========================================================
                 # 🛡️ 三陣營：聊天 NVIDIA→Gemini→Groq；Agent Gemini-lite 優先
                 # ===========================================================
@@ -9985,7 +10011,7 @@ async def on_message(message: discord.Message):
 # 原本：if (not is_agent) and (nvidia_client is not None) and not ai_reply:
                 # 🎯 NVIDIA 清單目前沒有任何一個模型確定支援視覺輸入，有圖片時這條防線整個跳過，
                 # 優先交給確定能看圖的 Gemini，避免模型「默默收下圖片但完全忽略」的隱性失敗
-                if (nvidia_client is not None) and not ai_reply and not image_url:
+                if (nvidia_client is not None) and not ai_reply:
                     nvidia_models = []
                     env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
                     if env_m:
@@ -10047,9 +10073,7 @@ async def on_message(message: discord.Message):
                 if os.getenv("GEMINI_API_KEY") and not ai_reply:
                     gemini_models = [
                         "gemini-3.8-flash",
-                        "gemini-3.7-flash",
                         "gemini-3.6-flash",
-                        "gemini-3.5-flash",
                         "gemini-3-flash",
                         "gemini-2.5-flash",
                         "gemini-3.5-flash-lite",
