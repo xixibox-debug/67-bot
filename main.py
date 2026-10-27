@@ -114,6 +114,7 @@ TURSO_SETTINGS_TABLES = (
     "warns",
     "server_stats",
     "guild_webhooks",
+    "auto_ban_settings",
 )
 
 # 高頻進度表（定時同步）
@@ -203,14 +204,14 @@ def turso_ensure_schema():
             id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL,
             target_id TEXT NOT NULL, warner_id TEXT NOT NULL, message TEXT NOT NULL,
             created_at TEXT NOT NULL, dm_message_id TEXT, reply_text TEXT, reply_at TEXT)""",
-        """CREATE TABLE IF NOT EXISTS auto_ban_channels (
-            guild_id TEXT NOT NULL,
-            channel_id TEXT NOT NULL,
+        """CREATE TABLE IF NOT EXISTS auto_ban_settings (
+            guild_id TEXT PRIMARY KEY,
             enabled INTEGER DEFAULT 1,
+            ban_channel_id TEXT,
+            notify_channel_id TEXT,
             set_by TEXT,
-            updated_at TEXT,
-            PRIMARY KEY (guild_id, channel_id)""",
-        )
+            updated_at TEXT
+        )""",
     ]
     try:
         for s in stmts:
@@ -9532,22 +9533,93 @@ def build_auto_ban_notice_view() -> ui.LayoutView:
     view.add_item(ui.TextDisplay("\u200b"))  # 空一行（合法長度 1）
     return view
 
+async def auto_ban_announce(
+    channel: discord.abc.Messageable,
+    *,
+    set_by: discord.abc.User | None = None,
+) -> None:
+    """
+    在 auto-ban 頻道貼 DON'T type here 說明卡。
+    呼叫端應已寫好 auto_ban_set(... ban_channel_id=channel.id ...)。
+    """
+    view = build_auto_ban_notice_view()
+    await channel.send(view=view, allowed_mentions=SAFE_MENTIONS)
 
-def auto_ban_set_channel(guild_id: str, channel_id: str, set_by: str | None = None) -> None:
+async def auto_ban_apply_and_announce(
+    guild: discord.Guild,
+    ban_channel: discord.TextChannel,
+    *,
+    notify_channel_id: str | None = None,
+    set_by: discord.abc.User | None = None,
+    enabled: int = 1,
+) -> None:
+    auto_ban_set(
+        str(guild.id),
+        enabled=enabled,
+        ban_channel_id=str(ban_channel.id),
+        notify_channel_id=notify_channel_id,
+        set_by=str(set_by.id) if set_by else None,
+    )
+    await auto_ban_announce(ban_channel, set_by=set_by)
+
+
+def auto_ban_get(guild_id: str) -> tuple:
+    """回傳 (enabled: int, ban_channel_id: str|None, notify_channel_id: str|None)。"""
     conn = db_connect()
     cur = conn.cursor()
     cur.execute(
         """
-        INSERT INTO auto_ban_channels (guild_id, channel_id, enabled, set_by, updated_at)
-        VALUES (?, ?, 1, ?, ?)
-        ON CONFLICT(guild_id, channel_id) DO UPDATE SET
-            enabled = 1,
+        SELECT enabled, ban_channel_id, notify_channel_id
+        FROM auto_ban_settings
+        WHERE guild_id = ?
+        """,
+        (str(guild_id),),
+    )
+    row = cur.fetchone()
+    conn.close()
+    if not row:
+        return 0, None, None
+    enabled = int(row[0] or 0)
+    ban_ch = str(row[1]) if row[1] else None
+    notify_ch = str(row[2]) if row[2] else None
+    return enabled, ban_ch, notify_ch
+
+
+def auto_ban_set(
+    guild_id: str,
+    *,
+    enabled: int = 1,
+    ban_channel_id: str | None = None,
+    notify_channel_id: str | None = None,
+    set_by: str | None = None,
+) -> None:
+    """一服一列 upsert。ban / notify 傳空字串或 None 表示清空該欄。"""
+    gid = str(guild_id)
+    ban = str(ban_channel_id).strip() if ban_channel_id else None
+    notify = str(notify_channel_id).strip() if notify_channel_id else None
+    if ban == "":
+        ban = None
+    if notify == "":
+        notify = None
+    conn = db_connect()
+    cur = conn.cursor()
+    cur.execute(
+        """
+        INSERT INTO auto_ban_settings (
+            guild_id, enabled, ban_channel_id, notify_channel_id, set_by, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(guild_id) DO UPDATE SET
+            enabled = excluded.enabled,
+            ban_channel_id = excluded.ban_channel_id,
+            notify_channel_id = excluded.notify_channel_id,
             set_by = excluded.set_by,
             updated_at = excluded.updated_at
         """,
         (
-            str(guild_id),
-            str(channel_id),
+            gid,
+            1 if int(enabled) else 0,
+            ban,
+            notify,
             str(set_by) if set_by else None,
             datetime.datetime.utcnow().isoformat(),
         ),
@@ -9557,18 +9629,11 @@ def auto_ban_set_channel(guild_id: str, channel_id: str, set_by: str | None = No
 
 
 def auto_ban_is_channel(guild_id: str, channel_id: str) -> bool:
-    conn = db_connect()
-    cur = conn.cursor()
-    cur.execute(
-        """
-        SELECT 1 FROM auto_ban_channels
-        WHERE guild_id = ? AND channel_id = ? AND enabled = 1
-        """,
-        (str(guild_id), str(channel_id)),
-    )
-    row = cur.fetchone()
-    conn.close()
-    return row is not None
+    """該頻道是否為「已啟用」的唯一 auto-ban 頻道。"""
+    enabled, ban_ch, _ = auto_ban_get(guild_id)
+    if not enabled or not ban_ch:
+        return False
+    return str(channel_id) == str(ban_ch)
 
 
 def _auto_ban_is_mod(member: discord.Member) -> bool:
@@ -9593,6 +9658,53 @@ async def on_message_delete(message):
 async def on_message(message: discord.Message):
     if message.author.bot:
         return
+    # 🚫 Auto-ban：唯一 trap 頻道內非 MOD 立刻 ban（數數 / AI 之前）
+    if message.guild is not None and isinstance(message.author, discord.Member):
+        try:
+            if auto_ban_is_channel(str(message.guild.id), str(message.channel.id)):
+                if not _auto_ban_is_mod(message.author):
+                    reason = "Auto-ban channel"
+                    banned_ok = False
+                    try:
+                        await message.guild.ban(
+                            message.author,
+                            reason=reason,
+                            delete_message_days=0,
+                        )
+                        banned_ok = True
+                    except discord.Forbidden:
+                        logger.error(
+                            f"[auto-ban] 無權限 ban {message.author} @ {message.guild.name}"
+                        )
+                    except discord.HTTPException as e:
+                        logger.error(f"[auto-ban] ban 失敗: {e}")
+
+                    # 可選：刪觸發訊息（失敗略過）
+                    try:
+                        await message.delete()
+                    except Exception:
+                        pass
+
+                    # 通知頻道
+                    if banned_ok:
+                        _en, _ban_ch, notify_id = auto_ban_get(str(message.guild.id))
+                        if notify_id:
+                            try:
+                                nch = message.guild.get_channel(int(notify_id))
+                                if nch is None:
+                                    nch = await message.guild.fetch_channel(int(notify_id))
+                                if nch is not None:
+                                    await nch.send(
+                                        f"🔨 **Auto-ban** {message.author} (`{message.author.id}`)\n"
+                                        f"Channel: {message.channel.mention}\n"
+                                        f"Reason: {reason}",
+                                        allowed_mentions=SAFE_MENTIONS,
+                                    )
+                            except Exception as ne:
+                                logger.warning(f"[auto-ban] notify 失敗: {ne}")
+                    return
+        except Exception as abe:
+            logger.warning(f"[auto-ban] on_message: {abe}")
 
     # 🔢 數數優先（在 AI / level 之前）
     if message.guild is not None:
