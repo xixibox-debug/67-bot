@@ -203,6 +203,14 @@ def turso_ensure_schema():
             id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL,
             target_id TEXT NOT NULL, warner_id TEXT NOT NULL, message TEXT NOT NULL,
             created_at TEXT NOT NULL, dm_message_id TEXT, reply_text TEXT, reply_at TEXT)""",
+        """CREATE TABLE IF NOT EXISTS auto_ban_channels (
+            guild_id TEXT NOT NULL,
+            channel_id TEXT NOT NULL,
+            enabled INTEGER DEFAULT 1,
+            set_by TEXT,
+            updated_at TEXT,
+            PRIMARY KEY (guild_id, channel_id)""",
+        )
     ]
     try:
         for s in stmts:
@@ -9503,7 +9511,74 @@ async def handle_plane_prefix(message: discord.Message, rest: str):
         )
         return await message.reply("✅ Returned to normal order.")
 
+AUTO_BAN_ACCENT = 0xF25858
 
+def build_auto_ban_notice_view() -> ui.LayoutView:
+    """設定 Auto-ban 頻道成功後，貼在該頻道的說明卡。"""
+    view = ui.LayoutView(timeout=None)
+    view.add_item(
+        ui.Container(
+            ui.TextDisplay("# DON'T type here."),
+            ui.TextDisplay("⚠️ **Auto-ban System Enabled**"),
+            ui.TextDisplay(
+                "This channel has been set as an auto-ban channel.\n"
+                "This system prevents compromised user accounts from being used to spam messages, "
+                "and also keeps individuals with an excessively low level of intelligence from accessing the server.\n"
+                "**Anyone who sends a message here will be banned immediately.** (Except for MODs)"
+            ),
+            accent_colour=AUTO_BAN_ACCENT,
+        ),
+    )
+    view.add_item(ui.TextDisplay("\u200b"))  # 空一行（合法長度 1）
+    return view
+
+
+def auto_ban_set_channel(guild_id: str, channel_id: str, set_by: str | None = None) -> None:
+    conn = db_connect()
+    cur = conn.cursor()
+    cur.execute(
+        """
+        INSERT INTO auto_ban_channels (guild_id, channel_id, enabled, set_by, updated_at)
+        VALUES (?, ?, 1, ?, ?)
+        ON CONFLICT(guild_id, channel_id) DO UPDATE SET
+            enabled = 1,
+            set_by = excluded.set_by,
+            updated_at = excluded.updated_at
+        """,
+        (
+            str(guild_id),
+            str(channel_id),
+            str(set_by) if set_by else None,
+            datetime.datetime.utcnow().isoformat(),
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+
+def auto_ban_is_channel(guild_id: str, channel_id: str) -> bool:
+    conn = db_connect()
+    cur = conn.cursor()
+    cur.execute(
+        """
+        SELECT 1 FROM auto_ban_channels
+        WHERE guild_id = ? AND channel_id = ? AND enabled = 1
+        """,
+        (str(guild_id), str(channel_id)),
+    )
+    row = cur.fetchone()
+    conn.close()
+    return row is not None
+
+
+def _auto_ban_is_mod(member: discord.Member) -> bool:
+    perms = member.guild_permissions
+    return bool(
+        perms.administrator
+        or perms.ban_members
+        or perms.manage_guild
+        or perms.moderate_members
+    )
 
 @bot.event  # 🎯 已將 @client.event 修改為 @bot.event
 async def on_message_delete(message):
