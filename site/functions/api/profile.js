@@ -19,6 +19,15 @@ function isDiscordCdnUrl(url) {
   }
 }
 
+/** No heading # / [text](url) in bio */
+function sanitizeBio(s) {
+  let t = String(s || "");
+  t = t.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+  t = t.replace(/(^|\n)\s{0,3}#{1,6}\s+/g, "$1");
+  t = t.replace(/#/g, "");
+  return t.trim().slice(0, 190);
+}
+
 function avatarUrl(userId, hash, guildId) {
   if (!hash) return null;
   const ext = hash.startsWith("a_") ? "gif" : "png";
@@ -59,6 +68,27 @@ async function saveStored(env, guildId, data) {
   }
 }
 
+async function isProfilePaid(env, guildId) {
+  if (!env.STATUS_KV || !guildId) return true;
+  try {
+    const raw = await env.STATUS_KV.get("paid_features:" + guildId);
+    if (!raw) return true; // no list yet → allow until bot syncs flags
+    const o = JSON.parse(raw);
+    if (o && typeof o === "object") {
+      if (o.profile === false || o.customise_profile === false || o.customize_profile === false)
+        return false;
+      if (o.profile === true || o.customise_profile === true || o.customize_profile === true)
+        return true;
+      if (Array.isArray(o.features)) {
+        return o.features.some((f) =>
+          ["profile", "customise_profile", "customize_profile"].includes(String(f))
+        );
+      }
+    }
+  } catch (_) {}
+  return true;
+}
+
 export async function onRequestGet(context) {
   const { request, env } = context;
   const url = new URL(request.url);
@@ -82,6 +112,7 @@ export async function onRequestGet(context) {
         bio: "",
         avatar_url: "",
         banner_url: "",
+        paid: false,
         defaults: {
           name: "67",
           bio: "",
@@ -116,7 +147,7 @@ export async function onRequestGet(context) {
     });
     if (appRes.ok) {
       const app = await appRes.json();
-      if (app.description) globalBio = app.description;
+      if (app.description) globalBio = sanitizeBio(app.description);
     }
   } catch (_) {}
 
@@ -147,7 +178,7 @@ export async function onRequestGet(context) {
     const stored = await loadStored(env, guildId);
     if (stored) {
       if (stored.name != null && String(stored.name).trim() !== "") name = String(stored.name);
-      if (stored.bio != null) bio = String(stored.bio);
+      if (stored.bio != null) bio = sanitizeBio(stored.bio);
       if (stored.avatar_url != null && String(stored.avatar_url).trim() !== "") {
         avatar_url = String(stored.avatar_url);
       }
@@ -157,10 +188,13 @@ export async function onRequestGet(context) {
     }
   }
 
+  const paid = guildId ? await isProfilePaid(env, guildId) : false;
+
   return new Response(
     JSON.stringify({
       ok: true,
       guild_id: guildId || null,
+      paid,
       name: name || "",
       bio: bio || "",
       avatar_url: avatar_url || "",
@@ -202,8 +236,18 @@ export async function onRequestPost(context) {
     });
   }
 
+  if (!(await isProfilePaid(env, guildId))) {
+    return new Response(
+      JSON.stringify({
+        error: "not_paid",
+        message: "This server is not on the pay list for Customize profile.",
+      }),
+      { status: 403, headers: { "content-type": "application/json" } }
+    );
+  }
+
   const name = body.name != null ? String(body.name).trim().slice(0, 32) : null;
-  const bio = body.bio != null ? String(body.bio).trim().slice(0, 190) : null;
+  const bio = body.bio != null ? sanitizeBio(body.bio) : null;
   const avatar_url = body.avatar_url != null ? String(body.avatar_url).trim() : null;
   const banner_url = body.banner_url != null ? String(body.banner_url).trim() : null;
 
