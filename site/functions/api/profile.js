@@ -19,7 +19,6 @@ function isDiscordCdnUrl(url) {
   }
 }
 
-/** No heading # / [text](url) in bio */
 function sanitizeBio(s) {
   let t = String(s || "");
   t = t.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
@@ -72,7 +71,7 @@ async function isProfilePaid(env, guildId) {
   if (!env.STATUS_KV || !guildId) return true;
   try {
     const raw = await env.STATUS_KV.get("paid_features:" + guildId);
-    if (!raw) return true; // no list yet → allow until bot syncs flags
+    if (!raw) return true;
     const o = JSON.parse(raw);
     if (o && typeof o === "object") {
       if (o.profile === false || o.customise_profile === false || o.customize_profile === false)
@@ -113,6 +112,7 @@ export async function onRequestGet(context) {
         avatar_url: "",
         banner_url: "",
         paid: false,
+        enabled: 0,
         defaults: {
           name: "67",
           bio: "",
@@ -135,6 +135,9 @@ export async function onRequestGet(context) {
   }
   const botUser = await meRes.json();
   const botId = botUser.id;
+  const botUsername = botUser.username || "67";
+  const botDiscriminator =
+    botUser.discriminator != null ? String(botUser.discriminator) : "0";
 
   let globalName = botUser.global_name || botUser.username || "67";
   let globalAvatar = avatarUrl(botId, botUser.avatar, null) || "";
@@ -147,7 +150,8 @@ export async function onRequestGet(context) {
     });
     if (appRes.ok) {
       const app = await appRes.json();
-      if (app.description) globalBio = sanitizeBio(app.description);
+      // keep raw description for preview md; storage still sanitizes on write
+      if (app.description) globalBio = String(app.description).slice(0, 190);
     }
   } catch (_) {}
 
@@ -155,6 +159,7 @@ export async function onRequestGet(context) {
   let avatar_url = globalAvatar;
   let banner_url = globalBanner;
   let bio = globalBio;
+  let enabled = 1;
 
   if (guildId) {
     const memRes = await fetch(
@@ -178,13 +183,15 @@ export async function onRequestGet(context) {
     const stored = await loadStored(env, guildId);
     if (stored) {
       if (stored.name != null && String(stored.name).trim() !== "") name = String(stored.name);
-      if (stored.bio != null) bio = sanitizeBio(stored.bio);
+      if (stored.bio != null) bio = String(stored.bio).slice(0, 190);
       if (stored.avatar_url != null && String(stored.avatar_url).trim() !== "") {
         avatar_url = String(stored.avatar_url);
       }
       if (stored.banner_url != null && String(stored.banner_url).trim() !== "") {
         banner_url = String(stored.banner_url);
       }
+      if (stored.enabled === 0 || stored.enabled === false) enabled = 0;
+      else if (stored.enabled === 1 || stored.enabled === true) enabled = 1;
     }
   }
 
@@ -195,6 +202,9 @@ export async function onRequestGet(context) {
       ok: true,
       guild_id: guildId || null,
       paid,
+      enabled,
+      bot_username: botUsername,
+      bot_discriminator: botDiscriminator,
       name: name || "",
       bio: bio || "",
       avatar_url: avatar_url || "",
@@ -204,6 +214,8 @@ export async function onRequestGet(context) {
         bio: globalBio || "",
         avatar_url: globalAvatar || "",
         banner_url: globalBanner || "",
+        username: botUsername,
+        discriminator: botDiscriminator,
       },
     }),
     { headers: { "content-type": "application/json" } }
@@ -250,8 +262,14 @@ export async function onRequestPost(context) {
   const bio = body.bio != null ? sanitizeBio(body.bio) : null;
   const avatar_url = body.avatar_url != null ? String(body.avatar_url).trim() : null;
   const banner_url = body.banner_url != null ? String(body.banner_url).trim() : null;
+  const enabled =
+    body.enabled === 0 || body.enabled === false
+      ? 0
+      : body.enabled === 1 || body.enabled === true
+        ? 1
+        : null;
 
-  if (avatar_url && !isDiscordCdnUrl(avatar_url)) {
+  if (avatar_url && !avatar_url.startsWith("data:") && !isDiscordCdnUrl(avatar_url)) {
     return new Response(
       JSON.stringify({
         error: "avatar_must_be_discord_cdn",
@@ -260,7 +278,7 @@ export async function onRequestPost(context) {
       { status: 400, headers: { "content-type": "application/json" } }
     );
   }
-  if (banner_url && !isDiscordCdnUrl(banner_url)) {
+  if (banner_url && !banner_url.startsWith("data:") && !isDiscordCdnUrl(banner_url)) {
     return new Response(
       JSON.stringify({
         error: "banner_must_be_discord_cdn",
@@ -307,22 +325,41 @@ export async function onRequestPost(context) {
     bio: bio !== null ? bio : prev.bio || "",
     avatar_url: avatar_url !== null ? avatar_url : prev.avatar_url || "",
     banner_url: banner_url !== null ? banner_url : prev.banner_url || "",
+    enabled: enabled !== null ? enabled : prev.enabled !== 0 ? 1 : 0,
     updated_at: Date.now(),
     updated_by: String(session.id),
   };
   await saveStored(env, guildId, next);
+
+  // sync_pending for bot / Turso consumers
+  try {
+    if (env.STATUS_KV) {
+      let pending = { profile: {} };
+      const pr = await env.STATUS_KV.get("sync_pending");
+      if (pr) pending = { ...pending, ...JSON.parse(pr) };
+      if (!pending.profile) pending.profile = {};
+      pending.profile[guildId] = {
+        enabled: next.enabled,
+        name: next.name,
+        bio: next.bio,
+        avatar_url: next.avatar_url,
+        banner_url: next.banner_url,
+      };
+      pending.updated_at = Date.now();
+      await env.STATUS_KV.put("sync_pending", JSON.stringify(pending));
+    }
+  } catch (_) {}
 
   return new Response(
     JSON.stringify({
       ok: true,
       applied: { nick: nickApplied },
       guild_id: guildId,
+      enabled: next.enabled,
       name: next.name,
       bio: next.bio,
       avatar_url: next.avatar_url,
       banner_url: next.banner_url,
-      note:
-        "Nickname applied when possible. Profile fields stored for web prefill.",
     }),
     { headers: { "content-type": "application/json" } }
   );
