@@ -9186,12 +9186,11 @@ async def gemini_native_search_reply(
     user_text: str,
     image_urls: list[str] | None = None,
 ) -> str | None:
-    """原生 generateContent + google_search；失敗回 None（呼叫端改 Tavily/相容端點）。"""
+    """原生 generateContent + google_search；失敗回 None。"""
     key = os.getenv("GEMINI_API_KEY")
     if not key:
         return None
-    # 型號名不要帶 models/ 前綴以外的路徑錯置
-    model_id = model if model.startswith("models/") else model
+    model_id = model[len("models/"):] if model.startswith("models/") else model
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{model_id}:generateContent?key={key}"
@@ -9199,19 +9198,48 @@ async def gemini_native_search_reply(
     parts = []
     if user_text:
         parts.append({"text": user_text})
-    for u in image_urls or []:
-        # 簡化：只支援 https 圖 URL（Gemini 可 fileData/inline；URL 用 file_uri 視 API 版本）
-        parts.append({"text": f"(image: {u})"})  # 穩妥起見先文字註記；要真看圖再補 inline base64
+
+    for u in (image_urls or [])[:3]:  # 最多 3 張，避免 body 過大
+        u = (u or "").strip()
+        if not u.startswith("http"):
+            continue
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(
+                    u, timeout=aiohttp.ClientTimeout(total=12)
+                ) as r:
+                    if r.status != 200:
+                        continue
+                    raw = await r.read()
+                    if not raw or len(raw) > 7_000_000:
+                        continue
+                    ctype = (r.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
+                    if ctype not in ("image/jpeg", "image/png", "image/webp", "image/gif"):
+                        ctype = "image/jpeg"
+                    import base64
+                    parts.append({
+                        "inline_data": {
+                            "mime_type": ctype,
+                            "data": base64.b64encode(raw).decode("ascii"),
+                        }
+                    })
+        except Exception as img_err:
+            logger.warning(f"[Gemini native] skip image {u[:80]}: {img_err}")
+
+    if not parts:
+        parts.append({"text": user_text or "\u200b"})
 
     body = {
-        "system_instruction": {"parts": [{"text": system}]},
+        "system_instruction": {"parts": [{"text": system or "You are 67+AI in Discord."}]},
         "contents": [{"role": "user", "parts": parts}],
         "tools": [{"google_search": {}}],
         "generationConfig": {"temperature": 0.6, "maxOutputTokens": 800},
     }
     try:
         async with aiohttp.ClientSession() as session:
-            async with session.post(url, json=body, timeout=aiohttp.ClientTimeout(total=45)) as resp:
+            async with session.post(
+                url, json=body, timeout=aiohttp.ClientTimeout(total=45)
+            ) as resp:
                 if resp.status != 200:
                     err = await resp.text()
                     logger.warning(f"[Gemini native search] {resp.status}: {err[:300]}")
@@ -10252,30 +10280,6 @@ async def on_message(message: discord.Message):
                 tool_embeds = []
                 tool_views = []
 
-                # ─── 原生 Gemini + google_search（非 Agent；失敗則走後面 Tavily 已塞好的 context + 三陣營）───
-                if (not use_tools) and os.getenv("GEMINI_API_KEY") and not ai_reply:
-                    try:
-                        # system：從 ai_messages 第一則拿（你組的 system role）
-                        sys_txt = ""
-                        for m in ai_messages:
-                            if m.get("role") == "system":
-                                c = m.get("content") or ""
-                                sys_txt = c if isinstance(c, str) else str(c)
-                                break
-                        native = await gemini_native_search_reply(
-                            "gemini-2.5-flash",  # 或 gemini-3.8-flash，用你帳號還活的
-                            sys_txt or "You are 67+AI in Discord.",
-                            clean_for_model,
-                            image_urls=image_urls if image_urls else None,
-                        )
-                        if native and native.strip():
-                            ai_reply = native.strip()
-                            used_provider = "gemini_native"
-                            has_web_search = True
-                            logger.info("✨ Gemini native search 成功")
-                    except Exception as e:
-                        logger.warning(f"⚠️ Gemini native search 失敗，改走三陣營: {e}")
-
                 # ===========================================================
                 # 🛡️ 三陣營：聊天 NVIDIA→Gemini→Groq；Agent Gemini-lite 優先
                 # ===========================================================
@@ -10346,7 +10350,7 @@ async def on_message(message: discord.Message):
                         except Exception as nv_err:
                             logger.warning(f"⚠️ NVIDIA ({model_name}) 失敗: {nv_err}")
 
-                # ───【Gemini】Agent / 一般聊天同一順序（不因 Agent 掉 lite）───
+                # ───【Gemini】───
                 if os.getenv("GEMINI_API_KEY") and not ai_reply:
                     gemini_models = [
                         "gemini-3.8-flash",
@@ -10356,10 +10360,43 @@ async def on_message(message: discord.Message):
                         "gemini-3.5-flash-lite",
                         "gemini-3.1-flash-lite",
                     ]
-                    
                     tag = "agent" if is_agent else "chat"
+
+                    # 一般聊天 + 有搜尋需求：先走 native（不搶在 NV 前面）
+                    # has_web_search 來自前面 Tavily；若你希望「凡一般聊天都試 native」可改成 True
+                    need_native = (not use_tools) and (bool(has_web_search) or bool(image_urls))
                     for model_name in gemini_models:
                         try:
+                            if need_native and not ai_reply:
+                                sys_txt = ""
+                                for m in ai_messages:
+                                    if m.get("role") == "system":
+                                        c = m.get("content") or ""
+                                        sys_txt = c if isinstance(c, str) else str(c)
+                                        break
+                                logger.info(f"🤖 [{tag}/Gemini native] ({model_name})...")
+                                native = await gemini_native_search_reply(
+                                    model_name,
+                                    sys_txt or "You are 67+AI in Discord.",
+                                    clean_for_model,
+                                    image_urls=image_urls if image_urls else None,
+                                )
+                                if native and native.strip():
+                                    ai_reply = native.strip()
+                                    has_web_search = True
+                                    # ★ 仍算 Gemini，不要 gemini_native
+                                    if model_name in (
+                                        "gemini-3.8-flash",
+                                        "gemini-3.6-flash",
+                                        "gemini-3-flash",
+                                        "gemini-2.5-flash",
+                                    ):
+                                        used_provider = "gemini_loop"
+                                    else:
+                                        used_provider = "gemini_lite"
+                                    logger.info(f"✨ Gemini native ({model_name}) 成功")
+                                    break
+
                             logger.info(f"🤖 [{tag}/Gemini] ({model_name})...")
                             ai_reply, tool_embeds, tool_views = await run_agent_completion(
                                 gemini_client,
@@ -10368,19 +10405,15 @@ async def on_message(message: discord.Message):
                                 message.guild,
                                 message.author,
                                 use_tools,
-                                enable_google_search=(not use_tools),  # ← 新增：一般聊天才開
+                                # 不要再傳 enable_google_search；相容端點無效
                             )
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
                             ):
                                 logger.info(f"✨ Gemini ({model_name}) 成功")
-                                if not use_tools:
-                                    has_web_search = True  # 原生 grounding → 浮水印不要顯示 No internet search
                                 if model_name in (
                                     "gemini-3.8-flash",
-                                    "gemini-3.7-flash",
                                     "gemini-3.6-flash",
-                                    "gemini-3.5-flash",
                                     "gemini-3-flash",
                                     "gemini-2.5-flash",
                                 ):
