@@ -20,7 +20,7 @@ function json(data, status = 200) {
   });
 }
 
-async function queuePending(env, guildId, items) {
+async function queuePending(env, guildId, items, enabled) {
   let pending = { auto_reactions: {}, time_messages: {} };
   try {
     const raw = await env.STATUS_KV.get(PENDING_KEY);
@@ -28,11 +28,14 @@ async function queuePending(env, guildId, items) {
     if (!pending.auto_reactions) pending.auto_reactions = {};
     if (!pending.time_messages) pending.time_messages = {};
   } catch (_) {}
-  pending.time_messages[guildId] = items.map((r) => ({
-    time: r.time,
-    channel_id: r.channel_id,
-    message: r.message,
-  }));
+  pending.time_messages[guildId] = {
+    enabled: enabled ? 1 : 0,
+    items: items.map((r) => ({
+      time: r.time,
+      channel_id: r.channel_id,
+      message: r.message,
+    })),
+  };
   pending.updated_at = Date.now();
   await env.STATUS_KV.put(PENDING_KEY, JSON.stringify(pending));
 }
@@ -47,17 +50,21 @@ export async function onRequestGet(context) {
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
   if (!env.STATUS_KV) {
-    return json({ ok: true, guild_id: guildId, items: [], warning: "no_kv" });
+    return json({ ok: true, guild_id: guildId, enabled: 1, items: [], warning: "no_kv" });
   }
 
   try {
     const raw = await env.STATUS_KV.get(kvKey(guildId));
     let items = [];
+    let enabled = 1;
     if (raw) {
       const parsed = JSON.parse(raw);
       items = Array.isArray(parsed?.items) ? parsed.items : Array.isArray(parsed) ? parsed : [];
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        if (parsed.enabled === 0 || parsed.enabled === false) enabled = 0;
+      }
     }
-    return json({ ok: true, guild_id: guildId, items });
+    return json({ ok: true, guild_id: guildId, enabled, items });
   } catch (e) {
     return json({ error: "kv_read_failed", message: String(e) }, 500);
   }
@@ -78,6 +85,8 @@ export async function onRequestPost(context) {
   const guildId = String(body.guild_id || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
+  const enabled = body.enabled === 0 || body.enabled === false ? 0 : 1;
+
   let items = Array.isArray(body.items) ? body.items : [];
   items = items
     .map((r, i) => ({
@@ -94,13 +103,14 @@ export async function onRequestPost(context) {
 
   try {
     const payload = {
+      enabled,
       items,
       updated_at: Date.now(),
       updated_by: String(session.id),
     };
     await env.STATUS_KV.put(kvKey(guildId), JSON.stringify(payload));
-    await queuePending(env, guildId, items);
-    return json({ ok: true, guild_id: guildId, items });
+    await queuePending(env, guildId, items, enabled);
+    return json({ ok: true, guild_id: guildId, enabled, items });
   } catch (e) {
     return json({ error: "kv_write_failed", message: String(e) }, 500);
   }

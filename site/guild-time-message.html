@@ -1,338 +1,167 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Time message · 67</title>
-  <meta name="theme-color" content="#f7b0b8" />
-  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-  <link rel="icon" href="/67-logo.png" type="image/png" />
-  <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
-  <link rel="stylesheet" href="/shared-nav.css" />
-  <style>
-    :root {
-      --nav: #f7b0b8; --nav-text: #2a1f20; --bg0: #1a0508; --btn: #5b4dff; --btn-hover: #6e63ff;
-      --text: #e8eaed; --muted: #9aa0a6; --card: #16181d; --line: #2a2d36;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body {
-      min-height: 100%; min-height: 100dvh; font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
-      background: radial-gradient(120% 90% at 50% 15%, #3a1018 0%, var(--bg0) 50%, #0a0204 100%);
-      background-attachment: fixed; background-color: #0a0204;
-    }
-    h1 { font-family: Chillax, system-ui, sans-serif; font-size: 1.35rem; color: #fff; margin-bottom: 4px; }
-    a { color: inherit; text-decoration: none; }
-    .wrap { max-width: 640px; margin: 0 auto; padding: 20px 16px 120px; }
-    .sub { color: var(--muted); font-size: .9rem; margin-bottom: 20px; }
-    .card {
-      background: var(--card); border: 1px solid var(--line); border-radius: 14px;
-      padding: 16px; margin-bottom: 14px;
-    }
-    .field-label { font-size: .85rem; font-weight: 600; color: #fff; margin-bottom: 8px; display: block; }
-    input[type=text], select, textarea {
-      width: 100%; background: #0e1014; border: 1px solid var(--line); border-radius: 10px;
-      color: var(--text); padding: 10px 12px; font: inherit; margin-bottom: 12px;
-    }
-    textarea { min-height: 88px; resize: vertical; }
-    .hint { font-size: .78rem; color: var(--muted); line-height: 1.4; margin-bottom: 8px; }
-    .row-list { display: flex; flex-direction: column; gap: 8px; }
-    .rule {
-      display: flex; align-items: flex-start; gap: 10px; padding: 12px;
-      background: #12151a; border: 1px solid var(--line); border-radius: 10px;
-    }
-    .rule-body { flex: 1; min-width: 0; }
-    .rule-time { font-weight: 600; color: #fff; }
-    .rule-ch { font-size: .82rem; color: var(--muted); margin-top: 2px; }
-    .rule-msg { font-size: .88rem; color: #c8ccd2; margin-top: 6px; white-space: pre-wrap; word-break: break-word; }
-    .rule-del {
-      border: none; background: #2a1a1e; color: #ff8aa0; width: 36px; height: 36px;
-      border-radius: 8px; cursor: pointer; flex-shrink: 0;
-    }
-    .empty { color: var(--muted); font-size: .9rem; padding: 8px 0; }
-    .btn {
-      border: none; border-radius: 10px; padding: 10px 18px; font-weight: 600;
-      cursor: pointer; background: var(--btn); color: #fff; font: inherit;
-    }
-    .btn:hover { background: var(--btn-hover); }
-    .btn:disabled { opacity: .5; cursor: not-allowed; }
-    .loading-box {
-      display: flex; flex-direction: column; align-items: center; justify-content: center;
-      gap: 12px; padding: 48px 16px; color: var(--muted); font-size: .95rem;
-    }
-    #loadingBox[hidden], .loading-box[hidden], #mainContent[hidden] { display: none !important; }
-    .spinner {
-      width: 28px; height: 28px; border: 3px solid #2a2d36; border-top-color: #f7b0b8;
-      border-radius: 50%; animation: spin .7s linear infinite;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    .unsaved-bar{
-      position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);
-      width:min(720px,calc(100% - 24px));
-      display:flex;align-items:center;justify-content:space-between;gap:16px;
-      padding:12px 16px 12px 20px;background:#1e1f22;color:#dbdee1;border-radius:8px;
-      box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;
-      opacity:0;visibility:hidden;pointer-events:none;
-      transition:opacity .22s ease,transform .22s ease,visibility .22s;
-    }
-    .unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
-    .unsaved-msg{font-size:.95rem;font-weight:500;color:#fff;min-width:0}
-    .unsaved-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
-    .unsaved-reset{border:none;background:transparent;color:#00a8fc;font:inherit;font-weight:500;font-size:.9rem;cursor:pointer;padding:8px 12px}
-    .unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;font-size:.9rem;cursor:pointer;white-space:nowrap}
-    .unsaved-save:disabled{opacity:.55;cursor:not-allowed}
-    .toast {
-      position: fixed; bottom: 88px; left: 50%; transform: translateX(-50%);
-      background: #1e2a1e; border: 1px solid #3d5a3d; color: #b6f0b6;
-      padding: 10px 16px; border-radius: 10px; font-size: .9rem; display: none; z-index: 60; max-width: 90%;
-    }
-    .toast.show { display: block; }
-    .toast.err { background: #2a1a1e; border-color: #5a3038; color: #ffb0b8; }
-  </style>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Time message · 67</title>
+<meta name="theme-color" content="#f7b0b8" />
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+<link rel="icon" href="/67-logo.png" type="image/png" />
+<link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
+<link rel="stylesheet" href="/shared-nav.css" />
+<link rel="stylesheet" href="/tap-reset.css" />
+<style>
+:root{--nav:#f7b0b8;--bg0:#1a0508;--text:#e8eaed;--muted:#9aa0a6;--card:#1a1d24;--line:#2a2d36;--btn:#5865f2}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
+h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:0}
+.wrap{max-width:560px;margin:0 auto;padding:20px 16px 140px}
+.title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+.sys-switch{position:relative;width:48px;height:28px;flex-shrink:0}
+.sys-switch input{opacity:0;width:0;height:0;position:absolute}
+.sys-switch .track{position:absolute;inset:0;background:#3a3d46;border-radius:999px;transition:background .25s;cursor:pointer}
+.sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s}
+.sys-switch input:checked+.track{background:#248046}
+.sys-switch input:checked+.track::after{transform:translateX(20px)}
+.sub{color:var(--muted);font-size:.9rem;margin-bottom:16px}
+.loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
+.spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#loadingBox[hidden],#mainContent[hidden]{display:none!important}
+.sched-card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 14px 18px;opacity:1;filter:grayscale(0);transition:opacity .38s ease,filter .38s ease}
+.sched-card.is-disabled{opacity:.42;filter:grayscale(1);pointer-events:none;user-select:none}
+.sched-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.sched-title{font-size:1rem;font-weight:600;color:#c8ccd2}
+.btn-add{width:40px;height:40px;border:none;border-radius:12px;background:#5865f2;color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:28px;line-height:1;box-shadow:0 4px 12px rgba(88,101,242,.35)}
+.btn-add:active{transform:scale(.96)}
+.list{display:flex;flex-direction:column;gap:10px;min-height:48px}
+.item{display:flex;align-items:center;gap:10px;padding:12px 12px 12px 14px;background:#12151a;border:1px solid #2f333c;border-radius:12px}
+.item-body{flex:1;min-width:0}
+.item-msg{font-weight:600;color:#fff;font-size:.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item-meta{font-size:.8rem;color:var(--muted);margin-top:4px}
+.item-actions{display:flex;gap:8px;flex-shrink:0}
+.icon-btn{width:36px;height:36px;border:none;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:#fff}
+.icon-btn .material-symbols-outlined{font-size:20px;line-height:1}
+.icon-edit{background:#5865f2}
+.icon-del{background:#ed4245}
+.empty{color:var(--muted);font-size:.9rem;padding:12px 4px}
+.modal-root{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:16px;visibility:hidden;pointer-events:none;transition:visibility 0s linear .24s}
+.modal-root.open{visibility:visible;pointer-events:auto;transition:visibility 0s linear 0s}
+.modal-backdrop{position:absolute;inset:0;z-index:0;background:rgba(10,2,4,.58);opacity:0;-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0);transition:opacity .24s ease,backdrop-filter .24s ease,-webkit-backdrop-filter .24s ease}
+.modal-root.open .modal-backdrop{opacity:1;-webkit-backdrop-filter:blur(24px) saturate(1.2);backdrop-filter:blur(24px) saturate(1.2)}
+.modal-sheet{position:relative;z-index:1;width:min(400px,100%);background:#313338;border-radius:14px;padding:18px 16px 16px;box-shadow:0 16px 48px rgba(0,0,0,.5);transform:translateY(14px) scale(.97);opacity:0;transition:transform .24s cubic-bezier(.2,.8,.2,1),opacity .24s ease;max-height:min(85dvh,560px);overflow:auto}
+.modal-root.open .modal-sheet{transform:translateY(0) scale(1);opacity:1}
+.modal-title{font-size:1.05rem;font-weight:700;color:#fff;margin-bottom:14px}
+.field-label{font-size:.82rem;font-weight:600;color:#b5bac1;margin-bottom:6px;display:block}
+.modal-sheet input[type=text],.modal-sheet input[type=time],.modal-sheet select,.modal-sheet textarea{width:100%;background:#1e1f22;border:1px solid #1e1f22;border-radius:8px;color:#dbdee1;padding:10px 12px;font:inherit;outline:none;margin-bottom:12px}
+.modal-sheet input:focus,.modal-sheet select:focus,.modal-sheet textarea:focus{border-color:#5865f2}
+.modal-sheet textarea{min-height:100px;resize:vertical}
+.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:6px;flex-wrap:wrap}
+.btn-ghost{border:none;background:transparent;color:#00a8fc;font:inherit;font-weight:500;padding:8px 12px;cursor:pointer}
+.btn-primary{border:none;background:#248046;color:#fff;font:inherit;font-weight:600;padding:8px 14px;border-radius:6px;cursor:pointer}
+.btn-secondary{border:none;background:#4e5058;color:#fff;font:inherit;font-weight:500;padding:8px 14px;border-radius:6px;cursor:pointer}
+.btn-danger{border:none;background:#ed4245;color:#fff;font:inherit;font-weight:600;padding:8px 14px;border-radius:6px;cursor:pointer}
+body.modal-open{overflow:hidden}
+.unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;background:#1e1f22;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
+.unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
+.unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+.unsaved-save:disabled{opacity:.55;cursor:not-allowed}
+.unsaved-reset{border:none;background:transparent;color:#00a8fc;font:inherit;cursor:pointer;padding:8px}
+.toast{position:fixed;bottom:88px;left:50%;transform:translateX(-50%);background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;padding:10px 16px;border-radius:10px;font-size:.9rem;display:none;z-index:90;max-width:90%}
+.toast.show{display:block}.toast.err{background:#2a1a1e;border-color:#5a3038;color:#ffb0b8}
+</style>
 </head>
 <body class="is-logged-in">
-  <div id="nav-root"></div>
-  <div class="wrap">
+<div id="nav-root"></div>
+<div class="wrap">
+  <div class="title-row">
     <h1>Time message</h1>
-    <p class="sub" id="guildLabel">Loading…</p>
-
-    <div id="loadingBox" class="card loading-box">
-      <div class="spinner" aria-hidden="true"></div>
-      <span>Loading schedules…</span>
-    </div>
-
-    <div id="mainContent" hidden>
-      <div class="card">
-        <label class="field-label" for="f-time">Time (HH:MM)</label>
-        <input type="text" id="f-time" maxlength="8" placeholder="e.g. 09:30 or 21:00" inputmode="numeric" />
-        <label class="field-label" for="f-channel">Channel</label>
-        <select id="f-channel"><option value="">Loading channels…</option></select>
-        <label class="field-label" for="f-message">Message</label>
-        <textarea id="f-message" maxlength="2000" placeholder="Text to post at that time"></textarea>
-        <p class="hint">Bot posts when the clock matches (same as /settings Time message). Use HH:MM.</p>
-        <button type="button" class="btn" id="btnAdd">Add schedule</button>
+    <label class="sys-switch" title="Enable time messages" id="sysSwitchWrap" hidden>
+      <input type="checkbox" id="sysEnabled" /><span class="track"></span>
+    </label>
+  </div>
+  <p class="sub" id="guildLabel">Loading…</p>
+  <div id="loadingBox" class="loading-box"><div class="spinner"></div><span>Loading schedules…</span></div>
+  <div id="mainContent" hidden>
+    <div class="sched-card" id="schedCard">
+      <div class="sched-head">
+        <span class="sched-title">Scheduled</span>
+        <button type="button" class="btn-add" id="btnAdd" aria-label="Add schedule">+</button>
       </div>
-
-      <div class="card">
-        <div class="field-label">Schedules</div>
-        <div class="row-list" id="list"></div>
-      </div>
+      <div class="list" id="list"></div>
     </div>
   </div>
-
-  <div class="unsaved-bar" id="unsavedBar" aria-live="polite">
-    <span class="unsaved-msg">Careful – you have unsaved changes!</span>
-    <div class="unsaved-actions">
-      <button type="button" class="unsaved-reset" id="btnReset">Reset</button>
-      <button type="button" class="unsaved-save" id="btnSave">Save Changes</button>
+</div>
+<div class="modal-root" id="editModal" aria-hidden="true">
+  <div class="modal-backdrop" id="editBackdrop"></div>
+  <div class="modal-sheet" role="dialog" aria-modal="true">
+    <div class="modal-title" id="editTitle">Add schedule</div>
+    <label class="field-label" for="f-time">Time</label>
+    <input type="time" id="f-time" step="60" />
+    <label class="field-label" for="f-channel">Channel</label>
+    <select id="f-channel"><option value="">Loading…</option></select>
+    <label class="field-label" for="f-message">Message</label>
+    <textarea id="f-message" maxlength="2000" placeholder="Text to post at that time"></textarea>
+    <div class="modal-actions">
+      <button type="button" class="btn-secondary" id="editCancel">Cancel</button>
+      <button type="button" class="btn-primary" id="editDone">Done</button>
     </div>
   </div>
-  <div class="toast" id="toast"></div>
-  <script src="/shared-nav.js"></script>
-  <script>
-    const params = new URLSearchParams(location.search);
-    const guildId = params.get("id") || "";
-    const guildName = params.get("name") || "Server";
-    const guildIcon = params.get("icon") || "";
-    let items = [];
-    let saved = [];
-    let channels = [];
-
-    function toast(msg, isErr) {
-      const t = document.getElementById("toast");
-      t.textContent = msg;
-      t.classList.toggle("err", !!isErr);
-      t.classList.add("show");
-      setTimeout(function () { t.classList.remove("show"); }, 2400);
-    }
-
-    function snap(arr) { return JSON.stringify(arr || []); }
-    function isDirty() { return snap(items) !== snap(saved); }
-    function updateBar() {
-      document.getElementById("unsavedBar").classList.toggle("show", isDirty());
-    }
-
-    function channelLabel(id) {
-      var c = channels.find(function (x) { return String(x.id) === String(id); });
-      return c ? ("#" + c.name) : ("#" + id);
-    }
-
-    function normalizeTime(t) {
-      t = String(t || "").trim();
-      var m = t.match(/^(\d{1,2}):(\d{2})$/);
-      if (!m) return "";
-      var h = Number(m[1]), min = Number(m[2]);
-      if (h < 0 || h > 23 || min < 0 || min > 59) return "";
-      return (h < 10 ? "0" : "") + h + ":" + (min < 10 ? "0" : "") + min;
-    }
-
-    function render() {
-      var list = document.getElementById("list");
-      list.innerHTML = "";
-      if (!items.length) {
-        list.innerHTML = '<p class="empty">No schedules yet.</p>';
-        updateBar();
-        return;
-      }
-      items.forEach(function (r, i) {
-        var div = document.createElement("div");
-        div.className = "rule";
-        div.innerHTML =
-          '<div class="rule-body">' +
-          '<div class="rule-time"></div>' +
-          '<div class="rule-ch"></div>' +
-          '<div class="rule-msg"></div></div>' +
-          '<button type="button" class="rule-del" data-i="' + i + '" aria-label="Delete">×</button>';
-        div.querySelector(".rule-time").textContent = r.time || "?";
-        div.querySelector(".rule-ch").textContent = channelLabel(r.channel_id);
-        div.querySelector(".rule-msg").textContent = r.message || "";
-        list.appendChild(div);
-      });
-      updateBar();
-    }
-
-    function showMain() {
-      var box = document.getElementById("loadingBox");
-      var main = document.getElementById("mainContent");
-      box.hidden = true;
-      box.style.display = "none";
-      main.hidden = false;
-      main.style.display = "";
-    }
-
-    function fillChannelSelect() {
-      var sel = document.getElementById("f-channel");
-      sel.innerHTML = "";
-      if (!channels.length) {
-        sel.innerHTML = '<option value="">No text channels (or failed to load)</option>';
-        return;
-      }
-      sel.innerHTML = '<option value="">Select channel…</option>';
-      channels.forEach(function (c) {
-        var o = document.createElement("option");
-        o.value = c.id;
-        o.textContent = "#" + c.name;
-        sel.appendChild(o);
-      });
-    }
-
-    document.getElementById("list").onclick = function (e) {
-      var btn = e.target.closest(".rule-del");
-      if (!btn) return;
-      items.splice(Number(btn.dataset.i), 1);
-      render();
-    };
-
-    document.getElementById("btnAdd").onclick = function () {
-      var time = normalizeTime(document.getElementById("f-time").value);
-      var channel_id = document.getElementById("f-channel").value.trim();
-      var message = document.getElementById("f-message").value.trim();
-      if (!time) { toast("Time must be HH:MM (0–23)", true); return; }
-      if (!channel_id) { toast("Pick a channel", true); return; }
-      if (!message) { toast("Message required", true); return; }
-      items.push({ time: time, channel_id: channel_id, message: message });
-      document.getElementById("f-time").value = "";
-      document.getElementById("f-message").value = "";
-      render();
-    };
-
-    document.getElementById("btnReset").onclick = function () {
-      items = JSON.parse(JSON.stringify(saved));
-      render();
-    };
-
-    document.getElementById("btnSave").onclick = async function () {
-      if (!guildId) { toast("Missing server id", true); return; }
-      var btn = document.getElementById("btnSave");
-      btn.disabled = true;
-      try {
-        var res = await fetch("/api/time-messages", {
-          method: "POST",
-          credentials: "include",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ guild_id: guildId, items: items }),
-        });
-        var data = await res.json().catch(function () { return {}; });
-        if (!res.ok) {
-          toast(data.message || data.error || "Save failed", true);
-        } else {
-          items = Array.isArray(data.items) ? data.items : items;
-          saved = JSON.parse(JSON.stringify(items));
-          render();
-          toast("Saved");
-        }
-      } catch (e) {
-        toast("Network error", true);
-      }
-      btn.disabled = false;
-    };
-
-    (async function () {
-      var me = {};
-      try {
-        if (window.Nav67 && Nav67.mount) {
-          me = (await Nav67.mount({
-            mode: "guild",
-            guildId: guildId,
-            guildIcon: guildIcon,
-            guildName: guildName,
-            pageTitle: "Time message",
-          })) || {};
-        }
-      } catch (e) {}
-      if (!me.loggedIn) {
-        location.href = "/api/me?go=login";
-        return;
-      }
-
-      if (!guildId) {
-        document.getElementById("guildLabel").textContent = "Missing server id";
-        document.getElementById("loadingBox").innerHTML =
-          "<span>Missing server id — go back to Dashboard</span>";
-        return;
-      }
-
-      document.getElementById("guildLabel").textContent =
-        guildName + " · " + guildId + " · loading";
-
-      try {
-        var resTm = await fetch("/api/time-messages?guild_id=" + encodeURIComponent(guildId), {
-          cache: "no-store", credentials: "include",
-        });
-        var dataTm = await resTm.json().catch(function () { return {}; });
-
-        if (!resTm.ok) {
-          document.getElementById("guildLabel").textContent =
-            guildName + " · could not load (" + (dataTm.error || resTm.status) + ")";
-          document.getElementById("loadingBox").innerHTML =
-            "<span>Could not load schedules (" + (dataTm.error || resTm.status) + ")</span>";
-          return;
-        }
-
-        try {
-          var resCh = await fetch("/api/guild-resources?guild_id=" + encodeURIComponent(guildId), {
-            cache: "no-store", credentials: "include",
-          });
-          var dataCh = await resCh.json().catch(function () { return {}; });
-          channels = Array.isArray(dataCh.channels) ? dataCh.channels : [];
-        } catch (_) {
-          channels = [];
-        }
-        fillChannelSelect();
-
-        items = Array.isArray(dataTm.items) ? dataTm.items : [];
-        saved = JSON.parse(JSON.stringify(items));
-        document.getElementById("guildLabel").textContent =
-          guildName + " · " + guildId + " · loaded";
-        showMain();
-        render();
-      } catch (e) {
-        document.getElementById("guildLabel").textContent = guildName + " · load failed";
-        document.getElementById("loadingBox").innerHTML =
-          "<span>Network error while loading: " + e + "</span>";
-      }
-    })();
-  </script>
+</div>
+<div class="modal-root" id="delModal" aria-hidden="true">
+  <div class="modal-backdrop" id="delBackdrop"></div>
+  <div class="modal-sheet" role="dialog" aria-modal="true">
+    <div class="modal-title">Delete schedule?</div>
+    <p style="color:#b5bac1;font-size:.9rem;line-height:1.4;margin-bottom:14px" id="delHint">This cannot be undone until you save.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn-secondary" id="delCancel">Cancel</button>
+      <button type="button" class="btn-danger" id="delConfirm">Delete</button>
+    </div>
+  </div>
+</div>
+<div class="unsaved-bar" id="unsavedBar">
+  <span>Careful – you have unsaved changes!</span>
+  <div>
+    <button type="button" class="unsaved-reset" id="btnReset">Reset</button>
+    <button type="button" class="unsaved-save" id="btnSave">Save Changes</button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/shared-nav.js"></script>
+<script>
+const params=new URLSearchParams(location.search);
+const guildId=params.get("id")||"";
+const guildName=params.get("name")||"Server";
+const guildIcon=params.get("icon")||"";
+let items=[];let savedItems=[];let enabled=1;let savedEnabled=1;let channels=[];let editIndex=-1;let delIndex=-1;
+const tzLabel=(function(){try{const off=-new Date().getTimezoneOffset()/60;const s=(off>=0?"+":"")+off;return "GMT"+s;}catch(e){return "local";}})();
+function toast(msg,err){const t=document.getElementById("toast");t.textContent=msg;t.classList.toggle("err",!!err);t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2600);}
+function snap(){return JSON.stringify({enabled,items});}
+function isDirty(){return snap()!==JSON.stringify({enabled:savedEnabled,items:savedItems});}
+function updateBar(){document.getElementById("unsavedBar").classList.toggle("show",isDirty());}
+function paintEnabled(){document.getElementById("sysEnabled").checked=Number(enabled)!==0;document.getElementById("schedCard").classList.toggle("is-disabled",Number(enabled)===0);}
+function channelLabel(id){const c=channels.find(x=>String(x.id)===String(id));return c?("#"+c.name):("#"+id);}
+function truncate(s,n){s=String(s||"");return s.length>n?s.slice(0,n-1)+"…":s;}
+function normalizeTime(t){t=String(t||"").trim();let m=t.match(/^(\d{1,2}):(\d{2})/);if(!m)return"";const h=Number(m[1]),min=Number(m[2]);if(h<0||h>23||min<0||min>59)return"";return (h<10?"0":"")+h+":"+(min<10?"0":"")+min;}
+function render(){const list=document.getElementById("list");list.innerHTML="";if(!items.length){list.innerHTML='<p class="empty">No schedules yet. Tap + to add.</p>';}else{items.forEach((r,i)=>{const div=document.createElement("div");div.className="item";div.innerHTML='<div class="item-body"><div class="item-msg"></div><div class="item-meta"></div></div><div class="item-actions"><button type="button" class="icon-btn icon-edit" data-edit="'+i+'" aria-label="Edit"><span class="material-symbols-outlined">edit</span></button><button type="button" class="icon-btn icon-del" data-del="'+i+'" aria-label="Delete"><span class="material-symbols-outlined">delete</span></button></div>';div.querySelector(".item-msg").textContent=truncate(r.message,28);div.querySelector(".item-meta").textContent=(r.time||"??:??")+" "+tzLabel+"  |  "+channelLabel(r.channel_id);list.appendChild(div);});}paintEnabled();updateBar();}
+function openModal(rootId){const root=document.getElementById(rootId);root.classList.add("open");root.setAttribute("aria-hidden","false");document.body.classList.add("modal-open");}
+function closeModal(rootId){const root=document.getElementById(rootId);root.classList.remove("open");root.setAttribute("aria-hidden","true");if(!document.getElementById("editModal").classList.contains("open")&&!document.getElementById("delModal").classList.contains("open")){document.body.classList.remove("modal-open");}}
+function openEdit(index){editIndex=index;const isNew=index<0;document.getElementById("editTitle").textContent=isNew?"Add schedule":"Edit schedule";const r=isNew?{time:"",channel_id:"",message:""}:items[index];document.getElementById("f-time").value=r.time||"";document.getElementById("f-message").value=r.message||"";const sel=document.getElementById("f-channel");if(r.channel_id){let found=false;for(const o of sel.options){if(o.value===String(r.channel_id)){found=true;break;}}sel.value=found?String(r.channel_id):"";}else sel.value="";openModal("editModal");}
+function fillChannelSelect(){const sel=document.getElementById("f-channel");sel.innerHTML="";if(!channels.length){sel.innerHTML='<option value="">No text channels</option>';return;}sel.innerHTML='<option value="">Select channel…</option>';channels.forEach(c=>{const o=document.createElement("option");o.value=c.id;o.textContent="#"+c.name;sel.appendChild(o);});}
+document.getElementById("list").addEventListener("click",e=>{const ed=e.target.closest("[data-edit]");if(ed){openEdit(Number(ed.getAttribute("data-edit")));return;}const del=e.target.closest("[data-del]");if(del){delIndex=Number(del.getAttribute("data-del"));const r=items[delIndex];document.getElementById("delHint").textContent="Remove “"+truncate(r&&r.message,40)+"”? Unsaved until you press Save.";openModal("delModal");}});
+document.getElementById("btnAdd").onclick=()=>{if(!enabled){toast("Turn on Time message first",true);return;}openEdit(-1);};
+document.getElementById("editCancel").onclick=()=>closeModal("editModal");
+document.getElementById("editBackdrop").onclick=()=>closeModal("editModal");
+document.getElementById("editDone").onclick=()=>{const time=normalizeTime(document.getElementById("f-time").value);const channel_id=document.getElementById("f-channel").value.trim();const message=document.getElementById("f-message").value.trim();if(!time){toast("Pick a valid time",true);return;}if(!channel_id){toast("Pick a channel",true);return;}if(!message){toast("Message required",true);return;}const row={time,channel_id,message};if(editIndex>=0)items[editIndex]=row;else items.push(row);closeModal("editModal");render();};
+document.getElementById("delCancel").onclick=()=>closeModal("delModal");
+document.getElementById("delBackdrop").onclick=()=>closeModal("delModal");
+document.getElementById("delConfirm").onclick=()=>{if(delIndex>=0){items.splice(delIndex,1);delIndex=-1;}closeModal("delModal");render();};
+document.getElementById("sysEnabled").addEventListener("change",function(){enabled=this.checked?1:0;paintEnabled();updateBar();});
+document.getElementById("btnReset").onclick=()=>{items=JSON.parse(JSON.stringify(savedItems));enabled=savedEnabled;render();};
+document.getElementById("btnSave").onclick=async()=>{if(!guildId){toast("Missing server id",true);return;}const btn=document.getElementById("btnSave");btn.disabled=true;try{const res=await fetch("/api/time-messages",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({guild_id:guildId,enabled,items})});const data=await res.json().catch(()=>({}));if(!res.ok)toast(data.message||data.error||"Save failed",true);else{items=Array.isArray(data.items)?data.items:items;if(data.enabled!=null)enabled=data.enabled?1:0;savedItems=JSON.parse(JSON.stringify(items));savedEnabled=enabled;render();toast("Saved");}}catch(e){toast("Network error",true);}btn.disabled=false;};
+(async function init(){let me={};try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Time message"}))||{};}catch(e){}if(!me.loggedIn){location.href="/api/me?go=login";return;}if(!guildId){document.getElementById("guildLabel").textContent="Missing server id";document.getElementById("loadingBox").innerHTML="<span>Missing server id</span>";return;}document.getElementById("guildLabel").textContent=guildName+" · loading";try{const [resTm,resCh]=await Promise.all([fetch("/api/time-messages?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"}),fetch("/api/guild-resources?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"})]);const dataTm=await resTm.json().catch(()=>({}));const dataCh=await resCh.json().catch(()=>({}));if(!resTm.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(dataTm.error||resTm.status)+")</span>";return;}channels=Array.isArray(dataCh.channels)?dataCh.channels:[];fillChannelSelect();items=Array.isArray(dataTm.items)?dataTm.items:[];enabled=dataTm.enabled===0||dataTm.enabled===false?0:1;savedItems=JSON.parse(JSON.stringify(items));savedEnabled=enabled;document.getElementById("sysSwitchWrap").hidden=false;document.getElementById("loadingBox").hidden=true;document.getElementById("mainContent").hidden=false;document.getElementById("guildLabel").textContent=guildName+" · loaded";render();}catch(e){document.getElementById("loadingBox").innerHTML="<span>Network error</span>";}})();
+</script>
 </body>
 </html>
