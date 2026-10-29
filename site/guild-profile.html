@@ -67,11 +67,39 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .bio-hit strong{font-weight:700;color:#fff}
 .bio-hit em{font-style:italic}
 .locked-banner{margin-bottom:14px;padding:12px 14px;border-radius:10px;background:#2a1a1e;border:1px solid #5a3038;color:#ffb0b8;font-size:.88rem;line-height:1.4}
-.modal-root{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:16px;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s ease,visibility .18s}
-.modal-root.open{opacity:1;visibility:visible;pointer-events:auto}
-.modal-backdrop{position:fixed;inset:0;background:rgba(10,2,4,.62);-webkit-backdrop-filter:blur(28px) saturate(1.25);backdrop-filter:blur(28px) saturate(1.25)}
-@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.modal-backdrop{background:rgba(10,2,4,.88)}}
-.modal-sheet{position:relative;z-index:1;width:min(400px,100%);background:#313338;border-radius:12px;padding:16px;box-shadow:0 16px 48px rgba(0,0,0,.5);transform:translateY(12px) scale(.98);opacity:0;transition:transform .2s cubic-bezier(.2,.8,.2,1),opacity .18s ease;max-height:min(85dvh,640px);overflow:auto}
+.modal-root{
+  position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:16px;
+  visibility:hidden;pointer-events:none;
+  transition:visibility 0s linear .24s;
+}
+.modal-root.open{
+  visibility:visible;pointer-events:auto;
+  transition:visibility 0s linear 0s;
+}
+.modal-backdrop{
+  position:absolute;inset:0;z-index:0;
+  background:rgba(10,2,4,.58);
+  opacity:0;
+  -webkit-backdrop-filter:blur(0) saturate(1);
+  backdrop-filter:blur(0) saturate(1);
+  transition:opacity .24s ease,backdrop-filter .24s ease,-webkit-backdrop-filter .24s ease;
+}
+.modal-root.open .modal-backdrop{
+  opacity:1;
+  -webkit-backdrop-filter:blur(24px) saturate(1.2);
+  backdrop-filter:blur(24px) saturate(1.2);
+}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .modal-backdrop{background:rgba(10,2,4,.88)}
+}
+.modal-sheet{
+  position:relative;z-index:1;width:min(400px,100%);background:#313338;border-radius:12px;padding:16px;
+  box-shadow:0 16px 48px rgba(0,0,0,.5);
+  transform:translateY(14px) scale(.97);opacity:0;
+  transition:transform .24s cubic-bezier(.2,.8,.2,1),opacity .24s ease;
+  max-height:min(85dvh,640px);overflow:auto;
+  will-change:transform,opacity;
+}
 .modal-root.open .modal-sheet{transform:translateY(0) scale(1);opacity:1}
 .modal-title{font-size:1rem;font-weight:700;color:#fff;margin-bottom:6px}
 .modal-desc{font-size:.8rem;color:#b5bac1;margin-bottom:12px;line-height:1.4}
