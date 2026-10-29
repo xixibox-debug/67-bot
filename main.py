@@ -2226,13 +2226,16 @@ async def run_agent_completion(
     if use_tools:
         base_kwargs["tools"] = AGENT_TOOLS
 
+    m = (model or "").lower()
+    is_nv_family = any(k in m for k in _NV_FAMILY_KEYS)
+
     # 關閉思考的參數：被模型拒絕（400/422）就依序降級重試
     variants = [{}]
     if is_nv_family:
         ml = m  # 上面已有 m = (model or "").lower()
         if "glm" in ml:
-            # 5.3-Flash 不能 disabled，只能 low
             variants = [
+                {"thinking": {"type": "disabled"}},
                 {"thinking": {"type": "enabled"}, "reasoning_effort": "low"},
                 {
                     "chat_template_kwargs": {"reasoning_effort": "low"},
@@ -2249,6 +2252,12 @@ async def run_agent_completion(
                         "enable_thinking": False,
                     },
                     "reasoning_effort": "none",
+                },
+                {
+                    "chat_template_kwargs": {
+                        "thinking": False,
+                        "enable_thinking": False,
+                    },
                 },
                 {},
             ]
