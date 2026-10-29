@@ -49,7 +49,8 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .status-dot.offline{background:var(--dc-gray)}
 .avatar-hit .edit-hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);opacity:0;transition:opacity .2s;color:#fff;font-size:.7rem;font-weight:600;border-radius:50%;z-index:1}
 .avatar-hit:hover .edit-hint{opacity:1}
-.name-hit{margin-top:12px;cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:8px 10px;display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;background:transparent;max-width:100%}
+.name-row{margin-top:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.name-hit{cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:6px 10px;display:inline-flex;align-items:center;background:transparent;max-width:calc(100% - 56px)}
 .name-hit:hover{border-color:#5865f2}
 .p-name{font-weight:700;font-size:1.25rem;color:#fff;line-height:1.2}
 .app-badge{font-size:.7rem;font-weight:600;background:#5865f2;color:#fff;padding:1px 6px;border-radius:4px;line-height:1.4}
@@ -66,10 +67,11 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .bio-hit strong{font-weight:700;color:#fff}
 .bio-hit em{font-style:italic}
 .locked-banner{margin-bottom:14px;padding:12px 14px;border-radius:10px;background:#2a1a1e;border:1px solid #5a3038;color:#ffb0b8;font-size:.88rem;line-height:1.4}
-.modal-root{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:16px;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s ease,visibility .18s}
+.modal-root{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:16px;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s ease,visibility .18s}
 .modal-root.open{opacity:1;visibility:visible;pointer-events:auto}
-.modal-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.45);backdrop-filter:blur(18px) saturate(1.1);-webkit-backdrop-filter:blur(18px) saturate(1.1)}
-.modal-sheet{position:relative;width:min(400px,100%);background:#313338;border-radius:12px;padding:16px;box-shadow:0 16px 48px rgba(0,0,0,.5);transform:translateY(12px) scale(.98);opacity:0;transition:transform .2s cubic-bezier(.2,.8,.2,1),opacity .18s ease;max-height:min(85dvh,640px);overflow:auto}
+.modal-backdrop{position:fixed;inset:0;background:rgba(10,2,4,.62);-webkit-backdrop-filter:blur(28px) saturate(1.25);backdrop-filter:blur(28px) saturate(1.25)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.modal-backdrop{background:rgba(10,2,4,.88)}}
+.modal-sheet{position:relative;z-index:1;width:min(400px,100%);background:#313338;border-radius:12px;padding:16px;box-shadow:0 16px 48px rgba(0,0,0,.5);transform:translateY(12px) scale(.98);opacity:0;transition:transform .2s cubic-bezier(.2,.8,.2,1),opacity .18s ease;max-height:min(85dvh,640px);overflow:auto}
 .modal-root.open .modal-sheet{transform:translateY(0) scale(1);opacity:1}
 .modal-title{font-size:1rem;font-weight:700;color:#fff;margin-bottom:6px}
 .modal-desc{font-size:.8rem;color:#b5bac1;margin-bottom:12px;line-height:1.4}
@@ -94,6 +96,7 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;cursor:pointer}
 .unsaved-save:disabled{opacity:.55;cursor:not-allowed}
 .unsaved-reset{border:none;background:transparent;color:#00a8fc;font:inherit;cursor:pointer;padding:8px}
+body.modal-open{overflow:hidden}
 .toast{position:fixed;bottom:88px;left:50%;transform:translateX(-50%);background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;padding:10px 16px;border-radius:10px;font-size:.9rem;display:none;z-index:90;max-width:90%}
 .toast.show{display:block}.toast.err{background:#2a1a1e;border-color:#5a3038;color:#ffb0b8}
 </style>
@@ -123,8 +126,10 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
             <div class="edit-hint">Edit</div>
           </div>
         </div>
-        <div class="name-hit" data-feature="name" title="Edit display name">
-          <span class="p-name" id="pvName">67</span>
+        <div class="name-row">
+          <div class="name-hit" data-feature="name" title="Edit display name">
+            <span class="p-name" id="pvName">67</span>
+          </div>
           <span class="app-badge">APP</span>
         </div>
         <div class="tag-row">
@@ -225,6 +230,7 @@ function openModal(key){
   document.getElementById("modalDesc").textContent=desc;
   document.getElementById("modalRoot").classList.add("open");
   document.getElementById("modalRoot").setAttribute("aria-hidden","false");
+  document.body.classList.add("modal-open");
 }
 function bindImageModal(){
   document.querySelectorAll(".tab").forEach(tab=>{
@@ -269,7 +275,7 @@ function exportCropDataUrl(){
 document.addEventListener("pointerdown",e=>{const c=e.target.closest("#cropCanvas");if(!c||!crop.img)return;crop.dragging=true;crop.lx=e.clientX;crop.ly=e.clientY;c.setPointerCapture(e.pointerId);});
 document.addEventListener("pointermove",e=>{if(!crop.dragging)return;crop.ox+=e.clientX-crop.lx;crop.oy+=e.clientY-crop.ly;crop.lx=e.clientX;crop.ly=e.clientY;drawCrop();});
 document.addEventListener("pointerup",()=>{crop.dragging=false;});
-function closeModal(){document.getElementById("modalRoot").classList.remove("open");document.getElementById("modalRoot").setAttribute("aria-hidden","true");editKey=null;crop.img=null;}
+function closeModal(){document.getElementById("modalRoot").classList.remove("open");document.getElementById("modalRoot").setAttribute("aria-hidden","true");document.body.classList.remove("modal-open");editKey=null;crop.img=null;}
 function applyDraft(){
   if(!editKey)return false;
   if(editKey==="name"){state.name=(document.getElementById("modalInput").value||"").trim().slice(0,32);}
