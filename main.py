@@ -2208,7 +2208,6 @@ async def run_agent_completion(
     use_tools: bool,
     max_tokens: int = None,
     first_token_timeout: float = 20.0,
-    enable_google_search: bool = False,  # ← 新增
 ):
     """
     回傳 (ai_reply_text, embeds_list, views_list)
@@ -2226,21 +2225,6 @@ async def run_agent_completion(
     
     if use_tools:
         base_kwargs["tools"] = AGENT_TOOLS
-
-    if use_tools:
-        enable_google_search = False  # Agent 自訂 tools 不跟原生 google_search 混
-
-    m = (model or "").lower()
-    is_nv_family = any(k in m for k in _NV_FAMILY_KEYS)
-    is_gemini = (not is_nv_family) and (
-        "gemini" in m
-        or "generativelanguage.googleapis.com" in str(getattr(client, "base_url", "") or "")
-    )
-    if enable_google_search and is_gemini:
-        pass
-
-    m = (model or "").lower()
-    is_nv_family = any(k in m for k in _NV_FAMILY_KEYS)
 
     # 關閉思考的參數：被模型拒絕（400/422）就依序降級重試
     variants = [{}]
@@ -10297,8 +10281,8 @@ async def on_message(message: discord.Message):
                     nvidia_models.extend(
                         [
                             # "nvidia/nemotron-3-ultra-550b-a55b",
-                            "nvidia/nemotron-3.5-super-vl-120b-a12b",
                             "deepseek-ai/deepseek-v4.1-flash",
+                            "nvidia/nemotron-3.5-super-vl-120b-a12b",
                             "z-ai/glm-5.3-flash",
                         ]
                     )
