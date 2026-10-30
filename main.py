@@ -2301,12 +2301,6 @@ async def run_agent_completion(
                 ]
                 return msg.content, calls, msg
             except Exception as e:
-                if extra and getattr(e, "status_code", None) in (400, 422):
-                    last_err = e
-                    continue
-                raise
-        raise last_err
-        except Exception as e:
                 status = getattr(e, "status_code", None)
                 if extra and status in (400, 422):
                     last_err = e
@@ -2316,6 +2310,7 @@ async def run_agent_completion(
                     logger.warning(f"NV variant timeout, try next: {e}")
                     continue
                 raise
+        raise last_err
 
     def _strip_think(s: str | None) -> str | None:
         if not s:
