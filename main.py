@@ -2902,6 +2902,17 @@ def plane_order_upsert(thread_id: int, guild_id: int, **fields):
     conn.commit()
     conn.close()
 
+def plane_order_exists(thread_id: int) -> bool:
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT 1 FROM plane_orders WHERE thread_id = ? LIMIT 1",
+        (str(thread_id),),
+    )
+    ok = cur.fetchone() is not None
+    conn.close()
+    return ok
+
 def _plane_is_reviewer(user_id: int) -> bool:
     return user_id in (USER_RC_REVIEW_1, USER_RC_REVIEW_2)
 
@@ -9253,37 +9264,55 @@ async def gemini_native_search_reply(
 
 async def handle_plane_forum_post(thread: discord.Thread):
     """Validate tags, post order message + buttons, or error and delete."""
+    if plane_order_exists(thread.id):
+        logger.info(f"[plane] skip, order exists thread={thread.id}")
+        return
+
     purpose_ids = {TAG_MAIN_A, TAG_MAIN_B, TAG_MAIN_C}
     purpose = set()
     locations = set()
     tag_ids = set()
 
-    for attempt in range(5):
+    for attempt in range(10):  # 拉長：約 1.5 + 9*1 ≈ 10.5s
         await asyncio.sleep(1.5 if attempt == 0 else 1.0)
         try:
             thread = await thread.guild.fetch_channel(thread.id)
-        except discord.HTTPException:
+        except discord.HTTPException as e:
+            logger.warning(f"[plane] fetch {thread.id} try={attempt}: {e}")
             continue
         tag_ids = {t.id for t in (getattr(thread, "applied_tags", None) or [])}
         purpose = tag_ids & purpose_ids
         locations = tag_ids & PLANE_LOCATION_TAGS
+        logger.info(
+            f"[plane] thread={thread.id} try={attempt} "
+            f"tags={sorted(tag_ids)} purpose={sorted(purpose)} locs={sorted(locations)}"
+        )
         if len(purpose) == 1 and len(locations) >= 1:
             break
     else:
-        # 重試仍失敗才提示並刪
+        logger.warning(
+            f"[plane] INVALID/empty tags thread={thread.id} "
+            f"title={getattr(thread, 'name', None)!r} tag_ids={sorted(tag_ids)}"
+        )
         try:
             await thread.send(
                 "❌ Invalid tags: need **exactly one** purpose tag "
                 "and **at least one** location tag.\n"
+                f"Detected tag ids: `{sorted(tag_ids) or 'none'}`\n"
                 "This post will be deleted in 15 seconds."
             )
-        except discord.HTTPException:
-            pass
+        except discord.HTTPException as e:
+            logger.error(f"[plane] invalid notice failed: {e}")
         await asyncio.sleep(15)
         try:
             await thread.delete(reason="Invalid plane order tags")
-        except discord.HTTPException:
-            pass
+        except discord.HTTPException as e:
+            logger.error(f"[plane] delete failed thread={thread.id}: {e}")
+        return
+
+    # —— 以下 purpose_tag / text / view / send 維持你現有 9289～9339 ——
+    # 在 plane_order_upsert 前再擋一次：
+    if plane_order_exists(thread.id):
         return
 
     purpose_tag = next(iter(purpose))
@@ -9359,6 +9388,24 @@ async def handle_plane_forum_post(thread: discord.Thread):
             await apply_auto_reactions_to_message(starter)
     except Exception as e:
         logger.warning(f"[plane starter autoreact]: {e}")
+
+@bot.event
+async def on_thread_update(before: discord.Thread, after: discord.Thread):
+    if after.guild is None or after.guild.id != PLANE_GUILD_ID:
+        return
+    if after.parent_id != PLANE_FORUM_ID:
+        return
+    if plane_order_exists(after.id):
+        return
+    before_tags = {t.id for t in (before.applied_tags or [])}
+    after_tags = {t.id for t in (after.applied_tags or [])}
+    if before_tags == after_tags:
+        return
+    logger.info(
+        f"[plane] tags changed thread={after.id} "
+        f"{sorted(before_tags)} -> {sorted(after_tags)}"
+    )
+    await handle_plane_forum_post(after)
 
 @bot.event
 async def on_thread_create(thread: discord.Thread):
@@ -9825,12 +9872,19 @@ async def on_message(message: discord.Message):
     # ----- Plane order prefix commands (m.) -----
     raw = (message.content or "").strip()
     if raw.lower().startswith("m."):
-        if (
-            message.guild
-            and message.guild.id == PLANE_GUILD_ID
-            and isinstance(message.channel, discord.Thread)
-            and message.channel.parent_id == PLANE_FORUM_ID
-        ):
+    # 論壇串尚無訂單：補跑一次（create 漏掉 / tags 晚到）
+    if (
+        message.guild
+        and message.guild.id == PLANE_GUILD_ID
+        and isinstance(message.channel, discord.Thread)
+        and message.channel.parent_id == PLANE_FORUM_ID
+        and not message.author.bot
+        and not plane_order_exists(message.channel.id)
+    ):
+        try:
+            await handle_plane_forum_post(message.channel)
+        except Exception as e:
+            logger.warning(f"[plane] on_message backfill: {e}")
             await handle_plane_prefix(message, raw[2:].strip())
         return  # 不讓 m. 進 AI；若要進 AI 就刪掉這行 return
         
