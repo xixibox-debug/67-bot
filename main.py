@@ -9869,10 +9869,7 @@ async def on_message(message: discord.Message):
                 conn.close()
         # 一般私訊（沒回覆 warn）才可能往下進 AI
 
-    # ----- Plane order prefix commands (m.) -----
-    raw = (message.content or "").strip()
-    if raw.lower().startswith("m."):
-    # 論壇串尚無訂單：補跑一次（create 漏掉 / tags 晚到）
+    # ----- Plane：論壇串尚無訂單則補跑（create 漏掉 / tags 晚到）-----
     if (
         message.guild
         and message.guild.id == PLANE_GUILD_ID
@@ -9885,8 +9882,18 @@ async def on_message(message: discord.Message):
             await handle_plane_forum_post(message.channel)
         except Exception as e:
             logger.warning(f"[plane] on_message backfill: {e}")
+
+    # ----- Plane order prefix commands (m.) -----
+    raw = (message.content or "").strip()
+    if raw.lower().startswith("m."):
+        if (
+            message.guild
+            and message.guild.id == PLANE_GUILD_ID
+            and isinstance(message.channel, discord.Thread)
+            and message.channel.parent_id == PLANE_FORUM_ID
+        ):
             await handle_plane_prefix(message, raw[2:].strip())
-        return  # 不讓 m. 進 AI；若要進 AI 就刪掉這行 return
+        return  # 不讓 m. 進 AI
         
     # ----- 67+AI trigger -----
     trigger_ai = False
