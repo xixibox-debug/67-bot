@@ -836,6 +836,112 @@ def pull_counting_settings_from_turso() -> None:
     except Exception as e:
         logger.warning(f"[Turso] pull_counting: {e}")
 
+def pull_auto_ban_from_turso() -> None:
+    """
+    只同步 auto_ban_settings：比對 updated_at，有變才 UPSERT，不整表 DELETE。
+    Dashboard 寫 Turso → bot 本機套用；on_message 讀的是本機。
+    """
+    if not turso_enabled():
+        return
+    client = _get_turso()
+    if client is None:
+        return
+    try:
+        turso_ensure_schema()
+        rr = client.execute(
+            "SELECT guild_id, enabled, ban_channel_id, notify_channel_id, set_by, updated_at "
+            "FROM auto_ban_settings"
+        )
+        rows = list(getattr(rr, "rows", None) or [])
+        remote = {}
+        for r in rows:
+            if hasattr(r, "keys"):
+                gid = str(r["guild_id"])
+                remote[gid] = {
+                    "enabled": int(r["enabled"] or 0),
+                    "ban_channel_id": r["ban_channel_id"],
+                    "notify_channel_id": r["notify_channel_id"],
+                    "set_by": r["set_by"],
+                    "updated_at": r["updated_at"],
+                }
+            else:
+                gid = str(r[0])
+                remote[gid] = {
+                    "enabled": int(r[1] or 0),
+                    "ban_channel_id": r[2],
+                    "notify_channel_id": r[3],
+                    "set_by": r[4],
+                    "updated_at": r[5],
+                }
+
+        conn = db_connect()
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT guild_id, enabled, ban_channel_id, notify_channel_id, set_by, updated_at "
+            "FROM auto_ban_settings"
+        )
+        local_rows = cur.fetchall()
+        local = {
+            str(r[0]): {
+                "enabled": int(r[1] or 0),
+                "ban_channel_id": r[2],
+                "notify_channel_id": r[3],
+                "set_by": r[4],
+                "updated_at": r[5],
+            }
+            for r in local_rows
+        }
+
+        changed = 0
+        # 遠端有的 → UPSERT（僅當遠端較新或本機沒有）
+        for gid, rv in remote.items():
+            lv = local.get(gid)
+            if lv is not None:
+                ru = str(rv.get("updated_at") or "")
+                lu = str(lv.get("updated_at") or "")
+                if ru and lu and ru <= lu:
+                    # 同版或本機更新 → 不覆蓋（避免跟 bot 剛寫的互蓋）
+                    continue
+            cur.execute(
+                """
+                INSERT INTO auto_ban_settings (
+                    guild_id, enabled, ban_channel_id, notify_channel_id, set_by, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET
+                    enabled = excluded.enabled,
+                    ban_channel_id = excluded.ban_channel_id,
+                    notify_channel_id = excluded.notify_channel_id,
+                    set_by = excluded.set_by,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    gid,
+                    1 if rv["enabled"] else 0,
+                    rv["ban_channel_id"],
+                    rv["notify_channel_id"],
+                    rv["set_by"],
+                    rv["updated_at"]
+                    or datetime.datetime.utcnow().isoformat(),
+                ),
+            )
+            changed += 1
+
+        # 遠端已刪的 guild → 本機也刪（Dashboard 清掉設定時）
+        for gid in list(local.keys()):
+            if gid not in remote:
+                cur.execute(
+                    "DELETE FROM auto_ban_settings WHERE guild_id = ?",
+                    (gid,),
+                )
+                changed += 1
+
+        conn.commit()
+        conn.close()
+        if changed:
+            logger.info(f"[Turso] auto_ban pull applied rows={changed}")
+    except Exception as e:
+        logger.warning(f"[Turso] pull_auto_ban_from_turso: {e}")
+
 def pull_settings_from_turso() -> None:
     """
     Dashboard / 他端寫入 Turso 後，把設定表整表拉回本機 SQLite（備份）。
@@ -849,29 +955,12 @@ def pull_settings_from_turso() -> None:
         client = _get_turso()
         if client is None:
             return
-        skip = {"levelup", "level_roles", "counting_settings"}
+        skip = {"levelup", "level_roles", "counting_settings", "auto_ban_settings"}
         turso_ensure_schema()
         conn = db_connect()
         cur = conn.cursor()
         try:
             for table in TURSO_SETTINGS_TABLES:
-                if table == "auto_ban_settings":
-                    # 本機最新 updated_at
-                    cur.execute(
-                        "SELECT MAX(updated_at) FROM auto_ban_settings"
-                    )
-                    local_max = (cur.fetchone() or [None])[0]
-                    rr = client.execute(
-                        "SELECT MAX(updated_at) AS m FROM auto_ban_settings"
-                    )
-                    rows_m = list(getattr(rr, "rows", None) or [])
-                    remote_max = None
-                    if rows_m:
-                        r0 = rows_m[0]
-                        remote_max = r0["m"] if hasattr(r0, "keys") else r0[0]
-                    if remote_max is not None and local_max is not None and str(remote_max) <= str(local_max):
-                        continue  # 沒更新，跳過整表重灌
-                    # 否則走下面原本的 SELECT * / DELETE / INSERT
                 if table in skip:
                     continue
                 try:
@@ -909,6 +998,7 @@ def pull_settings_from_turso() -> None:
             conn.close()
         pull_level_from_turso()
         pull_counting_settings_from_turso()
+        pull_auto_ban_from_turso()
         logger.info("[Turso] settings pull ok")
     except Exception as e:
         logger.warning(f"[Turso] pull_settings_from_turso: {e}")
@@ -9734,6 +9824,40 @@ def auto_ban_set(
     )
     conn.commit()
     conn.close()
+
+    if turso_enabled():
+        try:
+            # 單列推上 Turso（不要整表 sync）
+            client = _get_turso()
+            if client is not None:
+                turso_ensure_schema()
+                # 讀回剛寫的列
+                conn = db_connect()
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT guild_id, enabled, ban_channel_id, notify_channel_id, set_by, updated_at "
+                    "FROM auto_ban_settings WHERE guild_id = ?",
+                    (gid,),
+                )
+                row = cur.fetchone()
+                conn.close()
+                if row:
+                    client.execute(
+                        """
+                        INSERT INTO auto_ban_settings (
+                            guild_id, enabled, ban_channel_id, notify_channel_id, set_by, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(guild_id) DO UPDATE SET
+                            enabled = excluded.enabled,
+                            ban_channel_id = excluded.ban_channel_id,
+                            notify_channel_id = excluded.notify_channel_id,
+                            set_by = excluded.set_by,
+                            updated_at = excluded.updated_at
+                        """,
+                        tuple(row),
+                    )
+        except Exception as e:
+            logger.warning(f"[Turso] auto_ban push: {e}")
 
 
 def auto_ban_is_channel(guild_id: str, channel_id: str) -> bool:
