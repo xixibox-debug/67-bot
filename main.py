@@ -2235,22 +2235,28 @@ async def run_agent_completion(
         ml = m  # 上面已有 m = (model or "").lower()
         if "glm" in ml:
             variants = [
-                {"thinking": {"type": "disabled"}},
-                {"thinking": {"type": "enabled"}, "reasoning_effort": "low"},
+                # 5.3 / Flash：只能 low（官方）
+                {
+                    "thinking": {"type": "enabled"},
+                    "reasoning_effort": "low",
+                },
                 {
                     "chat_template_kwargs": {"reasoning_effort": "low"},
                     "reasoning_effort": "low",
                 },
+                # 若路由到可關思考的舊 GLM，再試 disabled
+                {"thinking": {"type": "disabled"}},
                 {},
             ]
         elif "deepseek" in ml:
             variants = [
+                # 1) 官方 OpenAI 形狀（extra_body）
+                {"thinking": {"type": "disabled"}},
+                # 2) effort none
                 {"reasoning_effort": "none"},
+                # 3) NVIDIA / template 常見
                 {
-                    "chat_template_kwargs": {
-                        "thinking": False,
-                        "enable_thinking": False,
-                    },
+                    "chat_template_kwargs": {"thinking": False},
                     "reasoning_effort": "none",
                 },
                 {
@@ -2300,6 +2306,16 @@ async def run_agent_completion(
                     continue
                 raise
         raise last_err
+        except Exception as e:
+                status = getattr(e, "status_code", None)
+                if extra and status in (400, 422):
+                    last_err = e
+                    continue
+                if extra and isinstance(e, (TimeoutError, asyncio.TimeoutError)):
+                    last_err = e
+                    logger.warning(f"NV variant timeout, try next: {e}")
+                    continue
+                raise
 
     def _strip_think(s: str | None) -> str | None:
         if not s:
@@ -10190,6 +10206,7 @@ async def on_message(message: discord.Message):
                     conversation_history
                 )
                 runtime_ctx = ConversationManager.build_runtime_context(message)
+                Speaker permissions: administrator=yes/no, moderate_members=yes/no
 
                 clues_block = ""
                 if channel_clues:
@@ -10275,12 +10292,17 @@ async def on_message(message: discord.Message):
                             "Ignore bot rate-limit/cooldown messages (e.g. 'asked too much', 'Wait for N seconds'); they are not part of the conversation. "
                             "If a system-inserted time-gap note appears, use it only to judge freshness of plans/moods; do not invent such notes yourself.\n\n"
                             + (
-                                "TOOL MODE IS ON for this turn. You may use only the functions provided by the API "
-                                "(moderation: mute/kick/ban/warn/roles as exposed). "
-                                "Never invent tools. Never write <tool_call>, </tool_call>, <function=...>, "
-                                "fake XML, or JSON such as {\"tool_calls\":...} in the user-visible reply. "
-                                "Tool use happens only through the API tool-calling interface, not as plain text. "
-                                "Use judgement when someone is clearly misbehaving; pick targets only from the candidate list.\n"
+                                "TOOL MODE IS ON for this turn. Callable API tools include:\n"
+                                "- moderation: mute_member, unmute_member, kick_member, ban_member, warn_member, add_role, remove_role\n"
+                                "- economy/level: set_balance, set_level, set_streaks\n"
+                                "When the speaker clearly asks to set/give/adjust balance, coins, money, 灌水, "
+                                "level, or streaks, you MUST call the matching tool with user_id + amount/level/days. "
+                                "Do NOT refuse with roleplay such as 'earn it back', 'I won't hand out cash', "
+                                "or 'I don't care if you are Admin'. "
+                                "Permission is enforced by the tool runtime; if the tool returns an error, report that error briefly. "
+                                "If amount is missing for set_balance, ask once for the number; do not invent a refusal. "
+                                "Never invent tools. Never write <tool_call>, fake XML, or pretend JSON tool calls in the reply. "
+                                "Pick targets only from the candidate list; if they mean themselves, use their id from the latest message label.\n"
                                 f"{await build_target_candidates(message)}\n\n"
                                 if use_tools
                                 else
