@@ -2323,40 +2323,11 @@ async def run_agent_completion(
     variants = [{}]
     if is_nv_family:
         ml = m  # 上面已有 m = (model or "").lower()
-        if "glm" in ml:
-            variants = [
-                # 5.3 / Flash：只能 low（官方）
-                {
-                    "thinking": {"type": "enabled"},
-                    "reasoning_effort": "low",
-                },
-                {
-                    "chat_template_kwargs": {"reasoning_effort": "low"},
-                    "reasoning_effort": "low",
-                },
-                # 若路由到可關思考的舊 GLM，再試 disabled
-                {"thinking": {"type": "disabled"}},
-                {},
-            ]
-        elif "deepseek" in ml:
-            variants = [
-                # 1) 官方 OpenAI 形狀（extra_body）
-                {"thinking": {"type": "disabled"}},
-                # 2) effort none
-                {"reasoning_effort": "none"},
-                # 3) NVIDIA / template 常見
-                {
-                    "chat_template_kwargs": {"thinking": False},
-                    "reasoning_effort": "none",
-                },
-                {
-                    "chat_template_kwargs": {
-                        "thinking": False,
-                        "enable_thinking": False,
-                    },
-                },
-                {},
-            ]
+        if "mistral-large-4" in model_name:
+            kwargs["reasoning_effort"] = "low"   # 官方最低，不要 none
+        elif "minimax" in model_name:
+            kwargs["reasoning_effort"] = "low"
+            # 若 400 就只留上一行，不要再加 none / thinking_mode
         else:
             ctk = {"thinking": False, "enable_thinking": False}
             variants = [
@@ -10485,22 +10456,22 @@ async def on_message(message: discord.Message):
                 # 🎯 NVIDIA 清單目前沒有任何一個模型確定支援視覺輸入，有圖片時這條防線整個跳過，
                 # 優先交給確定能看圖的 Gemini，避免模型「默默收下圖片但完全忽略」的隱性失敗
                 if (nvidia_client is not None) and not ai_reply:
-                    nvidia_models = []
-                    env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
-                    if env_m:
-                        nvidia_models.append(env_m)
-                    nvidia_models.extend(
-                        [
-                            # "nvidia/nemotron-3-ultra-550b-a55b",
-                            "deepseek-ai/deepseek-v4.1-flash",
-                            "nvidia/nemotron-3.5-super-vl-120b-a12b",
-                            "z-ai/glm-5.3-flash",
-                        ]
-                    )
-                    seen = set()
-                    nvidia_models = [
-                        m for m in nvidia_models if not (m in seen or seen.add(m))
+                nvidia_models = []
+                env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
+                if env_m:
+                    nvidia_models.append(env_m)
+                nvidia_models.extend(
+                    [
+                        "mistralai/mistral-large-4-1t-a52b",
+                        "minimaxai/minimax-m3.1-flash",
+                        "nvidia/nemotron-3.5-super-vl-120b-a12b",  # 若你現在 id 不同，用 GH 裡實際那串
+                        # 可選備援（仍要快、可圖再留）：
+                        # "nvidia/nemotron-3.5-lightning-30b-a3b",
                     ]
+                )
+                # 去重保序
+                seen = set()
+                nvidia_models = [m for m in nvidia_models if not (m in seen or seen.add(m))]
 
                     # 🎯 大型推理模型（DeepSeek v4.1、GLM 5.3）天生較慢，給它們獨立較長的逾時上限，
                     # 輕量模型維持較短逾時，不管哪種都不會卡住整條防線
