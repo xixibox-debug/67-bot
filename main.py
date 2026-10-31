@@ -10318,8 +10318,6 @@ async def on_message(message: discord.Message):
                     conversation_history
                 )
                 runtime_ctx = ConversationManager.build_runtime_context(message)
-                Speaker permissions: administrator=yes/no, moderate_members=yes/no
-
                 clues_block = ""
                 if channel_clues:
                     clues_block = (
@@ -10474,30 +10472,28 @@ async def on_message(message: discord.Message):
                 is_agent = bool(use_tools)
 
                 # ───【防線 A：非 Agent → NVIDIA】───
-# 原本：if (not is_agent) and (nvidia_client is not None) and not ai_reply:
+                # 原本：if (not is_agent) and (nvidia_client is not None) and not ai_reply:
                 # 🎯 NVIDIA 清單目前沒有任何一個模型確定支援視覺輸入，有圖片時這條防線整個跳過，
                 # 優先交給確定能看圖的 Gemini，避免模型「默默收下圖片但完全忽略」的隱性失敗
                 if (nvidia_client is not None) and not ai_reply:
-                nvidia_models = []
-                env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
-                if env_m:
-                    nvidia_models.append(env_m)
-                nvidia_models.extend(
-                    [
-                        "mistralai/mistral-large-4-1t-a52b",
-                        "minimaxai/minimax-m3.1-flash",
-                        "nvidia/nemotron-3.5-super-vl-120b-a12b",  # 若你現在 id 不同，用 GH 裡實際那串
-                        # 可選備援（仍要快、可圖再留）：
-                        # "nvidia/nemotron-3.5-lightning-30b-a3b",
-                    ]
-                )
-                # 去重保序
-                seen = set()
-                nvidia_models = [m for m in nvidia_models if not (m in seen or seen.add(m))]
+                    nvidia_models = []
+                    env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
+                    if env_m:
+                        nvidia_models.append(env_m)
+                    nvidia_models.extend(
+                        [
+                            "mistralai/mistral-large-4-1t-a52b",
+                            "minimaxai/minimax-m3.1-flash",
+                            "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                            # "nvidia/nemotron-3.5-lightning-30b-a3b",
+                        ]
+                    )
+                    # 去重保序
+                    seen = set()
+                    nvidia_models = [m for m in nvidia_models if not (m in seen or seen.add(m))]
 
-                    # 🎯 大型推理模型（DeepSeek v4.1、GLM 5.3）天生較慢，給它們獨立較長的逾時上限，
-                    # 輕量模型維持較短逾時，不管哪種都不會卡住整條防線
-                    nv_deadline = time.monotonic() + 90  # 整段最多約 1.5 分鐘                    
+                    # 大型推理模型較慢；輕量維持短逾時
+                    nv_deadline = time.monotonic() + 90
                     for model_name in nvidia_models:
                         if (
                             _is_cn_sensitive_model(model_name)
@@ -10512,7 +10508,7 @@ async def on_message(message: discord.Message):
                             logger.warning("⏱️ NVIDIA 階段總預算用完，直接進下一防線")
                             break
                         if "deepseek" in model_name or "glm" in model_name:
-                            per_model_timeout = min(90, remaining)  # 有思考也算進度時，這是「連第一個進度都沒有」才砍
+                            per_model_timeout = min(90, remaining)
                         else:
                             per_model_timeout = min(25, remaining)
                         try:
@@ -10534,7 +10530,9 @@ async def on_message(message: discord.Message):
                                 used_provider = "nvidia"
                                 break
                         except asyncio.TimeoutError:
-                            logger.warning(f"⏱️ NVIDIA ({model_name}) 逾時（{per_model_timeout}s），換下一個")
+                            logger.warning(
+                                f"⏱️ NVIDIA ({model_name}) 逾時（{per_model_timeout}s），換下一個"
+                            )
                         except Exception as nv_err:
                             logger.warning(f"⚠️ NVIDIA ({model_name}) 失敗: {nv_err}")
 
