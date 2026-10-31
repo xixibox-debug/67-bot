@@ -1281,10 +1281,24 @@ class ConversationManager:
         return out
 
 
-CHINA_NVIDIA_MODELS = (
-    "z-ai/glm-5.3-flash",
-    "deepseek-ai/deepseek-v4.1-flash",
-)
+def _is_cn_sensitive_model(model_name: str) -> bool:
+    """中國系／易踩政治審查的 NVIDIA 路由模型；Mistral / Nemotron 不要進這裡。"""
+    m = (model_name or "").lower()
+    return any(
+        x in m
+        for x in (
+            "minimax",
+            "deepseek",
+            "glm",
+            "z-ai/",
+            "moonshot",
+            "kimi",
+            "qwen",
+            "yi-",
+            "01-ai",
+            "stepfun",
+        )
+    )
 
 # 🚫 政治相關關鍵字，命中就直接跳過 GLM 這個防線，不會讓這個模型碰到政治話題
 POLITICAL_KEYWORDS = [
@@ -1295,6 +1309,7 @@ POLITICAL_KEYWORDS = [
     "politics", "political", "election", "president", "prime minister", "government policy",
     "democracy", "dictatorship", "communist party", "taiwan independence", "tiananmen",
     "xinjiang", "tibet", "hong kong independence", "human rights", "protest", "coup", "sanctions",
+    "賴清德", "柯文哲", "兩岸", "武統", "九二共識", "一個中國", "中共", "geopolitics", "ccp", "xi jinping",
 ]
 
 def is_political_topic(text: str) -> bool:
@@ -2322,13 +2337,20 @@ async def run_agent_completion(
     # 關閉思考的參數：被模型拒絕（400/422）就依序降級重試
     variants = [{}]
     if is_nv_family:
-        ml = m  # 上面已有 m = (model or "").lower()
-        if "mistral-large-4" in model_name:
-            kwargs["reasoning_effort"] = "low"   # 官方最低，不要 none
-        elif "minimax" in model_name:
-            kwargs["reasoning_effort"] = "low"
-            # 若 400 就只留上一行，不要再加 none / thinking_mode
+        # m 已是 (model or "").lower()
+        if "mistral-large-4" in m:
+            # 官方最低用 low，不要 none；拒絕就退回無 extra
+            variants = [
+                {"reasoning_effort": "low"},
+                {},
+            ]
+        elif "minimax" in m:
+            variants = [
+                {"reasoning_effort": "low"},
+                {},
+            ]
         else:
+            # DeepSeek / GLM / Nemotron 等：關 thinking，再降級
             ctk = {"thinking": False, "enable_thinking": False}
             variants = [
                 {"chat_template_kwargs": ctk, "reasoning_effort": "none"},
@@ -10478,7 +10500,7 @@ async def on_message(message: discord.Message):
                     nv_deadline = time.monotonic() + 90  # 整段最多約 1.5 分鐘                    
                     for model_name in nvidia_models:
                         if (
-                            model_name in CHINA_NVIDIA_MODELS
+                            _is_cn_sensitive_model(model_name)
                             and is_political_topic(clean_content)
                         ):
                             logger.info(
@@ -10600,7 +10622,7 @@ async def on_message(message: discord.Message):
                         "deepseek-ai/deepseek-v4.1-flash",
                     ):
                         if (
-                            model_name in CHINA_NVIDIA_MODELS
+                            _is_cn_sensitive_model(model_name)
                             and is_political_topic(clean_content)
                         ):
                             logger.info(f"🚫 政治相關，跳過 {model_name}")
