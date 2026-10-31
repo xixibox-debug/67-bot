@@ -2186,8 +2186,10 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
     return None, "❌ Unknown action."
 
 
-_NV_FAMILY_KEYS = ("deepseek", "nemotron", "nvidia", "kimi", "glm")
-
+_NV_FAMILY_KEYS = (
+    "deepseek", "nemotron", "nvidia", "kimi", "glm",
+    "mistral", "minimax",
+)
 
 def _has_visible_text(raw: str) -> bool:
     """去掉已閉合與尚未閉合的 <think> 區塊後，還有沒有實際正文"""
@@ -10617,7 +10619,6 @@ async def on_message(message: discord.Message):
                     nv_deadline = time.monotonic() + 90
                     for model_name in (
                         "nvidia/nemotron-3.5-super-vl-120b-a12b",
-                        "deepseek-ai/deepseek-v4.1-flash",
                     ):
                         if (
                             _is_cn_sensitive_model(model_name)
