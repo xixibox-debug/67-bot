@@ -755,6 +755,19 @@ def schedule_level_push(guild_id) -> None:
         except Exception as e:
             logger.warning(f"[Turso] schedule_level_push: {e}")
 
+def schedule_welcome_push(guild_id) -> None:
+    if not turso_enabled():
+        return
+    try:
+        asyncio.get_event_loop().create_task(
+            asyncio.to_thread(push_welcome_guild_to_turso, str(guild_id))
+        )
+    except Exception:
+        try:
+            push_welcome_guild_to_turso(str(guild_id))
+        except Exception as e:
+            logger.warning(f"[Turso] schedule_welcome_push: {e}")
+
 def push_counting_settings_to_turso(guild_id: str | None = None) -> None:
     """只同步頻道／禁言等設定，不同步 current_count、last_user_id。"""
     if not turso_enabled():
@@ -942,6 +955,260 @@ def pull_auto_ban_from_turso() -> None:
     except Exception as e:
         logger.warning(f"[Turso] pull_auto_ban_from_turso: {e}")
 
+def push_welcome_guild_to_turso(guild_id: str) -> None:
+    """本機 welcome / welcome_roles / feature welcome → Turso（只動該服）。"""
+    client = _get_turso()
+    if client is None:
+        return
+    gid = str(guild_id)
+    try:
+        turso_ensure_schema()
+        try:
+            turso_ensure_sync_meta(client)
+        except Exception:
+            pass
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        # 相容：可能還沒有 updated_at 欄
+        try:
+            cur.execute(
+                "SELECT channel_id, w_title, w_desc, g_title, g_desc, updated_at "
+                "FROM welcome WHERE guild_id = ?",
+                (gid,),
+            )
+            row = cur.fetchone()
+            has_ts = True
+        except Exception:
+            cur.execute(
+                "SELECT channel_id, w_title, w_desc, g_title, g_desc "
+                "FROM welcome WHERE guild_id = ?",
+                (gid,),
+            )
+            row = cur.fetchone()
+            has_ts = False
+        cur.execute(
+            "SELECT role_id FROM welcome_roles WHERE guild_id = ?",
+            (gid,),
+        )
+        roles = [str(r[0]) for r in cur.fetchall()]
+        cur.execute(
+            "SELECT enabled FROM feature_toggles WHERE guild_id = ? AND feature = 'welcome'",
+            (gid,),
+        )
+        ft = cur.fetchone()
+        conn.close()
+
+        enabled = 1 if (ft and int(ft[0] or 0)) else 0
+        now_ms = int(time.time() * 1000)
+        if row:
+            if has_ts and len(row) >= 6:
+                channel_id, w_title, w_desc, g_title, g_desc, updated_at = row
+                ts = int(updated_at or 0) or now_ms
+            else:
+                channel_id, w_title, w_desc, g_title, g_desc = row
+                ts = now_ms
+            client.execute(
+                """
+                INSERT INTO welcome (
+                    guild_id, channel_id, w_title, w_desc, g_title, g_desc, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET
+                    channel_id = excluded.channel_id,
+                    w_title = excluded.w_title,
+                    w_desc = excluded.w_desc,
+                    g_title = excluded.g_title,
+                    g_desc = excluded.g_desc,
+                    updated_at = excluded.updated_at
+                """,
+                [
+                    gid,
+                    channel_id or "",
+                    w_title or "",
+                    w_desc or "",
+                    g_title or "",
+                    g_desc or "",
+                    ts,
+                ],
+            )
+        # 即使沒 welcome 列，仍可只同步開關；有列才動 roles
+        client.execute(
+            "DELETE FROM welcome_roles WHERE guild_id = ?",
+            [gid],
+        )
+        for rid in roles:
+            client.execute(
+                "INSERT INTO welcome_roles (guild_id, role_id) VALUES (?, ?)",
+                [gid, rid],
+            )
+        client.execute(
+            """
+            INSERT INTO feature_toggles (guild_id, feature, enabled)
+            VALUES (?, 'welcome', ?)
+            ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled
+            """,
+            [gid, enabled],
+        )
+        try:
+            turso_touch_meta("welcome", gid, "bot")
+            turso_touch_meta("welcome_roles", gid, "bot")
+        except Exception:
+            pass
+        logger.info(f"[Turso] pushed welcome guild={gid}")
+    except Exception as e:
+        logger.warning(f"[Turso] push_welcome: {e}")
+
+def pull_welcome_from_turso() -> None:
+    """
+    Dashboard welcome → 本機 SQLite。
+    比對 updated_at，遠端較新才 UPSERT；roles 只重寫有變更的 guild。
+    """
+    if not turso_enabled():
+        return
+    client = _get_turso()
+    if client is None:
+        return
+    try:
+        turso_ensure_schema()
+        rr = client.execute(
+            "SELECT guild_id, channel_id, w_title, w_desc, g_title, g_desc, updated_at "
+            "FROM welcome"
+        )
+        rows = list(getattr(rr, "rows", None) or [])
+        remote = {}
+        for r in rows:
+            if hasattr(r, "keys"):
+                gid = str(r["guild_id"])
+                remote[gid] = {
+                    "channel_id": r["channel_id"] or "",
+                    "w_title": r["w_title"] or "",
+                    "w_desc": r["w_desc"] or "",
+                    "g_title": r["g_title"] or "",
+                    "g_desc": r["g_desc"] or "",
+                    "updated_at": int(r["updated_at"] or 0),
+                }
+            else:
+                gid = str(r[0])
+                remote[gid] = {
+                    "channel_id": (r[1] or "") if len(r) > 1 else "",
+                    "w_title": (r[2] or "") if len(r) > 2 else "",
+                    "w_desc": (r[3] or "") if len(r) > 3 else "",
+                    "g_title": (r[4] or "") if len(r) > 4 else "",
+                    "g_desc": (r[5] or "") if len(r) > 5 else "",
+                    "updated_at": int(r[6] or 0) if len(r) > 6 else 0,
+                }
+
+        conn = db_connect()
+        cur = conn.cursor()
+        # 本機 updated_at（沒欄位就當 0）
+        local = {}
+        try:
+            cur.execute(
+                "SELECT guild_id, channel_id, w_title, w_desc, g_title, g_desc, updated_at "
+                "FROM welcome"
+            )
+            for r in cur.fetchall():
+                local[str(r[0])] = {
+                    "updated_at": int(r[6] or 0) if len(r) > 6 else 0,
+                }
+        except Exception:
+            cur.execute(
+                "SELECT guild_id FROM welcome"
+            )
+            for r in cur.fetchall():
+                local[str(r[0])] = {"updated_at": 0}
+
+        changed = 0
+        for gid, rv in remote.items():
+            lv = local.get(gid)
+            if lv is not None and rv["updated_at"] and lv["updated_at"]:
+                if rv["updated_at"] <= lv["updated_at"]:
+                    continue
+            try:
+                cur.execute(
+                    """
+                    INSERT INTO welcome (
+                        guild_id, channel_id, w_title, w_desc, g_title, g_desc, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(guild_id) DO UPDATE SET
+                        channel_id = excluded.channel_id,
+                        w_title = excluded.w_title,
+                        w_desc = excluded.w_desc,
+                        g_title = excluded.g_title,
+                        g_desc = excluded.g_desc,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        gid,
+                        rv["channel_id"],
+                        rv["w_title"],
+                        rv["w_desc"],
+                        rv["g_title"],
+                        rv["g_desc"],
+                        rv["updated_at"] or int(time.time() * 1000),
+                    ),
+                )
+            except Exception:
+                # 尚無 updated_at 欄時的後備
+                cur.execute(
+                    """
+                    INSERT OR REPLACE INTO welcome (
+                        guild_id, channel_id, w_title, w_desc, g_title, g_desc
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        gid,
+                        rv["channel_id"],
+                        rv["w_title"],
+                        rv["w_desc"],
+                        rv["g_title"],
+                        rv["g_desc"],
+                    ),
+                )
+            # 該 guild 角色：只刪這個服再塞遠端
+            cur.execute("DELETE FROM welcome_roles WHERE guild_id = ?", (gid,))
+            try:
+                rr2 = client.execute(
+                    "SELECT role_id FROM welcome_roles WHERE guild_id = ?",
+                    [gid],
+                )
+                role_rows = list(getattr(rr2, "rows", None) or [])
+                for rr in role_rows:
+                    rid = rr["role_id"] if hasattr(rr, "keys") else rr[0]
+                    cur.execute(
+                        "INSERT OR IGNORE INTO welcome_roles (guild_id, role_id) VALUES (?, ?)",
+                        (gid, str(rid)),
+                    )
+            except Exception as re:
+                logger.warning(f"[Turso] pull_welcome roles {gid}: {re}")
+            # 開關
+            try:
+                ft = client.execute(
+                    "SELECT enabled FROM feature_toggles WHERE guild_id = ? AND feature = 'welcome'",
+                    [gid],
+                )
+                ft_rows = list(getattr(ft, "rows", None) or [])
+                if ft_rows:
+                    r0 = ft_rows[0]
+                    en = int((r0["enabled"] if hasattr(r0, "keys") else r0[0]) or 0)
+                    cur.execute(
+                        """
+                        INSERT INTO feature_toggles (guild_id, feature, enabled)
+                        VALUES (?, 'welcome', ?)
+                        ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled
+                        """,
+                        (gid, 1 if en else 0),
+                    )
+            except Exception:
+                pass
+            changed += 1
+
+        conn.commit()
+        conn.close()
+        if changed:
+            logger.info(f"[Turso] pull_welcome updated {changed} guild(s)")
+    except Exception as e:
+        logger.warning(f"[Turso] pull_welcome_from_turso: {e}")
+
 def pull_settings_from_turso() -> None:
     """
     Dashboard / 他端寫入 Turso 後，把設定表整表拉回本機 SQLite（備份）。
@@ -955,7 +1222,14 @@ def pull_settings_from_turso() -> None:
         client = _get_turso()
         if client is None:
             return
-        skip = {"levelup", "level_roles", "counting_settings", "auto_ban_settings"}
+        skip = {
+            "levelup",
+            "level_roles",
+            "counting_settings",
+            "auto_ban_settings",
+            "welcome",
+            "welcome_roles",
+        }
         turso_ensure_schema()
         conn = db_connect()
         cur = conn.cursor()
@@ -999,6 +1273,7 @@ def pull_settings_from_turso() -> None:
         pull_level_from_turso()
         pull_counting_settings_from_turso()
         pull_auto_ban_from_turso()
+        pull_welcome_from_turso()
         logger.info("[Turso] settings pull ok")
     except Exception as e:
         logger.warning(f"[Turso] pull_settings_from_turso: {e}")
@@ -4637,6 +4912,7 @@ class WelcomeGoodbyeModal(ui.Modal, title="Set Welcome Message"):
             (str(interaction.guild_id), self.existing_cid, self.w_title.value, self.w_desc.value, self.g_title.value, self.g_desc.value)
         )
         conn.commit(); conn.close()
+        schedule_welcome_push(interaction.guild_id)
         w_t = parse_placeholders(self.w_title.value, interaction.user, interaction.guild)
         w_d = parse_placeholders(self.w_desc.value, interaction.user, interaction.guild)
         embed = discord.Embed(title=w_t, description=w_d, color=interaction.user.color)
@@ -4712,8 +4988,7 @@ class WelcomeConfigView(ui.View):
     @ui.button(label="❌ Status: Off", style=discord.ButtonStyle.danger, row=0)
     async def toggle_enabled(self, interaction: discord.Interaction, button: ui.Button):
         cur = is_feature_enabled(interaction.guild_id, "welcome")
-        set_feature_enabled(interaction.guild_id, "welcome", not cur)
-        new_view = WelcomeConfigView(interaction.guild_id)
+        schedule_welcome_push(interaction.guild_id)
         await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
 
     @ui.select(cls=ui.ChannelSelect, channel_types=[discord.ChannelType.text], placeholder="🎯 Select Welcome Alert Channel")
@@ -4725,6 +5000,7 @@ class WelcomeConfigView(ui.View):
         if row: cursor.execute("UPDATE welcome SET channel_id = ? WHERE guild_id = ?", (str(cid), str(interaction.guild_id)))
         else: cursor.execute("INSERT INTO welcome VALUES (?, ?, '', '', '', '')", (str(interaction.guild_id), str(cid)))
         conn.commit(); conn.close()
+        schedule_welcome_push(interaction.guild_id)
         new_view = WelcomeConfigView(interaction.guild_id)
         await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
 
@@ -4735,6 +5011,7 @@ class WelcomeConfigView(ui.View):
         for role in select.values:
             cursor.execute("INSERT OR IGNORE INTO welcome_roles (guild_id, role_id) VALUES (?, ?)", (str(interaction.guild_id), str(role.id)))
         conn.commit(); conn.close()
+        schedule_welcome_push(interaction.guild_id)
         new_view = WelcomeConfigView(interaction.guild_id)
         await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
 
@@ -4752,6 +5029,7 @@ class WelcomeConfigView(ui.View):
         cursor.execute("DELETE FROM welcome WHERE guild_id = ?", (str(interaction.guild_id),))
         cursor.execute("DELETE FROM welcome_roles WHERE guild_id = ?", (str(interaction.guild_id),))
         conn.commit(); conn.close()
+        schedule_welcome_push(interaction.guild_id)
         new_view = WelcomeConfigView(interaction.guild_id)
         await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
 
