@@ -1031,6 +1031,13 @@ def push_welcome_guild_to_turso(guild_id: str) -> None:
                 ],
             )
         # 即使沒 welcome 列，仍可只同步開關；有列才動 roles
+        else:
+            # 本機已 Reset／無列 → 遠端同服一列也刪掉，避免幽靈設定
+            try:
+                client.execute("DELETE FROM welcome WHERE guild_id = ?", [gid])
+            except Exception as de:
+                logger.warning(f"[Turso] push_welcome delete empty guild={gid}: {de}")
+        # 不論有無列：該服 roles 以本機為準（無列 = 清光）
         client.execute(
             "DELETE FROM welcome_roles WHERE guild_id = ?",
             [gid],
@@ -3785,6 +3792,11 @@ def set_feature_enabled(guild_id, feature: str, enabled: bool):
             schedule_level_push(guild_id)
         except Exception:
             pass
+    elif feature == "welcome":
+        try:
+            schedule_welcome_push(guild_id)
+        except Exception:
+            pass
 
 
 
@@ -4988,7 +5000,8 @@ class WelcomeConfigView(ui.View):
     @ui.button(label="❌ Status: Off", style=discord.ButtonStyle.danger, row=0)
     async def toggle_enabled(self, interaction: discord.Interaction, button: ui.Button):
         cur = is_feature_enabled(interaction.guild_id, "welcome")
-        schedule_welcome_push(interaction.guild_id)
+        set_feature_enabled(interaction.guild_id, "welcome", not cur)
+        new_view = WelcomeConfigView(interaction.guild_id)
         await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
 
     @ui.select(cls=ui.ChannelSelect, channel_types=[discord.ChannelType.text], placeholder="🎯 Select Welcome Alert Channel")
