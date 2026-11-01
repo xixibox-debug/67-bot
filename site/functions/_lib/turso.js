@@ -180,6 +180,45 @@ export async function ensureStreaksSchema(env) {
   } catch (_) {}
 }
 
+/** Welcome / goodbye — aligned with bot main.py welcome + welcome_roles. */
+export async function ensureWelcomeSchema(env) {
+  await tursoBatch(env, [
+    {
+      sql: `CREATE TABLE IF NOT EXISTS welcome (
+        guild_id TEXT PRIMARY KEY,
+        channel_id TEXT,
+        w_title TEXT,
+        w_desc TEXT,
+        g_title TEXT,
+        g_desc TEXT,
+        updated_at INTEGER DEFAULT 0
+      )`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS welcome_roles (
+        guild_id TEXT NOT NULL,
+        role_id TEXT NOT NULL,
+        PRIMARY KEY (guild_id, role_id)
+      )`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS sync_meta (
+        scope TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        source TEXT,
+        PRIMARY KEY (scope, guild_id)
+      )`,
+    },
+  ]);
+  try {
+    await tursoExecute(
+      env,
+      "ALTER TABLE welcome ADD COLUMN updated_at INTEGER DEFAULT 0"
+    );
+  } catch (_) {}
+}
+
 export async function touchSyncMeta(env, scope, guildId, source) {
   const now = Date.now();
   await tursoExecute(
