@@ -1,20 +1,13 @@
 import { getCookie, openSession } from "../_lib/session.js";
-
-function kvKey(guildId) {
-  return "welcome:" + guildId;
-}
-
-const PENDING_KEY = "sync_pending";
-
-const DEFAULTS = {
-  enabled: 1,
-  channel_id: "",
-  w_title: "Hey, welcome to {guild.name}!!!",
-  w_desc: "You are the {member.count} member here!\nInviter: {inviter.name}",
-  g_title: "{user.name} has leave the server",
-  g_desc: "Whyyyyyy u leave us?????",
-  role_ids: [],
-};
+import {
+  tursoConfigured,
+  tursoExecute,
+  tursoBatch,
+  ensureWelcomeSchema,
+  touchSyncMeta,
+  readFeatureToggle,
+  writeFeatureToggle,
+} from "../_lib/turso.js";
 
 async function requireSession(request, env) {
   const raw = getCookie(request, "session");
@@ -30,7 +23,17 @@ function json(data, status = 200) {
   });
 }
 
-function normalizeEnabled(v, def = 1) {
+const DEFAULTS = {
+  enabled: 0,
+  channel_id: "",
+  w_title: "Hey, welcome to {guild.name}!!!",
+  w_desc: "You are the {member.count} member here!\nInviter: {inviter.name}",
+  g_title: "{user.name} has leave the server",
+  g_desc: "Whyyyyyy u leave us?????",
+  role_ids: [],
+};
+
+function normalizeEnabled(v, def = 0) {
   if (v === false || v === 0 || v === "0") return 0;
   if (v === true || v === 1 || v === "1") return 1;
   return def;
@@ -50,13 +53,13 @@ function normalizeRoles(list) {
   return out.slice(0, 20);
 }
 
-/** Original Discord embed fields from WelcomeGoodbyeModal. */
+/** Fields aligned with bot WelcomeGoodbyeModal / welcome table. */
 function normalize(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
   let channel_id = String(o.channel_id || "").trim();
   if (channel_id && !/^\d{5,20}$/.test(channel_id)) channel_id = "";
   return {
-    enabled: normalizeEnabled(o.enabled, 1),
+    enabled: normalizeEnabled(o.enabled, DEFAULTS.enabled),
     channel_id,
     w_title: String(o.w_title != null ? o.w_title : DEFAULTS.w_title).slice(0, 256),
     w_desc: String(o.w_desc != null ? o.w_desc : DEFAULTS.w_desc).slice(0, 2000),
@@ -66,55 +69,85 @@ function normalize(raw) {
   };
 }
 
-async function loadGuild(env, guildId) {
-  if (!env.STATUS_KV) return normalize(DEFAULTS);
-  const raw = await env.STATUS_KV.get(kvKey(guildId));
-  if (!raw) return normalize(DEFAULTS);
-  try {
-    return normalize(JSON.parse(raw));
-  } catch {
-    return normalize(DEFAULTS);
+function rowToObj(columns, row) {
+  const o = {};
+  (columns || []).forEach((c, i) => {
+    o[c] = row[i];
+  });
+  return o;
+}
+
+async function readWelcomeFromTurso(env, guildId) {
+  await ensureWelcomeSchema(env);
+  const up = await tursoExecute(
+    env,
+    `SELECT channel_id, w_title, w_desc, g_title, g_desc, updated_at
+     FROM welcome WHERE guild_id = ?`,
+    [guildId]
+  );
+  let data = normalize(DEFAULTS);
+  let updated_at = 0;
+  if (up.rows && up.rows[0]) {
+    const row = rowToObj(up.columns, up.rows[0]);
+    data = normalize(row);
+    updated_at = Number(row.updated_at) || 0;
   }
+  data.enabled = await readFeatureToggle(env, guildId, "welcome");
+  const rr = await tursoExecute(
+    env,
+    "SELECT role_id FROM welcome_roles WHERE guild_id = ?",
+    [guildId]
+  );
+  data.role_ids = normalizeRoles(
+    (rr.rows || []).map((row) => {
+      const o = rowToObj(rr.columns, row);
+      return o.role_id;
+    })
+  );
+  return { ...data, updated_at };
 }
 
-async function saveGuild(env, guildId, data, sessionId) {
-  const payload = {
-    ...normalize(data),
-    updated_at: Date.now(),
-    updated_by: String(sessionId || ""),
-  };
-  await env.STATUS_KV.put(kvKey(guildId), JSON.stringify(payload));
-  return payload;
-}
-
-async function markPending(env, guildId, payload) {
-  let pending = {
-    auto_reactions: {},
-    time_messages: {},
-    counting: {},
-    streaks: {},
-    auto_mute: {},
-    ai_settings: {},
-    warn: {},
-    auto_reply: {},
-    welcome: {},
-  };
-  try {
-    const raw = await env.STATUS_KV.get(PENDING_KEY);
-    if (raw) pending = { ...pending, ...JSON.parse(raw) };
-    if (!pending.welcome) pending.welcome = {};
-  } catch (_) {}
-  pending.welcome[guildId] = {
-    enabled: payload.enabled,
-    channel_id: payload.channel_id,
-    w_title: payload.w_title,
-    w_desc: payload.w_desc,
-    g_title: payload.g_title,
-    g_desc: payload.g_desc,
-    role_ids: payload.role_ids,
-  };
-  pending.updated_at = Date.now();
-  await env.STATUS_KV.put(PENDING_KEY, JSON.stringify(pending));
+async function writeWelcomeToTurso(env, guildId, data, source) {
+  await ensureWelcomeSchema(env);
+  const n = normalize(data);
+  const now = Date.now();
+  const stmts = [
+    {
+      sql: `INSERT INTO welcome (guild_id, channel_id, w_title, w_desc, g_title, g_desc, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id) DO UPDATE SET
+              channel_id = excluded.channel_id,
+              w_title = excluded.w_title,
+              w_desc = excluded.w_desc,
+              g_title = excluded.g_title,
+              g_desc = excluded.g_desc,
+              updated_at = excluded.updated_at`,
+      args: [
+        guildId,
+        n.channel_id,
+        n.w_title,
+        n.w_desc,
+        n.g_title,
+        n.g_desc,
+        now,
+      ],
+    },
+    {
+      sql: "DELETE FROM welcome_roles WHERE guild_id = ?",
+      args: [guildId],
+    },
+  ];
+  for (const roleId of n.role_ids) {
+    stmts.push({
+      sql: "INSERT INTO welcome_roles (guild_id, role_id) VALUES (?, ?)",
+      args: [guildId, roleId],
+    });
+  }
+  await tursoBatch(env, stmts);
+  await writeFeatureToggle(env, guildId, "welcome", n.enabled);
+  await touchSyncMeta(env, "welcome", guildId, source);
+  await touchSyncMeta(env, "welcome_roles", guildId, source);
+  return { ...n, updated_at: now };
 }
 
 export async function onRequestGet(context) {
@@ -126,21 +159,32 @@ export async function onRequestGet(context) {
   const guildId = (url.searchParams.get("guild_id") || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!env.STATUS_KV) {
+  if (!tursoConfigured(env)) {
     return json({
       ok: true,
       guild_id: guildId,
       ...normalize(DEFAULTS),
-      warning: "no_kv",
+      warning: "turso_not_configured",
       source: "empty",
     });
   }
 
   try {
-    const data = await loadGuild(env, guildId);
-    return json({ ok: true, guild_id: guildId, ...data, source: "kv" });
+    const data = await readWelcomeFromTurso(env, guildId);
+    return json({
+      ok: true,
+      guild_id: guildId,
+      ...data,
+      source: "turso",
+    });
   } catch (e) {
-    return json({ error: "kv_read_failed", message: String(e) }, 500);
+    return json(
+      {
+        error: "turso_read_failed",
+        message: String(e && e.message ? e.message : e),
+      },
+      500
+    );
   }
 }
 
@@ -159,21 +203,37 @@ export async function onRequestPost(context) {
   const guildId = String(body.guild_id || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!env.STATUS_KV) {
-    return json({ error: "no_kv", message: "STATUS_KV binding missing" }, 500);
+  if (!tursoConfigured(env)) {
+    return json(
+      {
+        error: "turso_not_configured",
+        message: "Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN on Pages",
+      },
+      500
+    );
   }
 
   try {
-    const saved = await saveGuild(env, guildId, body, session.id);
-    await markPending(env, guildId, saved);
+    const saved = await writeWelcomeToTurso(
+      env,
+      guildId,
+      body,
+      "dashboard"
+    );
     return json({
       ok: true,
       guild_id: guildId,
       ...saved,
-      source: "kv",
+      source: "turso",
       updated_by: String(session.id),
     });
   } catch (e) {
-    return json({ error: "kv_write_failed", message: String(e) }, 500);
+    return json(
+      {
+        error: "turso_write_failed",
+        message: String(e && e.message ? e.message : e),
+      },
+      500
+    );
   }
 }
