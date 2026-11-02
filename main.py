@@ -855,11 +855,8 @@ def pull_counting_settings_from_turso() -> None:
     except Exception as e:
         logger.warning(f"[Turso] pull_counting: {e}")
 
-def pull_auto_ban_from_turso() -> None:
-    """
-    只同步 auto_ban_settings：比對 updated_at，有變才 UPSERT，不整表 DELETE。
-    Dashboard 寫 Turso → bot 本機套用；on_message 讀的是本機。
-    """
+def pull_auto_ban_from_turso() -> list[tuple[str, str]]:
+    """回傳 [(guild_id, ban_channel_id), ...] 需要貼 DON'T type here 的項目。"""
     if not turso_enabled():
         return
     client = _get_turso()
@@ -919,8 +916,10 @@ def pull_auto_ban_from_turso() -> None:
                 ru = str(rv.get("updated_at") or "")
                 lu = str(lv.get("updated_at") or "")
                 if ru and lu and ru <= lu:
-                    # 同版或本機更新 → 不覆蓋（避免跟 bot 剛寫的互蓋）
                     continue
+
+            old_en = int(lv["enabled"]) if lv else 0
+            old_ch = str(lv["ban_channel_id"] or "") if lv else ""
             cur.execute(
                 """
                 INSERT INTO auto_ban_settings (
@@ -945,21 +944,19 @@ def pull_auto_ban_from_turso() -> None:
             )
             changed += 1
 
-        # 遠端已刪的 guild → 本機也刪（Dashboard 清掉設定時）
-        for gid in list(local.keys()):
-            if gid not in remote:
-                cur.execute(
-                    "DELETE FROM auto_ban_settings WHERE guild_id = ?",
-                    (gid,),
-                )
-                changed += 1
+            new_en = 1 if rv["enabled"] else 0
+            new_ch = str(rv.get("ban_channel_id") or "").strip()
+            if new_en and new_ch and (old_en != 1 or old_ch != new_ch):
+                need_announce.append((gid, new_ch))
 
         conn.commit()
         conn.close()
         if changed:
             logger.info(f"[Turso] auto_ban pull applied rows={changed}")
+        return need_announce
     except Exception as e:
         logger.warning(f"[Turso] pull_auto_ban_from_turso: {e}")
+        return []
 
 def push_welcome_guild_to_turso(guild_id: str) -> None:
     """本機 welcome / welcome_roles / feature welcome → Turso（只動該服）。"""
@@ -1285,7 +1282,7 @@ def pull_settings_from_turso() -> None:
             conn.close()
         pull_level_from_turso()
         pull_counting_settings_from_turso()
-        pull_auto_ban_from_turso()
+        # pull_auto_ban_from_turso()
         pull_welcome_from_turso()
         logger.info("[Turso] settings pull ok")
     except Exception as e:
@@ -4134,19 +4131,105 @@ async def apply_auto_reactions_to_message(message: discord.Message) -> None:
             await message.add_reaction(em)
         except (discord.HTTPException, discord.Forbidden):
             pass
-            
-def get_guild_bot_profile(guild_id) -> tuple[str, str]:
+
+
+# Display Name Style（Bot 用 guild member 欄位；非官方完整文件）
+DISPLAY_NAME_FONTS = {
+    1: "Bangers",
+    2: "Bio Rhyme",
+    3: "Cherry Bomb",
+    4: "Chicle",
+    5: "Compagnon",
+    6: "Museo Moderno",
+    7: "Neo-Castel",
+    8: "Pixelify",
+    9: "Ribes",
+    10: "Sinistre",
+    11: "GG Sans",
+    12: "Zilla Slab",
+    # 若 API 有新 ID 再補 13+
+}
+DISPLAY_NAME_EFFECTS = {
+    1: "Solid",
+    2: "Gradient",
+    3: "Neon",
+    4: "Toon",
+    5: "Pop",
+    6: "Glow",
+}
+
+def _hex_to_color_int(s: str) -> int:
+    s = (s or "").strip().lstrip("#")
+    return int(s, 16) & 0xFFFFFF
+
+def _normalize_style_colors(effect_id: int, colors: list[int]) -> list[int]:
+    colors = [int(c) & 0xFFFFFF for c in (colors or []) if c is not None]
+    if effect_id == 2:  # Gradient 要 2 色
+        if len(colors) < 2:
+            colors = (colors + [0xFFFFFF, 0xFFFFFF])[:2]
+        return colors[:2]
+    if not colors:
+        return [0xFFFFFF]
+    return colors[:1]
+    
+def get_guild_bot_profile(guild_id) -> tuple:
     conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute(
-        "SELECT nick, bio FROM guild_bot_profile WHERE guild_id = ?",
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT nick, bio, font_id, effect_id, colors_json FROM guild_bot_profile WHERE guild_id = ?",
         (str(guild_id),),
     )
-    row = cursor.fetchone()
+    row = cur.fetchone()
     conn.close()
     if not row:
-        return "", ""
-    return (row[0] or "", row[1] or "")
+        return "", "", 11, 1, []
+    nick, bio = row[0] or "", row[1] or ""
+    font_id = int(row[2] or 11)
+    effect_id = int(row[3] or 1)
+    try:
+        colors = json.loads(row[4] or "[]")
+    except Exception:
+        colors = []
+    if not isinstance(colors, list):
+        colors = []
+    return nick, bio, font_id, effect_id, colors
+
+def save_guild_bot_profile(
+    guild_id,
+    nick: str | None,
+    bio: str | None,
+    font_id: int | None = None,
+    effect_id: int | None = None,
+    colors: list[int] | None = None,
+):
+    # 讀舊值合併（避免只改 nick 清掉 style）
+    prev = get_guild_bot_profile(guild_id)
+    p_nick, p_bio, p_font, p_eff, p_cols = prev
+    nick = p_nick if nick is None else (nick or "")
+    bio = p_bio if bio is None else (bio or "")
+    font_id = p_font if font_id is None else int(font_id)
+    effect_id = p_eff if effect_id is None else int(effect_id)
+    colors = p_cols if colors is None else list(colors)
+    colors = _normalize_style_colors(effect_id, colors)
+
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        """
+        INSERT INTO guild_bot_profile (guild_id, nick, bio, font_id, effect_id, colors_json)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(guild_id) DO UPDATE SET
+          nick = excluded.nick,
+          bio = excluded.bio,
+          font_id = excluded.font_id,
+          effect_id = excluded.effect_id,
+          colors_json = excluded.colors_json
+        """,
+        (str(guild_id), nick, bio, font_id, effect_id, json.dumps(colors)),
+    )
+    conn.commit()
+    conn.close()
+    schedule_settings_sync()
 
 def save_guild_bot_profile(guild_id, nick: str | None, bio: str | None):
     conn = sqlite3.connect(DB_PATH)
@@ -4191,6 +4274,15 @@ async def _patch_guild_profile(guild: discord.Guild, **fields):
     for key in ("nick", "bio"):
         if key in fields:
             payload[key] = fields[key]
+    # 新增
+    if "display_name_font_id" in fields:
+        payload["display_name_font_id"] = int(fields["display_name_font_id"])
+    if "display_name_effect_id" in fields:
+        payload["display_name_effect_id"] = int(fields["display_name_effect_id"])
+    if "display_name_colors" in fields:
+        payload["display_name_colors"] = [
+            int(c) & 0xFFFFFF for c in (fields["display_name_colors"] or [])
+        ]
     for key in ("avatar", "banner"):
         if key not in fields:
             continue
@@ -4210,6 +4302,19 @@ async def _patch_guild_profile(guild: discord.Guild, **fields):
         "PATCH", "/guilds/{guild_id}/members/@me", guild_id=guild.id
     )
     await bot.http.request(route, json=payload)
+
+async def apply_guild_display_name_style(guild: discord.Guild) -> None:
+    """把本機存的 font/effect/colors 打到該服 bot member。"""
+    if guild is None:
+        return
+    nick, bio, font_id, effect_id, colors = get_guild_bot_profile(guild.id)
+    colors = _normalize_style_colors(effect_id, colors)
+    await _patch_guild_profile(
+        guild,
+        display_name_font_id=font_id,
+        display_name_effect_id=effect_id,
+        display_name_colors=colors,
+    )
 
 async def check_streak_roles(member: discord.Member, streak_count: int):
     """達成連擊天數時發放對應身分組"""
@@ -4737,6 +4842,29 @@ class SixSevenBot(commands.Bot):
             await asyncio.to_thread(pull_settings_from_turso)
         except Exception as e:
             logger.warning(f"[Turso] settings pull: {e}")
+        # Auto-ban：dashboard 開／換頻道 → 貼說明卡
+        try:
+            jobs = await asyncio.to_thread(pull_auto_ban_from_turso)
+        except Exception as e:
+            logger.warning(f"[Turso] auto_ban pull: {e}")
+            jobs = []
+        for gid, ch_id in jobs or []:
+            try:
+                guild = self.get_guild(int(gid))
+                if guild is None:
+                    continue
+                ch = guild.get_channel(int(ch_id))
+                if ch is None:
+                    try:
+                        ch = await guild.fetch_channel(int(ch_id))
+                    except Exception:
+                        continue
+                if not isinstance(ch, (discord.TextChannel, discord.Thread)):
+                    continue
+                await auto_ban_announce(ch, set_by=None)
+                logger.info(f"[Auto-ban] announced guild={gid} channel={ch_id}")
+            except Exception as e:
+                logger.warning(f"[Auto-ban] announce failed {gid}/{ch_id}: {e}")
 
 
 bot = SixSevenBot()
@@ -6774,7 +6902,11 @@ class ProfileEditModal(ui.Modal, title="67+profile"):
                 except discord.Forbidden:
                     pass
             await _patch_guild_profile(interaction.guild, nick=nick, bio=bio)
-            save_guild_bot_profile(interaction.guild_id, nick, bio)
+            save_guild_bot_profile(interaction.guild_id, nick, bio)  # style 欄用合併邏輯保留
+            try:
+                await apply_guild_display_name_style(interaction.guild)
+            except Exception as se:
+                logger.warning(f"display name style: {se}")
         except Exception as e:
             return await interaction.followup.send(f"❌ Name/Bio: {e}", ephemeral=True)
 
@@ -6823,7 +6955,7 @@ class ProfileSettingsView(ui.View):
                 "Owner: `/addpaidserver guild_id:... feature:67profile`"
             )
         else:
-            nick, bio = get_guild_bot_profile(guild.id)
+            nick, bio, *_ = get_guild_bot_profile(guild.id)
             me = guild.me
             shown = nick or (me.display_name if me else "—")
             embed.description = (
