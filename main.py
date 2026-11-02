@@ -163,7 +163,13 @@ def turso_ensure_schema():
         """CREATE TABLE IF NOT EXISTS paid_features (
             guild_id TEXT, feature TEXT, PRIMARY KEY (guild_id, feature))""",
         """CREATE TABLE IF NOT EXISTS guild_bot_profile (
-            guild_id TEXT PRIMARY KEY, nick TEXT, bio TEXT)""",
+            guild_id TEXT PRIMARY KEY,
+            nick TEXT,
+            bio TEXT,
+            font_id INTEGER DEFAULT 11,
+            effect_id INTEGER DEFAULT 1,
+            colors_json TEXT DEFAULT '[]'
+        )""",
         """CREATE TABLE IF NOT EXISTS streaks_settings (
             guild_id TEXT PRIMARY KEY,
             messages_needed INTEGER DEFAULT 20,
@@ -3095,7 +3101,10 @@ def init_db():
         CREATE TABLE IF NOT EXISTS guild_bot_profile (
             guild_id TEXT PRIMARY KEY,
             nick TEXT,
-            bio TEXT
+            bio TEXT,
+            font_id INTEGER DEFAULT 11,
+            effect_id INTEGER DEFAULT 1,
+            colors_json TEXT DEFAULT '[]'
         )
     """)
     # 🔥 新增：Streaks 系統
