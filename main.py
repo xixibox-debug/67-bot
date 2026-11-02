@@ -1220,7 +1220,115 @@ def pull_welcome_from_turso() -> None:
         if changed:
             logger.info(f"[Turso] pull_welcome updated {changed} guild(s)")
     except Exception as e:
-        logger.warning(f"[Turso] pull_welcome_from_turso: {e}")
+        logger.warning(f"[Turso] pull_welcome_from_turso: {e}").
+
+def pull_guild_bot_profile_from_turso() -> None:
+    """
+    Dashboard / 他端 guild_bot_profile → 本機。
+    比對 updated_at：遠端較新才 UPSERT；不 DELETE 整表。
+    """
+    if not turso_enabled():
+        return
+    client = _get_turso()
+    if client is None:
+        return
+    try:
+        turso_ensure_schema()
+        rr = client.execute(
+            "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
+            "enabled, updated_at, updated_by FROM guild_bot_profile"
+        )
+        rows = list(getattr(rr, "rows", None) or [])
+        remote = {}
+        for r in rows:
+            if hasattr(r, "keys"):
+                gid = str(r["guild_id"])
+                remote[gid] = {
+                    "nick": r["nick"] or "",
+                    "bio": r["bio"] or "",
+                    "font_id": int(r["font_id"] or 11),
+                    "effect_id": int(r["effect_id"] or 1),
+                    "colors_json": r["colors_json"] or "[]",
+                    "enabled": int(r["enabled"] or 0),
+                    "updated_at": str(r["updated_at"] or ""),
+                    "updated_by": r["updated_by"] or "",
+                }
+            else:
+                gid = str(r[0])
+                remote[gid] = {
+                    "nick": (r[1] or "") if len(r) > 1 else "",
+                    "bio": (r[2] or "") if len(r) > 2 else "",
+                    "font_id": int(r[3] or 11) if len(r) > 3 else 11,
+                    "effect_id": int(r[4] or 1) if len(r) > 4 else 1,
+                    "colors_json": (r[5] or "[]") if len(r) > 5 else "[]",
+                    "enabled": int(r[6] or 0) if len(r) > 6 else 0,
+                    "updated_at": str(r[7] or "") if len(r) > 7 else "",
+                    "updated_by": (r[8] or "") if len(r) > 8 else "",
+                }
+
+        conn = db_connect()
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
+            "enabled, updated_at, updated_by FROM guild_bot_profile"
+        )
+        local = {}
+        for row in cur.fetchall():
+            local[str(row[0])] = {
+                "nick": row[1] or "",
+                "bio": row[2] or "",
+                "font_id": int(row[3] or 11),
+                "effect_id": int(row[4] or 1),
+                "colors_json": row[5] or "[]",
+                "enabled": int(row[6] or 0),
+                "updated_at": str(row[7] or ""),
+                "updated_by": row[8] or "",
+            }
+
+        changed = 0
+        for gid, rv in remote.items():
+            lv = local.get(gid)
+            if lv is not None:
+                ru, lu = rv["updated_at"], lv["updated_at"]
+                # 兩邊都有時間且遠端沒有比較新 → 跳過
+                if ru and lu and ru <= lu:
+                    continue
+            cur.execute(
+                """
+                INSERT INTO guild_bot_profile (
+                    guild_id, nick, bio, font_id, effect_id, colors_json,
+                    enabled, updated_at, updated_by
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET
+                    nick = excluded.nick,
+                    bio = excluded.bio,
+                    font_id = excluded.font_id,
+                    effect_id = excluded.effect_id,
+                    colors_json = excluded.colors_json,
+                    enabled = excluded.enabled,
+                    updated_at = excluded.updated_at,
+                    updated_by = excluded.updated_by
+                """,
+                (
+                    gid,
+                    rv["nick"],
+                    rv["bio"],
+                    rv["font_id"],
+                    rv["effect_id"],
+                    rv["colors_json"],
+                    rv["enabled"],
+                    rv["updated_at"] or datetime.datetime.utcnow().isoformat(),
+                    rv["updated_by"] or "turso",
+                ),
+            )
+            changed += 1
+
+        conn.commit()
+        conn.close()
+        if changed:
+            logger.info(f"[Turso] guild_bot_profile pull applied rows={changed}")
+    except Exception as e:
+        logger.warning(f"[Turso] pull_guild_bot_profile_from_turso: {e}")
 
 def pull_settings_from_turso() -> None:
     """
@@ -1242,6 +1350,7 @@ def pull_settings_from_turso() -> None:
             "auto_ban_settings",
             "welcome",
             "welcome_roles",
+            "guild_bot_profile",
         }
         turso_ensure_schema()
         conn = db_connect()
@@ -1287,6 +1396,7 @@ def pull_settings_from_turso() -> None:
         pull_counting_settings_from_turso()
         # pull_auto_ban_from_turso()
         pull_welcome_from_turso()
+        pull_guild_bot_profile_from_turso()
         logger.info("[Turso] settings pull ok")
     except Exception as e:
         logger.warning(f"[Turso] pull_settings_from_turso: {e}")
