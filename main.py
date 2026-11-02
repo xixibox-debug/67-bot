@@ -4231,18 +4231,6 @@ def save_guild_bot_profile(
     conn.close()
     schedule_settings_sync()
 
-def save_guild_bot_profile(guild_id, nick: str | None, bio: str | None):
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO guild_bot_profile (guild_id, nick, bio) VALUES (?, ?, ?) "
-        "ON CONFLICT(guild_id) DO UPDATE SET nick = excluded.nick, bio = excluded.bio",
-        (str(guild_id), nick or "", bio or ""),
-    )
-    conn.commit()
-    conn.close()
-    schedule_settings_sync()
-
 def _validate_profile_image(data: bytes, filename: str, content_type: str | None) -> str | None:
     if not data:
         return "❌ Empty file."
