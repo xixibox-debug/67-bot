@@ -219,6 +219,31 @@ export async function ensureWelcomeSchema(env) {
   } catch (_) {}
 }
 
+/** Auto-ban — aligned with bot auto_ban_settings (single ban channel + optional notify). */
+export async function ensureAutoBanSchema(env) {
+  await tursoBatch(env, [
+    {
+      sql: `CREATE TABLE IF NOT EXISTS auto_ban_settings (
+        guild_id TEXT PRIMARY KEY,
+        enabled INTEGER DEFAULT 0,
+        ban_channel_id TEXT,
+        notify_channel_id TEXT,
+        set_by TEXT,
+        updated_at TEXT
+      )`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS sync_meta (
+        scope TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        source TEXT,
+        PRIMARY KEY (scope, guild_id)
+      )`,
+    },
+  ]);
+}
+
 export async function touchSyncMeta(env, scope, guildId, source) {
   const now = Date.now();
   await tursoExecute(
