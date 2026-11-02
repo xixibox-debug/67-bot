@@ -168,10 +168,10 @@ def turso_ensure_schema():
             bio TEXT,
             font_id INTEGER DEFAULT 11,
             effect_id INTEGER DEFAULT 1,
-            enabled INTEGER DEFAULT 0
-            updated_at TEXT
+            colors_json TEXT DEFAULT '[]',
+            enabled INTEGER DEFAULT 0,
+            updated_at TEXT,
             updated_by TEXT
-            colors_json TEXT DEFAULT '[]'
         )""",
         """CREATE TABLE IF NOT EXISTS streaks_settings (
             guild_id TEXT PRIMARY KEY,
@@ -3104,9 +3104,18 @@ def init_db():
             bio TEXT,
             font_id INTEGER DEFAULT 11,
             effect_id INTEGER DEFAULT 1,
-            colors_json TEXT DEFAULT '[]'
+            colors_json TEXT DEFAULT '[]',
+            enabled INTEGER DEFAULT 0,
+            updated_at TEXT,
+            updated_by TEXT
         )
     """)
+    ensure_column(cursor, "guild_bot_profile", "font_id", "INTEGER DEFAULT 11")
+    ensure_column(cursor, "guild_bot_profile", "effect_id", "INTEGER DEFAULT 1")
+    ensure_column(cursor, "guild_bot_profile", "colors_json", "TEXT DEFAULT '[]'")
+    ensure_column(cursor, "guild_bot_profile", "enabled", "INTEGER DEFAULT 0")
+    ensure_column(cursor, "guild_bot_profile", "updated_at", "TEXT")
+    ensure_column(cursor, "guild_bot_profile", "updated_by", "TEXT")
     # 🔥 新增：Streaks 系統
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS streaks_settings (
@@ -4218,18 +4227,29 @@ def save_guild_bot_profile(
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
     cur.execute(
-        """
-        INSERT INTO guild_bot_profile (guild_id, nick, bio, font_id, effect_id, colors_json)
-        VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(guild_id) DO UPDATE SET
-          nick = excluded.nick,
-          bio = excluded.bio,
-          font_id = excluded.font_id,
-          effect_id = excluded.effect_id,
-          colors_json = excluded.colors_json
-        """,
-        (str(guild_id), nick, bio, font_id, effect_id, json.dumps(colors)),
-    )
+            """
+            INSERT INTO guild_bot_profile (
+                guild_id, nick, bio, font_id, effect_id, colors_json,
+                enabled, updated_at, updated_by
+            ) VALUES (?, ?, ?, ?, ?, ?, 
+                COALESCE((SELECT enabled FROM guild_bot_profile WHERE guild_id = ?), 0),
+                ?, ?)
+            ON CONFLICT(guild_id) DO UPDATE SET
+              nick = excluded.nick,
+              bio = excluded.bio,
+              font_id = excluded.font_id,
+              effect_id = excluded.effect_id,
+              colors_json = excluded.colors_json,
+              updated_at = excluded.updated_at,
+              updated_by = excluded.updated_by
+            """,
+            (
+                str(guild_id), nick, bio, font_id, effect_id, json.dumps(colors),
+                str(guild_id),
+                datetime.datetime.utcnow().isoformat(),
+                "bot",
+            ),
+        )
     conn.commit()
     conn.close()
     schedule_settings_sync()
