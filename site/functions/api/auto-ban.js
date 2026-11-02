@@ -1,10 +1,10 @@
 import { getCookie, openSession } from "../_lib/session.js";
-
-function kvKey(guildId) {
-  return "auto_ban:" + guildId;
-}
-
-const PENDING_KEY = "sync_pending";
+import {
+  tursoConfigured,
+  tursoExecute,
+  ensureAutoBanSchema,
+  touchSyncMeta,
+} from "../_lib/turso.js";
 
 async function requireSession(request, env) {
   const raw = getCookie(request, "session");
@@ -35,7 +35,6 @@ function normalizeChannelId(v) {
 /** Payload aligned with bot auto_ban_settings (single ban + optional notify). */
 function normalizePayload(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
-  // migrate old multi-channel shape → first channel only
   let ban = normalizeChannelId(o.ban_channel_id);
   if (!ban && Array.isArray(o.channels) && o.channels.length) {
     const c0 = o.channels[0];
@@ -57,50 +56,73 @@ function normalizePayload(raw) {
   };
 }
 
-async function loadGuild(env, guildId) {
-  if (!env.STATUS_KV) return normalizePayload({});
-  const raw = await env.STATUS_KV.get(kvKey(guildId));
-  if (!raw) return normalizePayload({});
-  try {
-    return normalizePayload(JSON.parse(raw));
-  } catch {
-    return normalizePayload({});
+function rowToObj(columns, row) {
+  const o = {};
+  (columns || []).forEach((c, i) => {
+    o[c] = row[i];
+  });
+  return o;
+}
+
+async function readFromTurso(env, guildId) {
+  await ensureAutoBanSchema(env);
+  const rr = await tursoExecute(
+    env,
+    `SELECT enabled, ban_channel_id, notify_channel_id, set_by, updated_at
+     FROM auto_ban_settings WHERE guild_id = ?`,
+    [guildId]
+  );
+  if (!rr.rows || !rr.rows[0]) {
+    return { ...normalizePayload({}), updated_at: null, set_by: null };
   }
+  const row = rowToObj(rr.columns, rr.rows[0]);
+  const ban = normalizeChannelId(row.ban_channel_id);
+  const notify = normalizeChannelId(row.notify_channel_id);
+  return {
+    enabled: normalizeEnabled(row.enabled, 0),
+    ban_channel_id: ban,
+    notify_enabled: notify ? 1 : 0,
+    notify_channel_id: notify,
+    set_by: row.set_by != null ? String(row.set_by) : null,
+    updated_at: row.updated_at != null ? String(row.updated_at) : null,
+  };
 }
 
-async function saveGuild(env, guildId, data, sessionId) {
-  const payload = {
-    ...normalizePayload(data),
-    updated_at: Date.now(),
-    updated_by: String(sessionId || ""),
+async function writeToTurso(env, guildId, data, sessionId) {
+  await ensureAutoBanSchema(env);
+  const n = normalizePayload(data);
+  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  // Bot pull compares updated_at as text/iso or ms — write both-friendly ISO + touch sync_meta with ms
+  await tursoExecute(
+    env,
+    `INSERT INTO auto_ban_settings (
+       guild_id, enabled, ban_channel_id, notify_channel_id, set_by, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(guild_id) DO UPDATE SET
+       enabled = excluded.enabled,
+       ban_channel_id = excluded.ban_channel_id,
+       notify_channel_id = excluded.notify_channel_id,
+       set_by = excluded.set_by,
+       updated_at = excluded.updated_at`,
+    [
+      guildId,
+      n.enabled,
+      n.ban_channel_id || null,
+      n.notify_enabled ? n.notify_channel_id || null : null,
+      String(sessionId || "dashboard"),
+      nowIso,
+    ]
+  );
+  await touchSyncMeta(env, "auto_ban", guildId, "dashboard");
+  await touchSyncMeta(env, "auto_ban_settings", guildId, "dashboard");
+  return {
+    ...n,
+    notify_channel_id: n.notify_enabled ? n.notify_channel_id : "",
+    updated_at: nowIso,
+    updated_at_ms: nowMs,
+    set_by: String(sessionId || "dashboard"),
   };
-  await env.STATUS_KV.put(kvKey(guildId), JSON.stringify(payload));
-  return payload;
-}
-
-async function queuePending(env, guildId, payload) {
-  let pending = {
-    auto_reactions: {},
-    time_messages: {},
-    counting: {},
-    streaks: {},
-    auto_mute: {},
-    auto_ban: {},
-  };
-  try {
-    const raw = await env.STATUS_KV.get(PENDING_KEY);
-    if (raw) pending = { ...pending, ...JSON.parse(raw) };
-    if (!pending.auto_ban) pending.auto_ban = {};
-  } catch (_) {}
-  pending.auto_ban[guildId] = {
-    enabled: payload.enabled,
-    ban_channel_id: payload.ban_channel_id || null,
-    notify_channel_id: payload.notify_enabled
-      ? payload.notify_channel_id || null
-      : null,
-  };
-  pending.updated_at = Date.now();
-  await env.STATUS_KV.put(PENDING_KEY, JSON.stringify(pending));
 }
 
 export async function onRequestGet(context) {
@@ -112,28 +134,34 @@ export async function onRequestGet(context) {
   const guildId = (url.searchParams.get("guild_id") || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!env.STATUS_KV) {
+  if (!tursoConfigured(env)) {
     return json({
       ok: true,
       guild_id: guildId,
       ...normalizePayload({}),
       history: [],
-      warning: "no_kv",
+      warning: "turso_not_configured",
       source: "empty",
     });
   }
 
   try {
-    const data = await loadGuild(env, guildId);
+    const data = await readFromTurso(env, guildId);
     return json({
       ok: true,
       guild_id: guildId,
       ...data,
       history: [],
-      source: "kv",
+      source: "turso",
     });
   } catch (e) {
-    return json({ error: "kv_read_failed", message: String(e) }, 500);
+    return json(
+      {
+        error: "turso_read_failed",
+        message: String(e && e.message ? e.message : e),
+      },
+      500
+    );
   }
 }
 
@@ -152,8 +180,14 @@ export async function onRequestPost(context) {
   const guildId = String(body.guild_id || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!env.STATUS_KV) {
-    return json({ error: "no_kv", message: "STATUS_KV binding missing" }, 500);
+  if (!tursoConfigured(env)) {
+    return json(
+      {
+        error: "turso_not_configured",
+        message: "Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN on Pages",
+      },
+      500
+    );
   }
 
   try {
@@ -176,8 +210,7 @@ export async function onRequestPost(context) {
         400
       );
     }
-    const saved = await saveGuild(env, guildId, next, session.id);
-    await queuePending(env, guildId, saved);
+    const saved = await writeToTurso(env, guildId, next, session.id);
     return json({
       ok: true,
       guild_id: guildId,
@@ -185,10 +218,17 @@ export async function onRequestPost(context) {
       ban_channel_id: saved.ban_channel_id,
       notify_enabled: saved.notify_enabled,
       notify_channel_id: saved.notify_channel_id,
-      source: "kv",
+      source: "turso",
+      updated_at: saved.updated_at,
       updated_by: String(session.id),
     });
   } catch (e) {
-    return json({ error: "kv_write_failed", message: String(e) }, 500);
+    return json(
+      {
+        error: "turso_write_failed",
+        message: String(e && e.message ? e.message : e),
+      },
+      500
+    );
   }
 }
