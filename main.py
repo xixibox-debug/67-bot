@@ -168,6 +168,9 @@ def turso_ensure_schema():
             bio TEXT,
             font_id INTEGER DEFAULT 11,
             effect_id INTEGER DEFAULT 1,
+            enabled INTEGER DEFAULT 0
+            updated_at TEXT
+            updated_by TEXT
             colors_json TEXT DEFAULT '[]'
         )""",
         """CREATE TABLE IF NOT EXISTS streaks_settings (
