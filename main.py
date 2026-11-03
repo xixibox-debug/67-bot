@@ -1222,6 +1222,64 @@ def pull_welcome_from_turso() -> None:
     except Exception as e:
         logger.warning(f"[Turso] pull_welcome_from_turso: {e}").
 
+def push_guild_bot_profile_to_turso(guild_id: str) -> None:
+    """本機 guild_bot_profile 單列 → Turso（dashboard 可讀到）。"""
+    if not turso_enabled():
+        return
+    client = _get_turso()
+    if client is None:
+        return
+    gid = str(guild_id)
+    try:
+        turso_ensure_schema()
+        conn = db_connect()
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
+            "enabled, updated_at, updated_by FROM guild_bot_profile WHERE guild_id = ?",
+            (gid,),
+        )
+        row = cur.fetchone()
+        conn.close()
+        if not row:
+            # 本機沒列：可選刪遠端；customize 通常至少有存過才 push，這裡直接 return
+            return
+        client.execute(
+            """
+            INSERT INTO guild_bot_profile (
+                guild_id, nick, bio, font_id, effect_id, colors_json,
+                enabled, updated_at, updated_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id) DO UPDATE SET
+                nick = excluded.nick,
+                bio = excluded.bio,
+                font_id = excluded.font_id,
+                effect_id = excluded.effect_id,
+                colors_json = excluded.colors_json,
+                enabled = excluded.enabled,
+                updated_at = excluded.updated_at,
+                updated_by = excluded.updated_by
+            """,
+            (
+                str(row[0]),
+                row[1] or "",
+                row[2] or "",
+                int(row[3] or 11),
+                int(row[4] or 1),
+                row[5] or "[]",
+                int(row[6] or 0),
+                row[7] or datetime.datetime.utcnow().isoformat(),
+                row[8] or "bot",
+            ),
+        )
+        try:
+            turso_touch_meta("guild_bot_profile", gid, "bot")
+        except Exception:
+            pass
+        logger.info(f"[Turso] pushed guild_bot_profile guild={gid}")
+    except Exception as e:
+        logger.warning(f"[Turso] push_guild_bot_profile: {e}")
+
 def pull_guild_bot_profile_from_turso() -> None:
     """
     Dashboard / 他端 guild_bot_profile → 本機。
@@ -4362,7 +4420,11 @@ def save_guild_bot_profile(
         )
     conn.commit()
     conn.close()
-    schedule_settings_sync()
+    schedule_settings_sync()  # 若這會整表推 settings，可留；profile 另做單列
+    try:
+        push_guild_bot_profile_to_turso(str(guild_id))
+    except Exception as e:
+        logger.warning(f"[Turso] profile push after save: {e}")
 
 def _validate_profile_image(data: bytes, filename: str, content_type: str | None) -> str | None:
     if not data:
