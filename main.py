@@ -4454,7 +4454,7 @@ def save_guild_bot_profile(
 ):
     # 讀舊值合併（避免只改 nick 清掉 style）
     prev = get_guild_bot_profile(guild_id)
-    p_nick, p_bio, p_font, p_eff, p_cols = prev
+    p_nick, p_bio, p_font, p_eff, p_cols, p_enabled = prev
     nick = p_nick if nick is None else (nick or "")
     bio = p_bio if bio is None else (bio or "")
     font_id = p_font if font_id is None else int(font_id)
