@@ -4356,13 +4356,14 @@ def get_guild_bot_profile(guild_id) -> tuple:
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
     cur.execute(
-        "SELECT nick, bio, font_id, effect_id, colors_json FROM guild_bot_profile WHERE guild_id = ?",
+        "SELECT nick, bio, font_id, effect_id, colors_json, enabled "
+        "FROM guild_bot_profile WHERE guild_id = ?",
         (str(guild_id),),
     )
     row = cur.fetchone()
     conn.close()
     if not row:
-        return "", "", 11, 1, []
+        return "", "", 11, 1, [], 0
     nick, bio = row[0] or "", row[1] or ""
     font_id = int(row[2] or 11)
     effect_id = int(row[3] or 1)
@@ -4372,7 +4373,41 @@ def get_guild_bot_profile(guild_id) -> tuple:
         colors = []
     if not isinstance(colors, list):
         colors = []
-    return nick, bio, font_id, effect_id, colors
+    enabled = int(row[5] or 0)
+    return nick, bio, font_id, effect_id, colors, enabled
+
+def is_guild_bot_profile_active(guild_id) -> bool:
+    """付費 + enabled 才把 profile 套到 Discord。"""
+    if not is_paid_guild(guild_id, "67profile"):
+        return False
+    *_, enabled = get_guild_bot_profile(guild_id)
+    return bool(enabled)
+
+def set_guild_bot_profile_enabled(guild_id, enabled: bool, *, updated_by: str = "bot") -> None:
+    gid = str(guild_id)
+    en = 1 if enabled else 0
+    now = datetime.datetime.utcnow().isoformat()
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        """
+        INSERT INTO guild_bot_profile (
+            guild_id, nick, bio, font_id, effect_id, colors_json,
+            enabled, updated_at, updated_by
+        ) VALUES (?, '', '', 11, 1, '[]', ?, ?, ?)
+        ON CONFLICT(guild_id) DO UPDATE SET
+            enabled = excluded.enabled,
+            updated_at = excluded.updated_at,
+            updated_by = excluded.updated_by
+        """,
+        (gid, en, now, updated_by),
+    )
+    conn.commit()
+    conn.close()
+    try:
+        push_guild_bot_profile_to_turso(gid)
+    except Exception as e:
+        logger.warning(f"[Turso] profile enabled push: {e}")
 
 def save_guild_bot_profile(
     guild_id,
@@ -4490,7 +4525,7 @@ async def apply_guild_display_name_style(guild: discord.Guild) -> None:
     """把本機存的 font/effect/colors 打到該服 bot member。"""
     if guild is None:
         return
-    nick, bio, font_id, effect_id, colors = get_guild_bot_profile(guild.id)
+    nick, bio, font_id, effect_id, colors, enabled = get_guild_bot_profile(guild.id)
     colors = _normalize_style_colors(effect_id, colors)
     await _patch_guild_profile(
         guild,
@@ -7078,47 +7113,67 @@ class ProfileEditModal(ui.Modal, title="67+profile"):
         nick = (self.name_field.component.value or "").strip() or None
         bio = (self.bio_field.component.value or "").strip() or None
         try:
-            me = interaction.guild.me
-            if me is not None:
+            # 1) 一定寫本機 + Turso（設定倉；不依賴 enabled）
+            save_guild_bot_profile(interaction.guild_id, nick, bio)
+
+            # 2) 只有付費且 enabled 才套到 Discord
+            if is_guild_bot_profile_active(interaction.guild_id):
+                me = interaction.guild.me
+                if me is not None:
+                    try:
+                        await me.edit(nick=nick)
+                    except discord.Forbidden:
+                        pass
+                await _patch_guild_profile(interaction.guild, nick=nick, bio=bio)
                 try:
-                    await me.edit(nick=nick)
-                except discord.Forbidden:
-                    pass
-            await _patch_guild_profile(interaction.guild, nick=nick, bio=bio)
-            save_guild_bot_profile(interaction.guild_id, nick, bio)  # style 欄用合併邏輯保留
-            try:
-                await apply_guild_display_name_style(interaction.guild)
-            except Exception as se:
-                logger.warning(f"display name style: {se}")
+                    await apply_guild_display_name_style(interaction.guild)
+                except Exception as se:
+                    logger.warning(f"display name style: {se}")
         except Exception as e:
             return await interaction.followup.send(f"❌ Name/Bio: {e}", ephemeral=True)
 
-        for field_name, label_comp in (
-            ("avatar", self.avatar_field),
-            ("banner", self.banner_field),
-        ):
-            files = getattr(label_comp.component, "values", None) or []
-            if not files:
-                continue
-            att = files[0]
-            try:
-                data = await att.read()
-            except Exception:
-                await interaction.followup.send(f"❌ Cannot read {field_name}.", ephemeral=True)
-                continue
-            err = _validate_profile_image(data, att.filename or "", att.content_type)
-            if err:
-                await interaction.followup.send(f"❌ {field_name}: {err}", ephemeral=True)
-                continue
-            try:
-                await _patch_guild_profile(
-                    interaction.guild,
-                    **{field_name: (data, _image_ext(att.filename or "x.png"))},
+        # 頭像 / 橫幅：同樣只在 active 時上傳到 Discord
+        if is_guild_bot_profile_active(interaction.guild_id):
+            for field_name, label_comp in (
+                ("avatar", self.avatar_field),
+                ("banner", self.banner_field),
+            ):
+                files = getattr(label_comp.component, "values", None) or []
+                if not files:
+                    continue
+                att = files[0]
+                try:
+                    data = await att.read()
+                except Exception:
+                    await interaction.followup.send(
+                        f"❌ Cannot read {field_name}.", ephemeral=True
+                    )
+                    continue
+                err = _validate_profile_image(
+                    data, att.filename or "", att.content_type
                 )
-            except Exception as e:
-                await interaction.followup.send(f"❌ {field_name}: {e}", ephemeral=True)
+                if err:
+                    await interaction.followup.send(
+                        f"❌ {field_name}: {err}", ephemeral=True
+                    )
+                    continue
+                try:
+                    await _patch_guild_profile(
+                        interaction.guild,
+                        **{field_name: (data, _image_ext(att.filename or "x.png"))},
+                    )
+                except Exception as e:
+                    await interaction.followup.send(
+                        f"❌ {field_name}: {e}", ephemeral=True
+                    )
 
-        await interaction.followup.send("✅ Profile updated.", ephemeral=True)
+        if is_guild_bot_profile_active(interaction.guild_id):
+            await interaction.followup.send("✅ Profile updated.", ephemeral=True)
+        else:
+            await interaction.followup.send(
+                "✅ Settings saved. Turn on Customize profile to apply on Discord.",
+                ephemeral=True,
+            )
 
 
 class ProfileSettingsView(ui.View):
@@ -7172,6 +7227,29 @@ class ProfileSettingsView(ui.View):
                 "Seems u haven't buy 67+profile", ephemeral=True
             )
         await interaction.response.send_modal(ProfileEditModal(interaction.guild_id))
+
+    @ui.button(label="Toggle profile", style=discord.ButtonStyle.secondary, row=1)
+    async def toggle_enabled(self, interaction: discord.Interaction, button: ui.Button):
+        if not is_paid_guild(interaction.guild_id, "67profile"):
+            return await interaction.response.send_message(
+                "Seems u haven't buy 67+profile", ephemeral=True
+            )
+        *_, cur = get_guild_bot_profile(interaction.guild_id)
+        set_guild_bot_profile_enabled(interaction.guild_id, not cur, updated_by=str(interaction.user.id))
+        if is_guild_bot_profile_active(interaction.guild_id):
+            try:
+                await apply_guild_display_name_style(interaction.guild)
+                nick, bio, *_ = get_guild_bot_profile(interaction.guild_id)
+                me = interaction.guild.me
+                if me is not None:
+                    await me.edit(nick=nick or None)
+                await _patch_guild_profile(interaction.guild, nick=nick or None, bio=bio or None)
+            except Exception as e:
+                logger.warning(f"profile apply on enable: {e}")
+        await interaction.response.edit_message(
+            embed=ProfileSettingsView(interaction.guild_id).build_embed(interaction.guild),
+            view=ProfileSettingsView(interaction.guild_id),
+        )
 
 # =================================================================
 # Settings hub (Container categories + select)
