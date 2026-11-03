@@ -229,8 +229,20 @@ function renderPreview(){
   const disc=defaults.discriminator;
   document.getElementById("pvTag").textContent=(disc!=null&&String(disc)!=="")?(uname+"#"+disc):uname;
   const bioEl=document.getElementById("pvBio");
-  if(state.bio){bioEl.innerHTML=renderBioHtml(state.bio);bioEl.classList.remove("is-empty");}
-  else{bioEl.textContent="(預設就是預設的……";bioEl.classList.add("is-empty");}
+if(state.bio){
+  bioEl.innerHTML=renderBioHtml(state.bio);
+  bioEl.classList.remove("is-empty");
+}else{
+  // 沒自訂 bio → 顯示 bot 端真正的預設（API 的 defaults.bio，通常是 App description）
+  const defBio=defaults.bio||"";
+  if(defBio){
+    bioEl.innerHTML=renderBioHtml(defBio);
+    bioEl.classList.add("is-empty"); // 仍標成預設樣式（灰字等）
+  }else{
+    bioEl.textContent="";
+    bioEl.classList.add("is-empty");
+  }
+}
   const av=document.getElementById("pvAvatar");
   const avUrl=state.avatar_url||defaults.avatar_url;
   if(avUrl&&(avUrl.startsWith("data:")||isDiscordCdn(avUrl))){av.src=avUrl;av.onerror=()=>{av.src="/67-logo.png";};}else av.src="/67-logo.png";
