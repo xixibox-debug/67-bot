@@ -1280,16 +1280,17 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
     except Exception as e:
         logger.warning(f"[Turso] push_guild_bot_profile: {e}")
 
-def pull_guild_bot_profile_from_turso() -> None:
+def pull_guild_bot_profile_from_turso() -> list[str]:
     """
     Dashboard / 他端 guild_bot_profile → 本機。
     比對 updated_at：遠端較新才 UPSERT；不 DELETE 整表。
+    回傳本次有寫入的 guild_id，供 async 端套用 Discord。
     """
     if not turso_enabled():
-        return
+        return []
     client = _get_turso()
     if client is None:
-        return
+        return []
     try:
         turso_ensure_schema()
         rr = client.execute(
@@ -1343,12 +1344,11 @@ def pull_guild_bot_profile_from_turso() -> None:
                 "updated_by": row[8] or "",
             }
 
-        changed = 0
+        applied: list[str] = []
         for gid, rv in remote.items():
             lv = local.get(gid)
             if lv is not None:
                 ru, lu = rv["updated_at"], lv["updated_at"]
-                # 兩邊都有時間且遠端沒有比較新 → 跳過
                 if ru and lu and ru <= lu:
                     continue
             cur.execute(
@@ -1379,14 +1379,18 @@ def pull_guild_bot_profile_from_turso() -> None:
                     rv["updated_by"] or "turso",
                 ),
             )
-            changed += 1
+            applied.append(gid)
 
         conn.commit()
         conn.close()
-        if changed:
-            logger.info(f"[Turso] guild_bot_profile pull applied rows={changed}")
+        if applied:
+            logger.info(
+                f"[Turso] guild_bot_profile pull applied rows={len(applied)}"
+            )
+        return applied
     except Exception as e:
         logger.warning(f"[Turso] pull_guild_bot_profile_from_turso: {e}")
+        return []
 
 def pull_settings_from_turso() -> None:
     """
@@ -1454,7 +1458,7 @@ def pull_settings_from_turso() -> None:
         pull_counting_settings_from_turso()
         # pull_auto_ban_from_turso()
         pull_welcome_from_turso()
-        pull_guild_bot_profile_from_turso()
+        # pull_guild_bot_profile_from_turso()
         logger.info("[Turso] settings pull ok")
     except Exception as e:
         logger.warning(f"[Turso] pull_settings_from_turso: {e}")
@@ -4534,6 +4538,28 @@ async def apply_guild_display_name_style(guild: discord.Guild) -> None:
         display_name_colors=colors,
     )
 
+async def apply_guild_bot_profile_to_discord(guild: discord.Guild) -> None:
+    """把本機 guild_bot_profile 套到該服 bot 成員（需 active）。"""
+    if guild is None:
+        return
+    if not is_guild_bot_profile_active(guild.id):
+        return
+    nick, bio, font_id, effect_id, colors, enabled = get_guild_bot_profile(guild.id)
+    me = guild.me
+    if me is not None:
+        try:
+            await me.edit(nick=nick or None)
+        except (discord.Forbidden, discord.HTTPException) as e:
+            logger.warning(f"profile nick guild={guild.id}: {e}")
+    try:
+        await _patch_guild_profile(guild, nick=nick or None, bio=bio or None)
+    except Exception as e:
+        logger.warning(f"profile patch guild={guild.id}: {e}")
+    try:
+        await apply_guild_display_name_style(guild)
+    except Exception as e:
+        logger.warning(f"profile style guild={guild.id}: {e}")
+
 async def check_streak_roles(member: discord.Member, streak_count: int):
     """達成連擊天數時發放對應身分組"""
     conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
@@ -5083,6 +5109,25 @@ class SixSevenBot(commands.Bot):
                 logger.info(f"[Auto-ban] announced guild={gid} channel={ch_id}")
             except Exception as e:
                 logger.warning(f"[Auto-ban] announce failed {gid}/{ch_id}: {e}")
+
+        # Customize profile：dashboard 變更 → 套到 Discord
+        try:
+            profile_gids = await asyncio.to_thread(pull_guild_bot_profile_from_turso)
+        except Exception as e:
+            logger.warning(f"[Turso] profile pull: {e}")
+            profile_gids = []
+        for gid in profile_gids or []:
+            try:
+                guild = self.get_guild(int(gid))
+                if guild is None:
+                    continue
+                if not is_guild_bot_profile_active(gid):
+                    # 遠端關掉：只更新本機，不強制清 nick（避免誤傷）
+                    continue
+                await apply_guild_bot_profile_to_discord(guild)
+                logger.info(f"[Profile] applied from turso guild={gid}")
+            except Exception as e:
+                logger.warning(f"[Profile] apply failed {gid}: {e}")
 
 
 bot = SixSevenBot()
