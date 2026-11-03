@@ -3472,10 +3472,7 @@ def _eco_migrate():
     conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
     ensure_column(cursor, "economy", "server_coins", "INTEGER DEFAULT 0")
     conn.commit(); conn.close()
-
-
-_eco_migrate()
-
+    
 init_db()
 
 # ===== Plane Order UI =====
@@ -5164,7 +5161,6 @@ class SixSevenBot(commands.Bot):
                 logger.warning(f"[Profile] apply failed {gid}: {e}")
 
 
-bot = SixSevenBot()
 
 # ---------- 指令說明翻譯（依使用者語言）----------
 COMMAND_I18N = {
@@ -5195,6 +5191,12 @@ COMMAND_I18N = {
 
 class EcoTranslator(app_commands.Translator):
     async def translate(self, string, locale, context):
+        loc = locale.value
+        extras = getattr(string, "extras", None) or {}
+        if loc in extras:  # 行內寫法：locale_str(..., **{"zh-TW": ...})
+            return extras[loc]
+        if loc.startswith("zh") and "zh-TW" in extras:
+            return extras["zh-TW"]
         table = COMMAND_I18N.get(str(string))
         if not table:
             return None
