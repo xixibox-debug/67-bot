@@ -244,6 +244,53 @@ export async function ensureAutoBanSchema(env) {
   ]);
 }
 
+/** Customize profile — aligned with bot guild_bot_profile. */
+export async function ensureGuildBotProfileSchema(env) {
+  await tursoBatch(env, [
+    {
+      sql: `CREATE TABLE IF NOT EXISTS guild_bot_profile (
+        guild_id TEXT PRIMARY KEY,
+        nick TEXT,
+        bio TEXT,
+        font_id INTEGER DEFAULT 11,
+        effect_id INTEGER DEFAULT 1,
+        colors_json TEXT DEFAULT '[]',
+        enabled INTEGER DEFAULT 0,
+        updated_at TEXT,
+        updated_by TEXT
+      )`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS paid_features (
+        guild_id TEXT,
+        feature TEXT,
+        PRIMARY KEY (guild_id, feature)
+      )`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS sync_meta (
+        scope TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        source TEXT,
+        PRIMARY KEY (scope, guild_id)
+      )`,
+    },
+  ]);
+  for (const col of [
+    "ALTER TABLE guild_bot_profile ADD COLUMN font_id INTEGER DEFAULT 11",
+    "ALTER TABLE guild_bot_profile ADD COLUMN effect_id INTEGER DEFAULT 1",
+    "ALTER TABLE guild_bot_profile ADD COLUMN colors_json TEXT DEFAULT '[]'",
+    "ALTER TABLE guild_bot_profile ADD COLUMN enabled INTEGER DEFAULT 0",
+    "ALTER TABLE guild_bot_profile ADD COLUMN updated_at TEXT",
+    "ALTER TABLE guild_bot_profile ADD COLUMN updated_by TEXT",
+  ]) {
+    try {
+      await tursoExecute(env, col);
+    } catch (_) {}
+  }
+}
+
 export async function touchSyncMeta(env, scope, guildId, source) {
   const now = Date.now();
   await tursoExecute(
