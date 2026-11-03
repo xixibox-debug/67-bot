@@ -124,6 +124,42 @@ TURSO_PROGRESS_TABLES = (
     "streaks_weekly",
 )
 
+def turso_query(sql: str, args=None):
+    """
+    包一層 client.execute，避免 libsql 對空/異常 body 丟 KeyError('result')。
+    回傳 list[row]；失敗回 [] 並打 log。
+    """
+    client = _get_turso()
+    if client is None:
+        return []
+    try:
+        rr = client.execute(sql, args or [])
+    except KeyError as e:
+        # 常見：HTTP JSON 沒有 'result' 鍵
+        logger.warning(f"[Turso] execute KeyError {e!r} sql={sql[:80]!r}")
+        return []
+    except Exception as e:
+        logger.warning(f"[Turso] execute failed: {e} sql={sql[:80]!r}")
+        return []
+    rows = getattr(rr, "rows", None)
+    if rows is None and isinstance(rr, dict):
+        # 少數版本直接給 dict
+        rows = rr.get("rows") or rr.get("result") or []
+    return list(rows or [])
+
+def _as_updated_at(v) -> int:
+    if v is None or v == "":
+        return 0
+    if isinstance(v, (int, float)):
+        return int(v)
+    s = str(v).strip()
+    if s.isdigit():
+        return int(s)
+    try:
+        dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return int(dt.timestamp() * 1000)
+    except Exception:
+        return 0
 
 def turso_ensure_schema():
     """從零 CREATE（IF NOT EXISTS），結構對齊本地 init_db。"""
@@ -1077,16 +1113,14 @@ def pull_welcome_from_turso() -> None:
     """
     if not turso_enabled():
         return
-    client = _get_turso()
-    if client is None:
+    if _get_turso() is None:
         return
     try:
         turso_ensure_schema()
-        rr = client.execute(
+        rows = turso_query(
             "SELECT guild_id, channel_id, w_title, w_desc, g_title, g_desc, updated_at "
             "FROM welcome"
         )
-        rows = list(getattr(rr, "rows", None) or [])
         remote = {}
         for r in rows:
             if hasattr(r, "keys"):
@@ -1097,7 +1131,7 @@ def pull_welcome_from_turso() -> None:
                     "w_desc": r["w_desc"] or "",
                     "g_title": r["g_title"] or "",
                     "g_desc": r["g_desc"] or "",
-                    "updated_at": int(r["updated_at"] or 0),
+                    "updated_at": _as_updated_at(r.get("updated_at") if hasattr(r, "get") else r["updated_at"]),
                 }
             else:
                 gid = str(r[0])
@@ -1107,7 +1141,7 @@ def pull_welcome_from_turso() -> None:
                     "w_desc": (r[3] or "") if len(r) > 3 else "",
                     "g_title": (r[4] or "") if len(r) > 4 else "",
                     "g_desc": (r[5] or "") if len(r) > 5 else "",
-                    "updated_at": int(r[6] or 0) if len(r) > 6 else 0,
+                    "updated_at": _as_updated_at(r[6] if len(r) > 6 else 0),
                 }
 
         conn = db_connect()
@@ -1121,7 +1155,7 @@ def pull_welcome_from_turso() -> None:
             )
             for r in cur.fetchall():
                 local[str(r[0])] = {
-                    "updated_at": int(r[6] or 0) if len(r) > 6 else 0,
+                    "updated_at": _as_updated_at(r[6] if len(r) > 6 else 0),
                 }
         except Exception:
             cur.execute(
@@ -1180,11 +1214,10 @@ def pull_welcome_from_turso() -> None:
             # 該 guild 角色：只刪這個服再塞遠端
             cur.execute("DELETE FROM welcome_roles WHERE guild_id = ?", (gid,))
             try:
-                rr2 = client.execute(
+                role_rows = turso_query(
                     "SELECT role_id FROM welcome_roles WHERE guild_id = ?",
                     [gid],
                 )
-                role_rows = list(getattr(rr2, "rows", None) or [])
                 for rr in role_rows:
                     rid = rr["role_id"] if hasattr(rr, "keys") else rr[0]
                     cur.execute(
@@ -1195,11 +1228,10 @@ def pull_welcome_from_turso() -> None:
                 logger.warning(f"[Turso] pull_welcome roles {gid}: {re}")
             # 開關
             try:
-                ft = client.execute(
+                ft_rows = turso_query(
                     "SELECT enabled FROM feature_toggles WHERE guild_id = ? AND feature = 'welcome'",
                     [gid],
                 )
-                ft_rows = list(getattr(ft, "rows", None) or [])
                 if ft_rows:
                     r0 = ft_rows[0]
                     en = int((r0["enabled"] if hasattr(r0, "keys") else r0[0]) or 0)
@@ -1220,7 +1252,9 @@ def pull_welcome_from_turso() -> None:
         if changed:
             logger.info(f"[Turso] pull_welcome updated {changed} guild(s)")
     except Exception as e:
-        logger.warning(f"[Turso] pull_welcome_from_turso: {e}").
+        logger.warning(
+            f"[Turso] pull_welcome_from_turso: {type(e).__name__}: {e}"
+        )
 
 def push_guild_bot_profile_to_turso(guild_id: str) -> None:
     """本機 guild_bot_profile 單列 → Turso（dashboard 可讀到）。"""
