@@ -5169,7 +5169,14 @@ bot = SixSevenBot()
 # ---------- 指令說明翻譯（依使用者語言）----------
 COMMAND_I18N = {
     "Economy": {"zh-TW": "經濟系統"},
-    "Admin settings": {"zh-TW": "管理設定"},
+    "Admin set commands": {"zh-TW": "管理員設定指令"},
+    "Inflate or stripping someone's streaks manually.": {"zh-TW": "灌水或砍掉某個人的連擊天數"},
+    "Inflate or stripping someone's level manually.": {"zh-TW": "灌水或砍掉某個人的等級"},
+    "Inflate or stripping someone's balance manually.": {"zh-TW": "灌水或砍掉某個人的餘額"},
+    "Target member": {"zh-TW": "目標成員"},
+    "Streak days (>= 0)": {"zh-TW": "連擊天數（≥0）"},
+    "Level to set (>= 1)": {"zh-TW": "要設定的等級（≥1）"},
+    "New balance (>= 0)": {"zh-TW": "新餘額（≥0）"},    "Admin settings": {"zh-TW": "管理設定"},
     "Admin command to modify user balance": {"zh-TW": "管理員修改使用者餘額"},
     "Claim your daily reward": {"zh-TW": "領取每日獎勵"},
     "Go to work and earn money": {"zh-TW": "去工作賺錢"},
@@ -9352,39 +9359,13 @@ async def removerole(interaction: discord.Interaction, user: discord.Member, rol
     except Exception as e:
         await interaction.followup.send(f"❌ Failed: {e}", ephemeral=True)
         
-set_group = app_commands.Group(
-    name="set",
-    description=app_commands.locale_str(
-        "Admin set commands",
-        **{
-            "zh-TW": "管理員設定指令",
-            "zh-CN": "管理員設定指令",
-        },
-    ),
-)
+set_group = app_commands.Group(name="set", description="Admin set commands")
 bot.tree.add_command(set_group)  # 若還沒註冊
 
-@set_group.command(
-    name="streaks",
-    description=app_commands.locale_str(
-        "Inflate or stripping someone's streaks manually.",
-        zh_TW="灌水或砍掉某個人的連擊天數",
-        zh_CN="灌水或砍掉某個人的連擊天數",
-    ),
-)
+@set_group.command(name="streaks", description="Inflate or stripping someone's streaks manually.")
 @app_commands.checks.has_permissions(administrator=True)
-@app_commands.describe(
-    user=app_commands.locale_str(
-        "Target member",
-        zh_TW="目標成員",
-        zh_CN="目標成員",
-    ),
-    streaks=app_commands.locale_str(
-        "Streak days (>= 0)",
-        zh_TW="連擊天數（≥0）",
-        zh_CN="連擊天數（≥0）",
-    ),
-)
+@app_commands.describe(user="Target member", streaks="Streak days (>= 0)")
+
 async def set_streaks_cmd(
     interaction: discord.Interaction,
     user: discord.Member,
@@ -9513,29 +9494,9 @@ async def set_streaks_cmd(
     )
 
 
-@set_group.command(
-    name="level",
-    description=app_commands.locale_str(
-        "Inflate or stripping someone's level manually.",
-        **{
-            "zh-TW": "灌水或砍掉某個人的等級",
-            "zh-CN": "灌水或砍掉某個人的等級",
-        },
-    ),
-)
+@set_group.command(name="level", description="Inflate or stripping someone's level manually.")
 @app_commands.checks.has_permissions(administrator=True)
-@app_commands.describe(
-    user=app_commands.locale_str(
-        "Target member",
-        ZH_TW="目標成員",
-        ZH_CN="目標成員",
-    ),
-    level=app_commands.locale_str(
-        "Level to set (>= 1)",
-        ZH_TW="要設定的等級（≥1）",
-        ZH_CN="要設定的等級（≥1）",
-    ),
-)
+@app_commands.describe(user="Target member", level="Level to set (>= 1)")
 
 async def set_level_cmd(
     interaction: discord.Interaction,
@@ -9599,27 +9560,10 @@ async def set_level_cmd(
         except Exception as e:
             logger.error(f"[set level 發送升等訊息出錯]: {e}")
 
-@set_group.command(
-    name="balance",
-    description=app_commands.locale_str(
-        "Inflate or stripping someone's balance manually.",
-        ZH_TW="灌水或砍掉某個人的餘額",
-        ZH_CN="灌水或砍掉某個人的餘額",
-    ),
-)
+@set_group.command(name="balance", description="Inflate or stripping someone's balance manually.")
 @app_commands.checks.has_permissions(administrator=True)
-@app_commands.describe(
-    user=app_commands.locale_str(
-        "Target member",
-        ZH_TW="目標成員",
-        ZH_CN="目標成員",
-    ),
-    value=app_commands.locale_str(
-        "New balance (>= 0)",
-        ZH_TW="新餘額（≥0)",
-        ZH_CN="新餘額（≥0)",
-    ),
-)
+@app_commands.describe(user="Target member", value="New balance (>= 0)")
+
 async def setbalance(interaction: discord.Interaction, user: discord.Member, value: int):
     if value < 0:
         return await interaction.response.send_message(
