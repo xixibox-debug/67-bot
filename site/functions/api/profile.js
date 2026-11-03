@@ -112,8 +112,7 @@ function normalizeStyle(fontId, effectId, colors) {
 
 /**
  * Paid gate for 67profile.
- * Order: explicit Turso paid_features → KV → if both unknown, allow (same soft default as old KV path)
- * so dashboard does not hard-lock every guild when Turso paid list is empty.
+ * Order: Turso paid_features → KV → soft allow if unknown
  */
 async function isProfilePaid(env, guildId) {
   if (!guildId) return false;
@@ -130,11 +129,8 @@ async function isProfilePaid(env, guildId) {
         );
         if (r.rows && r.rows.length) return true;
       }
-      // Turso reachable but no matching feature row
       sawDefiniteNo = true;
-    } catch (_) {
-      // Turso error → fall through to KV / soft allow
-    }
+    } catch (_) {}
   }
 
   if (env.STATUS_KV) {
@@ -169,13 +165,11 @@ async function isProfilePaid(env, guildId) {
           }
         }
       }
-      // Old API: missing KV key → treat as allowed (do not hard-break UI)
       if (!raw && !sawDefiniteNo) return true;
       if (!raw && sawDefiniteNo) return false;
     } catch (_) {}
   }
 
-  // No KV, Turso said no → false; no evidence at all → true (soft)
   if (sawDefiniteNo) return false;
   return true;
 }
@@ -319,12 +313,14 @@ export async function onRequestGet(context) {
     let name = globalName;
     let avatar_url = globalAvatar;
     let banner_url = globalBanner;
-    let bio = globalBio;
+    // 有 guild 時不要用全域 App 說明當 bio
+    let bio = "";
     let enabled = 0;
     let font_id = 11;
     let effect_id = 1;
     let colors = [];
     let source = "discord";
+    let hasGuildNick = false;
 
     if (guildId) {
       try {
@@ -334,7 +330,10 @@ export async function onRequestGet(context) {
         );
         if (memRes.ok) {
           const mem = await memRes.json();
-          if (mem.nick) name = mem.nick;
+          if (mem.nick) {
+            name = mem.nick;
+            hasGuildNick = true;
+          }
           if (mem.avatar) {
             avatar_url = avatarUrl(botId, mem.avatar, guildId) || avatar_url;
           }
@@ -352,7 +351,10 @@ export async function onRequestGet(context) {
           const stored = await loadTursoProfile(env, guildId);
           if (stored) {
             source = "turso";
-            if (stored.nick != null && String(stored.nick).trim() !== "") name = stored.nick;
+            if (stored.nick != null && String(stored.nick).trim() !== "") {
+              name = stored.nick;
+              hasGuildNick = true;
+            }
             if (stored.bio != null) bio = String(stored.bio).slice(0, 190);
             enabled = stored.enabled ? 1 : 0;
             font_id = stored.font_id;
@@ -363,6 +365,8 @@ export async function onRequestGet(context) {
           source = "turso_error";
         }
       }
+    } else {
+      bio = globalBio;
     }
 
     let paid = false;
@@ -370,6 +374,16 @@ export async function onRequestGet(context) {
       paid = guildId ? await isProfilePaid(env, guildId) : false;
     } catch (_) {
       paid = true;
+    }
+
+    // Soft-on：已付費 + 已有自訂 nick/bio → 官網當開著
+    if (paid && !enabled && guildId) {
+      const nickCustom = hasGuildNick && name && name !== globalName;
+      const bioCustom = !!(bio && bio.trim() && bio !== globalBio);
+      if (nickCustom || bioCustom) {
+        enabled = 1;
+        source = (source || "discord") + "_soft_on";
+      }
     }
 
     return new Response(
