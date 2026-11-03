@@ -124,28 +124,45 @@ TURSO_PROGRESS_TABLES = (
     "streaks_weekly",
 )
 
+_turso_io_lock = threading.RLock()
+_turso_err_last_log = {}  # sql前綴 -> monotonic
+
 def turso_query(sql: str, args=None):
     """
-    包一層 client.execute，避免 libsql 對空/異常 body 丟 KeyError('result')。
-    回傳 list[row]；失敗回 [] 並打 log。
+    - 串行執行，避免 sync client 併發 → KeyError('result')
+    - KeyError 重試一次
+    - 同類錯誤最多 5 分鐘 log 一次
     """
     client = _get_turso()
     if client is None:
         return []
-    try:
-        rr = client.execute(sql, args or [])
-    except KeyError as e:
-        # 常見：HTTP JSON 沒有 'result' 鍵
-        logger.warning(f"[Turso] execute KeyError {e!r} sql={sql[:80]!r}")
-        return []
-    except Exception as e:
-        logger.warning(f"[Turso] execute failed: {e} sql={sql[:80]!r}")
-        return []
-    rows = getattr(rr, "rows", None)
-    if rows is None and isinstance(rr, dict):
-        # 少數版本直接給 dict
-        rows = rr.get("rows") or rr.get("result") or []
-    return list(rows or [])
+    args = args or []
+    for attempt in range(2):
+        try:
+            with _turso_io_lock:
+                rr = client.execute(sql, args)
+            rows = getattr(rr, "rows", None)
+            if rows is None and isinstance(rr, dict):
+                rows = rr.get("rows") or rr.get("result") or []
+            return list(rows or [])
+        except KeyError as e:
+            if attempt == 0:
+                time.sleep(0.15)
+                continue
+            key = sql.strip()[:60]
+            now = time.monotonic()
+            if now - _turso_err_last_log.get(key, 0) > 300:
+                _turso_err_last_log[key] = now
+                logger.warning(f"[Turso] execute KeyError {e!r} sql={sql[:80]!r}")
+            return []
+        except Exception as e:
+            key = sql.strip()[:60]
+            now = time.monotonic()
+            if now - _turso_err_last_log.get(key, 0) > 300:
+                _turso_err_last_log[key] = now
+                logger.warning(f"[Turso] execute failed: {e} sql={sql[:80]!r}")
+            return []
+    return []
 
 def _as_updated_at(v) -> int:
     if v is None or v == "":
@@ -904,11 +921,10 @@ def pull_auto_ban_from_turso() -> list[tuple[str, str]]:
     try:
         need_announce: list[tuple[str, str]] = []   # ← 加這行
         turso_ensure_schema()
-        rr = client.execute(
+        rows = turso_query(
             "SELECT guild_id, enabled, ban_channel_id, notify_channel_id, set_by, updated_at "
             "FROM auto_ban_settings"
         )
-        rows = list(getattr(rr, "rows", None) or [])
         remote = {}
         for r in rows:
             if hasattr(r, "keys"):
