@@ -897,11 +897,12 @@ def pull_counting_settings_from_turso() -> None:
 def pull_auto_ban_from_turso() -> list[tuple[str, str]]:
     """回傳 [(guild_id, ban_channel_id), ...] 需要貼 DON'T type here 的項目。"""
     if not turso_enabled():
-        return
+        return []          # 原本是 return，改成 []
     client = _get_turso()
     if client is None:
-        return
+        return []          # 同上
     try:
+        need_announce: list[tuple[str, str]] = []   # ← 加這行
         turso_ensure_schema()
         rr = client.execute(
             "SELECT guild_id, enabled, ban_channel_id, notify_channel_id, set_by, updated_at "
