@@ -2,4 +2,130 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>loading</title></head><body>restoring…</body></html>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Customize profile · 67</title>
+<meta name="theme-color" content="#f7b0b8" />
+<link rel="icon" href="/67-logo.png" type="image/png" />
+<link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/shared-nav.css" />
+<link rel="stylesheet" href="/tap-reset.css" />
+<style>
+:root{--nav:#f7b0b8;--bg0:#1a0508;--text:#e8eaed;--muted:#9aa0a6;--card:#111214;--line:#3f4147;--dc-green:#23a559;--dc-gray:#80848e}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{min-height:100%;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed}
+h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:0}
+.wrap{max-width:480px;margin:0 auto;padding:20px 16px 140px}
+.title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+.sys-switch{position:relative;width:48px;height:28px;flex-shrink:0}
+.sys-switch input{opacity:0;width:0;height:0;position:absolute}
+.sys-switch .track{position:absolute;inset:0;background:#3a3d46;border-radius:999px;cursor:pointer}
+.sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s}
+.sys-switch input:checked+.track{background:#248046}
+.sys-switch input:checked+.track::after{transform:translateX(20px)}
+.sub{color:var(--muted);font-size:.9rem;margin-bottom:8px}
+.loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
+.spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#loadingBox[hidden],#mainContent[hidden]{display:none!important}
+.profile-card{border-radius:12px;overflow:hidden;background:var(--card);border:1px solid #2a2d36;transition:opacity .38s,filter .38s}
+.profile-card.is-disabled{opacity:.42;filter:grayscale(1);pointer-events:none}
+.banner{height:120px;background:#5865f2 center/cover no-repeat;cursor:pointer;position:relative}
+.banner.empty{background:linear-gradient(180deg,#7eb8f0 0%,#b8e0a8 45%,#6aaf5a 100%)}
+.profile-body{padding:0 16px 18px;position:relative}
+.avatar-row{display:flex;align-items:flex-end;margin-top:-44px}
+.avatar-hit{width:88px;height:88px;border-radius:50%;border:6px solid var(--card);background:#2b2d31;overflow:visible;cursor:pointer;position:relative}
+.avatar-hit img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+.status-dot{position:absolute;right:0;bottom:0;width:22px;height:22px;border-radius:50%;background:var(--dc-green);border:5px solid var(--card)}
+.status-dot.offline{background:var(--dc-gray)}
+.name-row{margin-top:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.name-hit{cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:6px 10px;display:inline-flex;align-items:center}
+.p-name{font-weight:700;font-size:1.25rem;color:#fff}
+.app-badge{font-size:.7rem;font-weight:600;background:#5865f2;color:#fff;padding:1px 6px;border-radius:4px}
+.tag-row{margin-top:6px;display:flex;align-items:center;gap:6px}
+.p-tag{font-size:.875rem;color:#b5bac1}
+.bio-block{margin-top:14px}
+.bio-label{font-size:.7rem;font-weight:700;color:#fff;text-transform:uppercase;margin-bottom:6px}
+.bio-hit{min-height:72px;border:1px solid var(--line);border-radius:8px;padding:10px 12px;color:#dbdee1;font-size:.9rem;cursor:pointer}
+.bio-hit.is-empty{color:var(--muted);font-style:italic}
+.locked-banner{margin-bottom:14px;padding:12px 14px;border-radius:10px;background:#2a1a1e;border:1px solid #5a3038;color:#ffb0b8;font-size:.88rem}
+.modal-root{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:16px;visibility:hidden;pointer-events:none}
+.modal-root.open{visibility:visible;pointer-events:auto}
+.modal-backdrop{position:absolute;inset:0;background:rgba(10,2,4,.58);backdrop-filter:blur(24px)}
+.modal-sheet{position:relative;z-index:1;width:min(400px,100%);background:#313338;border-radius:12px;padding:16px;max-height:min(85dvh,640px);overflow:auto}
+.modal-title{font-size:1rem;font-weight:700;color:#fff;margin-bottom:6px}
+.modal-desc{font-size:.8rem;color:#b5bac1;margin-bottom:12px}
+.modal-sheet input,.modal-sheet textarea,.modal-sheet select{width:100%;background:#1e1f22;border:1px solid #1e1f22;border-radius:8px;color:#dbdee1;padding:10px 12px;font:inherit;outline:none;margin-top:6px}
+.modal-sheet textarea{min-height:180px;resize:none}
+.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap}
+.btn-ghost{border:none;background:transparent;color:#00a8fc;font:inherit;padding:8px 12px;cursor:pointer}
+.btn-primary{border:none;background:#248046;color:#fff;font:inherit;font-weight:600;padding:8px 14px;border-radius:6px;cursor:pointer}
+.btn-secondary{border:none;background:#4e5058;color:#fff;font:inherit;padding:8px 14px;border-radius:6px;cursor:pointer}
+.unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;background:#1e1f22;border-radius:8px;z-index:50;opacity:0;visibility:hidden;pointer-events:none}
+.unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto}
+.unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+.unsaved-reset{border:none;background:transparent;color:#00a8fc;font:inherit;cursor:pointer;padding:8px}
+.toast{position:fixed;bottom:88px;left:50%;transform:translateX(-50%);background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;padding:10px 16px;border-radius:10px;font-size:.9rem;display:none;z-index:90}
+.toast.show{display:block}.toast.err{background:#2a1a1e;border-color:#5a3038;color:#ffb0b8}
+.style-row{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+.style-row label{font-size:.75rem;color:#b5bac1;font-weight:600}
+</style>
+</head>
+<body class="is-logged-in">
+<div id="nav-root"></div>
+<div class="wrap">
+  <div class="title-row">
+    <h1>Customize profile</h1>
+    <label class="sys-switch" title="Enable" id="sysSwitchWrap" hidden>
+      <input type="checkbox" id="sysEnabled" /><span class="track"></span>
+    </label>
+  </div>
+  <p class="sub" id="guildLabel">Loading…</p>
+  <div id="loadingBox" class="loading-box"><div class="spinner"></div><span>Loading profile…</span></div>
+  <div id="mainContent" hidden>
+    <p class="hint-top" style="color:var(--muted);font-size:.82rem;margin-bottom:14px">Click a feature to edit</p>
+    <div id="lockedBanner" class="locked-banner" hidden>Not on the pay list.</div>
+    <div class="profile-card" id="profileCard">
+      <div class="banner empty" id="pvBanner" data-feature="banner"></div>
+      <div class="profile-body">
+        <div class="avatar-row">
+          <div class="avatar-hit" data-feature="avatar"><img id="pvAvatar" src="/67-logo.png" alt="" /><span class="status-dot" id="statusDot"></span></div>
+        </div>
+        <div class="name-row">
+          <div class="name-hit" data-feature="name"><span class="p-name" id="pvName">67</span></div>
+          <span class="app-badge">APP</span>
+        </div>
+        <div class="tag-row"><span class="p-tag" id="pvTag">67</span></div>
+        <div class="bio-block">
+          <div class="bio-label">Bio</div>
+          <div class="bio-hit is-empty" id="pvBio" data-feature="bio"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="modal-root" id="modalRoot">
+  <div class="modal-backdrop" id="modalBackdrop"></div>
+  <div class="modal-sheet">
+    <div class="modal-title" id="modalTitle">Edit</div>
+    <div class="modal-desc" id="modalDesc"></div>
+    <div id="modalField"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn-ghost" id="modalRestore">Restore default</button>
+      <button type="button" class="btn-secondary" id="modalClose">Close</button>
+      <button type="button" class="btn-primary" id="modalDone">Done</button>
+    </div>
+  </div>
+</div>
+<div class="unsaved-bar" id="unsavedBar">
+  <span>Careful – you have unsaved changes!</span>
+  <div>
+    <button type="button" class="unsaved-reset" id="btnReset">Reset</button>
+    <button type="button" class="unsaved-save" id="btnSave">Save Changes</button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/shared-nav.js"></script>
+<script src="/guild-profile.js"></script>
+</body>
+</html>
