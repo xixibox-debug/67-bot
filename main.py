@@ -2395,7 +2395,7 @@ async def build_target_candidates(message: discord.Message) -> str:
 
 
 AGENT_FOOTER = (
-    "-# <:67_plus_agent:1553792071905575082> **67+Agent**｜Powered by 67+AI. "
+    "-# <:67_plus_agent:1567020227370422443> **67+Agent**｜Powered by 67+AI. "
     "[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
 )
 
