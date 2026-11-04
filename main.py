@@ -1483,8 +1483,7 @@ def pull_settings_from_turso() -> None:
                 if table in skip:
                     continue
                 try:
-                    rr = client.execute(f"SELECT * FROM {table}")
-                    rows = list(getattr(rr, "rows", None) or [])
+                    rows = turso_query(f"SELECT * FROM {table}")
                     cols = None
                     if rows:
                         r0 = rows[0]
