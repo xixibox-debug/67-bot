@@ -313,8 +313,7 @@ def _sqlite_table_exists(cursor, name: str) -> bool:
 
 def _sync_table_full(table: str) -> None:
     """本地整表覆蓋同步到 Turso（設定量小可接受）。"""
-    client = _get_turso()
-    if client is None:
+    if _get_turso() is None:
         return
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -330,7 +329,7 @@ def _sync_table_full(table: str) -> None:
             conn.close()
             return
         # 簡單策略：DELETE 再 INSERT（設定表資料量通常不大）
-        client.execute(f"DELETE FROM {table}")
+        turso_execute(f"DELETE FROM {table}")
         if not rows:
             conn.close()
             return
@@ -338,7 +337,7 @@ def _sync_table_full(table: str) -> None:
         col_list = ", ".join(cols)
         sql = f"INSERT INTO {table} ({col_list}) VALUES ({placeholders})"
         for r in rows:
-            client.execute(sql, list(r))
+            turso_execute(sql, list(r))
     except Exception as e:
         logger.warning(f"[Turso] sync {table} failed: {e}")
     finally:
