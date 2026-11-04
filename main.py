@@ -164,6 +164,17 @@ def turso_query(sql: str, args=None):
             return []
     return []
 
+def turso_execute(sql: str, args=None):
+    """
+    寫入 / DDL 專用。必須和 turso_query 同一把 _turso_io_lock，
+    否則 progress/settings 併發會讓 libsql sync client 回傳沒有 result 的 JSON。
+    """
+    client = _get_turso()
+    if client is None:
+        return None
+    with _turso_io_lock:
+        return client.execute(sql, args if args is not None else [])
+
 def _as_updated_at(v) -> int:
     if v is None or v == "":
         return 0
