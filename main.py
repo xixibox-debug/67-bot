@@ -369,6 +369,38 @@ def sync_progress_to_turso() -> None:
     except Exception as e:
         logger.warning(f"[Turso] progress sync error: {e}")
 
+def push_level_user_to_turso(guild_id: str, user_id: str) -> None:
+    """只推單一使用者 levels 列，禁止整表 DELETE。"""
+    if not turso_enabled() or _get_turso() is None:
+        return
+    gid, uid = str(guild_id), str(user_id)
+    try:
+        turso_ensure_schema()
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT guild_id, user_id, xp, level, count_67 FROM levels "
+            "WHERE guild_id = ? AND user_id = ?",
+            (gid, uid),
+        )
+        row = cur.fetchone()
+        conn.close()
+        if not row:
+            return
+        turso_execute(
+            """
+            INSERT INTO levels (guild_id, user_id, xp, level, count_67)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id, user_id) DO UPDATE SET
+                xp = excluded.xp,
+                level = excluded.level,
+                count_67 = excluded.count_67
+            """,
+            [str(row[0]), str(row[1]), int(row[2] or 0), int(row[3] or 1), int(row[4] or 0)],
+        )
+    except Exception as e:
+        logger.warning(f"[Turso] push_level_user {gid}/{uid}: {e}")
+
 
 def schedule_settings_sync() -> None:
     """在寫入設定後呼叫；不阻塞、不影響啟動。"""
@@ -884,10 +916,10 @@ def pull_counting_settings_from_turso() -> None:
     if client is None:
         return
     try:
-        rr = client.execute(
-            "SELECT guild_id, channel_id, mute_duration FROM counting_settings"
+        rows = turso_query(
+            "SELECT guild_id, enabled, ban_channel_id, notify_channel_id, set_by, updated_at "
+            "FROM auto_ban_settings"
         )
-        rows = list(getattr(rr, "rows", None) or [])
         conn = db_connect()
         cur = conn.cursor()
         for r in rows:
@@ -1026,14 +1058,15 @@ def pull_auto_ban_from_turso() -> list[tuple[str, str]]:
 
 def push_welcome_guild_to_turso(guild_id: str) -> None:
     """本機 welcome / welcome_roles / feature welcome → Turso（只動該服）。"""
-    client = _get_turso()
-    if client is None:
+    if _get_turso() is None:
         return
     gid = str(guild_id)
     try:
         turso_ensure_schema()
         try:
-            turso_ensure_sync_meta(client)
+            client = _get_turso()
+            if client is not None:
+                turso_ensure_sync_meta(client)
         except Exception:
             pass
         conn = sqlite3.connect(DB_PATH)
@@ -1066,7 +1099,6 @@ def push_welcome_guild_to_turso(guild_id: str) -> None:
         )
         ft = cur.fetchone()
         conn.close()
-
         enabled = 1 if (ft and int(ft[0] or 0)) else 0
         now_ms = int(time.time() * 1000)
         if row:
@@ -1076,7 +1108,7 @@ def push_welcome_guild_to_turso(guild_id: str) -> None:
             else:
                 channel_id, w_title, w_desc, g_title, g_desc = row
                 ts = now_ms
-            client.execute(
+            turso_execute(
                 """
                 INSERT INTO welcome (
                     guild_id, channel_id, w_title, w_desc, g_title, g_desc, updated_at
@@ -1099,24 +1131,23 @@ def push_welcome_guild_to_turso(guild_id: str) -> None:
                     ts,
                 ],
             )
-        # 即使沒 welcome 列，仍可只同步開關；有列才動 roles
         else:
             # 本機已 Reset／無列 → 遠端同服一列也刪掉，避免幽靈設定
             try:
-                client.execute("DELETE FROM welcome WHERE guild_id = ?", [gid])
+                turso_execute("DELETE FROM welcome WHERE guild_id = ?", [gid])
             except Exception as de:
                 logger.warning(f"[Turso] push_welcome delete empty guild={gid}: {de}")
         # 不論有無列：該服 roles 以本機為準（無列 = 清光）
-        client.execute(
+        turso_execute(
             "DELETE FROM welcome_roles WHERE guild_id = ?",
             [gid],
         )
         for rid in roles:
-            client.execute(
+            turso_execute(
                 "INSERT INTO welcome_roles (guild_id, role_id) VALUES (?, ?)",
                 [gid, rid],
             )
-        client.execute(
+        turso_execute(
             """
             INSERT INTO feature_toggles (guild_id, feature, enabled)
             VALUES (?, 'welcome', ?)
@@ -1132,7 +1163,7 @@ def push_welcome_guild_to_turso(guild_id: str) -> None:
         logger.info(f"[Turso] pushed welcome guild={gid}")
     except Exception as e:
         logger.warning(f"[Turso] push_welcome: {e}")
-
+        
 def pull_welcome_from_turso() -> None:
     """
     Dashboard welcome → 本機 SQLite。
@@ -1287,8 +1318,7 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
     """本機 guild_bot_profile 單列 → Turso（dashboard 可讀到）。"""
     if not turso_enabled():
         return
-    client = _get_turso()
-    if client is None:
+    if _get_turso() is None:
         return
     gid = str(guild_id)
     try:
@@ -1305,7 +1335,7 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
         if not row:
             # 本機沒列：可選刪遠端；customize 通常至少有存過才 push，這裡直接 return
             return
-        client.execute(
+        turso_execute(
             """
             INSERT INTO guild_bot_profile (
                 guild_id, nick, bio, font_id, effect_id, colors_json,
@@ -1341,6 +1371,114 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
     except Exception as e:
         logger.warning(f"[Turso] push_guild_bot_profile: {e}")
 
+
+def pull_guild_bot_profile_from_turso() -> list[str]:
+    """
+    Dashboard / 他端 guild_bot_profile → 本機。
+    比對 updated_at：遠端較新才 UPSERT；不 DELETE 整表。
+    回傳本次有寫入的 guild_id，供 async 端套用 Discord。
+    """
+    if not turso_enabled():
+        return []
+    if _get_turso() is None:
+        return []
+    try:
+        turso_ensure_schema()
+        rows = turso_query(
+            "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
+            "enabled, updated_at, updated_by FROM guild_bot_profile"
+        )
+        remote = {}
+        for r in rows:
+            if hasattr(r, "keys"):
+                gid = str(r["guild_id"])
+                remote[gid] = {
+                    "nick": r["nick"] or "",
+                    "bio": r["bio"] or "",
+                    "font_id": int(r["font_id"] or 11),
+                    "effect_id": int(r["effect_id"] or 1),
+                    "colors_json": r["colors_json"] or "[]",
+                    "enabled": int(r["enabled"] or 0),
+                    "updated_at": str(r["updated_at"] or ""),
+                    "updated_by": r["updated_by"] or "",
+                }
+            else:
+                gid = str(r[0])
+                remote[gid] = {
+                    "nick": (r[1] or "") if len(r) > 1 else "",
+                    "bio": (r[2] or "") if len(r) > 2 else "",
+                    "font_id": int(r[3] or 11) if len(r) > 3 else 11,
+                    "effect_id": int(r[4] or 1) if len(r) > 4 else 1,
+                    "colors_json": (r[5] or "[]") if len(r) > 5 else "[]",
+                    "enabled": int(r[6] or 0) if len(r) > 6 else 0,
+                    "updated_at": str(r[7] or "") if len(r) > 7 else "",
+                    "updated_by": (r[8] or "") if len(r) > 8 else "",
+                }
+        conn = db_connect()
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
+            "enabled, updated_at, updated_by FROM guild_bot_profile"
+        )
+        local = {}
+        for row in cur.fetchall():
+            local[str(row[0])] = {
+                "nick": row[1] or "",
+                "bio": row[2] or "",
+                "font_id": int(row[3] or 11),
+                "effect_id": int(row[4] or 1),
+                "colors_json": row[5] or "[]",
+                "enabled": int(row[6] or 0),
+                "updated_at": str(row[7] or ""),
+                "updated_by": row[8] or "",
+            }
+        applied: list[str] = []
+        for gid, rv in remote.items():
+            lv = local.get(gid)
+            if lv is not None:
+                ru, lu = rv["updated_at"], lv["updated_at"]
+                if ru and lu and ru <= lu:
+                    continue
+            cur.execute(
+                """
+                INSERT INTO guild_bot_profile (
+                    guild_id, nick, bio, font_id, effect_id, colors_json,
+                    enabled, updated_at, updated_by
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET
+                    nick = excluded.nick,
+                    bio = excluded.bio,
+                    font_id = excluded.font_id,
+                    effect_id = excluded.effect_id,
+                    colors_json = excluded.colors_json,
+                    enabled = excluded.enabled,
+                    updated_at = excluded.updated_at,
+                    updated_by = excluded.updated_by
+                """,
+                (
+                    gid,
+                    rv["nick"],
+                    rv["bio"],
+                    rv["font_id"],
+                    rv["effect_id"],
+                    rv["colors_json"],
+                    rv["enabled"],
+                    rv["updated_at"] or datetime.datetime.utcnow().isoformat(),
+                    rv["updated_by"] or "turso",
+                ),
+            )
+            applied.append(gid)
+        conn.commit()
+        conn.close()
+        if applied:
+            logger.info(
+                f"[Turso] guild_bot_profile pull applied rows={len(applied)}"
+            )
+        return applied
+    except Exception as e:
+        logger.warning(f"[Turso] pull_guild_bot_profile_from_turso: {e}")
+        return []
+
 def pull_guild_bot_profile_from_turso() -> list[str]:
     """
     Dashboard / 他端 guild_bot_profile → 本機。
@@ -1354,11 +1492,10 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
         return []
     try:
         turso_ensure_schema()
-        rr = client.execute(
+        rows = turso_query(
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
             "enabled, updated_at, updated_by FROM guild_bot_profile"
         )
-        rows = list(getattr(rr, "rows", None) or [])
         remote = {}
         for r in rows:
             if hasattr(r, "keys"):
@@ -9555,8 +9692,17 @@ async def set_level_cmd(
         "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)",
         (gid, str(user.id), 0, level, current_67),
     )
+    
     conn.commit()
-    schedule_progress_sync()
+    # 只推這一格，不要整表 DELETE 重灌
+    uid = str(user.id)
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(asyncio.to_thread(push_level_user_to_turso, gid, uid))
+    except RuntimeError:
+        threading.Thread(
+            target=push_level_user_to_turso, args=(gid, uid), daemon=True
+        ).start()
 
     await interaction.response.send_message(
         _t(
