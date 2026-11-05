@@ -725,8 +725,7 @@ def turso_touch_meta(scope: str, guild_id: str, source: str = "bot") -> None:
 
 def push_level_guild_to_turso(guild_id: str) -> None:
     """本機 level 設定 → Turso（只動該服，不做整表 DELETE）。"""
-    client = _get_turso()
-    if client is None:
+    if _get_turso() is None:
         return
     gid = str(guild_id)
     try:
@@ -748,7 +747,7 @@ def push_level_guild_to_turso(guild_id: str) -> None:
 
         if row:
             channel_id, message, reply_mode, admin_xp = row
-            client.execute(
+            turso_execute(
                 """INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level)
                    VALUES (?, ?, ?, ?, ?)
                    ON CONFLICT(guild_id) DO UPDATE SET
@@ -756,9 +755,9 @@ def push_level_guild_to_turso(guild_id: str) -> None:
                      reply_mode=excluded.reply_mode, admin_xp_per_level=excluded.admin_xp_per_level""",
                 [gid, channel_id or "", message or "", int(reply_mode or 0), int(admin_xp or 500)],
             )
-        client.execute("DELETE FROM level_roles WHERE guild_id = ?", [gid])
+        turso_execute("DELETE FROM level_roles WHERE guild_id = ?", [gid])
         for lvl, rid in roles:
-            client.execute(
+            turso_execute(
                 "INSERT INTO level_roles (guild_id, level, role_id) VALUES (?, ?, ?)",
                 [gid, int(lvl), str(rid)],
             )
