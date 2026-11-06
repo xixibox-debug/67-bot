@@ -548,10 +548,9 @@ def eco_save_row(
     def _push():
         try:
             turso_ensure_schema()
-            client = _get_turso()
-            if client is None:
+            if _get_turso() is None:
                 return
-            client.execute(
+            turso_execute(
                 """INSERT INTO economy
                    (guild_id, user_id, balance, last_daily, last_work, last_pay, last_rob, server_coins)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -10704,7 +10703,7 @@ def auto_ban_set(
                 row = cur.fetchone()
                 conn.close()
                 if row:
-                    client.execute(
+                    turso_execute(
                         """
                         INSERT INTO auto_ban_settings (
                             guild_id, enabled, ban_channel_id, notify_channel_id, set_by, updated_at
