@@ -427,13 +427,11 @@ def schedule_progress_sync() -> None:
             logger.warning(f"[Turso] schedule progress: {e}")
 
 
-def turso_ensure_sync_meta():
-    """Dashboard 用的 sync_meta；Bot pull 時讀 updated_at / source。"""
-    client = _get_turso()
-    if client is None:
+def turso_ensure_sync_meta() -> None:
+    if _get_turso() is None:
         return
     try:
-        client.execute(
+        turso_execute(
             """
             CREATE TABLE IF NOT EXISTS sync_meta (
                 scope TEXT NOT NULL,
@@ -695,25 +693,13 @@ def pull_level_settings_from_turso(guild_id: str | None = None) -> int:
 # ---------- Turso 雙向：Level（dashboard ↔ 本機）----------
 _turso_last_pull_ms = 0
 
-def turso_ensure_sync_meta(client) -> None:
-    client.execute(
-        """CREATE TABLE IF NOT EXISTS sync_meta (
-            scope TEXT NOT NULL,
-            guild_id TEXT NOT NULL,
-            updated_at INTEGER NOT NULL,
-            source TEXT,
-            PRIMARY KEY (scope, guild_id)
-        )"""
-    )
-
 def turso_touch_meta(scope: str, guild_id: str, source: str = "bot") -> None:
-    client = _get_turso()
-    if client is None:
+    if _get_turso() is None:
         return
     try:
-        turso_ensure_sync_meta(client)
+        turso_ensure_sync_meta()
         now = int(time.time() * 1000)
-        client.execute(
+        turso_execute(
             """INSERT INTO sync_meta (scope, guild_id, updated_at, source)
                VALUES (?, ?, ?, ?)
                ON CONFLICT(scope, guild_id) DO UPDATE SET
@@ -731,7 +717,7 @@ def push_level_guild_to_turso(guild_id: str) -> None:
     gid = str(guild_id)
     try:
         turso_ensure_schema()
-        turso_ensure_sync_meta(client)
+        turso_ensure_sync_meta()
         conn = sqlite3.connect(DB_PATH)
         cur = conn.cursor()
         cur.execute(
@@ -777,7 +763,7 @@ def pull_level_from_turso(since_ms: int | None = None) -> int:
         return _turso_last_pull_ms
     try:
         turso_ensure_schema()
-        turso_ensure_sync_meta(client)
+        turso_ensure_sync_meta()
         since = since_ms if since_ms is not None else _turso_last_pull_ms
         # 只拉 dashboard 寫入、且比上次新的
         rows = turso_query(
@@ -1062,7 +1048,7 @@ def push_welcome_guild_to_turso(guild_id: str) -> None:
         try:
             client = _get_turso()
             if client is not None:
-                turso_ensure_sync_meta(client)
+                turso_ensure_sync_meta()
         except Exception:
             pass
         conn = sqlite3.connect(DB_PATH)
