@@ -725,7 +725,8 @@ def turso_touch_meta(scope: str, guild_id: str, source: str = "bot") -> None:
 
 def push_level_guild_to_turso(guild_id: str) -> None:
     """本機 level 設定 → Turso（只動該服，不做整表 DELETE）。"""
-    if _get_turso() is None:
+    client = _get_turso()
+    if client is None:
         return
     gid = str(guild_id)
     try:
@@ -779,13 +780,12 @@ def pull_level_from_turso(since_ms: int | None = None) -> int:
         turso_ensure_sync_meta(client)
         since = since_ms if since_ms is not None else _turso_last_pull_ms
         # 只拉 dashboard 寫入、且比上次新的
-        rs = client.execute(
+        rows = turso_query(
             """SELECT guild_id, updated_at, source FROM sync_meta
                WHERE scope = 'level' AND updated_at > ?
                ORDER BY updated_at ASC""",
             [since],
         )
-        rows = getattr(rs, "rows", None) or (rs if isinstance(rs, list) else [])
         max_ts = since
         for r in rows:
             # libsql_client 可能回 tuple 或 Row
@@ -797,11 +797,10 @@ def pull_level_from_turso(since_ms: int | None = None) -> int:
                 max_ts = max(max_ts, ts)
                 continue  # 自己推的不重複拉
             # levelup
-            up = client.execute(
+            up_rows = turso_query(
                 "SELECT channel_id, message, reply_mode, admin_xp_per_level FROM levelup WHERE guild_id=?",
                 [gid],
             )
-            up_rows = getattr(up, "rows", None) or []
             conn = sqlite3.connect(DB_PATH)
             cur = conn.cursor()
             if up_rows:
