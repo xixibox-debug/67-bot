@@ -3237,6 +3237,24 @@ async def handle_counting_message(message: discord.Message) -> bool:
                 and str(message.author.id) == str(last_user_id)
             )
 
+                        # DB 與頻道不一致時，以頻道上一則數字為準
+            if not valid and not same_user:
+                try:
+                    async for hist in message.channel.history(limit=8, before=message):
+                        if hist.author.bot:
+                            continue
+                        prev = _parse_count_int((hist.content or "").strip())
+                        if prev is None:
+                            continue
+                        exp = (prev + 1) if prev > 0 else (prev - 1) if prev < 0 else None
+                        if exp is not None and number == exp:
+                            valid = True
+                            current_count = prev
+                            expected_hint = str(exp)
+                        break
+                except Exception as _rec_err:
+                    logger.warning(f"[Counting] reconcile: {_rec_err}")
+
             if valid and not same_user:
                 cursor.execute(
                     "UPDATE counting_settings SET current_count = ?, last_user_id = ? WHERE guild_id = ?",
