@@ -288,16 +288,15 @@ def turso_ensure_schema():
     ]
     try:
         for s in stmts:
-            client.execute(s)
-        # 舊庫相容：補上本機已有的欄位
+            turso_execute(s)
         for _alter in (
             "ALTER TABLE economy ADD COLUMN last_rob INTEGER DEFAULT 0",
             "ALTER TABLE economy ADD COLUMN server_coins INTEGER DEFAULT 0",
         ):
             try:
-                client.execute(_alter)
+                turso_execute(_alter)
             except Exception:
-                pass  # 欄位已存在等錯誤可忽略
+                pass
         _turso_init_done = True
         logger.info("[Turso] schema ensured")
     except Exception as e:
@@ -447,18 +446,14 @@ def turso_ensure_sync_meta() -> None:
 
 
 def _turso_query_all(sql: str, args: list | None = None) -> list[dict]:
-    client = _get_turso()
-    if client is None:
-        return []
-    rs = client.execute(sql, args or [])
-    cols = list(getattr(rs, "columns", None) or [])
-    rows = list(getattr(rs, "rows", None) or [])
+    rows = turso_query(sql, args or [])
     out = []
     for row in rows:
-        if isinstance(row, dict):
-            out.append(row)
+        if isinstance(row, dict) or hasattr(row, "keys"):
+            out.append(dict(row) if not isinstance(row, dict) else row)
         else:
-            out.append({cols[i]: row[i] for i in range(min(len(cols), len(row)))})
+            # tuple / list：沒有 columns 時無法還原 dict，整包略過或當 list
+            out.append(row)
     return out
 
 def eco_get_row(guild_id: str, user_id: str) -> tuple:
