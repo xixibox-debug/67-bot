@@ -111,9 +111,10 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .modal-root.open .modal-sheet{transform:translateY(0) scale(1);opacity:1}
 .modal-title{font-size:1rem;font-weight:700;color:#fff;margin-bottom:6px}
 .modal-desc{font-size:.8rem;color:#b5bac1;margin-bottom:12px;line-height:1.4}
-.modal-sheet input[type=text],.modal-sheet input[type=url],.modal-sheet textarea{width:100%;background:#1e1f22;border:1px solid #1e1f22;border-radius:8px;color:#dbdee1;padding:10px 12px;font:inherit;outline:none}
-.modal-sheet input:focus,.modal-sheet textarea:focus{border-color:#5865f2}
+.modal-sheet input[type=text],.modal-sheet input[type=url],.modal-sheet textarea,.modal-sheet select{width:100%;background:#1e1f22;border:1px solid #1e1f22;border-radius:8px;color:#dbdee1;padding:10px 12px;font:inherit;outline:none}
+.modal-sheet input:focus,.modal-sheet textarea:focus,.modal-sheet select:focus{border-color:#5865f2}
 .modal-sheet textarea.bio-area{min-height:220px;height:240px;max-height:min(42dvh,280px);resize:none}
+.field-label-sm{margin:12px 0 6px;font-size:.8rem;font-weight:600;color:#fff}
 .tabs{display:flex;gap:8px;margin-bottom:10px}
 .tab{flex:1;border:1px solid #3f4147;background:#1e1f22;color:#dbdee1;border-radius:8px;padding:8px;font:inherit;font-size:.85rem;cursor:pointer}
 .tab.active{border-color:#5865f2;color:#fff}
@@ -203,194 +204,545 @@ body.modal-open{overflow:hidden}
 <div class="toast" id="toast"></div>
 <script src="/shared-nav.js"></script>
 <script>
-const params=new URLSearchParams(location.search);
-const guildId=params.get("id")||"";
-const guildName=params.get("name")||"Server";
-const guildIcon=params.get("icon")||"";
-const CDN=["cdn.discordapp.com","media.discordapp.net","cdn.discord.com"];
-let paid=false,enabled=1,botOnline=false;
-let defaults={name:"67",bio:"",avatar_url:"",banner_url:"",username:"67",discriminator:"0"};
-let state={name:"",bio:"",avatar_url:"",banner_url:""};
-let saved={name:"",bio:"",avatar_url:"",banner_url:"",enabled:1};
-let editKey=null;
-let crop={img:null,scale:1,ox:0,oy:0,dragging:false,lx:0,ly:0};
-function isDiscordCdn(url){if(!url)return true;try{const u=new URL(url);if(u.protocol!=="https:"&&u.protocol!=="http:")return false;return CDN.some(h=>u.hostname===h||u.hostname.endsWith("."+h));}catch(e){return false;}}
-function sanitizeBio(s){let t=String(s||"");t=t.replace(/\[([^\]]*)\]\([^)]*\)/g,"$1");t=t.replace(/(^|\n)\s{0,3}#{1,6}\s+/g,"$1");t=t.replace(/#/g,"");return t.trim().slice(0,190);}
-function renderBioHtml(raw){let t=String(raw||"");t=t.replace(/&/g,"&").replace(/</g,"<").replace(/>/g,">");t=t.replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>");t=t.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g,"$1<em>$2</em>");t=t.replace(/(https?:\/\/[^\s<]+)/g,'<span class="bio-link">$1</span>');return t.replace(/\n/g,"<br>");}
-function toast(msg,err){const t=document.getElementById("toast");t.textContent=msg;t.classList.toggle("err",!!err);t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2800);}
-function snap(){return JSON.stringify({enabled,name:state.name||"",bio:state.bio||"",avatar_url:state.avatar_url||"",banner_url:state.banner_url||""});}
-function isDirty(){return snap()!==JSON.stringify({enabled:saved.enabled,name:saved.name||"",bio:saved.bio||"",avatar_url:saved.avatar_url||"",banner_url:saved.banner_url||""});}
-function updateBar(){document.getElementById("unsavedBar").classList.toggle("show",isDirty());}
-function paintEnabled(){const on=Number(enabled)!==0&&paid;document.getElementById("sysEnabled").checked=Number(enabled)!==0;document.getElementById("profileCard").classList.toggle("is-disabled",!on);}
-function renderPreview(){
-  const name=state.name||defaults.name||"67";
-  document.getElementById("pvName").textContent=name;
-  const uname=defaults.username||name;
-  const disc=defaults.discriminator;
-  document.getElementById("pvTag").textContent=(disc!=null&&String(disc)!=="")?(uname+"#"+disc):uname;
-  const bioEl=document.getElementById("pvBio");
-if(state.bio){
-  bioEl.innerHTML=renderBioHtml(state.bio);
-  bioEl.classList.remove("is-empty");
-}else{
-  // 沒自訂 bio → 顯示 bot 端真正的預設（API 的 defaults.bio，通常是 App description）
-  const defBio=defaults.bio||"";
-  if(defBio){
-    bioEl.innerHTML=renderBioHtml(defBio);
-    bioEl.classList.add("is-empty"); // 仍標成預設樣式（灰字等）
-  }else{
-    bioEl.textContent="";
-    bioEl.classList.add("is-empty");
+const params = new URLSearchParams(location.search);
+const guildId = params.get("id") || "";
+const guildName = params.get("name") || "Server";
+const guildIcon = params.get("icon") || "";
+const CDN = ["cdn.discordapp.com", "media.discordapp.net", "cdn.discord.com"];
+const FALLBACK_FONTS = [
+  { id: 11, label: "GG Sans (default)" },
+  { id: 1, label: "Bangers" },
+  { id: 2, label: "Bio Rhyme" },
+  { id: 3, label: "Cherry Bomb" },
+  { id: 4, label: "Chicle" },
+  { id: 5, label: "Compagnon" },
+  { id: 6, label: "Museo Moderno" },
+  { id: 7, label: "Neo-Castel" },
+  { id: 8, label: "Pixelify" },
+  { id: 9, label: "Ribes" },
+  { id: 10, label: "Sinistre" },
+  { id: 12, label: "Zilla Slab" },
+];
+let paid = false, enabled = 1, botOnline = false;
+let defaults = { name: "67", bio: "", avatar_url: "", banner_url: "", username: "67", discriminator: "0", font_id: 11 };
+let fontList = [];
+let state = { name: "", bio: "", avatar_url: "", banner_url: "", font_id: 11 };
+let saved = { name: "", bio: "", avatar_url: "", banner_url: "", enabled: 1, font_id: 11 };
+let editKey = null;
+let crop = { img: null, scale: 1, ox: 0, oy: 0, dragging: false, lx: 0, ly: 0 };
+
+function isDiscordCdn(url) {
+  if (!url) return true;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return false;
+    return CDN.some((h) => u.hostname === h || u.hostname.endsWith("." + h));
+  } catch (e) {
+    return false;
   }
 }
-  const av=document.getElementById("pvAvatar");
-  const avUrl=state.avatar_url||defaults.avatar_url;
-  if(avUrl&&(avUrl.startsWith("data:")||isDiscordCdn(avUrl))){av.src=avUrl;av.onerror=()=>{av.src="/67-logo.png";};}else av.src="/67-logo.png";
-  const ban=document.getElementById("pvBanner");
-  const banUrl=state.banner_url||defaults.banner_url;
-  if(banUrl&&(banUrl.startsWith("data:")||isDiscordCdn(banUrl))){ban.classList.remove("empty");ban.style.backgroundImage='url("'+banUrl.replace(/"/g,"")+'")';}
-  else{ban.classList.add("empty");ban.style.backgroundImage="";}
-  document.getElementById("statusDot").classList.toggle("offline",!botOnline);
-  document.getElementById("lockedBanner").hidden=paid;
-  document.getElementById("sysSwitchWrap").hidden=false;
-  paintEnabled();updateBar();
+function sanitizeBio(s) {
+  let t = String(s || "");
+  t = t.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+  t = t.replace(/(^|\n)\s{0,3}#{1,6}\s+/g, "$1");
+  t = t.replace(/#/g, "");
+  return t.trim().slice(0, 190);
 }
-function openModal(key){
-  if(!paid){toast("Not on pay list — Customize profile is locked",true);return;}
-  if(!enabled){toast("Turn on Customize profile first",true);return;}
-  editKey=key;crop.img=null;
-  const field=document.getElementById("modalField");field.innerHTML="";
-  let title="Edit",desc="";
-  if(key==="name"){
-    title="Display name";desc="Max 32 characters.";
-    const el=document.createElement("input");el.type="text";el.maxLength=32;el.value=state.name||"";el.placeholder=defaults.name||"67";el.id="modalInput";field.appendChild(el);
-  }else if(key==="bio"){
-    title="Bio";desc="Max 190 characters. **bold** ok in preview. No # headings or [text](link).";
-    const el=document.createElement("textarea");el.className="bio-area";el.maxLength=190;el.value=state.bio||"";el.placeholder=defaults.bio||"";el.id="modalInput";field.appendChild(el);
-  }else{
-    title=key==="avatar"?"Avatar":"Banner";
-    desc="Paste a Discord CDN link or upload, then drag to crop.";
-    field.innerHTML='<div class="tabs"><button type="button" class="tab active" data-tab="url">Link</button><button type="button" class="tab" data-tab="upload">Upload</button></div><input type="url" id="modalInput" placeholder="https://cdn.discordapp.com/..." /><div class="file-row" id="fileRow" hidden><input type="file" id="fileInput" accept="image/*" /></div><div class="crop-wrap" id="cropWrap"><canvas id="cropCanvas" width="400" height="240"></canvas></div><p class="crop-hint" id="cropHint" hidden>Drag to reposition</p>';
-    document.getElementById("modalInput").value=(key==="avatar"?state.avatar_url:state.banner_url)||"";
+function renderBioHtml(raw) {
+  let t = String(raw || "");
+  t = t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  t = t.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, "$1<em>$2</em>");
+  t = t.replace(/(https?:\/\/[^\s<]+)/g, '<span class="bio-link">$1</span>');
+  return t.replace(/\n/g, "<br>");
+}
+function toast(msg, err) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.toggle("err", !!err);
+  t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 2800);
+}
+function snap() {
+  return JSON.stringify({
+    enabled,
+    name: state.name || "",
+    bio: state.bio || "",
+    avatar_url: state.avatar_url || "",
+    banner_url: state.banner_url || "",
+    font_id: Number(state.font_id) || 11,
+  });
+}
+function isDirty() {
+  return (
+    snap() !==
+    JSON.stringify({
+      enabled: saved.enabled,
+      name: saved.name || "",
+      bio: saved.bio || "",
+      avatar_url: saved.avatar_url || "",
+      banner_url: saved.banner_url || "",
+      font_id: Number(saved.font_id) || 11,
+    })
+  );
+}
+function updateBar() {
+  document.getElementById("unsavedBar").classList.toggle("show", isDirty());
+}
+function paintEnabled() {
+  const on = Number(enabled) !== 0 && paid;
+  document.getElementById("sysEnabled").checked = Number(enabled) !== 0;
+  document.getElementById("profileCard").classList.toggle("is-disabled", !on);
+}
+function renderPreview() {
+  const name = state.name || defaults.name || "67";
+  document.getElementById("pvName").textContent = name;
+  const uname = defaults.username || name;
+  const disc = defaults.discriminator;
+  document.getElementById("pvTag").textContent =
+    disc != null && String(disc) !== "" ? uname + "#" + disc : uname;
+  const bioEl = document.getElementById("pvBio");
+  if (state.bio) {
+    bioEl.innerHTML = renderBioHtml(state.bio);
+    bioEl.classList.remove("is-empty");
+  } else {
+    const defBio = defaults.bio || "";
+    if (defBio) {
+      bioEl.innerHTML = renderBioHtml(defBio);
+      bioEl.classList.add("is-empty");
+    } else {
+      bioEl.textContent = "";
+      bioEl.classList.add("is-empty");
+    }
+  }
+  const av = document.getElementById("pvAvatar");
+  const avUrl = state.avatar_url || defaults.avatar_url;
+  if (avUrl && (avUrl.startsWith("data:") || isDiscordCdn(avUrl))) {
+    av.src = avUrl;
+    av.onerror = () => {
+      av.src = "/67-logo.png";
+    };
+  } else av.src = "/67-logo.png";
+  const ban = document.getElementById("pvBanner");
+  const banUrl = state.banner_url || defaults.banner_url;
+  if (banUrl && (banUrl.startsWith("data:") || isDiscordCdn(banUrl))) {
+    ban.classList.remove("empty");
+    ban.style.backgroundImage = 'url("' + banUrl.replace(/"/g, "") + '")';
+  } else {
+    ban.classList.add("empty");
+    ban.style.backgroundImage = "";
+  }
+  document.getElementById("statusDot").classList.toggle("offline", !botOnline);
+  document.getElementById("lockedBanner").hidden = paid;
+  document.getElementById("sysSwitchWrap").hidden = false;
+  paintEnabled();
+  updateBar();
+}
+function openModal(key) {
+  if (!paid) {
+    toast("Not on pay list — Customize profile is locked", true);
+    return;
+  }
+  if (!enabled) {
+    toast("Turn on Customize profile first", true);
+    return;
+  }
+  editKey = key;
+  crop.img = null;
+  const field = document.getElementById("modalField");
+  field.innerHTML = "";
+  let title = "Edit",
+    desc = "";
+  if (key === "name") {
+    title = "Display name";
+    desc = "Max 32 characters. Font applies to the server nickname.";
+    const el = document.createElement("input");
+    el.type = "text";
+    el.maxLength = 32;
+    el.value = state.name || "";
+    el.placeholder = defaults.name || "67";
+    el.id = "modalInput";
+    field.appendChild(el);
+
+    const lab = document.createElement("div");
+    lab.className = "field-label-sm";
+    lab.textContent = "Font";
+    field.appendChild(lab);
+
+    const sel = document.createElement("select");
+    sel.id = "modalFont";
+    const list = fontList.length ? fontList : FALLBACK_FONTS;
+    list.forEach(function (f) {
+      const o = document.createElement("option");
+      o.value = String(f.id);
+      o.textContent = f.label || "Font " + f.id;
+      if (Number(f.id) === Number(state.font_id || 11)) o.selected = true;
+      sel.appendChild(o);
+    });
+    field.appendChild(sel);
+  } else if (key === "bio") {
+    title = "Bio";
+    desc = "Max 190 characters. **bold** ok in preview. No # headings or [text](link).";
+    const el = document.createElement("textarea");
+    el.className = "bio-area";
+    el.maxLength = 190;
+    el.value = state.bio || "";
+    el.placeholder = defaults.bio || "";
+    el.id = "modalInput";
+    field.appendChild(el);
+  } else {
+    title = key === "avatar" ? "Avatar" : "Banner";
+    desc = "Paste a Discord CDN link or upload, then drag to crop.";
+    field.innerHTML =
+      '<div class="tabs"><button type="button" class="tab active" data-tab="url">Link</button><button type="button" class="tab" data-tab="upload">Upload</button></div><input type="url" id="modalInput" placeholder="https://cdn.discordapp.com/..." /><div class="file-row" id="fileRow" hidden><input type="file" id="fileInput" accept="image/*" /></div><div class="crop-wrap" id="cropWrap"><canvas id="cropCanvas" width="400" height="240"></canvas></div><p class="crop-hint" id="cropHint" hidden>Drag to reposition</p>';
+    document.getElementById("modalInput").value =
+      (key === "avatar" ? state.avatar_url : state.banner_url) || "";
     bindImageModal();
   }
-  document.getElementById("modalTitle").textContent=title;
-  document.getElementById("modalDesc").textContent=desc;
+  document.getElementById("modalTitle").textContent = title;
+  document.getElementById("modalDesc").textContent = desc;
   document.getElementById("modalRoot").classList.add("open");
-  document.getElementById("modalRoot").setAttribute("aria-hidden","false");
+  document.getElementById("modalRoot").setAttribute("aria-hidden", "false");
   document.body.classList.add("modal-open");
 }
-function bindImageModal(){
-  document.querySelectorAll(".tab").forEach(tab=>{
-    tab.onclick=()=>{
-      document.querySelectorAll(".tab").forEach(t=>t.classList.remove("active"));
+function bindImageModal() {
+  document.querySelectorAll(".tab").forEach((tab) => {
+    tab.onclick = () => {
+      document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
       tab.classList.add("active");
-      const mode=tab.getAttribute("data-tab");
-      document.getElementById("fileRow").hidden=mode!=="upload";
-      document.getElementById("modalInput").hidden=mode==="upload";
+      const mode = tab.getAttribute("data-tab");
+      document.getElementById("fileRow").hidden = mode !== "upload";
+      document.getElementById("modalInput").hidden = mode === "upload";
     };
   });
-  const fi=document.getElementById("fileInput");
-  if(fi)fi.onchange=()=>{const f=fi.files&&fi.files[0];if(!f)return;const r=new FileReader();r.onload=()=>loadCropImage(String(r.result||""));r.readAsDataURL(f);};
-  const urlIn=document.getElementById("modalInput");
-  if(urlIn)urlIn.addEventListener("change",()=>{const v=urlIn.value.trim();if(v&&(isDiscordCdn(v)||v.startsWith("data:")))loadCropImage(v);});
+  const fi = document.getElementById("fileInput");
+  if (fi)
+    fi.onchange = () => {
+      const f = fi.files && fi.files[0];
+      if (!f) return;
+      const r = new FileReader();
+      r.onload = () => loadCropImage(String(r.result || ""));
+      r.readAsDataURL(f);
+    };
+  const urlIn = document.getElementById("modalInput");
+  if (urlIn)
+    urlIn.addEventListener("change", () => {
+      const v = urlIn.value.trim();
+      if (v && (isDiscordCdn(v) || v.startsWith("data:"))) loadCropImage(v);
+    });
 }
-function loadCropImage(src){
-  const img=new Image();img.crossOrigin="anonymous";
-  img.onload=()=>{crop.img=img;crop.scale=1;crop.ox=0;crop.oy=0;document.getElementById("cropWrap").classList.add("show");document.getElementById("cropHint").hidden=false;drawCrop();};
-  img.onerror=()=>toast("Could not load image for crop",true);img.src=src;
+function loadCropImage(src) {
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = () => {
+    crop.img = img;
+    crop.scale = 1;
+    crop.ox = 0;
+    crop.oy = 0;
+    document.getElementById("cropWrap").classList.add("show");
+    document.getElementById("cropHint").hidden = false;
+    drawCrop();
+  };
+  img.onerror = () => toast("Could not load image for crop", true);
+  img.src = src;
 }
-function drawCrop(){
-  const canvas=document.getElementById("cropCanvas");if(!canvas||!crop.img)return;
-  const ctx=canvas.getContext("2d"),w=canvas.width,h=canvas.height;
-  ctx.fillStyle="#1e1f22";ctx.fillRect(0,0,w,h);
-  const iw=crop.img.width,ih=crop.img.height,base=Math.max(w/iw,h/ih)*crop.scale;
-  const dw=iw*base,dh=ih*base,x=(w-dw)/2+crop.ox,y=(h-dh)/2+crop.oy;
-  ctx.drawImage(crop.img,x,y,dw,dh);
-  if(editKey==="avatar"){ctx.save();ctx.fillStyle="rgba(0,0,0,.45)";ctx.fillRect(0,0,w,h);ctx.globalCompositeOperation="destination-out";ctx.beginPath();ctx.arc(w/2,h/2,Math.min(w,h)*0.42,0,Math.PI*2);ctx.fill();ctx.restore();ctx.strokeStyle="rgba(255,255,255,.5)";ctx.beginPath();ctx.arc(w/2,h/2,Math.min(w,h)*0.42,0,Math.PI*2);ctx.stroke();}
+function drawCrop() {
+  const canvas = document.getElementById("cropCanvas");
+  if (!canvas || !crop.img) return;
+  const ctx = canvas.getContext("2d"),
+    w = canvas.width,
+    h = canvas.height;
+  ctx.fillStyle = "#1e1f22";
+  ctx.fillRect(0, 0, w, h);
+  const iw = crop.img.width,
+    ih = crop.img.height,
+    base = Math.max(w / iw, h / ih) * crop.scale;
+  const dw = iw * base,
+    dh = ih * base,
+    x = (w - dw) / 2 + crop.ox,
+    y = (h - dh) / 2 + crop.oy;
+  ctx.drawImage(crop.img, x, y, dw, dh);
+  if (editKey === "avatar") {
+    ctx.save();
+    ctx.fillStyle = "rgba(0,0,0,.45)";
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, Math.min(w, h) * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = "rgba(255,255,255,.5)";
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, Math.min(w, h) * 0.42, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 }
-function exportCropDataUrl(){
-  if(!crop.img)return null;
-  const out=document.createElement("canvas");const size=editKey==="avatar"?256:600;
-  out.width=size;out.height=editKey==="avatar"?size:Math.round(size*0.4);
-  const ctx=out.getContext("2d");const iw=crop.img.width,ih=crop.img.height;
-  const base=Math.max(out.width/iw,out.height/ih)*crop.scale;const dw=iw*base,dh=ih*base;
-  const ox=(crop.ox/400)*out.width,oy=(crop.oy/240)*out.height;
-  const x=(out.width-dw)/2+ox,y=(out.height-dh)/2+oy;
-  if(editKey==="avatar"){ctx.beginPath();ctx.arc(size/2,size/2,size/2,0,Math.PI*2);ctx.closePath();ctx.clip();}
-  ctx.drawImage(crop.img,x,y,dw,dh);return out.toDataURL("image/png");
+function exportCropDataUrl() {
+  if (!crop.img) return null;
+  const out = document.createElement("canvas");
+  const size = editKey === "avatar" ? 256 : 600;
+  out.width = size;
+  out.height = editKey === "avatar" ? size : Math.round(size * 0.4);
+  const ctx = out.getContext("2d");
+  const iw = crop.img.width,
+    ih = crop.img.height;
+  const base = Math.max(out.width / iw, out.height / ih) * crop.scale;
+  const dw = iw * base,
+    dh = ih * base;
+  const ox = (crop.ox / 400) * out.width,
+    oy = (crop.oy / 240) * out.height;
+  const x = (out.width - dw) / 2 + ox,
+    y = (out.height - dh) / 2 + oy;
+  if (editKey === "avatar") {
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+    ctx.closePath();
+    ctx.clip();
+  }
+  ctx.drawImage(crop.img, x, y, dw, dh);
+  return out.toDataURL("image/png");
 }
-document.addEventListener("pointerdown",e=>{const c=e.target.closest("#cropCanvas");if(!c||!crop.img)return;crop.dragging=true;crop.lx=e.clientX;crop.ly=e.clientY;c.setPointerCapture(e.pointerId);});
-document.addEventListener("pointermove",e=>{if(!crop.dragging)return;crop.ox+=e.clientX-crop.lx;crop.oy+=e.clientY-crop.ly;crop.lx=e.clientX;crop.ly=e.clientY;drawCrop();});
-document.addEventListener("pointerup",()=>{crop.dragging=false;});
-function closeModal(){document.getElementById("modalRoot").classList.remove("open");document.getElementById("modalRoot").setAttribute("aria-hidden","true");document.body.classList.remove("modal-open");editKey=null;crop.img=null;}
-function applyDraft(){
-  if(!editKey)return false;
-  if(editKey==="name"){state.name=(document.getElementById("modalInput").value||"").trim().slice(0,32);}
-  else if(editKey==="bio"){state.bio=sanitizeBio(document.getElementById("modalInput").value||"");}
-  else{
-    if(crop.img){const d=exportCropDataUrl();if(d){if(editKey==="avatar")state.avatar_url=d;else state.banner_url=d;return true;}}
-    const v=(document.getElementById("modalInput").value||"").trim();
-    if(v&&!v.startsWith("data:")&&!isDiscordCdn(v)){toast("Image must be Discord CDN URL or uploaded file",true);return false;}
-    if(editKey==="avatar")state.avatar_url=v;else state.banner_url=v;
+document.addEventListener("pointerdown", (e) => {
+  const c = e.target.closest("#cropCanvas");
+  if (!c || !crop.img) return;
+  crop.dragging = true;
+  crop.lx = e.clientX;
+  crop.ly = e.clientY;
+  c.setPointerCapture(e.pointerId);
+});
+document.addEventListener("pointermove", (e) => {
+  if (!crop.dragging) return;
+  crop.ox += e.clientX - crop.lx;
+  crop.oy += e.clientY - crop.ly;
+  crop.lx = e.clientX;
+  crop.ly = e.clientY;
+  drawCrop();
+});
+document.addEventListener("pointerup", () => {
+  crop.dragging = false;
+});
+function closeModal() {
+  document.getElementById("modalRoot").classList.remove("open");
+  document.getElementById("modalRoot").setAttribute("aria-hidden", "true");
+  document.body.classList.remove("modal-open");
+  editKey = null;
+  crop.img = null;
+}
+function applyDraft() {
+  if (!editKey) return false;
+  if (editKey === "name") {
+    state.name = (document.getElementById("modalInput").value || "").trim().slice(0, 32);
+    const fs = document.getElementById("modalFont");
+    if (fs) state.font_id = Number(fs.value) || 11;
+  } else if (editKey === "bio") {
+    state.bio = sanitizeBio(document.getElementById("modalInput").value || "");
+  } else {
+    if (crop.img) {
+      const d = exportCropDataUrl();
+      if (d) {
+        if (editKey === "avatar") state.avatar_url = d;
+        else state.banner_url = d;
+        return true;
+      }
+    }
+    const v = (document.getElementById("modalInput").value || "").trim();
+    if (v && !v.startsWith("data:") && !isDiscordCdn(v)) {
+      toast("Image must be Discord CDN URL or uploaded file", true);
+      return false;
+    }
+    if (editKey === "avatar") state.avatar_url = v;
+    else state.banner_url = v;
   }
   return true;
 }
-document.getElementById("modalDone").onclick=()=>{if(!applyDraft())return;renderPreview();closeModal();};
-document.getElementById("modalClose").onclick=closeModal;
-document.getElementById("modalBackdrop").onclick=closeModal;
-document.getElementById("modalRestore").onclick=()=>{
-  if(!editKey)return;
-  if(editKey==="name")state.name=defaults.name||"";
-  if(editKey==="bio")state.bio=sanitizeBio(defaults.bio||"");
-  if(editKey==="avatar")state.avatar_url=defaults.avatar_url||"";
-  if(editKey==="banner")state.banner_url=defaults.banner_url||"";
-  renderPreview();closeModal();
+document.getElementById("modalDone").onclick = () => {
+  if (!applyDraft()) return;
+  renderPreview();
+  closeModal();
 };
-document.getElementById("mainContent").addEventListener("click",e=>{const hit=e.target.closest("[data-feature]");if(!hit)return;openModal(hit.getAttribute("data-feature"));});
-document.getElementById("sysEnabled").addEventListener("change",function(){if(!paid){this.checked=false;toast("Not on pay list",true);return;}enabled=this.checked?1:0;paintEnabled();updateBar();});
-document.getElementById("btnReset").onclick=()=>{state={name:saved.name||"",bio:saved.bio||"",avatar_url:saved.avatar_url||"",banner_url:saved.banner_url||""};enabled=saved.enabled;renderPreview();};
-document.getElementById("btnSave").onclick=async()=>{
-  if(!paid){toast("Not on pay list — cannot save",true);return;}
-  state.bio=sanitizeBio(state.bio);
-  const btn=document.getElementById("btnSave");btn.disabled=true;
-  try{
-    const res=await fetch("/api/profile",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({guild_id:guildId,enabled,name:state.name,bio:state.bio,avatar_url:state.avatar_url.startsWith("data:")?"":state.avatar_url,banner_url:state.banner_url.startsWith("data:")?"":state.banner_url})});
-    const data=await res.json().catch(()=>({}));
-    if(!res.ok)toast(data.message||data.error||"Save failed",true);
-    else{
-      if(data.name!=null)state.name=data.name;if(data.bio!=null)state.bio=sanitizeBio(data.bio);
-      if(data.avatar_url)state.avatar_url=data.avatar_url;if(data.banner_url)state.banner_url=data.banner_url;
-      if(data.enabled!=null)enabled=data.enabled?1:0;
-      saved={name:state.name||"",bio:state.bio||"",avatar_url:state.avatar_url||"",banner_url:state.banner_url||"",enabled};
-      renderPreview();toast("Saved");
-      if(state.avatar_url.startsWith("data:")||state.banner_url.startsWith("data:"))toast("Upload crop is preview-only until CDN upload is wired",true);
+document.getElementById("modalClose").onclick = closeModal;
+document.getElementById("modalBackdrop").onclick = closeModal;
+document.getElementById("modalRestore").onclick = () => {
+  if (!editKey) return;
+  if (editKey === "name") {
+    state.name = defaults.name || "";
+    state.font_id = defaults.font_id != null ? Number(defaults.font_id) : 11;
+  }
+  if (editKey === "bio") state.bio = sanitizeBio(defaults.bio || "");
+  if (editKey === "avatar") state.avatar_url = defaults.avatar_url || "";
+  if (editKey === "banner") state.banner_url = defaults.banner_url || "";
+  renderPreview();
+  closeModal();
+};
+document.getElementById("mainContent").addEventListener("click", (e) => {
+  const hit = e.target.closest("[data-feature]");
+  if (!hit) return;
+  openModal(hit.getAttribute("data-feature"));
+});
+document.getElementById("sysEnabled").addEventListener("change", function () {
+  if (!paid) {
+    this.checked = false;
+    toast("Not on pay list", true);
+    return;
+  }
+  enabled = this.checked ? 1 : 0;
+  paintEnabled();
+  updateBar();
+});
+document.getElementById("btnReset").onclick = () => {
+  state = {
+    name: saved.name || "",
+    bio: saved.bio || "",
+    avatar_url: saved.avatar_url || "",
+    banner_url: saved.banner_url || "",
+    font_id: Number(saved.font_id) || 11,
+  };
+  enabled = saved.enabled;
+  renderPreview();
+};
+document.getElementById("btnSave").onclick = async () => {
+  if (!paid) {
+    toast("Not on pay list — cannot save", true);
+    return;
+  }
+  state.bio = sanitizeBio(state.bio);
+  const btn = document.getElementById("btnSave");
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/profile", {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        guild_id: guildId,
+        enabled,
+        name: state.name,
+        bio: state.bio,
+        avatar_url: state.avatar_url.startsWith("data:") ? "" : state.avatar_url,
+        banner_url: state.banner_url.startsWith("data:") ? "" : state.banner_url,
+        font_id: Number(state.font_id) || 11,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) toast(data.message || data.error || "Save failed", true);
+    else {
+      if (data.name != null) state.name = data.name;
+      if (data.bio != null) state.bio = sanitizeBio(data.bio);
+      if (data.avatar_url) state.avatar_url = data.avatar_url;
+      if (data.banner_url) state.banner_url = data.banner_url;
+      if (data.enabled != null) enabled = data.enabled ? 1 : 0;
+      if (data.font_id != null) state.font_id = Number(data.font_id) || 11;
+      saved = {
+        name: state.name || "",
+        bio: state.bio || "",
+        avatar_url: state.avatar_url || "",
+        banner_url: state.banner_url || "",
+        enabled,
+        font_id: Number(state.font_id) || 11,
+      };
+      renderPreview();
+      toast("Saved");
+      if (state.avatar_url.startsWith("data:") || state.banner_url.startsWith("data:"))
+        toast("Upload crop is preview-only until CDN upload is wired", true);
     }
-  }catch(e){toast("Network error",true);}btn.disabled=false;
+  } catch (e) {
+    toast("Network error", true);
+  }
+  btn.disabled = false;
 };
-async function refreshStatus(){try{const res=await fetch("/api/status",{cache:"no-store"});const data=await res.json().catch(()=>({}));botOnline=!!data.online;const dot=document.getElementById("statusDot");if(dot)dot.classList.toggle("offline",!botOnline);}catch(e){botOnline=false;}}
-(async function init(){
-  let me={};try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Customize profile"}))||{};}catch(e){}
-  if(!me.loggedIn){location.href="/api/me?go=login";return;}
-  if(!guildId){document.getElementById("guildLabel").textContent="Missing server id";document.getElementById("loadingBox").innerHTML="<span>Missing server id</span>";return;}
-  document.getElementById("guildLabel").textContent=guildName+" · loading";
-  try{
-    const [res,st]=await Promise.all([fetch("/api/profile?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"}),fetch("/api/status",{cache:"no-store"})]);
-    const data=await res.json().catch(()=>({}));const stData=await st.json().catch(()=>({}));botOnline=!!stData.online;
-    if(!res.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(data.error||res.status)+")</span>";return;}
-    paid=data.paid===true||data.paid===1||data.feature_unlocked===true||(data.paid_features&&(data.paid_features.profile||data.paid_features.customise_profile||data.paid_features.customize_profile));
-    if(data.paid==null&&data.feature_unlocked==null&&!data.paid_features)paid=true;
-    enabled=data.enabled===0||data.enabled===false?0:1;
-    if(data.defaults)defaults={...defaults,...data.defaults};
-    if(data.bot_username)defaults.username=data.bot_username;
-    if(data.bot_discriminator!=null)defaults.discriminator=String(data.bot_discriminator);
-    if(data.defaults&&data.defaults.username)defaults.username=data.defaults.username;
-    if(data.defaults&&data.defaults.discriminator!=null)defaults.discriminator=String(data.defaults.discriminator);
-    state={name:data.name!=null?String(data.name):"",bio:String(data.bio||"").slice(0,190),avatar_url:data.avatar_url!=null?String(data.avatar_url):"",banner_url:data.banner_url!=null?String(data.banner_url):""};
-    saved={name:state.name,bio:state.bio,avatar_url:state.avatar_url,banner_url:state.banner_url,enabled};
-    document.getElementById("loadingBox").hidden=true;document.getElementById("mainContent").hidden=false;
-    document.getElementById("guildLabel").textContent=guildName+" · loaded";renderPreview();setInterval(refreshStatus,60000);
-  }catch(e){document.getElementById("loadingBox").innerHTML="<span>Network error</span>";}
+async function refreshStatus() {
+  try {
+    const res = await fetch("/api/status", { cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    botOnline = !!data.online;
+    const dot = document.getElementById("statusDot");
+    if (dot) dot.classList.toggle("offline", !botOnline);
+  } catch (e) {
+    botOnline = false;
+  }
+}
+(async function init() {
+  let me = {};
+  try {
+    if (window.Nav67 && Nav67.mount)
+      me =
+        (await Nav67.mount({
+          mode: "guild",
+          guildId,
+          guildIcon,
+          guildName,
+          pageTitle: "Customize profile",
+        })) || {};
+  } catch (e) {}
+  if (!me.loggedIn) {
+    location.href = "/api/me?go=login";
+    return;
+  }
+  if (!guildId) {
+    document.getElementById("guildLabel").textContent = "Missing server id";
+    document.getElementById("loadingBox").innerHTML = "<span>Missing server id</span>";
+    return;
+  }
+  document.getElementById("guildLabel").textContent = guildName + " · loading";
+  try {
+    const [res, st] = await Promise.all([
+      fetch("/api/profile?guild_id=" + encodeURIComponent(guildId), {
+        cache: "no-store",
+        credentials: "include",
+      }),
+      fetch("/api/status", { cache: "no-store" }),
+    ]);
+    const data = await res.json().catch(() => ({}));
+    const stData = await st.json().catch(() => ({}));
+    botOnline = !!stData.online;
+    if (!res.ok) {
+      document.getElementById("loadingBox").innerHTML =
+        "<span>Could not load (" + (data.error || res.status) + ")</span>";
+      return;
+    }
+    paid =
+      data.paid === true ||
+      data.paid === 1 ||
+      data.feature_unlocked === true ||
+      (data.paid_features &&
+        (data.paid_features.profile ||
+          data.paid_features.customise_profile ||
+          data.paid_features.customize_profile ||
+          data.paid_features["67profile"]));
+    if (data.paid == null && data.feature_unlocked == null && !data.paid_features) paid = true;
+    enabled = data.enabled === 0 || data.enabled === false ? 0 : 1;
+    if (data.defaults) defaults = { ...defaults, ...data.defaults };
+    if (data.bot_username) defaults.username = data.bot_username;
+    if (data.bot_discriminator != null) defaults.discriminator = String(data.bot_discriminator);
+    if (data.defaults && data.defaults.username) defaults.username = data.defaults.username;
+    if (data.defaults && data.defaults.discriminator != null)
+      defaults.discriminator = String(data.defaults.discriminator);
+    if (data.defaults && data.defaults.font_id != null)
+      defaults.font_id = Number(data.defaults.font_id) || 11;
+    fontList = Array.isArray(data.fonts) ? data.fonts : [];
+    state = {
+      name: data.name != null ? String(data.name) : "",
+      bio: String(data.bio || "").slice(0, 190),
+      avatar_url: data.avatar_url != null ? String(data.avatar_url) : "",
+      banner_url: data.banner_url != null ? String(data.banner_url) : "",
+      font_id: data.font_id != null ? Number(data.font_id) : 11,
+    };
+    saved = {
+      name: state.name,
+      bio: state.bio,
+      avatar_url: state.avatar_url,
+      banner_url: state.banner_url,
+      enabled,
+      font_id: state.font_id,
+    };
+    document.getElementById("loadingBox").hidden = true;
+    document.getElementById("mainContent").hidden = false;
+    document.getElementById("guildLabel").textContent = guildName + " · loaded";
+    renderPreview();
+    setInterval(refreshStatus, 60000);
+  } catch (e) {
+    document.getElementById("loadingBox").innerHTML = "<span>Network error</span>";
+  }
 })();
 </script>
 </body>
