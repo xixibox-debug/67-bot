@@ -11594,7 +11594,7 @@ async def on_message(message: discord.Message):
 
                     else:
                         if used_provider == "nvidia":
-                            ver = f"3 Preview{no_net}"
+                            ver = f"3 PRVW Patch 5{no_net}"
                         elif used_provider == "gemini_loop":
                             ver = f"2.8 loop{no_net}"
                         elif used_provider == "gemini_lite":
