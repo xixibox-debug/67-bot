@@ -821,7 +821,7 @@ def pull_level_from_turso(since_ms: int | None = None) -> int:
                 )
             # roles 整服覆蓋
             cur.execute("DELETE FROM level_roles WHERE guild_id=?", (str(gid),))
-            rr = client.execute(
+            rr = turso_query(
                 "SELECT level, role_id FROM level_roles WHERE guild_id=? ORDER BY level",
                 [gid],
             )
@@ -892,7 +892,7 @@ def push_counting_settings_to_turso(guild_id: str | None = None) -> None:
     conn.close()
     try:
         for gid, channel_id, mute_duration in rows:
-            client.execute(
+            turso_execute(
                 """
                 INSERT INTO counting_settings (guild_id, channel_id, mute_duration, current_count, last_user_id)
                 VALUES (?, ?, ?, 0, NULL)
@@ -900,7 +900,6 @@ def push_counting_settings_to_turso(guild_id: str | None = None) -> None:
                   channel_id = excluded.channel_id,
                   mute_duration = excluded.mute_duration
                 """,
-                # 注意：ON CONFLICT 不要更新 current_count / last_user_id
                 [str(gid), channel_id or "", mute_duration],
             )
     except Exception as e:
@@ -915,8 +914,7 @@ def pull_counting_settings_from_turso() -> None:
         return
     try:
         rows = turso_query(
-            "SELECT guild_id, enabled, ban_channel_id, notify_channel_id, set_by, updated_at "
-            "FROM auto_ban_settings"
+            "SELECT guild_id, channel_id, mute_duration FROM counting_settings"
         )
         conn = db_connect()
         cur = conn.cursor()
