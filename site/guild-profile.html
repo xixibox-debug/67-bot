@@ -10,6 +10,7 @@
 <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
 <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Bangers&family=BioRhyme:wght@700&family=Cherry+Bomb+One&family=Chicle&family=Courier+Prime:wght@700&family=MuseoModerno:wght@700&family=Pirata+One&family=Pixelify+Sans:wght@700&family=Rubik+Mono+One&family=Metal+Mania&family=Zilla+Slab:wght@700&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="/shared-nav.css" />
 <link rel="stylesheet" href="/tap-reset.css" />
 <style>
@@ -116,6 +117,32 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .modal-sheet textarea.bio-area{min-height:220px;height:240px;max-height:min(42dvh,280px);resize:none}
 .field-label-sm{margin:12px 0 6px;font-size:.8rem;font-weight:600;color:#fff}
 .tabs{display:flex;gap:8px;margin-bottom:10px}
+.style-preview{margin:12px 0 4px;padding:14px 12px;border-radius:8px;background:#1e1f22;text-align:center;font-size:1.35rem;font-weight:700;line-height:1.3;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.style-section-title{margin:16px 0 8px;font-size:.85rem;font-weight:700;color:#fff}
+.style-divider{height:1px;background:#3f4147;margin:16px 0 0}
+.font-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.effect-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.style-tile{position:relative;border:1px solid #2b2d31;background:#232428;border-radius:8px;color:#f2f3f5;cursor:pointer;display:flex;align-items:center;justify-content:center;font:inherit;padding:0;transition:border-color .15s,background .15s}
+.style-tile:hover{background:#2b2d31;border-color:#4e5058}
+.style-tile.active{border-color:#5865f2;background:#26283a;box-shadow:0 0 0 1px #5865f2 inset}
+.style-tile:focus-visible{outline:2px solid #00a8fc;outline-offset:1px}
+.font-tile{aspect-ratio:1/1;font-size:1.45rem;font-weight:700}
+.effect-tile{height:52px;font-size:.95rem;font-weight:600;padding:0 6px;white-space:nowrap;overflow:hidden}
+.style-tile .tip{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);background:#111214;color:#dbdee1;font-size:.7rem;font-weight:600;padding:3px 7px;border-radius:5px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .12s;z-index:2;font-family:Ubuntu,system-ui,sans-serif}
+.style-tile:hover .tip,.style-tile:focus-visible .tip{opacity:1}
+.color-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.color-slot{width:40px;height:40px;border-radius:50%;border:2px solid #4e5058;cursor:pointer;padding:0;position:relative}
+.color-slot.active{border-color:#fff;box-shadow:0 0 0 2px #5865f2}
+.color-slot-label{font-size:.72rem;color:#b5bac1;text-align:center;margin-top:4px}
+.color-slot-wrap{display:flex;flex-direction:column;align-items:center}
+.swatches{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.swatch{width:26px;height:26px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}
+.swatch:hover{transform:scale(1.08)}
+.swatch.sel{border-color:#fff}
+.custom-color{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:.8rem;color:#b5bac1}
+.custom-color input[type=color]{width:36px;height:28px;border:none;background:transparent;padding:0;cursor:pointer}
+.custom-color input[type=text]{width:96px !important;padding:6px 8px !important;font-family:ui-monospace,monospace !important;font-size:.8rem}
+.style-note{margin-top:10px;font-size:.72rem;color:#949ba4;line-height:1.4}
 .tab{flex:1;border:1px solid #3f4147;background:#1e1f22;color:#dbdee1;border-radius:8px;padding:8px;font:inherit;font-size:.85rem;cursor:pointer}
 .tab.active{border-color:#5865f2;color:#fff}
 .file-row{margin-top:8px}
@@ -223,11 +250,103 @@ const FALLBACK_FONTS = [
   { id: 10, label: "Sinistre" },
   { id: 12, label: "Zilla Slab" },
 ];
+const FALLBACK_EFFECTS = [
+  { id: 1, label: "Solid" },
+  { id: 2, label: "Gradient" },
+  { id: 3, label: "Neon" },
+  { id: 4, label: "Toon" },
+  { id: 5, label: "Pop" },
+  { id: 6, label: "Glow" },
+];
+/* Preview-only font stacks. Some Discord fonts are not public web fonts, so close look-alikes are used. */
+const FONT_CSS = {
+  11: "Ubuntu, 'gg sans', system-ui, sans-serif",
+  1: "'Bangers', cursive",
+  2: "'BioRhyme', serif",
+  3: "'Cherry Bomb One', cursive",
+  4: "'Chicle', cursive",
+  5: "'Courier Prime', monospace",
+  6: "'MuseoModerno', sans-serif",
+  7: "'Pirata One', serif",
+  8: "'Pixelify Sans', monospace",
+  9: "'Rubik Mono One', sans-serif",
+  10: "'Metal Mania', serif",
+  12: "'Zilla Slab', serif",
+};
+/* Demo colors for effect tiles (like the Discord picker). */
+const EFFECT_DEMO = {
+  1: [0xffffff],
+  2: [0x5aa9e6, 0x7fd1b9],
+  3: [0xb57bff],
+  4: [0xff5fa2],
+  5: [0x7ee0a6],
+  6: [0xffd36e],
+};
+const COLOR_PRESETS = [
+  0xffffff, 0xf7b0b8, 0xff5f6d, 0xff9f43, 0xffd36e, 0x7ee0a6,
+  0x23a559, 0x5aa9e6, 0x5865f2, 0xb57bff, 0xff5fa2, 0x80848e,
+];
+const DEFAULT_COLORS = { 1: [0xffffff], 2: [0x5aa9e6, 0x7fd1b9], 3: [0xb57bff], 4: [0xff5fa2], 5: [0x7ee0a6], 6: [0xffd36e] };
+let effectList = [];
+let draftStyle = null;
+let activeColorSlot = 0;
+
+function hexOf(n) {
+  return "#" + ((Number(n) >>> 0) & 0xffffff).toString(16).padStart(6, "0");
+}
+function parseHex(v) {
+  const m = String(v || "").trim().replace(/^#/, "");
+  if (!/^[0-9a-fA-F]{6}$/.test(m)) return null;
+  return parseInt(m, 16);
+}
+function shade(n, amt) {
+  let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  const f = (c) => Math.max(0, Math.min(255, Math.round(amt < 0 ? c * (1 + amt) : c + (255 - c) * amt)));
+  return hexOf((f(r) << 16) | (f(g) << 8) | f(b));
+}
+function normColors(effectId, colors) {
+  let c = (Array.isArray(colors) ? colors : []).map((x) => Number(x) & 0xffffff).filter((x) => !Number.isNaN(x));
+  if (Number(effectId) === 2) {
+    if (c.length < 2) c = c.concat((DEFAULT_COLORS[2] || [0xffffff, 0xffffff]).slice(c.length));
+    return c.slice(0, 2);
+  }
+  if (!c.length) c = (DEFAULT_COLORS[effectId] || [0xffffff]).slice(0, 1);
+  return c.slice(0, 1);
+}
+function applyNameStyle(el, fontId, effectId, colors) {
+  const eid = Number(effectId) || 1;
+  const c = normColors(eid, colors);
+  const c1 = hexOf(c[0]);
+  el.style.fontFamily = FONT_CSS[Number(fontId)] || FONT_CSS[11];
+  el.style.background = "";
+  el.style.webkitBackgroundClip = "";
+  el.style.backgroundClip = "";
+  el.style.webkitTextFillColor = "";
+  el.style.webkitTextStroke = "";
+  el.style.textShadow = "";
+  el.style.color = c1;
+  if (eid === 2) {
+    el.style.background = "linear-gradient(90deg," + c1 + "," + hexOf(c[1]) + ")";
+    el.style.webkitBackgroundClip = "text";
+    el.style.backgroundClip = "text";
+    el.style.webkitTextFillColor = "transparent";
+  } else if (eid === 3) {
+    el.style.color = shade(c[0], 0.55);
+    el.style.textShadow = "0 0 2px " + c1 + ",0 0 6px " + c1 + ",0 0 12px " + c1;
+  } else if (eid === 4) {
+    el.style.webkitTextStroke = "0.6px " + shade(c[0], -0.7);
+    el.style.textShadow = "0 2px 0 " + shade(c[0], -0.55);
+  } else if (eid === 5) {
+    el.style.textShadow = "1.5px 1.5px 0 " + shade(c[0], -0.6);
+  } else if (eid === 6) {
+    el.style.textShadow = "0 0 6px " + c1 + "aa,0 0 14px " + c1 + "66";
+  }
+}
 let paid = false, enabled = 1, botOnline = false;
-let defaults = { name: "67", bio: "", avatar_url: "", banner_url: "", username: "67", discriminator: "0", font_id: 11 };
+let defaults = { name: "67", bio: "", avatar_url: "", banner_url: "", username: "67", discriminator: "0", font_id: 11, effect_id: 1, colors: [0xffffff] };
 let fontList = [];
-let state = { name: "", bio: "", avatar_url: "", banner_url: "", font_id: 11 };
-let saved = { name: "", bio: "", avatar_url: "", banner_url: "", enabled: 1, font_id: 11 };
+let state = { name: "", bio: "", avatar_url: "", banner_url: "", font_id: 11, effect_id: 1, colors: [0xffffff] };
+let saved = { name: "", bio: "", avatar_url: "", banner_url: "", enabled: 1, font_id: 11, effect_id: 1, colors: [0xffffff] };
 let editKey = null;
 let crop = { img: null, scale: 1, ox: 0, oy: 0, dragging: false, lx: 0, ly: 0 };
 
@@ -271,6 +390,8 @@ function snap() {
     avatar_url: state.avatar_url || "",
     banner_url: state.banner_url || "",
     font_id: Number(state.font_id) || 11,
+    effect_id: Number(state.effect_id) || 1,
+    colors: normColors(state.effect_id, state.colors),
   });
 }
 function isDirty() {
@@ -283,6 +404,8 @@ function isDirty() {
       avatar_url: saved.avatar_url || "",
       banner_url: saved.banner_url || "",
       font_id: Number(saved.font_id) || 11,
+      effect_id: Number(saved.effect_id) || 1,
+      colors: normColors(saved.effect_id, saved.colors),
     })
   );
 }
@@ -296,7 +419,9 @@ function paintEnabled() {
 }
 function renderPreview() {
   const name = state.name || defaults.name || "67";
-  document.getElementById("pvName").textContent = name;
+  const pvName = document.getElementById("pvName");
+  pvName.textContent = name;
+  applyNameStyle(pvName, state.font_id, state.effect_id, state.colors);
   const uname = defaults.username || name;
   const disc = defaults.discriminator;
   document.getElementById("pvTag").textContent =
@@ -355,7 +480,7 @@ function openModal(key) {
     desc = "";
   if (key === "name") {
     title = "Display name";
-    desc = "Max 32 characters. Font applies to the server nickname.";
+    desc = "Max 32 characters. Font, effect and colors apply to the bot's display name in this server.";
     const el = document.createElement("input");
     el.type = "text";
     el.maxLength = 32;
@@ -364,22 +489,21 @@ function openModal(key) {
     el.id = "modalInput";
     field.appendChild(el);
 
-    const lab = document.createElement("div");
-    lab.className = "field-label-sm";
-    lab.textContent = "Font";
-    field.appendChild(lab);
-
-    const sel = document.createElement("select");
-    sel.id = "modalFont";
-    const list = fontList.length ? fontList : FALLBACK_FONTS;
-    list.forEach(function (f) {
-      const o = document.createElement("option");
-      o.value = String(f.id);
-      o.textContent = f.label || "Font " + f.id;
-      if (Number(f.id) === Number(state.font_id || 11)) o.selected = true;
-      sel.appendChild(o);
-    });
-    field.appendChild(sel);
+    draftStyle = {
+      font_id: Number(state.font_id) || 11,
+      effect_id: Number(state.effect_id) || 1,
+      colors: normColors(state.effect_id, state.colors),
+    };
+    activeColorSlot = 0;
+    const pv = document.createElement("div");
+    pv.className = "style-preview";
+    pv.id = "stylePreview";
+    field.appendChild(pv);
+    const styleBox = document.createElement("div");
+    styleBox.id = "styleBox";
+    field.appendChild(styleBox);
+    el.addEventListener("input", paintStylePreview);
+    renderStylePicker();
   } else if (key === "bio") {
     title = "Bio";
     desc = "Max 190 characters. **bold** ok in preview. No # headings or [text](link).";
@@ -404,6 +528,176 @@ function openModal(key) {
   document.getElementById("modalRoot").classList.add("open");
   document.getElementById("modalRoot").setAttribute("aria-hidden", "false");
   document.body.classList.add("modal-open");
+}
+function paintStylePreview() {
+  const pv = document.getElementById("stylePreview");
+  if (!pv || !draftStyle) return;
+  const inp = document.getElementById("modalInput");
+  let t = pv.firstElementChild;
+  if (!t) {
+    t = document.createElement("span");
+    pv.appendChild(t);
+  }
+  t.textContent = (inp && inp.value.trim()) || defaults.name || "67";
+  applyNameStyle(t, draftStyle.font_id, draftStyle.effect_id, draftStyle.colors);
+}
+function renderStylePicker() {
+  const box = document.getElementById("styleBox");
+  if (!box || !draftStyle) return;
+  box.innerHTML = "";
+  const fonts = fontList.length ? fontList : FALLBACK_FONTS;
+  const effects = effectList.length ? effectList : FALLBACK_EFFECTS;
+
+  const fTitle = document.createElement("div");
+  fTitle.className = "style-section-title";
+  fTitle.textContent = "Display Name Font";
+  box.appendChild(fTitle);
+  const fGrid = document.createElement("div");
+  fGrid.className = "font-grid";
+  fonts.forEach((f) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "style-tile font-tile" + (Number(f.id) === Number(draftStyle.font_id) ? " active" : "");
+    b.style.fontFamily = FONT_CSS[Number(f.id)] || FONT_CSS[11];
+    b.setAttribute("aria-label", f.label || "Font " + f.id);
+    b.setAttribute("aria-pressed", Number(f.id) === Number(draftStyle.font_id) ? "true" : "false");
+    b.innerHTML = "Gg";
+    const tip = document.createElement("span");
+    tip.className = "tip";
+    tip.textContent = f.label || "Font " + f.id;
+    b.appendChild(tip);
+    b.onclick = () => {
+      draftStyle.font_id = Number(f.id);
+      renderStylePicker();
+    };
+    fGrid.appendChild(b);
+  });
+  box.appendChild(fGrid);
+
+  const div = document.createElement("div");
+  div.className = "style-divider";
+  box.appendChild(div);
+
+  const eTitle = document.createElement("div");
+  eTitle.className = "style-section-title";
+  eTitle.textContent = "Display Name Effect";
+  box.appendChild(eTitle);
+  const eGrid = document.createElement("div");
+  eGrid.className = "effect-grid";
+  effects.forEach((e) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    const on = Number(e.id) === Number(draftStyle.effect_id);
+    b.className = "style-tile effect-tile" + (on ? " active" : "");
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    const span = document.createElement("span");
+    span.textContent = e.label || "Effect " + e.id;
+    applyNameStyle(span, 11, e.id, on ? draftStyle.colors : EFFECT_DEMO[e.id] || [0xffffff]);
+    span.style.fontFamily = "";
+    b.appendChild(span);
+    b.onclick = () => {
+      const prevEff = Number(draftStyle.effect_id);
+      const nextEff = Number(e.id);
+      if (prevEff === nextEff) return;
+      let cols = draftStyle.colors.slice();
+      const untouched = JSON.stringify(normColors(prevEff, cols)) === JSON.stringify(normColors(prevEff, DEFAULT_COLORS[prevEff]));
+      if (untouched) cols = (DEFAULT_COLORS[nextEff] || [0xffffff]).slice();
+      draftStyle.effect_id = nextEff;
+      draftStyle.colors = normColors(nextEff, cols);
+      if (activeColorSlot >= draftStyle.colors.length) activeColorSlot = 0;
+      renderStylePicker();
+    };
+    eGrid.appendChild(b);
+  });
+  box.appendChild(eGrid);
+
+  const cTitle = document.createElement("div");
+  cTitle.className = "style-section-title";
+  const isGrad = Number(draftStyle.effect_id) === 2;
+  cTitle.textContent = isGrad ? "Colors" : "Color";
+  box.appendChild(cTitle);
+  const row = document.createElement("div");
+  row.className = "color-row";
+  draftStyle.colors.forEach((c, i) => {
+    const w = document.createElement("div");
+    w.className = "color-slot-wrap";
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "color-slot" + (i === activeColorSlot ? " active" : "");
+    b.style.background = hexOf(c);
+    b.setAttribute("aria-label", (isGrad ? (i === 0 ? "Start" : "End") : "Main") + " color " + hexOf(c));
+    b.onclick = () => {
+      activeColorSlot = i;
+      renderStylePicker();
+    };
+    w.appendChild(b);
+    if (isGrad) {
+      const l = document.createElement("div");
+      l.className = "color-slot-label";
+      l.textContent = i === 0 ? "Start" : "End";
+      w.appendChild(l);
+    }
+    row.appendChild(w);
+  });
+  box.appendChild(row);
+
+  const cur = draftStyle.colors[activeColorSlot];
+  const sw = document.createElement("div");
+  sw.className = "swatches";
+  COLOR_PRESETS.forEach((c) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "swatch" + (c === cur ? " sel" : "");
+    b.style.background = hexOf(c);
+    b.setAttribute("aria-label", hexOf(c));
+    b.onclick = () => setDraftColor(c);
+    sw.appendChild(b);
+  });
+  box.appendChild(sw);
+
+  const cc = document.createElement("div");
+  cc.className = "custom-color";
+  cc.innerHTML = '<span>Custom</span>';
+  const picker = document.createElement("input");
+  picker.type = "color";
+  picker.value = hexOf(cur);
+  const hex = document.createElement("input");
+  hex.type = "text";
+  hex.maxLength = 7;
+  hex.value = hexOf(cur).toUpperCase();
+  picker.oninput = () => {
+    const n = parseHex(picker.value);
+    if (n == null) return;
+    draftStyle.colors[activeColorSlot] = n;
+    hex.value = picker.value.toUpperCase();
+    paintStylePreview();
+    const slot = row.querySelectorAll(".color-slot")[activeColorSlot];
+    if (slot) slot.style.background = picker.value;
+  };
+  picker.onchange = () => renderStylePicker();
+  hex.onchange = () => {
+    const n = parseHex(hex.value);
+    if (n == null) {
+      hex.value = hexOf(draftStyle.colors[activeColorSlot]).toUpperCase();
+      return;
+    }
+    setDraftColor(n);
+  };
+  cc.appendChild(picker);
+  cc.appendChild(hex);
+  box.appendChild(cc);
+
+  const note = document.createElement("p");
+  note.className = "style-note";
+  note.textContent = "Preview is approximate. Discord renders the final look in the app.";
+  box.appendChild(note);
+
+  paintStylePreview();
+}
+function setDraftColor(n) {
+  if (!draftStyle) return;
+  draftStyle.colors[activeColorSlot] = Number(n) & 0xffffff;
+  renderStylePicker();
 }
 function bindImageModal() {
   document.querySelectorAll(".tab").forEach((tab) => {
@@ -527,13 +821,17 @@ function closeModal() {
   document.body.classList.remove("modal-open");
   editKey = null;
   crop.img = null;
+  draftStyle = null;
 }
 function applyDraft() {
   if (!editKey) return false;
   if (editKey === "name") {
     state.name = (document.getElementById("modalInput").value || "").trim().slice(0, 32);
-    const fs = document.getElementById("modalFont");
-    if (fs) state.font_id = Number(fs.value) || 11;
+    if (draftStyle) {
+      state.font_id = Number(draftStyle.font_id) || 11;
+      state.effect_id = Number(draftStyle.effect_id) || 1;
+      state.colors = normColors(state.effect_id, draftStyle.colors);
+    }
   } else if (editKey === "bio") {
     state.bio = sanitizeBio(document.getElementById("modalInput").value || "");
   } else {
@@ -567,6 +865,8 @@ document.getElementById("modalRestore").onclick = () => {
   if (editKey === "name") {
     state.name = defaults.name || "";
     state.font_id = defaults.font_id != null ? Number(defaults.font_id) : 11;
+    state.effect_id = defaults.effect_id != null ? Number(defaults.effect_id) : 1;
+    state.colors = normColors(state.effect_id, defaults.colors);
   }
   if (editKey === "bio") state.bio = sanitizeBio(defaults.bio || "");
   if (editKey === "avatar") state.avatar_url = defaults.avatar_url || "";
@@ -596,6 +896,8 @@ document.getElementById("btnReset").onclick = () => {
     avatar_url: saved.avatar_url || "",
     banner_url: saved.banner_url || "",
     font_id: Number(saved.font_id) || 11,
+    effect_id: Number(saved.effect_id) || 1,
+    colors: normColors(saved.effect_id, saved.colors),
   };
   enabled = saved.enabled;
   renderPreview();
@@ -621,6 +923,8 @@ document.getElementById("btnSave").onclick = async () => {
         avatar_url: state.avatar_url.startsWith("data:") ? "" : state.avatar_url,
         banner_url: state.banner_url.startsWith("data:") ? "" : state.banner_url,
         font_id: Number(state.font_id) || 11,
+        effect_id: Number(state.effect_id) || 1,
+        colors: normColors(state.effect_id, state.colors),
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -632,6 +936,8 @@ document.getElementById("btnSave").onclick = async () => {
       if (data.banner_url) state.banner_url = data.banner_url;
       if (data.enabled != null) enabled = data.enabled ? 1 : 0;
       if (data.font_id != null) state.font_id = Number(data.font_id) || 11;
+      if (data.effect_id != null) state.effect_id = Number(data.effect_id) || 1;
+      if (Array.isArray(data.colors)) state.colors = normColors(state.effect_id, data.colors);
       saved = {
         name: state.name || "",
         bio: state.bio || "",
@@ -639,8 +945,12 @@ document.getElementById("btnSave").onclick = async () => {
         banner_url: state.banner_url || "",
         enabled,
         font_id: Number(state.font_id) || 11,
+        effect_id: Number(state.effect_id) || 1,
+        colors: normColors(state.effect_id, state.colors),
       };
       renderPreview();
+      if (data.applied && data.applied.style === false && enabled)
+        toast("Saved, but Discord did not accept the style yet. The bot will retry.", true);
       toast("Saved");
       if (state.avatar_url.startsWith("data:") || state.banner_url.startsWith("data:"))
         toast("Upload crop is preview-only until CDN upload is wired", true);
@@ -720,12 +1030,19 @@ async function refreshStatus() {
     if (data.defaults && data.defaults.font_id != null)
       defaults.font_id = Number(data.defaults.font_id) || 11;
     fontList = Array.isArray(data.fonts) ? data.fonts : [];
+    effectList = Array.isArray(data.effects) ? data.effects : [];
+    if (data.defaults && data.defaults.effect_id != null) defaults.effect_id = Number(data.defaults.effect_id) || 1;
+    if (data.defaults && Array.isArray(data.defaults.colors)) defaults.colors = data.defaults.colors;
+    const initEffect = data.effect_id != null ? Number(data.effect_id) || 1 : 1;
+    const initColors = normColors(initEffect, data.colors);
     state = {
       name: data.name != null ? String(data.name) : "",
       bio: String(data.bio || "").slice(0, 190),
       avatar_url: data.avatar_url != null ? String(data.avatar_url) : "",
       banner_url: data.banner_url != null ? String(data.banner_url) : "",
       font_id: data.font_id != null ? Number(data.font_id) : 11,
+      effect_id: initEffect,
+      colors: initColors,
     };
     saved = {
       name: state.name,
@@ -734,6 +1051,8 @@ async function refreshStatus() {
       banner_url: state.banner_url,
       enabled,
       font_id: state.font_id,
+      effect_id: state.effect_id,
+      colors: state.colors.slice(),
     };
     document.getElementById("loadingBox").hidden = true;
     document.getElementById("mainContent").hidden = false;
