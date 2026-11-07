@@ -25,42 +25,110 @@
     .sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s ease}
     .sys-switch input:checked + .track{background:#248046}
     .sys-switch input:checked + .track::after{transform:translateX(20px)}
-    .material-symbols-outlined{font-family:"Material Symbols Outlined";font-size:20px;line-height:1}
-    .wrap{max-width:640px;margin:0 auto;padding:20px 16px 140px}
-    .sub{color:var(--muted);font-size:.9rem;margin-bottom:20px}
-    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px;transition:opacity .28s ease,filter .28s ease}
+    .material-symbols-outlined{font-family:"Material Symbols Outlined";font-size:20px;line-height:1;font-weight:normal;font-style:normal;display:inline-block;user-select:none;-webkit-font-smoothing:antialiased}
+    ::selection{background:rgba(247,176,184,.35);color:#fff}
+    html{scrollbar-color:#3a2a2e transparent}
+    input,textarea{caret-color:var(--nav)}
+    :focus-visible{outline:2px solid var(--nav);outline-offset:2px}
+    .wrap{max-width:680px;margin:0 auto;padding:20px 16px 140px}
+    .sub{color:var(--muted);font-size:.9rem;margin-bottom:22px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 18px 20px;margin-bottom:14px;transition:opacity .28s ease,filter .28s ease}
+    .sec-head{margin-bottom:16px}
+    .sec-title{display:flex;align-items:center;gap:8px;font-size:1rem;font-weight:700;color:#fff;line-height:1.3}
+    .sec-title .material-symbols-outlined{color:var(--nav);font-size:20px}
+    .sec-desc{margin-top:4px;font-size:.82rem;color:var(--muted);line-height:1.45}
+    .grid-2{display:grid;grid-template-columns:1fr;gap:16px}
+    @media (min-width:560px){.grid-2{grid-template-columns:1fr 1fr}.grid-2.narrow-right{grid-template-columns:1fr 160px}}
+    .field + .field{margin-top:16px}
+    .grid-2 .field + .field{margin-top:0}
     .field-label{font-size:.85rem;font-weight:600;color:#fff;margin-bottom:8px;display:block}
-    input,textarea,select{width:100%;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;margin-bottom:12px}
-    textarea{min-height:72px;resize:vertical}
-    .hint{font-size:.78rem;color:var(--muted);line-height:1.4;margin-bottom:8px}
-    .btn{border:none;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer;background:var(--btn);color:#fff;font:inherit}
+    input,textarea,select{width:100%;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;transition:border-color .15s ease,box-shadow .15s ease}
+    input:hover,textarea:hover,select:hover{border-color:#3a3e4a}
+    input:focus,textarea:focus,select:focus{outline:none;border-color:var(--nav);box-shadow:0 0 0 3px rgba(247,176,184,.16)}
+    input[type=number]{font-variant-numeric:tabular-nums}
+    input::placeholder,textarea::placeholder{color:#7d838c}
+    textarea{min-height:76px;resize:vertical;line-height:1.45}
+    .hint{font-size:.78rem;color:var(--muted);line-height:1.45;margin-top:6px}
+    .suffix-wrap{position:relative}
+    .suffix-wrap input{padding-right:var(--sfx,64px)}
+    .suffix{position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:.8rem;color:var(--muted);pointer-events:none}
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:none;border-radius:10px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer;background:var(--btn);color:#fff;min-height:42px;white-space:nowrap;transition:background .15s ease,border-color .15s ease}
     .btn.ghost{background:#1e2128;border:1px solid var(--line)}
+    .btn.ghost:hover{background:#252932;border-color:#3a3e4a}
+    .btn:disabled{opacity:.5;cursor:not-allowed}
+    .btn .material-symbols-outlined{font-size:18px}
     .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-    .role-row{display:flex;gap:8px;align-items:center;padding:10px;background:#12151a;border:1px solid var(--line);border-radius:10px;margin-bottom:8px}
-    .role-chip{font-weight:600;font-size:.9rem}
-    .role-del{border:none;background:#2a1a1e;color:#ff8aa0;width:36px;height:36px;border-radius:8px;cursor:pointer}
+    .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+    .chip{border:1px solid var(--line);background:#12151a;color:#dbdee1;border-radius:999px;padding:4px 10px;font:inherit;font-size:.76rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer;transition:background .15s,border-color .15s}
+    .chip:hover{background:#1e2128;border-color:#4a3036;color:#fff}
+    .preview{margin-top:14px;border-radius:10px;background:#1e1f22;padding:12px 14px}
+    .preview-label{font-size:.72rem;font-weight:600;color:var(--muted);margin-bottom:10px}
+    .dc-msg{display:flex;gap:12px;align-items:flex-start}
+    .dc-msg img{width:40px;height:40px;border-radius:50%;flex-shrink:0;background:#2b2d31}
+    .dc-head{display:flex;align-items:center;gap:6px;font-size:.92rem;font-weight:600;color:#f2f3f5}
+    .dc-head .app{font-size:11px;line-height:1.3;font-weight:700;background:#5865f2;color:#fff;padding:1px 5px;border-radius:4px}
+    .dc-head time{font-size:.72rem;color:#949ba4;font-weight:400}
+    .dc-body{margin-top:2px;font-size:.92rem;color:#dbdee1;line-height:1.4;word-break:break-word;white-space:pre-wrap}
+    .dc-mention{background:rgba(88,101,242,.3);color:#c9cdfb;border-radius:3px;padding:0 2px;font-weight:500}
+    .nick-preview{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    .nick-pill{display:inline-flex;align-items:center;gap:8px;background:#2b2d31;border-radius:999px;padding:4px 12px 4px 4px;color:#f2f3f5;font-weight:600;font-size:.9rem;max-width:100%}
+    .nick-pill img{width:24px;height:24px;border-radius:50%}
+    .nick-pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .nick-off{font-size:.82rem;color:var(--muted)}
+    .ladder{display:flex;flex-direction:column;gap:8px}
+    .role-row{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:8px 8px 8px 10px;background:#12151a;border:1px solid var(--line);border-radius:10px}
+    .role-row.needs-role{border-color:#5a3038;background:#1a1114}
+    .day-pill{min-width:72px;text-align:center;font-weight:700;font-size:.85rem;color:#fff;background:#2a1a1e;border-radius:8px;padding:6px 10px;font-variant-numeric:tabular-nums;white-space:nowrap}
+    .day-pill small{font-weight:500;color:#e7b6bd;margin-left:2px}
+    .role-pick{display:flex;align-items:center;gap:8px;min-width:0;border:none;background:transparent;color:inherit;font:inherit;text-align:left;padding:6px 8px;border-radius:8px;cursor:pointer;min-height:40px}
+    .role-pick:hover{background:#1e2128}
+    .role-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+    .role-name{font-weight:600;font-size:.9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+    .role-pick .material-symbols-outlined{font-size:16px;color:var(--muted);margin-left:auto;flex-shrink:0;opacity:0;transition:opacity .15s}
+    .role-pick:hover .material-symbols-outlined,.role-pick:focus-visible .material-symbols-outlined{opacity:1}
+    .needs-role .role-name{color:#ffb0b8}
+    .role-del{display:inline-flex;align-items:center;justify-content:center;border:none;background:transparent;color:#a3a9b1;width:40px;height:40px;border-radius:8px;cursor:pointer;transition:background .15s,color .15s}
+    .role-del:hover{background:#2a1a1e;color:#ff8aa0}
+    .empty-roles{padding:18px 12px;text-align:center;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:.85rem;line-height:1.45}
+    .add-row{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:12px}
     .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
     #loadingBox[hidden],#mainContent[hidden],.picker-sheet[hidden]{display:none!important}
     .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
     @keyframes spin{to{transform:rotate(360deg)}}
     #mainContent.is-disabled .card{opacity:.45;filter:grayscale(.85);pointer-events:none;user-select:none}
+    .disabled-note{display:none;margin-bottom:14px;padding:10px 14px;border-radius:10px;background:#1e1f22;color:#c4c9d0;font-size:.85rem;line-height:1.4}
+    #mainContent.is-disabled .disabled-note{display:block}
     .unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;background:#1e1f22;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
     .unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
-    .unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+    .unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;cursor:pointer;min-width:120px;white-space:nowrap}
+    .unsaved-save:hover{background:#1a6334}
+    .unsaved-save:disabled{opacity:.7;cursor:progress}
     .unsaved-reset{border:none;background:transparent;color:#00a8fc;font:inherit;cursor:pointer;padding:8px}
-    .picker-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;cursor:pointer;margin-bottom:12px;text-align:left;min-height:42px}
+    .unsaved-reset:hover{text-decoration:underline;text-underline-offset:3px}
+    .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%) translateY(8px);max-width:min(92vw,420px);padding:10px 16px;border-radius:10px;background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;font-size:.88rem;z-index:300;opacity:0;visibility:hidden;transition:opacity .2s ease,transform .2s ease,visibility .2s}
+    .toast.err{background:#2a1a1e;border-color:#5a3038;color:#ffb0b8}
+    .toast.show{opacity:1;visibility:visible;transform:translateX(-50%) translateY(0)}
+    .picker-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;cursor:pointer;text-align:left;min-height:44px;transition:border-color .15s}
+    .picker-btn:hover{border-color:#3a3e4a}
+    .picker-btn .material-symbols-outlined{color:var(--muted)}
+    .picker-btn.is-empty #channelLabel{color:#7d838c}
     .picker-sheet{position:fixed;inset:0;z-index:200;pointer-events:none;visibility:hidden;transition:visibility .25s}
     .picker-sheet.is-open{pointer-events:auto;visibility:visible}
     .picker-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.55);opacity:0;transition:opacity .25s ease}
     .picker-sheet.is-open .picker-backdrop{opacity:1}
     .picker-panel{position:absolute;left:50%;bottom:calc(12px + env(safe-area-inset-bottom) + var(--kb,0px));transform:translateX(-50%) translateY(110%);width:min(100% - 24px,420px);max-height:min(70dvh,480px);background:var(--card);border:1px solid var(--line);border-radius:16px 16px 12px 12px;padding:14px;display:flex;flex-direction:column;transition:transform .28s cubic-bezier(.22,1,.36,1),bottom .2s ease;box-shadow:0 -8px 32px rgba(0,0,0,.4);will-change:transform,bottom}
     .picker-sheet.is-open .picker-panel{transform:translateX(-50%) translateY(0)}
-    .picker-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;color:#fff;font-weight:600;flex-shrink:0}
-    .picker-close{border:none;background:transparent;color:var(--muted);font-size:1.4rem;cursor:pointer}
+    .picker-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;color:#fff;font-weight:600;flex-shrink:0}
+    .picker-close{display:inline-flex;align-items:center;justify-content:center;border:none;background:transparent;color:var(--muted);width:36px;height:36px;border-radius:8px;cursor:pointer}
+    .picker-close:hover{background:#1e2128;color:#fff}
     #pickerSearch{flex-shrink:0;margin-bottom:8px}
     .picker-list{overflow:auto;flex:1;min-height:0;-webkit-overflow-scrolling:touch}
-    .picker-item{width:100%;text-align:left;border:none;background:transparent;color:var(--text);padding:12px 10px;border-radius:8px;cursor:pointer;font:inherit}
+    .picker-item{width:100%;display:flex;align-items:center;gap:10px;text-align:left;border:none;background:transparent;color:var(--text);padding:11px 10px;border-radius:8px;cursor:pointer;font:inherit}
     .picker-item:hover,.picker-item.active{background:#1e2128}
+    .picker-item.active::after{content:"check";font-family:"Material Symbols Outlined";margin-left:auto;color:var(--nav);font-size:18px}
+    .picker-item .role-dot{width:10px;height:10px}
+    .picker-empty{padding:14px 10px;color:var(--muted);font-size:.85rem}
+    @media (prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01ms!important}}
   </style>
 </head>
 <body class="is-logged-in">
@@ -81,69 +149,132 @@
     </div>
 
     <div id="mainContent" hidden>
-      <div class="card">
-        <div class="field-label">Messages needed per day</div>
-        <input type="number" id="f-msgneeded" min="1" max="10000" value="20" />
-        <p class="hint">How many messages a user must send each day to keep their streak.</p>
+      <p class="disabled-note" id="disabledNote">Streaks are turned off for this server. Turn on the switch above to edit these settings.</p>
 
-        <div class="field-label">Notify channel</div>
-        <button type="button" class="picker-btn" id="btnPickChannel">
-          <span id="channelLabel">Select channel…</span>
-          <span>▾</span>
-        </button>
-
-        <div class="field-label">Notify message</div>
-        <textarea id="f-message" rows="2" placeholder="{user.mention}, Streak up! 🔥{streak}"></textarea>
-        <p class="hint">Use {user.mention} and {streak}. Leave blank for default.</p>
-
-        <div class="field-label">Nickname badge threshold</div>
-        <input type="number" id="f-nick-th" min="0" max="10000" value="3" />
-        <p class="hint">Add emoji to nickname when streak reaches this count. 0 = off.</p>
-
-        <div class="field-label">Nickname emoji</div>
-        <input type="text" id="f-nick-emoji" value="🔥" maxlength="80" />
-
-        <div class="field-label">Day reset timezone</div>
-        <select id="f-tz">
-          <option value="14">UTC+14</option>
-          <option value="13">UTC+13</option>
-          <option value="12">UTC+12</option>
-          <option value="11">UTC+11</option>
-          <option value="10">UTC+10 · Sydney</option>
-          <option value="9">UTC+9 · Tokyo / Seoul</option>
-          <option value="8">UTC+8 · Taipei / Singapore / Beijing</option>
-          <option value="7">UTC+7 · Bangkok</option>
-          <option value="6">UTC+6</option>
-          <option value="5">UTC+5</option>
-          <option value="4">UTC+4</option>
-          <option value="3">UTC+3</option>
-          <option value="2">UTC+2</option>
-          <option value="1">UTC+1 · CET</option>
-          <option value="0" selected>UTC+0</option>
-          <option value="-1">UTC-1</option>
-          <option value="-2">UTC-2</option>
-          <option value="-3">UTC-3</option>
-          <option value="-4">UTC-4</option>
-          <option value="-5">UTC-5 · US Eastern</option>
-          <option value="-6">UTC-6 · US Central</option>
-          <option value="-7">UTC-7 · US Mountain</option>
-          <option value="-8">UTC-8 · US Pacific</option>
-          <option value="-9">UTC-9</option>
-          <option value="-10">UTC-10 · Hawaii</option>
-          <option value="-11">UTC-11</option>
-          <option value="-12">UTC-12</option>
-        </select>
-        <p class="hint">Streak day boundary is midnight in this offset (synced with the bot via Turso).</p>
-      </div>
-
-      <div class="card">
-        <div class="field-label">Role rewards</div>
-        <div id="roleList"></div>
-        <div class="row" style="margin-top:10px">
-          <input type="number" id="newRoleStreak" placeholder="Streak days" min="1" style="flex:1;margin:0" />
-          <button type="button" class="btn ghost" id="btnAddRole">Add role…</button>
+      <section class="card" aria-labelledby="secGoal">
+        <div class="sec-head">
+          <h2 class="sec-title" id="secGoal"><span class="material-symbols-outlined" aria-hidden="true">local_fire_department</span>Daily goal</h2>
+          <p class="sec-desc">What a member has to do each day to keep their streak going.</p>
         </div>
-      </div>
+        <div class="grid-2">
+          <div class="field">
+            <label class="field-label" for="f-msgneeded">Messages needed per day</label>
+            <div class="suffix-wrap" style="--sfx:86px">
+              <input type="number" id="f-msgneeded" min="1" max="10000" value="20" inputmode="numeric" />
+              <span class="suffix" aria-hidden="true">messages</span>
+            </div>
+            <p class="hint">How many messages a user must send each day to keep their streak.</p>
+          </div>
+          <div class="field">
+            <label class="field-label" for="f-tz">Day reset timezone</label>
+            <select id="f-tz">
+              <option value="14">UTC+14</option>
+              <option value="13">UTC+13</option>
+              <option value="12">UTC+12</option>
+              <option value="11">UTC+11</option>
+              <option value="10">UTC+10 · Sydney</option>
+              <option value="9">UTC+9 · Tokyo / Seoul</option>
+              <option value="8">UTC+8 · Taipei / Singapore / Beijing</option>
+              <option value="7">UTC+7 · Bangkok</option>
+              <option value="6">UTC+6</option>
+              <option value="5">UTC+5</option>
+              <option value="4">UTC+4</option>
+              <option value="3">UTC+3</option>
+              <option value="2">UTC+2</option>
+              <option value="1">UTC+1 · CET</option>
+              <option value="0" selected>UTC+0</option>
+              <option value="-1">UTC-1</option>
+              <option value="-2">UTC-2</option>
+              <option value="-3">UTC-3</option>
+              <option value="-4">UTC-4</option>
+              <option value="-5">UTC-5 · US Eastern</option>
+              <option value="-6">UTC-6 · US Central</option>
+              <option value="-7">UTC-7 · US Mountain</option>
+              <option value="-8">UTC-8 · US Pacific</option>
+              <option value="-9">UTC-9</option>
+              <option value="-10">UTC-10 · Hawaii</option>
+              <option value="-11">UTC-11</option>
+              <option value="-12">UTC-12</option>
+            </select>
+            <p class="hint">Streak day boundary is midnight in this offset (synced with the bot via Turso).</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="secNotify">
+        <div class="sec-head">
+          <h2 class="sec-title" id="secNotify"><span class="material-symbols-outlined" aria-hidden="true">campaign</span>Streak-up message</h2>
+          <p class="sec-desc">Posted when a member's streak goes up.</p>
+        </div>
+        <div class="field">
+          <span class="field-label" id="lblChannel">Notify channel</span>
+          <button type="button" class="picker-btn" id="btnPickChannel" aria-labelledby="lblChannel channelLabel">
+            <span id="channelLabel">Select channel…</span>
+            <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
+          </button>
+        </div>
+        <div class="field">
+          <label class="field-label" for="f-message">Notify message</label>
+          <textarea id="f-message" rows="2" maxlength="500" placeholder="{user.mention}, Streak up! 🔥{streak}"></textarea>
+          <div class="chips" role="group" aria-label="Insert placeholder">
+            <button type="button" class="chip" data-insert="{user.mention}">{user.mention}</button>
+            <button type="button" class="chip" data-insert="{user.name}">{user.name}</button>
+            <button type="button" class="chip" data-insert="{streak}">{streak}</button>
+            <button type="button" class="chip" data-insert="{server.name}">{server.name}</button>
+          </div>
+          <p class="hint">Tap a placeholder to insert it. Leave blank for default.</p>
+          <div class="preview" aria-live="polite">
+            <div class="preview-label">Preview · sample member on a 7-day streak</div>
+            <div class="dc-msg">
+              <img src="/67-logo.png" alt="" />
+              <div style="min-width:0">
+                <div class="dc-head">67 <span class="app">APP</span> <time>Today</time></div>
+                <div class="dc-body" id="msgPreview"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="secNick">
+        <div class="sec-head">
+          <h2 class="sec-title" id="secNick"><span class="material-symbols-outlined" aria-hidden="true">badge</span>Nickname badge</h2>
+          <p class="sec-desc">Adds the emoji and streak count to a member's nickname.</p>
+        </div>
+        <div class="grid-2 narrow-right">
+          <div class="field">
+            <label class="field-label" for="f-nick-th">Nickname badge threshold</label>
+            <div class="suffix-wrap" style="--sfx:56px">
+              <input type="number" id="f-nick-th" min="0" max="10000" value="3" inputmode="numeric" />
+              <span class="suffix" aria-hidden="true">days</span>
+            </div>
+            <p class="hint">Add emoji to nickname when streak reaches this count. 0 = off.</p>
+          </div>
+          <div class="field">
+            <label class="field-label" for="f-nick-emoji">Nickname emoji</label>
+            <input type="text" id="f-nick-emoji" value="🔥" maxlength="80" />
+          </div>
+        </div>
+        <div class="preview">
+          <div class="preview-label" id="nickPreviewLabel">Preview</div>
+          <div class="nick-preview" id="nickPreview"></div>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="secRoles">
+        <div class="sec-head">
+          <h2 class="sec-title" id="secRoles"><span class="material-symbols-outlined" aria-hidden="true">military_tech</span>Role rewards</h2>
+          <p class="sec-desc">Give a role when a member reaches a streak milestone.</p>
+        </div>
+        <div id="roleList" class="ladder"></div>
+        <div class="add-row">
+          <div class="suffix-wrap" style="--sfx:56px">
+            <input type="number" id="newRoleStreak" placeholder="Streak days" min="1" inputmode="numeric" aria-label="Streak days for new reward" />
+            <span class="suffix" aria-hidden="true">days</span>
+          </div>
+          <button type="button" class="btn ghost" id="btnAddRole"><span class="material-symbols-outlined" aria-hidden="true">add</span>Add role…</button>
+        </div>
+      </section>
     </div>
   </div>
 
@@ -160,12 +291,14 @@
     <div class="picker-panel">
       <div class="picker-head">
         <span id="pickerTitle">Select</span>
-        <button type="button" class="picker-close" id="pickerClose">×</button>
+        <button type="button" class="picker-close" id="pickerClose" aria-label="Close"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
       </div>
       <input type="search" id="pickerSearch" placeholder="Search…" autocomplete="off" />
       <div class="picker-list" id="pickerList"></div>
     </div>
   </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="/shared-nav.js"></script>
   <script>
@@ -193,8 +326,64 @@
     let pickerItems = [];
     let pickerTarget = null;
 
+    var toastTimer = null;
     function toast(msg, isErr) {
-      console.log(isErr ? "err" : "ok", msg);
+      var t = document.getElementById("toast");
+      if (!t) return;
+      t.textContent = msg;
+      t.classList.toggle("err", !!isErr);
+      t.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () { t.classList.remove("show"); }, isErr ? 4200 : 2400);
+    }
+
+    function escHtml(s) {
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+    var SAMPLE_NAME = "Member";
+    var SAMPLE_STREAK = 7;
+    function renderMsgPreview() {
+      var el = document.getElementById("msgPreview");
+      if (!el) return;
+      var tpl = (document.getElementById("f-message").value || "").trim() || DEFAULT_STREAK_UP;
+      var html = escHtml(tpl)
+        .split("{user.mention}").join('<span class="dc-mention">@' + SAMPLE_NAME + "</span>")
+        .split("{user.name}").join(SAMPLE_NAME.toLowerCase())
+        .split("{user.username}").join(SAMPLE_NAME.toLowerCase())
+        .split("{server.name}").join(escHtml(guildName))
+        .split("{guild.name}").join(escHtml(guildName))
+        .split("{streaks}").join(String(SAMPLE_STREAK))
+        .split("{streak}").join(String(SAMPLE_STREAK));
+      el.innerHTML = html;
+    }
+    function renderNickPreview() {
+      var box = document.getElementById("nickPreview");
+      var lab = document.getElementById("nickPreviewLabel");
+      if (!box) return;
+      var th = parseInt(document.getElementById("f-nick-th").value, 10);
+      var emoji = (document.getElementById("f-nick-emoji").value || "").trim() || "🔥";
+      if (!Number.isFinite(th) || th <= 0) {
+        lab.textContent = "Preview";
+        box.innerHTML = '<span class="nick-off">Nickname badge is off.</span>';
+        return;
+      }
+      lab.textContent = "Preview · member reaching a " + th + "-day streak";
+      box.innerHTML =
+        '<span class="nick-pill"><img src="/67-logo.png" alt="" /><span></span></span>';
+      box.querySelector(".nick-pill span:last-child").textContent = SAMPLE_NAME + " " + emoji + th;
+    }
+    function insertPlaceholder(token) {
+      var ta = document.getElementById("f-message");
+      var start = ta.selectionStart != null ? ta.selectionStart : ta.value.length;
+      var end = ta.selectionEnd != null ? ta.selectionEnd : ta.value.length;
+      var next = ta.value.slice(0, start) + token + ta.value.slice(end);
+      if (next.length > 500) { toast("Message is limited to 500 characters", true); return; }
+      ta.value = next;
+      ta.focus();
+      var pos = start + token.length;
+      try { ta.setSelectionRange(pos, pos); } catch (e) {}
+      ta.dispatchEvent(new Event("input"));
     }
 
     function snap() {
@@ -242,43 +431,59 @@
       if (main) main.classList.toggle("is-disabled", !on);
     }
 
+    function openRolePicker(r) {
+      pickerTarget = r;
+      openPicker(
+        "role",
+        guildRoles.map(function (gr) {
+          return { id: gr.id, name: "@" + (gr.name || gr.id), color: roleColor(gr.id) };
+        }),
+        "Select role for " + r.streak_count + "-day streak"
+      );
+    }
+
     function renderRoles() {
       const box = document.getElementById("roleList");
       box.innerHTML = "";
       if (!roles.length) {
-        box.innerHTML = '<p class="hint">No streak role rewards yet.</p>';
+        box.innerHTML = '<div class="empty-roles">No streak role rewards yet.<br>Enter a number of days below to add the first one.</div>';
         updateBar();
         return;
       }
       roles.forEach(function (r, i) {
         const div = document.createElement("div");
-        div.className = "role-row";
+        const missing = !r.role_id;
+        div.className = "role-row" + (missing ? " needs-role" : "");
         div.innerHTML =
-          '<div style="flex:1"><div style="font-weight:700">' +
-          r.streak_count +
-          ' days</div><div class="role-chip" style="color:' +
-          roleColor(r.role_id) +
-          '"></div></div><button type="button" class="role-del" data-i="' +
-          i +
-          '">×</button>';
-        div.querySelector(".role-chip").textContent = "@" + roleName(r.role_id);
-        div.querySelector(".role-chip").style.cursor = "pointer";
-        div.querySelector(".role-chip").onclick = function () {
-          pickerTarget = r;
-          openPicker(
-            "role",
-            guildRoles.map(function (gr) {
-              return { id: gr.id, name: "@" + (gr.name || gr.id) };
-            }),
-            "Select role"
-          );
-        };
-        div.querySelector(".role-del").onclick = function () {
+          '<span class="day-pill"></span>' +
+          '<button type="button" class="role-pick"><span class="role-dot"></span><span class="role-name"></span><span class="material-symbols-outlined" aria-hidden="true">edit</span></button>' +
+          '<button type="button" class="role-del"><span class="material-symbols-outlined" aria-hidden="true">delete</span></button>';
+        var n = Number(r.streak_count);
+        div.querySelector(".day-pill").innerHTML = escHtml(n) + "<small>" + (n === 1 ? "day" : "days") + "</small>";
+        var color = missing ? "#ff8aa0" : roleColor(r.role_id);
+        div.querySelector(".role-dot").style.background = missing ? "transparent" : color;
+        if (missing) div.querySelector(".role-dot").style.border = "2px dashed #ff8aa0";
+        var nameEl = div.querySelector(".role-name");
+        nameEl.textContent = missing ? "Choose a role" : "@" + roleName(r.role_id);
+        if (!missing) nameEl.style.color = color;
+        var pick = div.querySelector(".role-pick");
+        pick.setAttribute("aria-label", (missing ? "Choose role" : "Change role @" + roleName(r.role_id)) + " for " + n + "-day streak");
+        pick.onclick = function () { openRolePicker(r); };
+        var del = div.querySelector(".role-del");
+        del.setAttribute("aria-label", "Remove " + n + "-day reward");
+        del.onclick = function () {
           roles.splice(i, 1);
           renderRoles();
         };
         box.appendChild(div);
       });
+      if (roles.some(function (r) { return !r.role_id; })) {
+        var note = document.createElement("p");
+        note.className = "hint";
+        note.style.color = "#ffb0b8";
+        note.textContent = "Rewards without a role won't be saved.";
+        box.appendChild(note);
+      }
       updateBar();
     }
 
@@ -291,6 +496,7 @@
         : chId
         ? "#" + chId
         : "Select channel…";
+      document.getElementById("btnPickChannel").classList.toggle("is-empty", !chId);
       var msg =
         typeof settings.notify_message === "string"
           ? settings.notify_message
@@ -312,6 +518,8 @@
       }
       paintEnabled();
       renderRoles();
+      renderMsgPreview();
+      renderNickPreview();
     }
 
     function readFormToState() {
@@ -373,6 +581,8 @@
         requestAnimationFrame(function () {
           sheet.classList.add("is-open");
           syncPickerToKeyboard();
+          if (window.matchMedia && window.matchMedia("(hover: hover)").matches)
+            document.getElementById("pickerSearch").focus();
         });
       });
     }
@@ -393,7 +603,7 @@
         return matchesQuery(it.name, q);
       });
       if (!items.length) {
-        list.innerHTML = '<p class="hint" style="padding:12px">No results</p>';
+        list.innerHTML = '<p class="picker-empty">No results</p>';
         return;
       }
       items.forEach(function (it) {
@@ -403,11 +613,21 @@
           (pickerMode === "channel" && it.id === settings.notify_channel_id) ||
           (pickerMode === "role" && pickerTarget && it.id === pickerTarget.role_id);
         btn.className = "picker-item" + (active ? " active" : "");
-        btn.textContent = it.name;
+        if (it.color) {
+          var dot = document.createElement("span");
+          dot.className = "role-dot";
+          dot.style.background = it.color;
+          btn.appendChild(dot);
+        }
+        var label = document.createElement("span");
+        label.textContent = it.name;
+        btn.appendChild(label);
+        if (active) btn.setAttribute("aria-current", "true");
         btn.onclick = function () {
           if (pickerMode === "channel") {
             settings.notify_channel_id = it.id;
             document.getElementById("channelLabel").textContent = it.name;
+            document.getElementById("btnPickChannel").classList.remove("is-empty");
             updateBar();
           } else if (pickerMode === "role" && pickerTarget) {
             pickerTarget.role_id = it.id;
@@ -429,16 +649,32 @@
       );
     };
     document.getElementById("btnAddRole").onclick = function () {
-      var n = parseInt(document.getElementById("newRoleStreak").value, 10);
-      if (!Number.isFinite(n) || n < 1) return;
-      roles.push({ streak_count: n, role_id: "" });
+      var inp = document.getElementById("newRoleStreak");
+      var n = parseInt(inp.value, 10);
+      if (!Number.isFinite(n) || n < 1) {
+        toast("Enter how many streak days this reward needs", true);
+        inp.focus();
+        return;
+      }
+      var entry = { streak_count: n, role_id: "" };
+      roles.push(entry);
       roles.sort(function (a, b) {
         return a.streak_count - b.streak_count;
       });
-      document.getElementById("newRoleStreak").value = "";
+      inp.value = "";
       renderRoles();
+      openRolePicker(entry);
     };
 
+    document.getElementById("newRoleStreak").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); document.getElementById("btnAddRole").click(); }
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && document.getElementById("pickerSheet").classList.contains("is-open")) closePicker();
+    });
+    document.querySelectorAll(".chip[data-insert]").forEach(function (c) {
+      c.addEventListener("click", function () { insertPlaceholder(c.getAttribute("data-insert")); });
+    });
     document.getElementById("pickerClose").onclick = closePicker;
     document.getElementById("pickerBackdrop").onclick = closePicker;
     document.getElementById("pickerSearch").oninput = function (e) {
@@ -461,6 +697,8 @@
       el.addEventListener("input", function () {
         readFormToState();
         updateBar();
+        if (id === "f-message") renderMsgPreview();
+        if (id === "f-nick-th" || id === "f-nick-emoji") renderNickPreview();
       });
       el.addEventListener("change", function () {
         readFormToState();
@@ -480,7 +718,9 @@
     document.getElementById("btnSave").onclick = async function () {
       readFormToState();
       var btn = document.getElementById("btnSave");
+      var unset = roles.filter(function (r) { return !r.role_id; }).length;
       btn.disabled = true;
+      btn.textContent = "Saving…";
       try {
         var res = await fetch("/api/streaks", {
           method: "POST",
@@ -507,10 +747,12 @@
         saved = snap();
         syncFormFromState();
         updateBar();
+        toast(unset ? "Saved. Rewards without a role were skipped." : "Saved");
       } catch (e) {
-        alert(String(e));
+        toast("Could not save: " + (e && e.message ? e.message : String(e)), true);
       } finally {
         btn.disabled = false;
+        btn.textContent = "Save Changes";
       }
     };
 
