@@ -3706,6 +3706,52 @@ async def refresh_guild_emoji_cache(guild: discord.Guild, *, force: bool = False
     conn.close()
     return updated
 
+def lookup_emojis_for_prompt(guild_id: str, user_text: str, limit: int = 6) -> str:
+    """依使用者句子從 cache 挑相關 emoji，組成 prompt 一小段。"""
+    gid = str(guild_id)
+    words = set(re.findall(r"[a-zA-Z0-9_]+", (user_text or "").lower()))
+    # 簡易中文 → 英文 tag（可之後再擴）
+    zh = user_text or ""
+    if any(x in zh for x in ("哭", "難過", "伤心", "傷心", "呜", "嗚")):
+        words |= {"cry", "sad", "tear"}
+    if any(x in zh for x in ("笑", "哈哈", "開心", "开心")):
+        words |= {"laugh", "happy", "smile"}
+    if any(x in zh for x in ("愛", "爱", "喜歡", "喜欢")):
+        words |= {"love", "heart"}
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT name, emoji_id, animated, tags, description FROM guild_emoji_cache WHERE guild_id = ?",
+        (gid,),
+    )
+    rows = cur.fetchall()
+    conn.close()
+    scored = []
+    for name, eid, animated, tags, desc in rows:
+        tag_set = set((tags or "").lower().split())
+        score = 0
+        nl = (name or "").lower()
+        for w in words:
+            if not w:
+                continue
+            if w in nl:
+                score += 3
+            if w in tag_set:
+                score += 2
+        if score:
+            mark = f"<{'a' if animated else ''}:{name}:{eid}>"
+            scored.append((score, f"{mark} — {desc or name}"))
+    scored.sort(key=lambda x: -x[0])
+    top = [s[1] for s in scored[:limit]]
+    if not top:
+        return ""
+    return (
+        "【Relevant server emojis from cache — use only if tone fits; 0–2 max; "
+        "never use celebratory/meme emojis when user is sad/crying】\n"
+        + "\n".join(top)
+        + "\n"
+    )
+
 # ===== Plane Order UI =====
 
 def plane_order_upsert(thread_id: int, guild_id: int, **fields):
@@ -11346,6 +11392,14 @@ async def on_message(message: discord.Message):
                 )
 
                 identity = await get_bot_identity_blurb(message.guild)
+                
+                emoji_guide = ""
+                if message.guild:
+                    emoji_guide = lookup_emojis_for_prompt(
+                        message.guild.id,
+                        clean_for_model or getattr(message, "content", "") or "",
+                        limit=6,
+                    )
 
                 ai_messages = [
                     {
@@ -11387,6 +11441,7 @@ async def on_message(message: discord.Message):
                             + f"【Runtime context】\n{runtime_ctx}\n"
                             + f"{clues_block}\n\n"
                             + f"{identity}\n\n"
+                            + (f"{emoji_guide}\n" if emoji_guide else "")
                             + (
                                 "【People】User messages are labeled as [display_name | username | id:ID]: text. "
                                 "Always identify who is speaking by that label. "
