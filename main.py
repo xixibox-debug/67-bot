@@ -1303,7 +1303,8 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
         cur = conn.cursor()
         cur.execute(
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
-            "enabled, updated_at, updated_by FROM guild_bot_profile WHERE guild_id = ?",
+            "enabled, updated_at, updated_by, COALESCE(ai_persona, '') "
+            "FROM guild_bot_profile WHERE guild_id = ?",
             (gid,),
         )
         row = cur.fetchone()
@@ -1315,8 +1316,8 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
             """
             INSERT INTO guild_bot_profile (
                 guild_id, nick, bio, font_id, effect_id, colors_json,
-                enabled, updated_at, updated_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                enabled, updated_at, updated_by, ai_persona
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id) DO UPDATE SET
                 nick = excluded.nick,
                 bio = excluded.bio,
@@ -1325,7 +1326,8 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
                 colors_json = excluded.colors_json,
                 enabled = excluded.enabled,
                 updated_at = excluded.updated_at,
-                updated_by = excluded.updated_by
+                updated_by = excluded.updated_by,
+                ai_persona = excluded.ai_persona
             """,
             (
                 str(row[0]),
@@ -1335,8 +1337,10 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
                 int(row[4] or 1),
                 row[5] or "[]",
                 int(row[6] or 0),
-                row[7] or datetime.datetime.utcnow().isoformat(),
+                row[7]
+                or datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 row[8] or "bot",
+                (row[9] or "")[:500],
             ),
         )
         try:
@@ -1362,7 +1366,8 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
         turso_ensure_schema()
         rows = turso_query(
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
-            "enabled, updated_at, updated_by FROM guild_bot_profile"
+            "enabled, updated_at, updated_by, COALESCE(ai_persona, '') "
+            "FROM guild_bot_profile"
         )
         remote = {}
         for r in rows:
@@ -1377,6 +1382,8 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     "enabled": int(r["enabled"] or 0),
                     "updated_at": str(r["updated_at"] or ""),
                     "updated_by": r["updated_by"] or "",
+                    "ai_persona": (r["ai_persona"] if "ai_persona" in r.keys() else "")
+                    or "",
                 }
             else:
                 gid = str(r[0])
@@ -1389,12 +1396,16 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     "enabled": int(r[6] or 0) if len(r) > 6 else 0,
                     "updated_at": str(r[7] or "") if len(r) > 7 else "",
                     "updated_by": (r[8] or "") if len(r) > 8 else "",
+                    "ai_persona": ((r[9] or "") if len(r) > 9 else "")[:500],
                 }
+            remote[gid]["ai_persona"] = (remote[gid].get("ai_persona") or "")[:500]
+
         conn = db_connect()
         cur = conn.cursor()
         cur.execute(
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
-            "enabled, updated_at, updated_by FROM guild_bot_profile"
+            "enabled, updated_at, updated_by, COALESCE(ai_persona, '') "
+            "FROM guild_bot_profile"
         )
         local = {}
         for row in cur.fetchall():
@@ -1407,115 +1418,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                 "enabled": int(row[6] or 0),
                 "updated_at": str(row[7] or ""),
                 "updated_by": row[8] or "",
-            }
-        applied: list[str] = []
-        for gid, rv in remote.items():
-            lv = local.get(gid)
-            if lv is not None:
-                ru, lu = rv["updated_at"], lv["updated_at"]
-                if ru and lu and ru <= lu:
-                    continue
-            cur.execute(
-                """
-                INSERT INTO guild_bot_profile (
-                    guild_id, nick, bio, font_id, effect_id, colors_json,
-                    enabled, updated_at, updated_by
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(guild_id) DO UPDATE SET
-                    nick = excluded.nick,
-                    bio = excluded.bio,
-                    font_id = excluded.font_id,
-                    effect_id = excluded.effect_id,
-                    colors_json = excluded.colors_json,
-                    enabled = excluded.enabled,
-                    updated_at = excluded.updated_at,
-                    updated_by = excluded.updated_by
-                """,
-                (
-                    gid,
-                    rv["nick"],
-                    rv["bio"],
-                    rv["font_id"],
-                    rv["effect_id"],
-                    rv["colors_json"],
-                    rv["enabled"],
-                    rv["updated_at"] or datetime.datetime.utcnow().isoformat(),
-                    rv["updated_by"] or "turso",
-                ),
-            )
-            applied.append(gid)
-        conn.commit()
-        conn.close()
-        if applied:
-            logger.info(
-                f"[Turso] guild_bot_profile pull applied rows={len(applied)}"
-            )
-        return applied
-    except Exception as e:
-        logger.warning(f"[Turso] pull_guild_bot_profile_from_turso: {e}")
-        return []
-
-def pull_guild_bot_profile_from_turso() -> list[str]:
-    """
-    Dashboard / 他端 guild_bot_profile → 本機。
-    比對 updated_at：遠端較新才 UPSERT；不 DELETE 整表。
-    回傳本次有寫入的 guild_id，供 async 端套用 Discord。
-    """
-    if not turso_enabled():
-        return []
-    client = _get_turso()
-    if client is None:
-        return []
-    try:
-        turso_ensure_schema()
-        rows = turso_query(
-            "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
-            "enabled, updated_at, updated_by FROM guild_bot_profile"
-        )
-        remote = {}
-        for r in rows:
-            if hasattr(r, "keys"):
-                gid = str(r["guild_id"])
-                remote[gid] = {
-                    "nick": r["nick"] or "",
-                    "bio": r["bio"] or "",
-                    "font_id": int(r["font_id"] or 11),
-                    "effect_id": int(r["effect_id"] or 1),
-                    "colors_json": r["colors_json"] or "[]",
-                    "enabled": int(r["enabled"] or 0),
-                    "updated_at": str(r["updated_at"] or ""),
-                    "updated_by": r["updated_by"] or "",
-                }
-            else:
-                gid = str(r[0])
-                remote[gid] = {
-                    "nick": (r[1] or "") if len(r) > 1 else "",
-                    "bio": (r[2] or "") if len(r) > 2 else "",
-                    "font_id": int(r[3] or 11) if len(r) > 3 else 11,
-                    "effect_id": int(r[4] or 1) if len(r) > 4 else 1,
-                    "colors_json": (r[5] or "[]") if len(r) > 5 else "[]",
-                    "enabled": int(r[6] or 0) if len(r) > 6 else 0,
-                    "updated_at": str(r[7] or "") if len(r) > 7 else "",
-                    "updated_by": (r[8] or "") if len(r) > 8 else "",
-                }
-
-        conn = db_connect()
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
-            "enabled, updated_at, updated_by FROM guild_bot_profile"
-        )
-        local = {}
-        for row in cur.fetchall():
-            local[str(row[0])] = {
-                "nick": row[1] or "",
-                "bio": row[2] or "",
-                "font_id": int(row[3] or 11),
-                "effect_id": int(row[4] or 1),
-                "colors_json": row[5] or "[]",
-                "enabled": int(row[6] or 0),
-                "updated_at": str(row[7] or ""),
-                "updated_by": row[8] or "",
+                "ai_persona": (row[9] or "")[:500] if len(row) > 9 else "",
             }
 
         applied: list[str] = []
@@ -1529,8 +1432,8 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                 """
                 INSERT INTO guild_bot_profile (
                     guild_id, nick, bio, font_id, effect_id, colors_json,
-                    enabled, updated_at, updated_by
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    enabled, updated_at, updated_by, ai_persona
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(guild_id) DO UPDATE SET
                     nick = excluded.nick,
                     bio = excluded.bio,
@@ -1539,7 +1442,8 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     colors_json = excluded.colors_json,
                     enabled = excluded.enabled,
                     updated_at = excluded.updated_at,
-                    updated_by = excluded.updated_by
+                    updated_by = excluded.updated_by,
+                    ai_persona = excluded.ai_persona
                 """,
                 (
                     gid,
@@ -1549,12 +1453,13 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     rv["effect_id"],
                     rv["colors_json"],
                     rv["enabled"],
-                    rv["updated_at"] or datetime.datetime.utcnow().isoformat(),
+                    rv["updated_at"]
+                    or datetime.datetime.now(datetime.timezone.utc).isoformat(),
                     rv["updated_by"] or "turso",
+                    (rv.get("ai_persona") or "")[:500],
                 ),
             )
             applied.append(gid)
-
         conn.commit()
         conn.close()
         if applied:
@@ -1565,7 +1470,6 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
     except Exception as e:
         logger.warning(f"[Turso] pull_guild_bot_profile_from_turso: {e}")
         return []
-
 def pull_settings_from_turso() -> None:
     """
     Dashboard / 他端寫入 Turso 後，把設定表整表拉回本機 SQLite（備份）。
@@ -5030,7 +4934,7 @@ async def apply_guild_display_name_style(guild: discord.Guild) -> None:
     """把本機存的 font/effect/colors 打到該服 bot member。"""
     if guild is None:
         return
-    nick, bio, font_id, effect_id, colors, enabled = get_guild_bot_profile(guild.id)
+        nick, bio, font_id, effect_id, colors, enabled, _persona = get_guild_bot_profile(guild.id)
     colors = _normalize_style_colors(effect_id, colors)
     await _patch_guild_profile(
         guild,
@@ -5045,7 +4949,7 @@ async def apply_guild_bot_profile_to_discord(guild: discord.Guild) -> None:
         return
     if not is_guild_bot_profile_active(guild.id):
         return
-    nick, bio, font_id, effect_id, colors, enabled = get_guild_bot_profile(guild.id)
+        nick, bio, font_id, effect_id, colors, enabled, _persona = get_guild_bot_profile(guild.id)
     me = guild.me
     if me is not None:
         try:
