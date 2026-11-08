@@ -11815,16 +11815,32 @@ async def on_message(message: discord.Message):
                         view.add_item(ui.TextDisplay("\u200b"))
                         for container in tool_views:
                             view.add_item(container)
+                        if progress_task is not None and not progress_task.done():
+                            progress_task.cancel()
+                            try:
+                                await progress_task
+                            except (asyncio.CancelledError, Exception):
+                                pass
+                            progress_task = None
                         if progress_msg is not None:
                             try:
                                 await progress_msg.delete()
                             except Exception:
                                 pass
                             progress_msg = None
-                        sent = await message.reply(view=view, allowed_mentions=SAFE_MENTIONS)
+                        sent = await message.reply(
+                            view=view, allowed_mentions=SAFE_MENTIONS
+                        )
                         _cache_bot_message(sent, ai_reply, source="ai")
 
                     elif tool_embeds:
+                        if progress_task is not None and not progress_task.done():
+                            progress_task.cancel()
+                            try:
+                                await progress_task
+                            except (asyncio.CancelledError, Exception):
+                                pass
+                            progress_task = None
                         if progress_msg is not None:
                             try:
                                 await progress_msg.delete()
@@ -11849,7 +11865,6 @@ async def on_message(message: discord.Message):
                             ver = f"1{no_net}"
                         else:
                             ver = no_net.strip(", ") or "?"
-
                         wm_text = (
                             f"-# <:67_plus_AI:1553035960961466368> **67+AI** ({ver})｜"
                             f"[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
@@ -11864,6 +11879,13 @@ async def on_message(message: discord.Message):
                         }
                         if table_files:
                             send_kw["files"] = table_files
+                        if progress_task is not None and not progress_task.done():
+                            progress_task.cancel()
+                            try:
+                                await progress_task
+                            except (asyncio.CancelledError, Exception):
+                                pass
+                            progress_task = None
                         if progress_msg is not None:
                             try:
                                 await progress_msg.delete()
@@ -11881,8 +11903,14 @@ async def on_message(message: discord.Message):
                     logger.error(f"[Agent 回覆發送失敗]: {e}")
         except Exception as e:
             logger.error(f"❌ AI 處理過程發生錯誤: {e}")
-            
+
         finally:
+            if progress_task is not None and not progress_task.done():
+                progress_task.cancel()
+                try:
+                    await progress_task
+                except (asyncio.CancelledError, Exception):
+                    pass
             if progress_msg is not None:
                 try:
                     await progress_msg.delete()
