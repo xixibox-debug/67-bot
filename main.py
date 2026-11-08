@@ -3500,6 +3500,12 @@ def init_db():
             updated_by TEXT
         )
     """)
+    try:
+        cursor.execute(
+            "ALTER TABLE guild_bot_profile ADD COLUMN ai_persona TEXT DEFAULT ''"
+        )
+    except Exception:
+        pass
     ensure_column(cursor, "guild_bot_profile", "font_id", "INTEGER DEFAULT 11")
     ensure_column(cursor, "guild_bot_profile", "effect_id", "INTEGER DEFAULT 1")
     ensure_column(cursor, "guild_bot_profile", "colors_json", "TEXT DEFAULT '[]'")
