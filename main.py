@@ -11882,7 +11882,14 @@ async def on_message(message: discord.Message):
                     logger.error(f"[Agent 回覆發送失敗]: {e}")
         except Exception as e:
             logger.error(f"❌ AI 處理過程發生錯誤: {e}")
+            
         finally:
+            if progress_msg is not None:
+                try:
+                    await progress_msg.delete()
+                except Exception:
+                    pass
+                progress_msg = None
             if "active_ai_tasks" in globals() and message.id in globals()["active_ai_tasks"]:
                 globals()["active_ai_tasks"].pop(message.id, None)
 
