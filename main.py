@@ -4839,29 +4839,38 @@ def save_guild_bot_profile(
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
     cur.execute(
-            """
-            INSERT INTO guild_bot_profile (
-                guild_id, nick, bio, font_id, effect_id, colors_json,
-                enabled, updated_at, updated_by
-            ) VALUES (?, ?, ?, ?, ?, ?, 
-                COALESCE((SELECT enabled FROM guild_bot_profile WHERE guild_id = ?), 0),
-                ?, ?)
-            ON CONFLICT(guild_id) DO UPDATE SET
-              nick = excluded.nick,
-              bio = excluded.bio,
-              font_id = excluded.font_id,
-              effect_id = excluded.effect_id,
-              colors_json = excluded.colors_json,
-              updated_at = excluded.updated_at,
-              updated_by = excluded.updated_by
-            """,
-            (
-                str(guild_id), nick, bio, font_id, effect_id, json.dumps(colors),
-                str(guild_id),
-                datetime.datetime.utcnow().isoformat(),
-                "bot",
-            ),
+        """
+        INSERT INTO guild_bot_profile (
+            guild_id, nick, bio, font_id, effect_id, colors_json,
+            enabled, updated_at, updated_by, ai_persona
+        ) VALUES (
+            ?, ?, ?, ?, ?, ?,
+            COALESCE((SELECT enabled FROM guild_bot_profile WHERE guild_id = ?), 0),
+            ?, ?, ?
         )
+        ON CONFLICT(guild_id) DO UPDATE SET
+            nick = excluded.nick,
+            bio = excluded.bio,
+            font_id = excluded.font_id,
+            effect_id = excluded.effect_id,
+            colors_json = excluded.colors_json,
+            updated_at = excluded.updated_at,
+            updated_by = excluded.updated_by,
+            ai_persona = excluded.ai_persona
+        """,
+        (
+            str(guild_id),
+            nick,
+            bio,
+            font_id,
+            effect_id,
+            json.dumps(colors),
+            str(guild_id),
+            datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "bot",
+            ai_persona,
+        ),
+    )
     conn.commit()
     conn.close()
     schedule_settings_sync()  # 若這會整表推 settings，可留；profile 另做單列
