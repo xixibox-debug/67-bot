@@ -4854,25 +4854,27 @@ def get_guild_bot_profile(guild_id) -> tuple:
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
     cur.execute(
-        "SELECT nick, bio, font_id, effect_id, colors_json, enabled "
+        "SELECT nick, bio, font_id, effect_id, colors_json, enabled, "
+        "COALESCE(ai_persona, '') "
         "FROM guild_bot_profile WHERE guild_id = ?",
         (str(guild_id),),
     )
     row = cur.fetchone()
     conn.close()
     if not row:
-        return "", "", 11, 1, [], 0
+        return "", "", 11, 1, [], 0, ""
     nick, bio = row[0] or "", row[1] or ""
     font_id = int(row[2] or 11)
     effect_id = int(row[3] or 1)
     try:
-        colors = json.loads(row[4] or "[]")
+        cols = json.loads(row[4] or "[]")
     except Exception:
-        colors = []
-    if not isinstance(colors, list):
-        colors = []
+        cols = []
+    if not isinstance(cols, list):
+        cols = []
     enabled = int(row[5] or 0)
-    return nick, bio, font_id, effect_id, colors, enabled
+    ai_persona = (row[6] or "")[:500]
+    return nick, bio, font_id, effect_id, cols, enabled, ai_persona
 
 def is_guild_bot_profile_active(guild_id) -> bool:
     """付費 + enabled 才把 profile 套到 Discord。"""
@@ -4914,16 +4916,21 @@ def save_guild_bot_profile(
     font_id: int | None = None,
     effect_id: int | None = None,
     colors: list[int] | None = None,
+    ai_persona: str | None = None,
 ):
     # 讀舊值合併（避免只改 nick 清掉 style）
     prev = get_guild_bot_profile(guild_id)
-    p_nick, p_bio, p_font, p_eff, p_cols, p_enabled = prev
+    p_nick, p_bio, p_font, p_eff, p_cols, p_enabled, p_persona = prev
     nick = p_nick if nick is None else (nick or "")
     bio = p_bio if bio is None else (bio or "")
     font_id = p_font if font_id is None else int(font_id)
     effect_id = p_eff if effect_id is None else int(effect_id)
     colors = p_cols if colors is None else list(colors)
     colors = _normalize_style_colors(effect_id, colors)
+    if ai_persona is None:
+        ai_persona = p_persona or ""
+    else:
+        ai_persona = (ai_persona or "")[:500]
 
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
