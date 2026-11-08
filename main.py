@@ -11207,31 +11207,15 @@ async def on_message(message: discord.Message):
                         await progress_msg.delete()
                     except Exception:
                         pass
-                    progress_msg = None
-                sent = await message.reply(
-                    f"⏱️ nah, u asked too much. Wait for {remaining} seconds."
-                )
-                _cache_bot_message(sent, sent.content or "", source="cooldown")
-                return
-
-        ai_cooldowns[user_id] = current_time
-
-# 🚀 直接呼叫 AI (整合 10層/10分鐘連貫回溯、Tavily 連網、收回偵測、雙級 API 備援)
-        if 'active_ai_tasks' not in globals():
-            globals()['active_ai_tasks'] = {}
-
-        progress_msg = None
-        try:
-            # 📌 紀錄當前協程任務與用戶 ID，以便收回訊息時可以即時中斷
-            globals()['active_ai_tasks'][message.id] = (asyncio.current_task(), user_id)
-
-            try:
         progress_msg = None
         progress_task = None
         AI_PROGRESS_AFTER_SEC = 2.8  # 少於這時間回完 → 不發進度
 
         try:
-            globals()['active_ai_tasks'][message.id] = (asyncio.current_task(), user_id)
+            globals()["active_ai_tasks"][message.id] = (
+                asyncio.current_task(),
+                user_id,
+            )
 
             async def _maybe_send_progress():
                 nonlocal progress_msg
@@ -11248,11 +11232,6 @@ async def on_message(message: discord.Message):
 
             progress_task = asyncio.create_task(_maybe_send_progress())
 
-            async with message.channel.typing():
-                # …原有歷史 / 模型呼叫…
-            except Exception:
-                progress_msg = None
-                
             async with message.channel.typing():
 
                 # -----------------------------------------------------------
