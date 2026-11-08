@@ -3618,6 +3618,25 @@ def init_db():
         )
         """
     )
+
+    cursor.execute(
+    """
+    CREATE TABLE IF NOT EXISTS guild_emoji_cache (
+        guild_id TEXT NOT NULL,
+        emoji_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        animated INTEGER DEFAULT 0,
+        tags TEXT DEFAULT '',          -- 空白分隔：sad cry soft
+        description TEXT DEFAULT '',   -- 一句人話
+        image_url TEXT DEFAULT '',
+        updated_at INTEGER DEFAULT 0,
+        PRIMARY KEY (guild_id, emoji_id)
+    )
+    """
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_emoji_guild_name ON guild_emoji_cache(guild_id, name)"
+    )
     
     conn.close()
 
@@ -3631,6 +3650,61 @@ def _eco_migrate():
     conn.commit(); conn.close()
     
 init_db()
+
+def _emoji_tags_from_name(name: str) -> str:
+    n = (name or "").lower().replace("-", "_")
+    parts = [p for p in n.split("_") if p]
+    # 可再加簡單同義：cry/sad/tear → sad
+    return " ".join(parts)
+
+async def refresh_guild_emoji_cache(guild: discord.Guild, *, force: bool = False) -> int:
+    """掃本服 emoji，新的或改名的才更新；回傳更新筆數。"""
+    if guild is None:
+        return 0
+    gid = str(guild.id)
+    now = int(time.time())
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT emoji_id, name FROM guild_emoji_cache WHERE guild_id = ?",
+        (gid,),
+    )
+    old = {str(r[0]): r[1] for r in cur.fetchall()}
+    seen = set()
+    updated = 0
+    for e in guild.emojis:
+        eid = str(e.id)
+        seen.add(eid)
+        if not force and old.get(eid) == e.name:
+            continue
+        tags = _emoji_tags_from_name(e.name)
+        desc = f"custom emoji :{e.name}:"  # 之後可換成模型一句描述
+        url = str(e.url)
+        cur.execute(
+            """
+            INSERT INTO guild_emoji_cache
+                (guild_id, emoji_id, name, animated, tags, description, image_url, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id, emoji_id) DO UPDATE SET
+                name=excluded.name,
+                animated=excluded.animated,
+                tags=excluded.tags,
+                description=excluded.description,
+                image_url=excluded.image_url,
+                updated_at=excluded.updated_at
+            """,
+            (gid, eid, e.name, 1 if e.animated else 0, tags, desc, url, now),
+        )
+        updated += 1
+    # 已刪的 emoji 清掉
+    for eid in set(old) - seen:
+        cur.execute(
+            "DELETE FROM guild_emoji_cache WHERE guild_id = ? AND emoji_id = ?",
+            (gid, eid),
+        )
+    conn.commit()
+    conn.close()
+    return updated
 
 # ===== Plane Order UI =====
 
