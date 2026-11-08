@@ -2834,6 +2834,29 @@ def _has_visible_text(raw: str) -> bool:
     s = re.sub(r"<think(?:ing)?>[\s\S]*$", "", s, flags=re.I)
     return bool(s.strip())
 
+def _ai_trim_text(s: str, limit: int = AI_HISTORY_MAX_CHARS_PER_MSG) -> str:
+    s = (s or "").strip()
+    if len(s) <= limit:
+        return s
+    return s[: max(0, limit - 20)].rstrip() + "\n…(truncated)"
+
+def _ai_pack_history(messages: list, total_limit: int = AI_HISTORY_MAX_TOTAL_CHARS) -> list:
+    """從最新往回塞，超過總字數就丟最舊的。不計 token 價。"""
+    if not messages:
+        return []
+    out = []
+    used = 0
+    for m in reversed(messages):
+        c = _ai_trim_text(str(m.get("content") or ""))
+        if not c:
+            continue
+        add = len(c) + 8
+        if out and used + add > total_limit:
+            break
+        out.append({"role": m.get("role") or "user", "content": c})
+        used += add
+    out.reverse()
+    return out
 
 async def _stream_once(
     client,
@@ -11179,6 +11202,12 @@ async def on_message(message: discord.Message):
             time_passed = current_time - ai_cooldowns[user_id]
             if time_passed < 30:
                 remaining = int(30 - time_passed)
+                if progress_msg is not None:
+                    try:
+                        await progress_msg.delete()
+                    except Exception:
+                        pass
+                    progress_msg = None
                 sent = await message.reply(
                     f"⏱️ nah, u asked too much. Wait for {remaining} seconds."
                 )
@@ -11191,10 +11220,19 @@ async def on_message(message: discord.Message):
         if 'active_ai_tasks' not in globals():
             globals()['active_ai_tasks'] = {}
 
+        progress_msg = None
         try:
             # 📌 紀錄當前協程任務與用戶 ID，以便收回訊息時可以即時中斷
             globals()['active_ai_tasks'][message.id] = (asyncio.current_task(), user_id)
 
+            try:
+                progress_msg = await message.reply(
+                    "⏳ …",
+                    allowed_mentions=SAFE_MENTIONS,
+                )
+            except Exception:
+                progress_msg = None
+                
             async with message.channel.typing():
 
                 # -----------------------------------------------------------
@@ -11303,8 +11341,15 @@ async def on_message(message: discord.Message):
 
                             content = MentionResolver.resolve(content, message.guild)
                             content = PromptGuard.sanitize(content)
+                            content = _ai_trim_text(content)
+                            _ts = None
+                            try:
+                                _ts = ref_msg.created_at.timestamp()
+                            except Exception:
+                                pass
                             conversation_history.insert(
-                                0, {"role": role, "content": content}
+                                0,
+                                {"role": role, "content": content, "_ts": _ts},
                             )
                             history_count += 1
                             # ← 不要再 insert 第二次
@@ -11317,6 +11362,33 @@ async def on_message(message: discord.Message):
                         )
                         break
                 logger.info(f"✨ 成功載入 {history_count} 則連貫上下文記憶！")
+
+                # 時間 gap 註記 + 總長打包（不計 token 價）
+                _stitched = []
+                _prev_ts = None
+                for _m in conversation_history:
+                    _ts = _m.pop("_ts", None)
+                    if (
+                        _prev_ts is not None
+                        and _ts is not None
+                        and (_ts - _prev_ts) >= AI_HISTORY_TIME_GAP_SEC
+                    ):
+                        _mins = int((_ts - _prev_ts) // 60)
+                        _stitched.append(
+                            {
+                                "role": "user",
+                                "content": (
+                                    f"[System note: about {_mins} minutes passed "
+                                    f"between messages.]"
+                                ),
+                            }
+                        )
+                    _stitched.append(
+                        {"role": _m.get("role") or "user", "content": _m.get("content") or ""}
+                    )
+                    if _ts is not None:
+                        _prev_ts = _ts
+                conversation_history = _ai_pack_history(_stitched)
 
                 # 往前 10 則「不管是誰」— 當線索，不全部當正式 history
                 channel_clues = []
@@ -11744,10 +11816,22 @@ async def on_message(message: discord.Message):
                         view.add_item(ui.TextDisplay("\u200b"))
                         for container in tool_views:
                             view.add_item(container)
+                        if progress_msg is not None:
+                            try:
+                                await progress_msg.delete()
+                            except Exception:
+                                pass
+                            progress_msg = None
                         sent = await message.reply(view=view, allowed_mentions=SAFE_MENTIONS)
                         _cache_bot_message(sent, ai_reply, source="ai")
 
                     elif tool_embeds:
+                        if progress_msg is not None:
+                            try:
+                                await progress_msg.delete()
+                            except Exception:
+                                pass
+                            progress_msg = None
                         sent = await message.reply(
                             content=ai_reply,
                             embeds=tool_embeds[:10],
@@ -11781,6 +11865,12 @@ async def on_message(message: discord.Message):
                         }
                         if table_files:
                             send_kw["files"] = table_files
+                        if progress_msg is not None:
+                            try:
+                                await progress_msg.delete()
+                            except Exception:
+                                pass
+                            progress_msg = None
                         sent = await message.reply(**send_kw)
                         _cache_bot_message(
                             sent,
