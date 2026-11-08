@@ -34,12 +34,13 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .sys-switch input:focus-visible+.track{outline:2px solid var(--nav);outline-offset:3px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px;transition:opacity .28s ease,filter .28s ease}
 .section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:16px}
-.sec-title{font-family:Chillax,system-ui,sans-serif;font-size:1.15rem;font-weight:700;color:#fff;line-height:1.25}
+.sec-title{display:flex;align-items:center;gap:8px;font-family:Chillax,system-ui,sans-serif;font-size:1.15rem;font-weight:700;color:#fff;line-height:1.25}
+.sec-title .material-symbols-outlined{color:var(--nav);font-size:20px}
 .sec-desc{margin-top:5px;font-size:.84rem;color:var(--muted);line-height:1.45}
 .add-toggle{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;flex:0 0 42px;border:1px solid rgba(247,176,184,.35);border-radius:12px;background:rgba(247,176,184,.1);color:var(--nav);font:inherit;font-size:1.8rem;font-weight:400;line-height:1;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .15s ease}
 .add-toggle:hover{background:rgba(247,176,184,.18);border-color:var(--nav)}
 .add-toggle:active{transform:scale(.96)}
-#loadingBox[hidden],#mainContent[hidden]{display:none!important}
+#loadingBox[hidden],#mainContent[hidden],#sysSwitch[hidden]{display:none!important}
 .add-form{padding:0;margin:0;border:0;border-radius:0;background:transparent}
 body.modal-open{overflow:hidden}
 .add-modal{position:fixed;inset:0;z-index:220;display:grid;place-items:center;padding:20px 16px;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s ease,visibility .18s ease}
@@ -74,6 +75,8 @@ input::placeholder{color:#7d838c}
 .btn-primary:hover{filter:brightness(1.12)}
 .btn-ghost{background:#1e2128;border-color:var(--line);color:#d7d9de}
 .btn-ghost:hover{background:#252932;border-color:#3a3e4a}
+.btn-danger{background:#8f2638;color:#fff}
+.btn-danger:hover{background:#a82f45}
 .btn:disabled{opacity:.5;cursor:not-allowed}
 .rule-list{display:flex;flex-direction:column;gap:8px}
 .rule{display:flex;align-items:center;gap:10px;padding:10px 10px 10px 12px;background:#12151a;border:1px solid var(--line);border-radius:10px}
@@ -81,10 +84,14 @@ input::placeholder{color:#7d838c}
 .rule-word{font-weight:600;color:#fff;word-break:break-word}
 .rule-meta{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:5px}
 .rule-dur{font-size:.8rem;color:var(--muted)}
-.rule-delete-state{display:inline-flex;align-items:center;padding:3px 8px;border-radius:999px;background:#24262d;color:#bdc0c8;font-size:.72rem;line-height:1.3}
+.rule-delete-state{display:inline-flex;align-items:center;max-width:100%;padding:3px 8px;border-radius:999px;background:#24262d;color:#bdc0c8;font-size:.7rem;line-height:1.3;white-space:normal}
 .rule-delete-state.is-on{background:rgba(36,128,70,.18);color:#9ee0b4}
-.rule-del{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;flex-shrink:0;border:1px solid transparent;border-radius:8px;background:transparent;color:#a3a9b1;font:inherit;font-size:1.35rem;line-height:1;cursor:pointer;transition:background .15s ease,color .15s ease}
-.rule-del:hover{background:#2a1a1e;color:#ff8aa0}
+.rule-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.rule-action{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 9px;border-radius:9px;font:inherit;font-size:.76rem;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease}
+.rule-edit{border:1px solid rgba(247,176,184,.25);background:rgba(247,176,184,.08);color:#f4bdc3}
+.rule-edit:hover{background:rgba(247,176,184,.16);border-color:rgba(247,176,184,.5)}
+.rule-del{border:1px solid rgba(255,120,140,.2);background:rgba(255,120,140,.08);color:#ff9aaa}
+.rule-del:hover{background:rgba(255,120,140,.16);border-color:rgba(255,120,140,.4)}
 .empty-rules{padding:20px 12px;text-align:center;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:.85rem;line-height:1.45}
 .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
 .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
@@ -101,7 +108,7 @@ input::placeholder{color:#7d838c}
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(8px);max-width:min(92vw,420px);padding:10px 16px;border-radius:10px;background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;font-size:.88rem;z-index:300;opacity:0;visibility:hidden;transition:opacity .2s ease,transform .2s ease,visibility .2s}
 .toast.err{background:#2a1a1e;border-color:#5a3038;color:#ffb0b8}
 .toast.show{opacity:1;visibility:visible;transform:translateX(-50%) translateY(0)}
-@media(max-width:520px){.wrap{padding:18px 14px 150px}.card{padding:15px}.unsaved-bar{align-items:stretch;flex-direction:column;gap:8px}.unsaved-actions{justify-content:flex-end}.section-head{align-items:center}}
+@media(max-width:520px){.wrap{padding:18px 14px 150px}.card{padding:15px}.unsaved-bar{align-items:stretch;flex-direction:column;gap:8px}.unsaved-actions{justify-content:flex-end}.section-head{align-items:center}.rule{gap:8px;padding:9px}.rule-actions{gap:5px}.rule-action{min-height:34px;padding:0 8px;font-size:.72rem}}
 @media(max-width:520px){.add-modal{padding:14px}.modal-panel{padding:16px;max-height:calc(100dvh - 28px)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01ms!important}}
   </style>
@@ -112,7 +119,7 @@ input::placeholder{color:#7d838c}
     <header class="page-head">
       <div class="title-row">
         <h1>Auto mute</h1>
-        <label class="sys-switch" title="Enable auto mute" aria-label="Enable auto mute">
+        <label class="sys-switch" id="sysSwitch" title="Enable auto mute" aria-label="Enable auto mute" hidden>
           <input type="checkbox" id="sysEnabled" checked />
           <span class="track"></span>
         </label>
@@ -129,7 +136,7 @@ input::placeholder{color:#7d838c}
       <section class="card" aria-labelledby="secRules">
         <div class="section-head">
           <div>
-            <h2 class="sec-title" id="secRules">Banned words</h2>
+            <h2 class="sec-title" id="secRules"><span class="material-symbols-outlined" aria-hidden="true">block</span>Banned words</h2>
             <p class="sec-desc">Choose what happens when a member uses each word.</p>
           </div>
           <button type="button" class="add-toggle" id="btnOpenAdd" aria-label="Add a banned word" aria-expanded="false">+</button>
@@ -176,6 +183,22 @@ input::placeholder{color:#7d838c}
     </section>
   </div>
 
+  <div class="add-modal" id="deleteConfirmModal" aria-hidden="true">
+    <div class="modal-backdrop" id="deleteConfirmBackdrop"></div>
+    <section class="modal-panel" role="alertdialog" aria-modal="true" aria-labelledby="deleteConfirmTitle" aria-describedby="deleteConfirmText" tabindex="-1">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title" id="deleteConfirmTitle">Delete this rule?</h2>
+          <p class="modal-desc" id="deleteConfirmText">You can undo this before saving.</p>
+        </div>
+      </div>
+      <div class="add-actions">
+        <button type="button" class="btn btn-ghost" id="btnCancelDelete">Cancel</button>
+        <button type="button" class="btn btn-danger" id="btnConfirmDelete">Delete rule</button>
+      </div>
+    </section>
+  </div>
+
   <div class="unsaved-bar" id="unsavedBar" role="region" aria-label="Unsaved changes">
     <span>Careful — you have unsaved changes!</span>
     <div class="unsaved-actions">
@@ -196,6 +219,9 @@ input::placeholder{color:#7d838c}
     let delete_message = 1;
     let rules = [];
     let saved = null;
+    let editingIndex = null;
+    let pendingDeleteIndex = null;
+    let deleteFocusTarget = null;
 
     function toast(msg, isErr) {
       const t = document.getElementById("toast");
@@ -239,12 +265,15 @@ input::placeholder{color:#7d838c}
         div.className = "rule";
         div.innerHTML =
           '<div class="rule-body"><div class="rule-word"></div><div class="rule-meta"><span class="rule-dur"></span><span class="rule-delete-state"></span></div></div>' +
-          '<button type="button" class="rule-del" data-i="' + i + '" aria-label="Delete rule">×</button>';
+          '<div class="rule-actions" role="group" aria-label="Rule actions">' +
+          '<button type="button" class="rule-action rule-edit" data-i="' + i + '" aria-label="Edit rule">Edit</button>' +
+          '<button type="button" class="rule-action rule-del" data-i="' + i + '" aria-label="Delete rule">Delete</button>' +
+          '</div>';
         div.querySelector(".rule-word").textContent = r.word;
         div.querySelector(".rule-dur").textContent = "Mute " + (r.duration || "10m");
         const deletesMessage = r.delete_message !== 0 && r.delete_message !== false && r.delete_message !== "0";
         const deleteState = div.querySelector(".rule-delete-state");
-        deleteState.textContent = deletesMessage ? "Delete triggering message · On" : "Delete triggering message · Off";
+        deleteState.textContent = deletesMessage ? "Delete message · On" : "Delete message · Off";
         deleteState.classList.toggle("is-on", deletesMessage);
         list.appendChild(div);
       });
@@ -257,7 +286,7 @@ input::placeholder{color:#7d838c}
       updateBar();
     });
 
-    function openAddRuleModal() {
+    function showRuleModal() {
       const modal = document.getElementById("addRuleModal");
       modal.classList.add("is-open");
       modal.setAttribute("aria-hidden", "false");
@@ -266,36 +295,101 @@ input::placeholder{color:#7d838c}
       document.getElementById("f-word").focus();
     }
 
+    function openAddRuleModal() {
+      editingIndex = null;
+      document.getElementById("addModalTitle").textContent = "Add a banned word";
+      document.getElementById("addModalDescription").textContent = "Set the word, mute duration, and message behavior for this rule.";
+      document.getElementById("btnAdd").textContent = "Add rule";
+      document.getElementById("f-word").value = "";
+      document.getElementById("f-duration").value = "10m";
+      document.getElementById("f-delete-message").checked = true;
+      showRuleModal();
+    }
+
+    function openEditRuleModal(index) {
+      const rule = rules[index];
+      if (!rule) return;
+      editingIndex = index;
+      document.getElementById("addModalTitle").textContent = "Edit banned word";
+      document.getElementById("addModalDescription").textContent = "Update the word, mute duration, and message behavior for this rule.";
+      document.getElementById("btnAdd").textContent = "Save changes";
+      document.getElementById("f-word").value = rule.word || "";
+      document.getElementById("f-duration").value = rule.duration || "10m";
+      document.getElementById("f-delete-message").checked = rule.delete_message !== 0 && rule.delete_message !== false && rule.delete_message !== "0";
+      showRuleModal();
+    }
+
     function closeAddRuleModal() {
       const modal = document.getElementById("addRuleModal");
       modal.classList.remove("is-open");
       modal.setAttribute("aria-hidden", "true");
       document.body.classList.remove("modal-open");
       document.getElementById("btnOpenAdd").setAttribute("aria-expanded", "false");
+      editingIndex = null;
       document.getElementById("btnOpenAdd").focus();
+    }
+
+    function openDeleteConfirmation(index, trigger) {
+      if (index < 0 || index >= rules.length) return;
+      pendingDeleteIndex = index;
+      deleteFocusTarget = trigger;
+      document.getElementById("deleteConfirmText").textContent =
+        'Remove "' + rules[index].word + '" from the list? You can undo this before saving.';
+      const modal = document.getElementById("deleteConfirmModal");
+      modal.classList.add("is-open");
+      modal.setAttribute("aria-hidden", "false");
+      document.body.classList.add("modal-open");
+      document.getElementById("btnConfirmDelete").focus();
+    }
+
+    function closeDeleteConfirmation(restoreFocus) {
+      const modal = document.getElementById("deleteConfirmModal");
+      modal.classList.remove("is-open");
+      modal.setAttribute("aria-hidden", "true");
+      document.body.classList.remove("modal-open");
+      const target = deleteFocusTarget;
+      deleteFocusTarget = null;
+      pendingDeleteIndex = null;
+      if (restoreFocus !== false) {
+        if (target && target.isConnected) target.focus();
+        else document.getElementById("btnOpenAdd").focus();
+      }
     }
 
     document.getElementById("btnOpenAdd").onclick = openAddRuleModal;
     document.getElementById("btnCancelAdd").onclick = closeAddRuleModal;
     document.getElementById("btnCloseAdd").onclick = closeAddRuleModal;
     document.getElementById("modalBackdrop").onclick = closeAddRuleModal;
-    document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && document.getElementById("addRuleModal").classList.contains("is-open")) {
-        closeAddRuleModal();
+    document.getElementById("btnCancelDelete").onclick = function () { closeDeleteConfirmation(true); };
+    document.getElementById("deleteConfirmBackdrop").onclick = function () { closeDeleteConfirmation(true); };
+    document.getElementById("btnConfirmDelete").onclick = function () {
+      if (pendingDeleteIndex !== null && pendingDeleteIndex >= 0 && pendingDeleteIndex < rules.length) {
+        rules.splice(pendingDeleteIndex, 1);
       }
+      closeDeleteConfirmation(false);
+      render();
+      document.getElementById("btnOpenAdd").focus();
+    };
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape") return;
+      if (document.getElementById("addRuleModal").classList.contains("is-open")) closeAddRuleModal();
+      else if (document.getElementById("deleteConfirmModal").classList.contains("is-open")) closeDeleteConfirmation(true);
     });
 
     document.getElementById("list").onclick = function (e) {
-      const btn = e.target.closest(".rule-del");
-      if (!btn) return;
-      rules.splice(Number(btn.dataset.i), 1);
-      render();
+      const editButton = e.target.closest(".rule-edit");
+      const deleteButton = e.target.closest(".rule-del");
+      const button = editButton || deleteButton;
+      if (!button) return;
+      const index = Number(button.dataset.i);
+      if (!Number.isInteger(index) || index < 0 || index >= rules.length) return;
+      if (editButton) openEditRuleModal(index);
+      else openDeleteConfirmation(index, deleteButton);
     };
 
     document.getElementById("btnAdd").onclick = function () {
       const word = document.getElementById("f-word").value.trim();
-      const duration =
-        document.getElementById("f-duration").value.trim().slice(0, 20) || "10m";
+      const duration = document.getElementById("f-duration").value.trim().slice(0, 20) || "10m";
       if (!word) {
         toast("Word required", true);
         return;
@@ -304,14 +398,20 @@ input::placeholder{color:#7d838c}
         toast("Cannot block '67'", true);
         return;
       }
-      if (rules.some(function (r) { return r.word.toLowerCase() === word.toLowerCase(); })) {
+      const duplicateIndex = rules.findIndex(function (r, i) {
+        return i !== editingIndex && r.word.toLowerCase() === word.toLowerCase();
+      });
+      if (duplicateIndex !== -1) {
         toast("Word already in the list", true);
         return;
       }
-      rules.push({ word: word, duration: duration, delete_message: document.getElementById("f-delete-message").checked ? 1 : 0 });
-      document.getElementById("f-word").value = "";
-      document.getElementById("f-duration").value = "10m";
-      document.getElementById("f-delete-message").checked = true;
+      const changes = {
+        word: word,
+        duration: duration,
+        delete_message: document.getElementById("f-delete-message").checked ? 1 : 0,
+      };
+      if (editingIndex === null) rules.push(changes);
+      else rules[editingIndex] = Object.assign({}, rules[editingIndex], changes);
       closeAddRuleModal();
       render();
     };
@@ -404,6 +504,7 @@ input::placeholder{color:#7d838c}
         document.getElementById("guildLabel").textContent =
           guildName + " · loaded" + (data.warning ? " · " + data.warning : "");
         render();
+        document.getElementById("sysSwitch").hidden = false;
       } catch (e) {
         document.getElementById("loadingBox").innerHTML =
           "<span>Network error</span>";
