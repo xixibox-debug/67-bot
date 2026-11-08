@@ -9975,7 +9975,19 @@ async def on_ready():
 
     if not plane_rc_delivery_reminders.is_running():
         plane_rc_delivery_reminders.start()
+    # 本機 emoji cache：啟動時背景掃各服（不阻塞 ready）
+    async def _warm_emoji_caches():
+        await asyncio.sleep(5)
+        for g in list(bot.guilds):
+            try:
+                n = await asyncio.to_thread(refresh_guild_emoji_cache, g)
+                if n:
+                    logger.info(f"[emoji-cache] ready guild={g.id} updated={n}")
+            except Exception as e:
+                logger.warning(f"[emoji-cache] ready {g.id}: {e}")
+            await asyncio.sleep(0.3)  # 避免一次打爆
 
+    asyncio.create_task(_warm_emoji_caches())
     # Restore PlaneOrderView for open orders (buttons work after restart)
     try:
         conn = sqlite3.connect(DB_PATH)
@@ -10130,6 +10142,24 @@ async def ensure_guild_webhook(guild: discord.Guild):
 @bot.event
 async def on_guild_join(guild: discord.Guild):
     await ensure_guild_webhook(guild)
+    try:
+        n = await asyncio.to_thread(refresh_guild_emoji_cache, guild)
+        if n:
+            logger.info(f"[emoji-cache] join guild={guild.id} updated={n}")
+    except Exception as e:
+        logger.warning(f"[emoji-cache] join {guild.id}: {e}")
+
+@bot.event
+async def on_guild_emojis_update(
+    guild: discord.Guild,
+    before: tuple,
+    after: tuple,
+):
+    try:
+        n = await asyncio.to_thread(refresh_guild_emoji_cache, guild, force=True)
+        logger.info(f"[emoji-cache] emojis_update guild={guild.id} updated={n}")
+    except Exception as e:
+        logger.warning(f"[emoji-cache] emojis_update {guild.id}: {e}")
 
 @bot.event
 async def on_member_join(member: discord.Member):
