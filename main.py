@@ -11195,18 +11195,22 @@ async def on_message(message: discord.Message):
             _cache_bot_message(sent, sent.content or "", source="cooldown")
             return
 
-        # 使用者冷卻時間 30 秒
+                # 使用者冷卻時間 30 秒
         current_time = time.time()
         user_id = message.author.id
         if user_id in ai_cooldowns:
             time_passed = current_time - ai_cooldowns[user_id]
             if time_passed < 30:
                 remaining = int(30 - time_passed)
-                if progress_msg is not None:
-                    try:
-                        await progress_msg.delete()
-                    except Exception:
-                        pass
+                sent = await message.reply(
+                    f"❌ Wait for {remaining} seconds.",
+                    allowed_mentions=SAFE_MENTIONS,
+                )
+                _cache_bot_message(sent, sent.content or "", source="cooldown")
+                return
+
+        ai_cooldowns[user_id] = current_time
+
         progress_msg = None
         progress_task = None
         AI_PROGRESS_AFTER_SEC = 2.8  # 少於這時間回完 → 不發進度
