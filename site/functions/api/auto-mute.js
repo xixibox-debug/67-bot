@@ -27,7 +27,7 @@ function normalizeEnabled(v, def = 1) {
   return def;
 }
 
-function normalizeRules(list) {
+function normalizeRules(list, defaultDeleteMessage = 1) {
   if (!Array.isArray(list)) return [];
   const out = [];
   const seen = new Set();
@@ -44,6 +44,7 @@ function normalizeRules(list) {
     out.push({
       word,
       duration: duration || "10m",
+      delete_message: normalizeEnabled(r.delete_message ?? r.deleteMessage, defaultDeleteMessage),
     });
   }
   return out;
@@ -51,10 +52,11 @@ function normalizeRules(list) {
 
 function normalizePayload(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
+  const deleteMessageDefault = normalizeEnabled(o.delete_message ?? o.automute_delete, 1);
   return {
     enabled: normalizeEnabled(o.enabled, 1),
-    delete_message: normalizeEnabled(o.delete_message ?? o.automute_delete, 1),
-    rules: normalizeRules(o.rules || o.mutes || []),
+    delete_message: deleteMessageDefault,
+    rules: normalizeRules(o.rules || o.mutes || [], deleteMessageDefault),
   };
 }
 
@@ -171,7 +173,6 @@ export async function onRequestPost(context) {
     }
 
     const saved = await saveGuild(env, guildId, next, session.id);
-    await markPending(env, guildId, saved);
     return json({
       ok: true,
       guild_id: guildId,
