@@ -1982,6 +1982,10 @@ def _is_ai_system_noise(text: str) -> bool:
 
 # ---------- AI 回覆：markdown 表 → 圖，同一則 Layout 穿插 ----------
 AI_REPLY_MAX_CHARS = 1800
+AI_HISTORY_MAX_TURNS = 10
+AI_HISTORY_MAX_CHARS_PER_MSG = 1500
+AI_HISTORY_MAX_TOTAL_CHARS = 8000
+AI_HISTORY_TIME_GAP_SEC = 30 * 60  # 30 分鐘
 # 英文 Google Sans；後備 Noto Sans（無 CJK 需求即可）
 AI_TABLE_FONT_LATIN = os.getenv(
     "AI_TABLE_FONT_LATIN", "/home/container/fonts/GoogleSans-Regular.ttf"
