@@ -11226,10 +11226,30 @@ async def on_message(message: discord.Message):
             globals()['active_ai_tasks'][message.id] = (asyncio.current_task(), user_id)
 
             try:
-                progress_msg = await message.reply(
-                    "⏳ …",
-                    allowed_mentions=SAFE_MENTIONS,
-                )
+        progress_msg = None
+        progress_task = None
+        AI_PROGRESS_AFTER_SEC = 2.8  # 少於這時間回完 → 不發進度
+
+        try:
+            globals()['active_ai_tasks'][message.id] = (asyncio.current_task(), user_id)
+
+            async def _maybe_send_progress():
+                nonlocal progress_msg
+                try:
+                    await asyncio.sleep(AI_PROGRESS_AFTER_SEC)
+                    progress_msg = await message.reply(
+                        "⏳ …",
+                        allowed_mentions=SAFE_MENTIONS,
+                    )
+                except asyncio.CancelledError:
+                    return
+                except Exception:
+                    progress_msg = None
+
+            progress_task = asyncio.create_task(_maybe_send_progress())
+
+            async with message.channel.typing():
+                # …原有歷史 / 模型呼叫…
             except Exception:
                 progress_msg = None
                 
