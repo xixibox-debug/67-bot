@@ -1817,6 +1817,50 @@ class ConversationManager:
         out.reverse()  # 舊 → 新
         return out
 
+_ALLOWED_DISCORD_IMAGE_HOSTS = frozenset(
+    {
+        "cdn.discordapp.com",
+        "media.discordapp.net",
+        "cdn.discord.com",
+    }
+)
+
+def normalize_discord_image_url(value: str | None) -> str | None:
+    """
+    給模型看的圖：只收 https + Discord CDN（或你之後白名單）。
+    去掉 <>、空白、html entity；不合法回 None。
+    """
+    if not value:
+        return None
+    try:
+        import html as _html
+        from urllib.parse import urlparse
+
+        url = _html.unescape(str(value)).strip().strip("<>").strip()
+    except Exception:
+        url = str(value).strip().strip("<>").strip()
+    if not url or any(ch.isspace() for ch in url):
+        return None
+    try:
+        from urllib.parse import urlparse
+
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+    except Exception:
+        return None
+    if (parsed.scheme or "").lower() != "https":
+        return None
+    if port not in (None, 443):
+        return None
+    if not parsed.path or parsed.path == "/":
+        return None
+    # Discord 附件／embed
+    if host in _ALLOWED_DISCORD_IMAGE_HOSTS:
+        return url
+    # 外連 embed 圖：若你要放寬，可改成 return url；要嚴只留 CDN 就維持 None
+    # return url
+    return None
 
 def _is_cn_sensitive_model(model_name: str) -> bool:
     """中國系／易踩政治審查的 NVIDIA 路由模型；Mistral / Nemotron 不要進這裡。"""
@@ -11214,20 +11258,34 @@ async def on_message(message: discord.Message):
 
         # 🖼️ 本則附件／embed + 被回覆訊息的圖都要帶給模型
         def _image_urls_from_msg(msg: discord.Message) -> list[str]:
-            urls = []
+            urls: list[str] = []
+            seen: set[str] = set()
+
+            def _add(raw: str | None):
+                u = normalize_discord_image_url(raw)
+                if not u or u in seen:
+                    return
+                seen.add(u)
+                urls.append(u)
+
             for att in getattr(msg, "attachments", []) or []:
                 ct = (att.content_type or "")
                 name = (att.filename or "").lower()
-                if ct.startswith("image/") or name.endswith(
-                    (".png", ".jpg", ".jpeg", ".gif", ".webp")
+                if not (
+                    ct.startswith("image/")
+                    or name.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp"))
                 ):
-                    if att.url:
-                        urls.append(att.url)
+                    continue
+                # proxy_url 常比 url 好抓；都正規化後去重
+                _add(getattr(att, "proxy_url", None) or None)
+                _add(getattr(att, "url", None))
             for emb in getattr(msg, "embeds", []) or []:
                 if emb.image and emb.image.url:
-                    urls.append(emb.image.url)
+                    _add(emb.image.url)
+                    _add(getattr(emb.image, "proxy_url", None))
                 if emb.thumbnail and emb.thumbnail.url:
-                    urls.append(emb.thumbnail.url)
+                    _add(emb.thumbnail.url)
+                    _add(getattr(emb.thumbnail, "proxy_url", None))
             return urls
 
         image_urls: list[str] = _image_urls_from_msg(message)
