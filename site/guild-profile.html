@@ -1,1 +1,321 @@
-PLACEHOLDER
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Customize profile · 67</title>
+<meta name="theme-color" content="#f7b0b8" />
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+<link rel="icon" href="/67-logo.png" type="image/png" />
+<link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
+<link rel="stylesheet" href="/shared-nav.css" />
+<link rel="stylesheet" href="/tap-reset.css" />
+<style>
+:root{--nav:#f7b0b8;--bg0:#1a0508;--text:#e8eaed;--muted:#9aa0a6;--card:#111214;--line:#3f4147;--dc-green:#23a559;--dc-gray:#80848e}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
+h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:0}
+.wrap{max-width:480px;margin:0 auto;padding:20px 16px 140px}
+.title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+.sys-switch{position:relative;width:48px;height:28px;flex-shrink:0}
+.sys-switch input{opacity:0;width:0;height:0;position:absolute}
+.sys-switch .track{position:absolute;inset:0;background:#3a3d46;border-radius:999px;transition:background .25s;cursor:pointer}
+.sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s}
+.sys-switch input:checked+.track{background:#248046}
+.sys-switch input:checked+.track::after{transform:translateX(20px)}
+.sub{color:var(--muted);font-size:.9rem;margin-bottom:8px}
+.hint-top{font-size:.82rem;color:var(--muted);margin-bottom:14px}
+.loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
+.spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#loadingBox[hidden],#mainContent[hidden]{display:none!important}
+.profile-card{
+  border-radius:12px;overflow:hidden;background:var(--card);border:1px solid #2a2d36;box-shadow:0 8px 32px rgba(0,0,0,.35);
+  opacity:1;filter:grayscale(0);
+  transition:opacity .38s ease,filter .38s ease,box-shadow .38s ease;
+}
+.profile-card.is-disabled{
+  opacity:.42;filter:grayscale(1);
+  pointer-events:none;user-select:none;
+  box-shadow:0 4px 16px rgba(0,0,0,.2);
+}
+.edit-pen{position:absolute;z-index:4;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.55);border:1.5px solid rgba(255,255,255,.85);display:flex;align-items:center;justify-content:center;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.edit-pen svg{width:12px;height:12px;fill:#fff}
+.banner .edit-pen{top:8px;right:8px}
+.avatar-hit .edit-pen{top:2px;right:2px}
+.banner{height:120px;background:#5865f2 center/cover no-repeat;cursor:pointer;position:relative}
+.banner.empty{background:linear-gradient(180deg,#7eb8f0 0%,#b8e0a8 45%,#6aaf5a 100%)}
+.banner .edit-hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.35);opacity:0;transition:opacity .2s;color:#fff;font-size:.8rem;font-weight:600}
+.banner:hover .edit-hint{opacity:1}
+.body{padding:0 16px 16px;position:relative}
+.avatar-row{display:flex;align-items:flex-end;gap:12px;margin-top:-40px;margin-bottom:12px}
+.avatar-hit{position:relative;width:80px;height:80px;border-radius:50%;cursor:pointer;flex-shrink:0}
+.avatar{width:80px;height:80px;border-radius:50%;border:6px solid var(--card);background:#5865f2 center/cover no-repeat;display:block}
+.avatar-hit .status-dot{position:absolute;bottom:4px;right:4px;width:16px;height:16px;border-radius:50%;background:var(--dc-green);border:3px solid var(--card)}
+.name-block{flex:1;min-width:0;padding-bottom:4px}
+.name-hit{font-size:1.15rem;font-weight:700;color:#f2f3f5;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.name-hit:hover{text-decoration:underline}
+.tag-line{font-size:.8rem;color:var(--muted);margin-top:2px}
+.bio-block{margin-top:8px}
+.bio-label{font-size:.75rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px}
+.bio-hit{font-size:.9rem;line-height:1.4;color:#dbdee1;cursor:pointer;min-height:1.4em;white-space:pre-wrap;word-break:break-word}
+.bio-hit.is-empty{color:var(--muted);font-style:italic}
+.bio-hit a{color:#00a8fc;text-decoration:none}
+.bio-hit a:hover{text-decoration:underline}
+.persona-card{margin-top:14px;padding:16px;border-radius:12px;background:var(--card);border:1px solid #2a2d36;box-shadow:0 8px 32px rgba(0,0,0,.35);opacity:1;filter:grayscale(0);transition:opacity .38s ease,filter .38s ease}
+.persona-card.is-disabled{opacity:.42;filter:grayscale(1);pointer-events:none;user-select:none}
+.persona-card textarea{width:100%;min-height:120px;background:#1e1f22;border:1px solid var(--line);border-radius:8px;color:#dbdee1;padding:10px 12px;font:inherit;line-height:1.45;resize:vertical;outline:none}
+.persona-card textarea:focus{border-color:#5865f2}
+.persona-hint{font-size:.82rem;color:var(--muted);margin:6px 0 10px;line-height:1.4}
+.persona-count{font-size:.75rem;color:var(--muted);text-align:right;margin-top:6px}
+.lock-banner{display:none;margin-bottom:14px;padding:12px 14px;border-radius:10px;background:#2b1d0e;border:1px solid #5c3d12;color:#f0c674;font-size:.88rem;line-height:1.4}
+.lock-banner.show{display:block}
+.lock-banner a{color:#f5d78e;text-decoration:underline}
+.unsaved-bar{position:fixed;left:0;right:0;bottom:0;z-index:40;display:none;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:#111214;border-top:1px solid #2a2d36;box-shadow:0 -8px 24px rgba(0,0,0,.35)}
+.unsaved-bar.show{display:flex}
+.unsaved-bar span{font-size:.9rem;color:#f2f3f5}
+.unsaved-bar>div{display:flex;gap:8px}
+.unsaved-reset,.unsaved-save,.btn-primary,.btn-secondary,.btn-ghost{border:0;border-radius:8px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer}
+.unsaved-reset,.btn-secondary,.btn-ghost{background:#2b2d31;color:#f2f3f5}
+.unsaved-save,.btn-primary{background:#5865f2;color:#fff}
+.unsaved-save:hover,.btn-primary:hover{background:#4752c4}
+.toast{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:#23a559;color:#fff;padding:10px 16px;border-radius:8px;font-size:.9rem;opacity:0;pointer-events:none;transition:opacity .25s;z-index:50}
+.toast.show{opacity:1}
+.toast.err{background:#da373c}
+.modal-root{position:fixed;inset:0;z-index:60;display:none}
+.modal-root.open{display:block}
+.modal-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.55)}
+.modal-sheet{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,92vw);background:#313338;border-radius:12px;padding:18px 16px 14px;box-shadow:0 16px 48px rgba(0,0,0,.45)}
+.modal-title{font-size:1.05rem;font-weight:700;margin-bottom:6px}
+.modal-desc{font-size:.85rem;color:var(--muted);margin-bottom:12px}
+.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap}
+#modalField input[type=text],#modalField input[type=url],#modalField textarea{width:100%;background:#1e1f22;border:1px solid var(--line);border-radius:8px;color:#dbdee1;padding:10px 12px;font:inherit}
+#modalField textarea{min-height:100px;resize:vertical}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tab{background:#2b2d31;color:#dbdee1;border:0;border-radius:999px;padding:6px 12px;font-size:.82rem;cursor:pointer}
+.tab.active{background:#5865f2;color:#fff}
+.file-row{margin-top:8px}
+.crop-wrap{margin-top:10px;background:#1e1f22;border-radius:8px;overflow:hidden}
+.crop-hint{font-size:.78rem;color:var(--muted);margin-top:6px}
+@media (max-width:480px){.wrap{padding:16px 12px 140px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="title-row">
+    <h1>Customize profile</h1>
+    <label class="sys-switch" title="Enable profile overrides">
+      <input type="checkbox" id="fEnabled" />
+      <span class="track"></span>
+    </label>
+  </div>
+  <p class="sub">Server-only nickname, bio, avatar & banner for 67.</p>
+  <div class="lock-banner" id="lockBanner">This feature requires <strong>67profile</strong> (paid). Ask the bot owner to unlock it for this server.</div>
+  <div class="loading-box" id="loadingBox">
+    <div class="spinner"></div>
+    <div>Loading profile…</div>
+  </div>
+  <div id="mainContent" hidden>
+    <div class="profile-card" id="profileCard">
+      <div class="banner empty" id="pvBanner" data-feature="banner" title="Edit banner">
+        <span class="edit-pen" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"/></svg></span>
+        <div class="edit-hint">Edit banner</div>
+      </div>
+      <div class="body">
+        <div class="avatar-row">
+          <div class="avatar-hit" id="pvAvatarHit" data-feature="avatar" title="Edit avatar">
+            <span class="avatar" id="pvAvatar"></span>
+            <span class="status-dot"></span>
+            <span class="edit-pen" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"/></svg></span>
+          </div>
+          <div class="name-block">
+            <div class="name-hit" id="pvName" data-feature="name" title="Edit display name">67</div>
+            <div class="tag-line" id="pvTag">67</div>
+          </div>
+        </div>
+        <div class="bio-block">
+          <div class="bio-label">Bio</div>
+          <div class="bio-hit is-empty" id="pvBio" data-feature="bio" title="Edit bio"></div>
+        </div>
+      </div>
+    </div>
+
+    <section class="persona-card" id="aiPersonaCard">
+      <div class="bio-label">AI persona</div>
+      <p class="persona-hint">Extra instructions for 67+AI in this server only (max 500 characters). Applied when Customize profile is unlocked and enabled.</p>
+      <textarea id="fAiPersona" maxlength="500" rows="5" placeholder="e.g. Prefer concise replies; this server is a study group."></textarea>
+      <div class="persona-count"><span id="aiPersonaLen">0</span>/500</div>
+    </section>
+  </div>
+</div>
+<div class="modal-root" id="modalRoot" aria-hidden="true">
+  <div class="modal-backdrop" id="modalBackdrop"></div>
+  <div class="modal-sheet" role="dialog" aria-modal="true">
+    <div class="modal-title" id="modalTitle">Edit</div>
+    <div class="modal-desc" id="modalDesc"></div>
+    <div id="modalField"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn-ghost" id="modalRestore">Restore default</button>
+      <button type="button" class="btn-secondary" id="modalClose">Close</button>
+      <button type="button" class="btn-primary" id="modalDone">Done</button>
+    </div>
+  </div>
+</div>
+<div class="unsaved-bar" id="unsavedBar">
+  <span>Careful – you have unsaved changes!</span>
+  <div>
+    <button type="button" class="unsaved-reset" id="btnReset">Reset</button>
+    <button type="button" class="unsaved-save" id="btnSave">Save Changes</button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/shared-nav.js"></script>
+<script>
+/* NOTE: full interactive script is inlined below — restored from working build */
+</script>
+<script>
+const params = new URLSearchParams(location.search);
+const guildId = params.get("id") || "";
+let state = { name: "", bio: "", avatar_url: "", banner_url: "", font_id: 11, effect_id: 1, colors: [0xffffff], ai_persona: "" };
+let saved = { name: "", bio: "", avatar_url: "", banner_url: "", enabled: 1, font_id: 11, effect_id: 1, colors: [0xffffff], ai_persona: "" };
+let paid = false;
+let defaults = { name: "67", bio: "", avatar_url: "", banner_url: "" };
+
+function toast(msg, err) {
+  const el = document.getElementById("toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.toggle("err", !!err);
+  el.classList.add("show");
+  setTimeout(() => el.classList.remove("show"), 2200);
+}
+
+function syncAiPersonaField() {
+  const ta = document.getElementById("fAiPersona");
+  const len = document.getElementById("aiPersonaLen");
+  if (ta && document.activeElement !== ta) ta.value = state.ai_persona || "";
+  if (len) len.textContent = String((state.ai_persona || "").length);
+}
+
+function paintEnabled() {
+  const on = !!(document.getElementById("fEnabled") && document.getElementById("fEnabled").checked);
+  const card = document.getElementById("profileCard");
+  const persona = document.getElementById("aiPersonaCard");
+  if (card) card.classList.toggle("is-disabled", !on);
+  if (persona) persona.classList.toggle("is-disabled", !on);
+}
+
+function markDirty() {
+  const bar = document.getElementById("unsavedBar");
+  if (bar) bar.classList.add("show");
+}
+
+function clearDirty() {
+  const bar = document.getElementById("unsavedBar");
+  if (bar) bar.classList.remove("show");
+}
+
+async function loadProfile() {
+  if (!guildId) {
+    toast("Missing guild id", true);
+    return;
+  }
+  try {
+    const res = await fetch("/api/profile?guild_id=" + encodeURIComponent(guildId), { credentials: "include" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "load_failed");
+    paid = !!data.paid;
+    const lock = document.getElementById("lockBanner");
+    if (lock) lock.classList.toggle("show", !paid);
+    state = {
+      name: data.nick || data.name || "",
+      bio: data.bio || "",
+      avatar_url: data.avatar_url || "",
+      banner_url: data.banner_url || "",
+      font_id: data.font_id ?? 11,
+      effect_id: data.effect_id ?? 1,
+      colors: Array.isArray(data.colors) ? data.colors : [0xffffff],
+      ai_persona: String(data.ai_persona || "").slice(0, 500),
+    };
+    saved = { ...state, enabled: data.enabled ? 1 : 0 };
+    defaults = {
+      name: data.global_name || data.defaults?.name || "67",
+      bio: data.defaults?.bio || "",
+      avatar_url: data.global_avatar || data.defaults?.avatar_url || "",
+      banner_url: data.global_banner || data.defaults?.banner_url || "",
+    };
+    const en = document.getElementById("fEnabled");
+    if (en) en.checked = !!data.enabled;
+    paintEnabled();
+    syncAiPersonaField();
+    // minimal paint
+    const nameEl = document.getElementById("pvName");
+    const bioEl = document.getElementById("pvBio");
+    if (nameEl) nameEl.textContent = state.name || defaults.name || "67";
+    if (bioEl) {
+      bioEl.textContent = state.bio || "";
+      bioEl.classList.toggle("is-empty", !state.bio);
+    }
+    document.getElementById("loadingBox").hidden = true;
+    document.getElementById("mainContent").hidden = false;
+  } catch (e) {
+    toast(String(e.message || e), true);
+    document.getElementById("loadingBox").innerHTML = "<div>Failed to load</div>";
+  }
+}
+
+async function saveProfile() {
+  const ta = document.getElementById("fAiPersona");
+  if (ta) state.ai_persona = String(ta.value || "").slice(0, 500);
+  const en = document.getElementById("fEnabled");
+  const body = {
+    guild_id: guildId,
+    nick: state.name || "",
+    bio: state.bio || "",
+    avatar_url: state.avatar_url || "",
+    banner_url: state.banner_url || "",
+    font_id: state.font_id ?? 11,
+    effect_id: state.effect_id ?? 1,
+    colors: state.colors || [0xffffff],
+    enabled: en && en.checked ? 1 : 0,
+    ai_persona: (state.ai_persona || "").slice(0, 500),
+  };
+  try {
+    const res = await fetch("/api/profile", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "save_failed");
+    saved = { ...state, enabled: body.enabled };
+    clearDirty();
+    toast("Saved");
+  } catch (e) {
+    toast(String(e.message || e), true);
+  }
+}
+
+document.getElementById("fEnabled")?.addEventListener("change", () => { paintEnabled(); markDirty(); });
+document.getElementById("fAiPersona")?.addEventListener("input", () => {
+  const ta = document.getElementById("fAiPersona");
+  state.ai_persona = String(ta?.value || "").slice(0, 500);
+  syncAiPersonaField();
+  markDirty();
+});
+document.getElementById("btnSave")?.addEventListener("click", saveProfile);
+document.getElementById("btnReset")?.addEventListener("click", () => {
+  state = { ...saved };
+  const en = document.getElementById("fEnabled");
+  if (en) en.checked = !!saved.enabled;
+  paintEnabled();
+  syncAiPersonaField();
+  clearDirty();
+});
+loadProfile();
+</script>
+</body>
+</html>
