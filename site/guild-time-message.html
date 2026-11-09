@@ -37,9 +37,9 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .sched-title{display:flex;align-items:center;gap:8px;font-family:Chillax,system-ui,sans-serif;font-size:1rem;font-weight:700;color:#fff;line-height:1.3;margin:0;padding:0}
 .sched-title .material-symbols-outlined{color:var(--nav);font-size:20px}
 .sec-desc{margin-top:5px;font-size:.84rem;color:var(--muted);line-height:1.45}
-.btn-add{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;flex:0 0 42px;border:1px solid rgba(247,176,184,.35);border-radius:12px;background:rgba(247,176,184,.1);color:var(--nav);font:inherit;font-size:1.8rem;font-weight:400;line-height:1;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .15s ease}
-.btn-add:hover{background:rgba(247,176,184,.18);border-color:var(--nav)}
-.btn-add:active{transform:scale(.96)}
+.add-toggle{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;flex:0 0 42px;border:1px solid rgba(247,176,184,.35);border-radius:12px;background:rgba(247,176,184,.1);color:var(--nav);font:inherit;font-size:1.8rem;font-weight:400;line-height:1;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .15s ease}
+.add-toggle:hover{background:rgba(247,176,184,.18);border-color:var(--nav)}
+.add-toggle:active{transform:scale(.96)}
 .list{display:flex;flex-direction:column;gap:10px}
 .item{display:flex;align-items:center;gap:10px;padding:12px;background:#12151a;border:1px solid #2f333c;border-radius:12px}
 .item-body{flex:1;min-width:0}
@@ -102,7 +102,7 @@ body.modal-open{overflow:hidden}
           <h2 class="sched-title" id="secScheduled"><span class="material-symbols-outlined" aria-hidden="true">schedule</span>Scheduled</h2>
           <p class="sec-desc">Create and manage scheduled messages.</p>
         </div>
-        <button type="button" class="btn-add" id="btnAdd" aria-label="Add schedule">+</button>
+        <button type="button" class="add-toggle" id="btnAdd" aria-label="Add schedule">+</button>
       </div>
       <div class="list" id="list"></div>
     </div>
