@@ -222,7 +222,7 @@ function buildStylePickers() {
     fg.innerHTML = fonts.map(f => {
       const active = (draft.font_id || 11) === f.id ? " active" : "";
       const css = FONT_CSS[f.id] || FONT_CSS[11];
-      return `<button type="button" class="style-tile font-tile${active}" data-font="${f.id}" style="font-family:${css}"><span class="tip">${f.label}</span>Aa</button>`;
+      return `<button type="button" class="style-tile font-tile${active}" data-font="${f.id}" style="font-family:${css}"><span class="tip">${f.label}</span>Gg</button>`;
     }).join("");
     fg.querySelectorAll("[data-font]").forEach(btn => btn.addEventListener("click", () => {
       draft.font_id = Number(btn.getAttribute("data-font"));
