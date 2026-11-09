@@ -46,7 +46,8 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .item-msg{font-weight:600;color:#fff;font-size:.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .item-meta{font-size:.8rem;color:var(--muted);margin-top:4px}
 .item-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
-.item-action{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 9px;border:1px solid transparent;border-radius:9px;font:inherit;font-size:.76rem;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease}
+.item-action{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;border:1px solid transparent;border-radius:10px;font:inherit;line-height:1;white-space:nowrap;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease}
+.item-action .material-symbols-outlined{font-size:20px}
 .item-edit{border-color:rgba(247,176,184,.25);background:rgba(247,176,184,.08);color:#f4bdc3}
 .item-edit:hover{background:rgba(247,176,184,.16);border-color:rgba(247,176,184,.5)}
 .item-del{border-color:rgba(255,120,140,.2);background:rgba(255,120,140,.08);color:#ff9aaa}
@@ -54,7 +55,7 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .empty{color:var(--muted);font-size:.9rem;padding:0;margin:0;line-height:1.4;text-align:left}
 .modal-root{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:20px 16px;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s ease,visibility .18s ease}
 .modal-root.open{opacity:1;visibility:visible;pointer-events:auto}
-.modal-backdrop{position:absolute;inset:0;z-index:0;background:rgba(10,2,4,.62);opacity:0;-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0);transition:opacity .18s ease,backdrop-filter .18s ease,-webkit-backdrop-filter .18s ease}
+.modal-backdrop{position:absolute;inset:0;z-index:0;background:rgba(10,2,4,.62);opacity:0;-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0);transition:opacity .22s cubic-bezier(.2,.8,.2,1),backdrop-filter .22s cubic-bezier(.2,.8,.2,1),-webkit-backdrop-filter .22s cubic-bezier(.2,.8,.2,1)}
 .modal-root.open .modal-backdrop{opacity:1;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
 .modal-sheet{position:relative;z-index:1;width:min(460px,100%);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:0 20px 64px rgba(0,0,0,.5);transform:translateY(16px) scale(.97);opacity:0;transition:transform .22s cubic-bezier(.2,.8,.2,1),opacity .18s ease;max-height:calc(100dvh - 40px);overflow:auto}
 .modal-root.open .modal-sheet{transform:translateY(0) scale(1);opacity:1}
@@ -80,7 +81,7 @@ body.modal-open{overflow:hidden}
 .toast{position:fixed;bottom:calc(88px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;padding:10px 16px;border-radius:10px;font-size:.9rem;display:none;z-index:300;max-width:min(90%,420px)}
 .toast.show{display:block}.toast.err{background:#2a1a1e;border-color:#5a3038;color:#ffb0b8}
 
-@media(max-width:520px){.wrap{padding:20px 14px 150px}.sched-card{padding:15px}.item{gap:8px;padding:9px}.item-actions{gap:5px}.item-action{min-height:34px;padding:0 8px;font-size:.72rem}.modal-root{padding:14px}.modal-sheet{padding:16px;max-height:calc(100dvh - 28px)}.unsaved-bar{align-items:stretch;flex-direction:column;gap:8px}.unsaved-bar>div{display:flex;justify-content:flex-end}}
+@media(max-width:520px){.wrap{padding:20px 14px 150px}.sched-card{padding:15px}.item{gap:8px;padding:9px}.item-actions{gap:5px}.item-action{width:34px;height:34px}.item-action .material-symbols-outlined{font-size:18px}.modal-root{padding:14px}.modal-sheet{padding:16px;max-height:calc(100dvh - 28px)}.unsaved-bar{align-items:stretch;flex-direction:column;gap:8px}.unsaved-bar>div{display:flex;justify-content:flex-end}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01ms!important}}
 </style>
 </head>
@@ -114,6 +115,16 @@ body.modal-open{overflow:hidden}
     <div class="modal-title" id="editTitle">Add schedule</div>
     <label class="field-label" for="f-time">Time</label>
     <input type="time" id="f-time" step="60" />
+    <label class="field-label" for="f-tz">Timezone</label>
+    <select id="f-tz">
+      <option value="0">UTC+0 (GMT)</option>
+      <option value="8">UTC+8 (Taiwan / China / HK / SG)</option>
+      <option value="9">UTC+9 (Japan / Korea)</option>
+      <option value="7">UTC+7 (Thailand / Vietnam)</option>
+      <option value="1">UTC+1 (CET)</option>
+      <option value="-5">UTC-5 (US Eastern)</option>
+      <option value="-8">UTC-8 (US Pacific)</option>
+    </select>
     <label class="field-label" for="f-channel">Channel</label>
     <select id="f-channel"><option value="">Loading…</option></select>
     <label class="field-label" for="f-message">Message</label>
@@ -150,7 +161,12 @@ const guildId=params.get("id")||"";
 const guildName=params.get("name")||"Server";
 const guildIcon=params.get("icon")||"";
 let items=[];let savedItems=[];let enabled=1;let savedEnabled=1;let channels=[];let editIndex=-1;let delIndex=-1;
-const tzLabel=(function(){try{const off=-new Date().getTimezoneOffset()/60;const s=(off>=0?"+":"")+off;return "GMT"+s;}catch(e){return "local";}})();
+const TZ_OPTIONS=[{v:0,l:"UTC+0 (GMT)"},{v:8,l:"UTC+8 (Taiwan / China / HK / SG)"},{v:9,l:"UTC+9 (Japan / Korea)"},{v:7,l:"UTC+7 (Thailand / Vietnam)"},{v:1,l:"UTC+1 (CET)"},{v:-5,l:"UTC-5 (US Eastern)"},{v:-8,l:"UTC-8 (US Pacific)"}];
+function tzOffsetFromDevice(){try{const off=Math.round(-new Date().getTimezoneOffset()/60);return TZ_OPTIONS.some(o=>o.v===off)?off:0;}catch(e){return 0;}}
+function toUtc(hhmm,off){const m=String(hhmm||"").match(/^(\d{2}):(\d{2})$/);if(!m)return"";let h=Number(m[1])-Number(off);h=((h%24)+24)%24;return (h<10?"0":"")+h+":"+m[2];}
+function fromUtc(hhmm,off){const m=String(hhmm||"").match(/^(\d{2}):(\d{2})$/);if(!m)return"";let h=Number(m[1])+Number(off);h=((h%24)+24)%24;return (h<10?"0":"")+h+":"+m[2];}
+function itemTz(r){const off=Number(r&&r.tz);return (r&&r.tz!=null&&r.tz!==""&&!isNaN(off))?off:0;}
+function tzShort(off){return "UTC"+(Number(off)>=0?"+":"")+Number(off);}
 function toast(msg,err){const t=document.getElementById("toast");t.textContent=msg;t.classList.toggle("err",!!err);t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2600);}
 function snap(){return JSON.stringify({enabled,items});}
 function isDirty(){return snap()!==JSON.stringify({enabled:savedEnabled,items:savedItems});}
@@ -159,16 +175,16 @@ function paintEnabled(){document.getElementById("sysEnabled").checked=Number(ena
 function channelLabel(id){const c=channels.find(x=>String(x.id)===String(id));return c?("#"+c.name):("#"+id);}
 function truncate(s,n){s=String(s||"");return s.length>n?s.slice(0,n-1)+"…":s;}
 function normalizeTime(t){t=String(t||"").trim();let m=t.match(/^(\d{1,2}):(\d{2})/);if(!m)return"";const h=Number(m[1]),min=Number(m[2]);if(h<0||h>23||min<0||min>59)return"";return (h<10?"0":"")+h+":"+(min<10?"0":"")+min;}
-function render(){const list=document.getElementById("list");list.innerHTML="";if(!items.length){list.innerHTML='<p class="empty">No schedules yet</p>';}else{items.forEach((r,i)=>{const div=document.createElement("div");div.className="item";div.innerHTML='<div class="item-body"><div class="item-msg"></div><div class="item-meta"></div></div><div class="item-actions"><button type="button" class="item-action item-edit" data-edit="'+i+'" aria-label="Edit schedule">Edit</button><button type="button" class="item-action item-del" data-del="'+i+'" aria-label="Delete schedule">Delete</button></div>';div.querySelector(".item-msg").textContent=truncate(r.message,28);div.querySelector(".item-meta").textContent=(r.time||"??:??")+" "+tzLabel+"  |  "+channelLabel(r.channel_id);list.appendChild(div);});}paintEnabled();updateBar();}
+function render(){const list=document.getElementById("list");list.innerHTML="";if(!items.length){list.innerHTML='<p class="empty">No schedules yet</p>';}else{items.forEach((r,i)=>{const div=document.createElement("div");div.className="item";div.innerHTML='<div class="item-body"><div class="item-msg"></div><div class="item-meta"></div></div><div class="item-actions"><button type="button" class="item-action item-edit" data-edit="'+i+'" aria-label="Edit schedule"><span class="material-symbols-outlined" aria-hidden="true">edit</span></button><button type="button" class="item-action item-del" data-del="'+i+'" aria-label="Delete schedule"><span class="material-symbols-outlined" aria-hidden="true">delete</span></button></div>';div.querySelector(".item-msg").textContent=truncate(r.message,28);const off=itemTz(r);const metaT=r.time?fromUtc(r.time,off):"??:??";div.querySelector(".item-meta").textContent=metaT+" "+(r.tz!=null&&r.tz!==""?tzShort(off):"UTC")+"  |  "+channelLabel(r.channel_id);list.appendChild(div);});}paintEnabled();updateBar();}
 function openModal(rootId){const root=document.getElementById(rootId);root.classList.add("open");root.setAttribute("aria-hidden","false");document.body.classList.add("modal-open");}
 function closeModal(rootId){const root=document.getElementById(rootId);root.classList.remove("open");root.setAttribute("aria-hidden","true");if(!document.getElementById("editModal").classList.contains("open")&&!document.getElementById("delModal").classList.contains("open")){document.body.classList.remove("modal-open");}}
-function openEdit(index){editIndex=index;const isNew=index<0;document.getElementById("editTitle").textContent=isNew?"Add schedule":"Edit schedule";const r=isNew?{time:"",channel_id:"",message:""}:items[index];document.getElementById("f-time").value=r.time||"";document.getElementById("f-message").value=r.message||"";const sel=document.getElementById("f-channel");if(r.channel_id){let found=false;for(const o of sel.options){if(o.value===String(r.channel_id)){found=true;break;}}sel.value=found?String(r.channel_id):"";}else sel.value="";openModal("editModal");}
+function openEdit(index){editIndex=index;const isNew=index<0;document.getElementById("editTitle").textContent=isNew?"Add schedule":"Edit schedule";const r=isNew?{time:"",channel_id:"",message:""}:items[index];const off=isNew?tzOffsetFromDevice():itemTz(r);document.getElementById("f-time").value=r.time?fromUtc(r.time,off):"";document.getElementById("f-message").value=r.message||"";const tzSel=document.getElementById("f-tz");tzSel.value=String(off);if(!tzSel.value)tzSel.value="0";const sel=document.getElementById("f-channel");if(r.channel_id){let found=false;for(const o of sel.options){if(o.value===String(r.channel_id)){found=true;break;}}sel.value=found?String(r.channel_id):"";}else sel.value="";openModal("editModal");}
 function fillChannelSelect(){const sel=document.getElementById("f-channel");sel.innerHTML="";if(!channels.length){sel.innerHTML='<option value="">No text channels</option>';return;}sel.innerHTML='<option value="">Select channel…</option>';channels.forEach(c=>{const o=document.createElement("option");o.value=c.id;o.textContent="#"+c.name;sel.appendChild(o);});}
 document.getElementById("list").addEventListener("click",e=>{const ed=e.target.closest("[data-edit]");if(ed){openEdit(Number(ed.getAttribute("data-edit")));return;}const del=e.target.closest("[data-del]");if(del){delIndex=Number(del.getAttribute("data-del"));const r=items[delIndex];document.getElementById("delHint").textContent="Remove “"+truncate(r&&r.message,40)+"”? Unsaved until you press Save.";openModal("delModal");}});
 document.getElementById("btnAdd").onclick=()=>{if(!enabled){toast("Turn on Time message first",true);return;}openEdit(-1);};
 document.getElementById("editCancel").onclick=()=>closeModal("editModal");
 document.getElementById("editBackdrop").onclick=()=>closeModal("editModal");
-document.getElementById("editDone").onclick=()=>{const time=normalizeTime(document.getElementById("f-time").value);const channel_id=document.getElementById("f-channel").value.trim();const message=document.getElementById("f-message").value.trim();if(!time){toast("Pick a valid time",true);return;}if(!channel_id){toast("Pick a channel",true);return;}if(!message){toast("Message required",true);return;}const row={time,channel_id,message};if(editIndex>=0)items[editIndex]=row;else items.push(row);closeModal("editModal");render();};
+document.getElementById("editDone").onclick=()=>{const localTime=normalizeTime(document.getElementById("f-time").value);const tz=String(document.getElementById("f-tz").value||"0");const time=localTime?toUtc(localTime,Number(tz)):"";const channel_id=document.getElementById("f-channel").value.trim();const message=document.getElementById("f-message").value.trim();if(!time){toast("Pick a valid time",true);return;}if(!channel_id){toast("Pick a channel",true);return;}if(!message){toast("Message required",true);return;}const row={time,channel_id,message,tz};if(editIndex>=0)items[editIndex]=row;else items.push(row);closeModal("editModal");render();};
 document.getElementById("delCancel").onclick=()=>closeModal("delModal");
 document.getElementById("delBackdrop").onclick=()=>closeModal("delModal");
 document.getElementById("delConfirm").onclick=()=>{if(delIndex>=0){items.splice(delIndex,1);delIndex=-1;}closeModal("delModal");render();};

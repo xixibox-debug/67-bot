@@ -94,6 +94,12 @@ export async function onRequestPost(context) {
       time: String(r.time || "").trim().slice(0, 8),
       channel_id: String(r.channel_id || "").trim().slice(0, 32),
       message: String(r.message || "").trim().slice(0, 2000),
+      tz:
+        /^-?\d{1,2}$/.test(String(r.tz ?? "").trim()) &&
+        Number(r.tz) >= -12 &&
+        Number(r.tz) <= 14
+          ? String(r.tz).trim()
+          : "",
     }))
     .filter((r) => r.time && r.channel_id && r.message);
 
