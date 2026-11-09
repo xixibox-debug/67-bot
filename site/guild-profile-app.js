@@ -1,0 +1,472 @@
+const params = new URLSearchParams(location.search);
+const guildId = params.get("id") || "";
+const guildName = params.get("name") || "Server";
+const guildIcon = params.get("icon") || "";
+const CDN = ["cdn.discordapp.com", "media.discordapp.net", "cdn.discord.com"];
+const FALLBACK_FONTS = [
+  { id: 11, label: "GG Sans (default)" },
+  { id: 1, label: "Bangers" },
+  { id: 2, label: "Bio Rhyme" },
+  { id: 3, label: "Cherry Bomb" },
+  { id: 4, label: "Chicle" },
+  { id: 5, label: "Compagnon" },
+  { id: 6, label: "Museo Moderno" },
+  { id: 7, label: "Neo-Castel" },
+  { id: 8, label: "Pixelify" },
+  { id: 9, label: "Ribes" },
+  { id: 10, label: "Sinistre" },
+  { id: 12, label: "Zilla Slab" },
+];
+const FALLBACK_EFFECTS = [
+  { id: 1, label: "Solid" },
+  { id: 2, label: "Gradient" },
+  { id: 3, label: "Neon" },
+  { id: 4, label: "Toon" },
+  { id: 5, label: "Pop" },
+  { id: 6, label: "Glow" },
+];
+const FONT_CSS = {
+  11: "GG Sans, Ubuntu, system-ui, sans-serif",
+  1: "Bangers, system-ui, sans-serif",
+  2: "BioRhyme, serif",
+  3: "'Cherry Bomb One', system-ui, sans-serif",
+  4: "Chicle, system-ui, sans-serif",
+  5: "'Courier Prime', ui-monospace, monospace",
+  6: "MuseoModerno, system-ui, sans-serif",
+  7: "'Pirata One', system-ui, sans-serif",
+  8: "'Pixelify Sans', system-ui, sans-serif",
+  9: "'Rubik Mono One', system-ui, sans-serif",
+  10: "'Metal Mania', system-ui, sans-serif",
+  12: "'Zilla Slab', serif",
+};
+const SWATCHES = [0xffffff, 0x000000, 0xed4245, 0xfee75c, 0x57f287, 0x5865f2, 0xeb459e, 0xf47b67, 0x00a8fc, 0x9b59b6];
+
+let state = { name: "", bio: "", avatar_url: "", banner_url: "", enabled: 0, font_id: 11, effect_id: 1, colors: [0xffffff] };
+let saved = { ...state };
+let defaults = { name: "67", bio: "", avatar_url: "", banner_url: "", font_id: 11, effect_id: 1, colors: [0xffffff] };
+let fonts = FALLBACK_FONTS.slice();
+let effects = FALLBACK_EFFECTS.slice();
+let paid = false;
+let botUsername = "67";
+let botDiscriminator = "0";
+let modalFeature = null;
+let draft = {};
+let cropImg = null;
+let cropOff = { x: 0, y: 0 };
+let cropDrag = null;
+
+function $(id) { return document.getElementById(id); }
+function toast(msg, err) {
+  const el = $("toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.toggle("err", !!err);
+  el.classList.add("show");
+  setTimeout(() => el.classList.remove("show"), 2400);
+}
+function isDirty() {
+  return JSON.stringify({
+    name: state.name, bio: state.bio, avatar_url: state.avatar_url, banner_url: state.banner_url,
+    enabled: state.enabled, font_id: state.font_id, effect_id: state.effect_id, colors: state.colors
+  }) !== JSON.stringify({
+    name: saved.name, bio: saved.bio, avatar_url: saved.avatar_url, banner_url: saved.banner_url,
+    enabled: saved.enabled, font_id: saved.font_id, effect_id: saved.effect_id, colors: saved.colors
+  });
+}
+function updateUnsaved() {
+  const bar = $("unsavedBar");
+  if (!bar) return;
+  bar.classList.toggle("show", isDirty());
+}
+function paintEnabled() {
+  const on = !!state.enabled;
+  const card = $("profileCard");
+  if (card) card.classList.toggle("is-disabled", !on);
+  const sw = $("sysEnabled");
+  if (sw) sw.checked = on;
+}
+function hexColor(n) {
+  return "#" + (Number(n) & 0xffffff).toString(16).padStart(6, "0");
+}
+function applyNameStyle(el) {
+  if (!el) return;
+  const fid = state.font_id || 11;
+  const eid = state.effect_id || 1;
+  const cols = Array.isArray(state.colors) && state.colors.length ? state.colors : [0xffffff];
+  el.style.fontFamily = FONT_CSS[fid] || FONT_CSS[11];
+  el.style.textShadow = "none";
+  el.style.webkitTextStroke = "";
+  if (eid === 2 && cols.length >= 2) {
+    el.style.backgroundImage = `linear-gradient(90deg, ${hexColor(cols[0])}, ${hexColor(cols[1])})`;
+    el.style.webkitBackgroundClip = "text";
+    el.style.backgroundClip = "text";
+    el.style.color = "transparent";
+  } else {
+    el.style.backgroundImage = "none";
+    el.style.webkitBackgroundClip = "unset";
+    el.style.backgroundClip = "unset";
+    el.style.color = hexColor(cols[0] || 0xffffff);
+    if (eid === 3) el.style.textShadow = `0 0 8px ${hexColor(cols[0])}, 0 0 16px ${hexColor(cols[0])}`;
+    if (eid === 6) el.style.textShadow = `0 0 12px ${hexColor(cols[0])}`;
+    if (eid === 4) el.style.webkitTextStroke = "1px rgba(0,0,0,.45)";
+  }
+}
+function formatBioHtml(raw) {
+  let t = String(raw || "");
+  t = t.replace(/&/g, "&").replace(/</g, "<").replace(/>/g, ">");
+  t = t.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  t = t.replace(/\*(.+?)\*/g, "<em>$1</em>");
+  t = t.replace(/(https?:\/\/[^\s<]+)/g, '<span class="bio-link">$1</span>');
+  t = t.replace(/\n/g, "<br>");
+  return t;
+}
+function renderPreview() {
+  const nameEl = $("pvName");
+  const bioEl = $("pvBio");
+  const av = $("pvAvatar");
+  const ban = $("pvBanner");
+  const tag = $("pvTag");
+  if (nameEl) {
+    nameEl.textContent = state.name || defaults.name || "67";
+    applyNameStyle(nameEl);
+  }
+  if (tag) tag.textContent = `${botUsername}${botDiscriminator && botDiscriminator !== "0" ? "#" + botDiscriminator : ""}`;
+  if (bioEl) {
+    const b = state.bio || "";
+    bioEl.classList.toggle("is-empty", !b);
+    bioEl.innerHTML = b ? formatBioHtml(b) : "Click to set bio";
+  }
+  if (av) av.src = state.avatar_url || defaults.avatar_url || "/67-logo.png";
+  if (ban) {
+    if (state.banner_url) {
+      ban.classList.remove("empty");
+      ban.style.backgroundImage = `url(${state.banner_url})`;
+    } else if (defaults.banner_url) {
+      ban.classList.remove("empty");
+      ban.style.backgroundImage = `url(${defaults.banner_url})`;
+    } else {
+      ban.classList.add("empty");
+      ban.style.backgroundImage = "";
+    }
+  }
+  paintEnabled();
+  updateUnsaved();
+}
+function openModal(feature) {
+  modalFeature = feature;
+  draft = { ...state };
+  const root = $("modalRoot");
+  const title = $("modalTitle");
+  const desc = $("modalDesc");
+  const field = $("modalField");
+  if (!root || !field) return;
+  if (feature === "name") {
+    title.textContent = "Edit display name";
+    desc.textContent = "Server nickname and display-name style.";
+    field.innerHTML = `<input type="text" id="modalInput" maxlength="32" value="" />
+      <div class="style-preview" id="stylePreview">Preview</div>
+      <div class="style-section-title">Font</div>
+      <div class="font-grid" id="fontGrid"></div>
+      <div class="style-divider"></div>
+      <div class="style-section-title">Effect</div>
+      <div class="effect-grid" id="effectGrid"></div>
+      <div class="style-divider"></div>
+      <div class="style-section-title">Color</div>
+      <div class="color-row" id="colorRow"></div>
+      <div class="swatches" id="swatches"></div>
+      <div class="custom-color">Custom <input type="color" id="customColor" /> <input type="text" id="customHex" maxlength="7" placeholder="#ffffff" /></div>
+      <p class="style-note">Gradient needs two colors. Style is applied when you save.</p>`;
+    const inp = $("modalInput");
+    if (inp) inp.value = draft.name || "";
+    buildStylePickers();
+    updateStylePreview();
+    inp && inp.addEventListener("input", () => { draft.name = inp.value; updateStylePreview(); });
+  } else if (feature === "bio") {
+    title.textContent = "Edit bio";
+    desc.textContent = "Up to 190 characters. **bold** *italic* supported.";
+    field.innerHTML = `<textarea class="bio-area" id="modalInput" maxlength="190"></textarea>`;
+    const inp = $("modalInput");
+    if (inp) inp.value = draft.bio || "";
+  } else if (feature === "avatar" || feature === "banner") {
+    title.textContent = feature === "avatar" ? "Edit avatar" : "Edit banner";
+    desc.textContent = "Paste a Discord CDN URL or upload an image.";
+    field.innerHTML = `<div class="tabs">
+        <button type="button" class="tab active" data-tab="url">Link</button>
+        <button type="button" class="tab" data-tab="upload">Upload</button>
+      </div>
+      <input type="url" id="modalInput" placeholder="https://cdn.discordapp.com/..." />
+      <div class="file-row" id="fileRow" hidden><input type="file" id="fileInput" accept="image/*" /></div>
+      <div class="crop-wrap" id="cropWrap"><canvas id="cropCanvas" width="400" height="240"></canvas></div>
+      <p class="crop-hint" id="cropHint" hidden>Drag to reposition</p>`;
+    const inp = $("modalInput");
+    if (inp) inp.value = feature === "avatar" ? (draft.avatar_url || "") : (draft.banner_url || "");
+    setupImageTabs(feature);
+  }
+  root.classList.add("open");
+  root.setAttribute("aria-hidden", "false");
+  document.body.classList.add("modal-open");
+}
+function closeModal() {
+  const root = $("modalRoot");
+  if (root) {
+    root.classList.remove("open");
+    root.setAttribute("aria-hidden", "true");
+  }
+  document.body.classList.remove("modal-open");
+  modalFeature = null;
+}
+function buildStylePickers() {
+  const fg = $("fontGrid");
+  const eg = $("effectGrid");
+  if (fg) {
+    fg.innerHTML = fonts.map(f => {
+      const active = (draft.font_id || 11) === f.id ? " active" : "";
+      const css = FONT_CSS[f.id] || FONT_CSS[11];
+      return `<button type="button" class="style-tile font-tile${active}" data-font="${f.id}" style="font-family:${css}"><span class="tip">${f.label}</span>Aa</button>`;
+    }).join("");
+    fg.querySelectorAll("[data-font]").forEach(btn => btn.addEventListener("click", () => {
+      draft.font_id = Number(btn.getAttribute("data-font"));
+      buildStylePickers(); updateStylePreview();
+    }));
+  }
+  if (eg) {
+    eg.innerHTML = effects.map(e => {
+      const active = (draft.effect_id || 1) === e.id ? " active" : "";
+      return `<button type="button" class="style-tile effect-tile${active}" data-effect="${e.id}"><span class="tip">${e.label}</span>${e.label}</button>`;
+    }).join("");
+    eg.querySelectorAll("[data-effect]").forEach(btn => btn.addEventListener("click", () => {
+      draft.effect_id = Number(btn.getAttribute("data-effect"));
+      if (draft.effect_id === 2 && (!draft.colors || draft.colors.length < 2))
+        draft.colors = [draft.colors?.[0] || 0xffffff, 0x5865f2];
+      buildStylePickers(); updateStylePreview();
+    }));
+  }
+  const row = $("colorRow");
+  const need = (draft.effect_id === 2) ? 2 : 1;
+  if (row) {
+    const cols = Array.isArray(draft.colors) ? draft.colors.slice() : [0xffffff];
+    while (cols.length < need) cols.push(0xffffff);
+    draft.colors = cols.slice(0, need);
+    row.innerHTML = draft.colors.map((c, i) =>
+      `<div class="color-slot-wrap"><button type="button" class="color-slot${i===0?" active":""}" data-slot="${i}" style="background:${hexColor(c)}"></button><div class="color-slot-label">${need>1?(i?"B":"A"):"Color"}</div></div>`
+    ).join("");
+    let activeSlot = 0;
+    row.querySelectorAll("[data-slot]").forEach(btn => btn.addEventListener("click", () => {
+      activeSlot = Number(btn.getAttribute("data-slot"));
+      row.querySelectorAll(".color-slot").forEach(b => b.classList.toggle("active", Number(b.getAttribute("data-slot"))===activeSlot));
+    }));
+    const sw = $("swatches");
+    if (sw) {
+      sw.innerHTML = SWATCHES.map(c => `<button type="button" class="swatch" style="background:${hexColor(c)}" data-c="${c}"></button>`).join("");
+      sw.querySelectorAll("[data-c]").forEach(btn => btn.addEventListener("click", () => {
+        const v = Number(btn.getAttribute("data-c"));
+        draft.colors[activeSlot] = v;
+        buildStylePickers(); updateStylePreview();
+      }));
+    }
+    const cc = $("customColor");
+    const hx = $("customHex");
+    if (cc) {
+      cc.value = hexColor(draft.colors[0] || 0xffffff);
+      cc.oninput = () => {
+        draft.colors[activeSlot] = parseInt(cc.value.slice(1), 16) || 0xffffff;
+        if (hx) hx.value = cc.value;
+        buildStylePickers(); updateStylePreview();
+      };
+    }
+    if (hx) {
+      hx.value = hexColor(draft.colors[0] || 0xffffff);
+      hx.onchange = () => {
+        let v = hx.value.trim();
+        if (!v.startsWith("#")) v = "#" + v;
+        const n = parseInt(v.slice(1), 16);
+        if (!Number.isNaN(n)) {
+          draft.colors[activeSlot] = n & 0xffffff;
+          buildStylePickers(); updateStylePreview();
+        }
+      };
+    }
+  }
+}
+function updateStylePreview() {
+  const el = $("stylePreview");
+  const inp = $("modalInput");
+  if (!el) return;
+  el.textContent = (inp && inp.value) || draft.name || defaults.name || "67";
+  const prev = { ...state };
+  state = { ...state, ...draft };
+  applyNameStyle(el);
+  state = prev;
+}
+function setupImageTabs(feature) {
+  const tabs = document.querySelectorAll(".tab");
+  const fileRow = $("fileRow");
+  const inp = $("modalInput");
+  tabs.forEach(t => t.addEventListener("click", () => {
+    tabs.forEach(x => x.classList.remove("active"));
+    t.classList.add("active");
+    const up = t.getAttribute("data-tab") === "upload";
+    if (fileRow) fileRow.hidden = !up;
+    if (inp) inp.hidden = up;
+  }));
+  const fileInput = $("fileInput");
+  if (fileInput) fileInput.addEventListener("change", async () => {
+    const f = fileInput.files && fileInput.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = reader.result;
+      if (feature === "avatar") draft.avatar_url = dataUrl;
+      else draft.banner_url = dataUrl;
+      if (inp) inp.value = "(uploaded image)";
+    };
+    reader.readAsDataURL(f);
+  });
+}
+async function saveProfile() {
+  if (!guildId) { toast("Missing guild id", true); return; }
+  const body = {
+    guild_id: guildId,
+    name: state.name || "",
+    bio: state.bio || "",
+    avatar_url: state.avatar_url || "",
+    banner_url: state.banner_url || "",
+    enabled: state.enabled ? 1 : 0,
+    font_id: state.font_id ?? 11,
+    effect_id: state.effect_id ?? 1,
+    colors: state.colors || [0xffffff],
+  };
+  try {
+    const res = await fetch("/api/profile", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.message || data.error || "save_failed");
+    saved = { ...state };
+    updateUnsaved();
+    toast("Saved");
+  } catch (e) {
+    toast(String(e.message || e), true);
+  }
+}
+async function refreshStatus() {
+  const dot = $("statusDot");
+  if (!dot) return;
+  try {
+    const r = await fetch("/api/status", { credentials: "include" });
+    if (r.ok) {
+      const d = await r.json();
+      const online = d && (d.online === true || d.status === "online");
+      dot.classList.toggle("offline", !online);
+    }
+  } catch (_) {}
+}
+(async function init() {
+  if (!guildId) {
+    $("loadingBox").innerHTML = "<span>Missing server id</span>";
+    return;
+  }
+  try {
+    const res = await fetch("/api/profile?guild_id=" + encodeURIComponent(guildId), { credentials: "include" });
+    const data = await res.json();
+    if (!res.ok && data.error === "unauthorized") {
+      $("loadingBox").innerHTML = "<span>Please log in</span>";
+      return;
+    }
+    paid = !!data.paid;
+    const lock = $("lockedBanner");
+    const swWrap = $("sysSwitchWrap");
+    if (lock) lock.hidden = paid;
+    if (swWrap) swWrap.hidden = !paid;
+    fonts = Array.isArray(data.fonts) && data.fonts.length ? data.fonts : FALLBACK_FONTS;
+    effects = Array.isArray(data.effects) && data.effects.length ? data.effects : FALLBACK_EFFECTS;
+    botUsername = data.bot_username || data.defaults?.username || "67";
+    botDiscriminator = data.bot_discriminator != null ? String(data.bot_discriminator) : (data.defaults?.discriminator || "0");
+    defaults = {
+      name: data.defaults?.name || "67",
+      bio: data.defaults?.bio || "",
+      avatar_url: data.defaults?.avatar_url || "",
+      banner_url: data.defaults?.banner_url || "",
+      font_id: 11, effect_id: 1, colors: [0xffffff],
+    };
+    state = {
+      name: data.name || "",
+      bio: data.bio || "",
+      avatar_url: data.avatar_url || "",
+      banner_url: data.banner_url || "",
+      enabled: data.enabled ? 1 : 0,
+      font_id: data.font_id ?? 11,
+      effect_id: data.effect_id ?? 1,
+      colors: Array.isArray(data.colors) && data.colors.length ? data.colors : [0xffffff],
+    };
+    saved = { ...state };
+    document.getElementById("loadingBox").hidden = true;
+    document.getElementById("mainContent").hidden = false;
+    document.getElementById("guildLabel").textContent = guildName + " · loaded";
+    renderPreview();
+    setInterval(refreshStatus, 60000);
+    refreshStatus();
+
+    $("sysEnabled")?.addEventListener("change", (e) => {
+      state.enabled = e.target.checked ? 1 : 0;
+      paintEnabled(); updateUnsaved();
+    });
+    document.querySelectorAll("[data-feature]").forEach(el => {
+      el.addEventListener("click", () => {
+        if (!paid) { toast("Not unlocked for this server", true); return; }
+        openModal(el.getAttribute("data-feature"));
+      });
+    });
+    $("modalClose")?.addEventListener("click", closeModal);
+    $("modalBackdrop")?.addEventListener("click", closeModal);
+    $("modalRestore")?.addEventListener("click", () => {
+      if (modalFeature === "name") {
+        draft.name = defaults.name || "";
+        draft.font_id = 11; draft.effect_id = 1; draft.colors = [0xffffff];
+        const inp = $("modalInput"); if (inp) inp.value = draft.name;
+        buildStylePickers(); updateStylePreview();
+      } else if (modalFeature === "bio") {
+        draft.bio = defaults.bio || "";
+        const inp = $("modalInput"); if (inp) inp.value = draft.bio;
+      } else if (modalFeature === "avatar") {
+        draft.avatar_url = defaults.avatar_url || "";
+        const inp = $("modalInput"); if (inp) inp.value = draft.avatar_url;
+      } else if (modalFeature === "banner") {
+        draft.banner_url = defaults.banner_url || "";
+        const inp = $("modalInput"); if (inp) inp.value = draft.banner_url;
+      }
+    });
+    $("modalDone")?.addEventListener("click", () => {
+      if (modalFeature === "name") {
+        const inp = $("modalInput");
+        state.name = (inp ? inp.value : draft.name || "").trim().slice(0, 32);
+        state.font_id = draft.font_id ?? 11;
+        state.effect_id = draft.effect_id ?? 1;
+        state.colors = Array.isArray(draft.colors) ? draft.colors.slice() : [0xffffff];
+      } else if (modalFeature === "bio") {
+        const inp = $("modalInput");
+        state.bio = (inp ? inp.value : draft.bio || "").slice(0, 190);
+      } else if (modalFeature === "avatar") {
+        const inp = $("modalInput");
+        const v = inp && inp.value !== "(uploaded image)" ? inp.value.trim() : draft.avatar_url;
+        state.avatar_url = v || "";
+      } else if (modalFeature === "banner") {
+        const inp = $("modalInput");
+        const v = inp && inp.value !== "(uploaded image)" ? inp.value.trim() : draft.banner_url;
+        state.banner_url = v || "";
+      }
+      closeModal();
+      renderPreview();
+    });
+    $("btnSave")?.addEventListener("click", saveProfile);
+    $("btnReset")?.addEventListener("click", () => {
+      state = { ...saved };
+      renderPreview();
+    });
+  } catch (e) {
+    document.getElementById("loadingBox").innerHTML = "<span>Network error</span>";
+  }
+})();
