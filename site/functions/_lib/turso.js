@@ -244,7 +244,7 @@ export async function ensureAutoBanSchema(env) {
   ]);
 }
 
-/** Customize profile — aligned with bot guild_bot_profile. */
+/** Customize profile — aligned with bot guild_bot_profile (+ AI persona). */
 export async function ensureGuildBotProfileSchema(env) {
   await tursoBatch(env, [
     {
@@ -257,7 +257,8 @@ export async function ensureGuildBotProfileSchema(env) {
         colors_json TEXT DEFAULT '[]',
         enabled INTEGER DEFAULT 0,
         updated_at TEXT,
-        updated_by TEXT
+        updated_by TEXT,
+        ai_persona TEXT
       )`,
     },
     {
@@ -284,6 +285,7 @@ export async function ensureGuildBotProfileSchema(env) {
     "ALTER TABLE guild_bot_profile ADD COLUMN enabled INTEGER DEFAULT 0",
     "ALTER TABLE guild_bot_profile ADD COLUMN updated_at TEXT",
     "ALTER TABLE guild_bot_profile ADD COLUMN updated_by TEXT",
+    "ALTER TABLE guild_bot_profile ADD COLUMN ai_persona TEXT",
   ]) {
     try {
       await tursoExecute(env, col);
