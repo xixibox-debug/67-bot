@@ -72,7 +72,7 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .field-label{font-size:.82rem;font-weight:600;color:#b5bac1;margin-bottom:6px;display:block}
 .modal-sheet input[type=text],.modal-sheet select,.modal-sheet textarea{width:100%;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;outline:none;margin-bottom:12px;transition:border-color .15s ease,box-shadow .15s ease}
 .modal-sheet input:focus,.modal-sheet select:focus,.modal-sheet textarea:focus{border-color:var(--nav);box-shadow:0 0 0 3px rgba(247,176,184,.16)}
-.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:6px;flex-wrap:wrap}
+.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap}
 .btn-primary,.btn-secondary,.btn-danger{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:9px 15px;border:1px solid transparent;border-radius:10px;font:inherit;font-weight:600;cursor:pointer;transition:background .15s ease,border-color .15s ease,filter .15s ease}
 .btn-primary{background:#248046;color:#fff}
 .btn-primary:hover{background:#1a6334}
@@ -85,16 +85,18 @@ body.modal-open{overflow:hidden}
 .eview{display:none}
 .eview.active{display:block}
 .view-head{display:flex;align-items:center;gap:10px;margin-bottom:14px}
-.view-back{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex:0 0 44px;border:1px solid var(--line);border-radius:12px;background:#1e2128;color:#d7d9de;cursor:pointer;padding:0;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.view-back{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;flex:0 0 34px;border:1px solid var(--line);border-radius:10px;background:#1e2128;color:#d7d9de;cursor:pointer;padding:0;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 .view-back:hover{background:#252932;border-color:#3a3e4a;color:#fff}
 .view-back:active{transform:scale(.95)}
-.view-back .material-symbols-outlined{font-size:22px}
+.view-back .material-symbols-outlined{font-size:20px}
 .view-title{font-family:Chillax,system-ui,sans-serif;font-size:1.05rem;font-weight:700;color:#fff}
-.btn-blacklist{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:46px;margin-top:6px;padding:12px 14px;border:1px solid rgba(255,120,140,.28);border-radius:12px;background:rgba(255,120,140,.06);color:#ff9aaa;font:inherit;font-weight:600;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .15s ease;touch-action:manipulation;user-select:none;-webkit-user-select:none}
-.btn-blacklist:hover{background:rgba(255,120,140,.13);border-color:rgba(255,120,140,.5)}
+.btn-blacklist{display:flex;align-items:center;gap:8px;width:100%;min-height:48px;margin-top:16px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:#1e2128;color:#d7d9de;font:inherit;font-weight:600;text-align:left;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .15s ease;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.btn-blacklist:hover{background:#252932;border-color:#3a3e4a}
 .btn-blacklist:active{transform:scale(.98)}
 .btn-blacklist .material-symbols-outlined{font-size:20px}
+.btn-blacklist .bl-grow{flex:1;min-width:0}
 .btn-blacklist .chan-count{color:var(--muted);font-weight:400}
+.btn-blacklist .bl-chev{margin-left:auto;color:var(--muted)}
 /* emoji chips（pointer 拖曳＝插入式排序） */
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;min-height:44px}
 .chip{display:inline-flex;align-items:center;gap:4px;height:36px;background:#0e1014;border:1px solid var(--line);border-radius:10px;padding:0 8px;font-size:1.2rem;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none;position:relative}
@@ -121,13 +123,13 @@ body.modal-open{overflow:hidden}
 .picker-empty{grid-column:1/-1;color:var(--muted);font-size:.85rem;padding:14px 4px}
 .picker-foot{display:flex;gap:8px;margin-top:10px;align-items:center}
 .cust-wrap{position:relative;flex:1}
-.cust-wrap input{margin-bottom:0;height:44px;min-height:44px;padding-right:46px}
+.modal-sheet .cust-wrap input{margin:0;height:44px;min-height:44px;padding:0 46px 0 12px}
 .cust-prev{position:absolute;right:10px;top:50%;transform:translateY(-50%);display:none;font-size:1.3rem;line-height:1;pointer-events:none}
 .cust-prev.show{display:flex}
 .picker-foot .btn-secondary{height:44px;min-height:44px;flex:0 0 auto;padding:0 18px}
 .picker-hint{font-size:.75rem;color:var(--muted);margin-top:8px;line-height:1.4}
 /* blacklist channels */
-.chan-list{max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;background:#0e1014;padding:6px;margin-bottom:12px;overscroll-behavior:contain}
+.chan-list{max-height:380px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;background:#0e1014;padding:6px;margin-bottom:12px;overscroll-behavior:contain}
 .chan-row{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:8px;cursor:pointer;font-size:.9rem}
 .chan-row:hover{background:#171a20}
 .chan-row input{accent-color:#f7b0b8;width:16px;height:16px;flex:0 0 auto}
@@ -180,7 +182,7 @@ body.modal-open{overflow:hidden}
       <input type="text" id="f-trigger" maxlength="100" placeholder="e.g. good morning" />
       <label class="field-label">Reactions <span style="font-weight:400;color:var(--muted)">(drag to reorder)</span></label>
       <div class="chips" id="chips"></div>
-      <button type="button" class="btn-blacklist" id="btnBlacklist"><span class="material-symbols-outlined" aria-hidden="true">block</span>Blacklist channels<span class="chan-count" id="blackCount"></span></button>
+      <button type="button" class="btn-blacklist" id="btnBlacklist"><span class="material-symbols-outlined" aria-hidden="true">block</span><span class="bl-grow">Blacklist channels<span class="chan-count" id="blackCount"></span></span><span class="material-symbols-outlined bl-chev" aria-hidden="true">chevron_right</span></button>
     </div>
     <div class="eview" id="view-black">
       <div class="view-head">
@@ -207,7 +209,7 @@ body.modal-open{overflow:hidden}
       </div>
       <p class="picker-hint">Custom server emojis: paste <code>&lt;:name:id&gt;</code> (type <code>:name:</code> in Discord anywhere, then copy it here). Pick one and you'll go straight back.</p>
     </div>
-    <div class="modal-actions">
+    <div class="modal-actions" id="editActions">
       <button type="button" class="btn-secondary" id="editCancel">Cancel</button>
       <button type="button" class="btn-primary" id="editDone">Done</button>
     </div>
@@ -276,7 +278,7 @@ function showView(name,animate,force){
   const apply=()=>{
     document.querySelectorAll("#editModal .eview").forEach(v=>v.classList.toggle("active",v.id==="view-"+name));
     curView=name;
-    document.getElementById("editTitle").style.display=name==="main"?"":"none";
+    document.getElementById("editTitle").style.display=name==="main"?"":"none";document.getElementById("editActions").style.display=name==="main"?"":"none";
     if(name==="picker"){document.getElementById("pickerGrid").scrollTop=0;}
   };
   if(animate===false){apply();viewLock=0;return;}
