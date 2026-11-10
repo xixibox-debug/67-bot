@@ -81,12 +81,20 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .btn-danger{background:#8f2638;color:#fff}
 .btn-danger:hover{background:#a82f45}
 body.modal-open{overflow:hidden}
-/* 分頁（edit modal） */
-.etabs{display:flex;gap:6px;margin-bottom:14px;background:#0e1014;border:1px solid var(--line);border-radius:11px;padding:4px}
-.etab{flex:1;border:none;background:transparent;color:var(--muted);font:inherit;font-size:.85rem;font-weight:600;padding:8px 6px;border-radius:8px;cursor:pointer;transition:background .18s ease,color .18s ease}
-.etab.active{background:#262a33;color:#fff}
-.etabpane{display:none}
-.etabpane.active{display:block}
+/* 視窗切換（main / blacklist / picker），無分頁 bar，子視窗帶返回鈕 */
+.eview{display:none}
+.eview.active{display:block}
+.view-head{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.view-back{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex:0 0 44px;border:1px solid var(--line);border-radius:12px;background:#1e2128;color:#d7d9de;cursor:pointer;padding:0;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.view-back:hover{background:#252932;border-color:#3a3e4a;color:#fff}
+.view-back:active{transform:scale(.95)}
+.view-back .material-symbols-outlined{font-size:22px}
+.view-title{font-family:Chillax,system-ui,sans-serif;font-size:1.05rem;font-weight:700;color:#fff}
+.btn-blacklist{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:46px;margin-top:6px;padding:12px 14px;border:1px solid rgba(255,120,140,.28);border-radius:12px;background:rgba(255,120,140,.06);color:#ff9aaa;font:inherit;font-weight:600;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .15s ease;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.btn-blacklist:hover{background:rgba(255,120,140,.13);border-color:rgba(255,120,140,.5)}
+.btn-blacklist:active{transform:scale(.98)}
+.btn-blacklist .material-symbols-outlined{font-size:20px}
+.btn-blacklist .chan-count{color:var(--muted);font-weight:400}
 /* emoji chips（pointer 拖曳＝插入式排序） */
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;min-height:44px}
 .chip{display:inline-flex;align-items:center;gap:4px;height:36px;background:#0e1014;border:1px solid var(--line);border-radius:10px;padding:0 8px;font-size:1.2rem;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none;position:relative}
@@ -97,7 +105,6 @@ body.modal-open{overflow:hidden}
 .chip-add:hover{background:rgba(247,176,184,.1)}
 .chip-add .material-symbols-outlined{font-size:1.2rem}
 /* emoji picker */
-.picker-sheet{width:min(520px,100%);padding:16px}
 .picker-search{margin-bottom:10px}
 .picker-tabs{display:flex;gap:4px;overflow-x:auto;padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--line)}
 .picker-tab{flex:0 0 auto;min-width:40px;height:36px;display:inline-flex;align-items:center;justify-content:center;border:none;background:transparent;color:var(--muted);font-size:1.25rem;padding:4px 9px;border-radius:9px;cursor:pointer;line-height:1}
@@ -105,19 +112,19 @@ body.modal-open{overflow:hidden}
 .picker-tab:hover{background:#1e2128}
 .picker-tab.active{background:rgba(247,176,184,.14)}
 .picker-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(42px,1fr));gap:2px;max-height:300px;overflow-y:auto;overscroll-behavior:contain}
-.picker-cell{position:relative;border:none;background:transparent;font-size:1.45rem;padding:6px 0;border-radius:9px;cursor:pointer;line-height:1.2;display:flex;align-items:center;justify-content:center}
+.picker-cell{position:relative;border:none;background:transparent;font-size:1.45rem;padding:6px 0;border-radius:9px;cursor:pointer;line-height:1.2;display:flex;align-items:center;justify-content:center;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 .picker-cell:hover{background:#1e2128}
 .picker-cell .emoji-img{width:26px;height:26px}
 .picker-cell.picked{opacity:.32}
 .picker-cell.picked::after{content:"✓";position:absolute;right:3px;bottom:1px;font-size:.7rem;color:#7ee2a0;font-weight:700}
 .picker-cell.flash{background:rgba(247,176,184,.22)}
 .picker-empty{grid-column:1/-1;color:var(--muted);font-size:.85rem;padding:14px 4px}
-.picker-foot{display:flex;gap:8px;margin-top:10px;align-items:stretch}
+.picker-foot{display:flex;gap:8px;margin-top:10px;align-items:center}
 .cust-wrap{position:relative;flex:1}
-.cust-wrap input{margin-bottom:0;min-height:44px;padding-right:46px}
+.cust-wrap input{margin-bottom:0;height:44px;min-height:44px;padding-right:46px}
 .cust-prev{position:absolute;right:10px;top:50%;transform:translateY(-50%);display:none;font-size:1.3rem;line-height:1;pointer-events:none}
 .cust-prev.show{display:flex}
-.picker-foot .btn-secondary{min-height:44px;flex:0 0 auto}
+.picker-foot .btn-secondary{height:44px;min-height:44px;flex:0 0 auto;padding:0 18px}
 .picker-hint{font-size:.75rem;color:var(--muted);margin-top:8px;line-height:1.4}
 /* blacklist channels */
 .chan-list{max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;background:#0e1014;padding:6px;margin-bottom:12px;overscroll-behavior:contain}
@@ -168,41 +175,42 @@ body.modal-open{overflow:hidden}
   <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="editTitle">
     <button type="button" class="modal-close" id="editClose" aria-label="Close"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
     <div class="modal-title" id="editTitle">Add rule</div>
-    <div class="etabs" role="tablist">
-      <button type="button" class="etab active" data-etab="react" role="tab">Reactions</button>
-      <button type="button" class="etab" data-etab="black" role="tab">Blacklist <span class="chan-count" id="blackCount"></span></button>
-    </div>
-    <div class="etabpane active" id="pane-react">
+    <div class="eview active" id="view-main">
       <label class="field-label" for="f-trigger">Trigger text</label>
       <input type="text" id="f-trigger" maxlength="100" placeholder="e.g. good morning" />
       <label class="field-label">Reactions <span style="font-weight:400;color:var(--muted)">(drag to reorder)</span></label>
       <div class="chips" id="chips"></div>
+      <button type="button" class="btn-blacklist" id="btnBlacklist"><span class="material-symbols-outlined" aria-hidden="true">block</span>Blacklist channels<span class="chan-count" id="blackCount"></span></button>
     </div>
-    <div class="etabpane" id="pane-black">
-      <label class="field-label">Blacklist channels <span style="font-weight:400;color:var(--muted)">(rule won't run there)</span></label>
+    <div class="eview" id="view-black">
+      <div class="view-head">
+        <button type="button" class="view-back" aria-label="Back"><span class="material-symbols-outlined" aria-hidden="true">arrow_back</span></button>
+        <div class="view-title">Blacklist channels</div>
+      </div>
+      <label class="field-label" style="margin-top:-6px">Rule won't run in these channels</label>
       <div class="chan-list" id="chanList"></div>
+    </div>
+    <div class="eview" id="view-picker">
+      <div class="view-head">
+        <button type="button" class="view-back" aria-label="Back"><span class="material-symbols-outlined" aria-hidden="true">arrow_back</span></button>
+        <div class="view-title">Pick an emoji</div>
+      </div>
+      <input type="text" class="picker-search" id="pickerSearch" placeholder="Search emoji…" />
+      <div class="picker-tabs" id="pickerTabs"></div>
+      <div class="picker-grid" id="pickerGrid"></div>
+      <div class="picker-foot">
+        <div class="cust-wrap">
+          <input type="text" id="pickerCustom" placeholder="<:name:id> or <a:name:id>" autocomplete="off" />
+          <span class="cust-prev" id="custPrev"></span>
+        </div>
+        <button type="button" class="btn-secondary" id="pickerAddCustom">Add</button>
+      </div>
+      <p class="picker-hint">Custom server emojis: paste <code>&lt;:name:id&gt;</code> (type <code>:name:</code> in Discord anywhere, then copy it here). Pick one and you'll go straight back.</p>
     </div>
     <div class="modal-actions">
       <button type="button" class="btn-secondary" id="editCancel">Cancel</button>
       <button type="button" class="btn-primary" id="editDone">Done</button>
     </div>
-  </div>
-</div>
-<div class="modal-root" id="pickerModal" aria-hidden="true">
-  <div class="modal-backdrop" id="pickerBackdrop"></div>
-  <div class="modal-sheet picker-sheet" role="dialog" aria-modal="true" aria-label="Pick an emoji">
-    <button type="button" class="modal-close" id="pickerClose" aria-label="Close"><span class="material-symbols-outlined" aria-hidden="true">close</span></button>
-    <input type="text" class="picker-search" id="pickerSearch" placeholder="Search emoji…" />
-    <div class="picker-tabs" id="pickerTabs"></div>
-    <div class="picker-grid" id="pickerGrid"></div>
-    <div class="picker-foot">
-      <div class="cust-wrap">
-        <input type="text" id="pickerCustom" placeholder="<:name:id> or <a:name:id>" autocomplete="off" />
-        <span class="cust-prev" id="custPrev"></span>
-      </div>
-      <button type="button" class="btn-secondary" id="pickerAddCustom">Add</button>
-    </div>
-    <p class="picker-hint">Custom server emojis: paste <code>&lt;:name:id&gt;</code> (type <code>:name:</code> in Discord anywhere, then copy it here). Already added emojis are dimmed with a ✓.</p>
   </div>
 </div>
 <div class="modal-root" id="delModal" aria-hidden="true">
@@ -257,12 +265,33 @@ function emojiNode(code,cls){code=String(code||"").trim();if(isCustom(code)){con
 function chanLabel(id){const c=channels.find(x=>String(x.id)===String(id));return c?("#"+c.name):("#"+id);}
 function render(){const list=document.getElementById("list");list.innerHTML="";if(!items.length){list.innerHTML='<p class="empty">No rules yet</p>';}else{items.forEach((r,i)=>{const div=document.createElement("div");div.className="item";div.innerHTML='<div class="item-body"><div class="item-msg"></div><div class="item-emojis"></div><div class="item-meta"></div></div><div class="item-actions"><button type="button" class="item-action item-edit" data-edit="'+i+'" aria-label="Edit rule"><span class="material-symbols-outlined" aria-hidden="true">edit</span></button><button type="button" class="item-action item-del" data-del="'+i+'" aria-label="Delete rule"><span class="material-symbols-outlined" aria-hidden="true">delete</span></button></div>';div.querySelector(".item-msg").textContent=truncate(r.trigger,32);const emos=div.querySelector(".item-emojis");(r.emojis||[]).slice(0,6).forEach(c=>{emos.appendChild(emojiNode(c));});if((r.emojis||[]).length>6){const more=document.createElement("span");more.className="more";more.textContent="+"+(r.emojis.length-6);emos.appendChild(more);}const bl=(r.blacklist||[]).length;div.querySelector(".item-meta").textContent=bl?bl+" blacklisted channel"+(bl>1?"s":""):"No blacklist";list.appendChild(div);});}paintEnabled();updateBar();}
 function openModal(rootId){const root=document.getElementById(rootId);root.classList.add("open");root.setAttribute("aria-hidden","false");document.body.classList.add("modal-open");}
-function closeModal(rootId){const root=document.getElementById(rootId);root.classList.remove("open");root.setAttribute("aria-hidden","true");const anyOpen=["editModal","delModal","pickerModal"].some(id=>document.getElementById(id).classList.contains("open"));if(!anyOpen)document.body.classList.remove("modal-open");}
+function closeModal(rootId){const root=document.getElementById(rootId);root.classList.remove("open");root.setAttribute("aria-hidden","true");const anyOpen=["editModal","delModal"].some(id=>document.getElementById(id).classList.contains("open"));if(!anyOpen)document.body.classList.remove("modal-open");}
 /* modal 內容切換時的高度動畫 */
 function animateSheet(sheet,mutate){const h0=sheet.offsetHeight;mutate();const h1=sheet.scrollHeight;if(h0===h1)return;sheet.style.height=h0+"px";void sheet.offsetHeight;sheet.style.transition="height .24s cubic-bezier(.2,.8,.2,1)";sheet.style.height=h1+"px";let done=false;const fin=()=>{if(done)return;done=true;sheet.style.transition="";sheet.style.height="";sheet.removeEventListener("transitionend",fin);};sheet.addEventListener("transitionend",fin);setTimeout(fin,320);}
-/* ---- edit modal（分頁：Reactions / Blacklist）---- */
-function switchEtab(name){const sheet=document.querySelector("#editModal .modal-sheet");animateSheet(sheet,()=>{document.querySelectorAll("#editModal .etab").forEach(b=>b.classList.toggle("active",b.getAttribute("data-etab")===name));document.getElementById("pane-react").classList.toggle("active",name==="react");document.getElementById("pane-black").classList.toggle("active",name==="black");});}
-document.querySelectorAll("#editModal .etab").forEach(b=>b.addEventListener("click",()=>switchEtab(b.getAttribute("data-etab"))));
+/* ---- edit modal（切視窗：main / blacklist / picker,返回鈕＋防誤觸鎖）---- */
+let curView="main";let viewLock=0;
+function showView(name,animate,force){
+  if(!force&&animate!==false&&Date.now()<viewLock)return;
+  const sheet=document.querySelector("#editModal .modal-sheet");
+  const apply=()=>{
+    document.querySelectorAll("#editModal .eview").forEach(v=>v.classList.toggle("active",v.id==="view-"+name));
+    curView=name;
+    document.getElementById("editTitle").style.display=name==="main"?"":"none";
+    if(name==="picker"){document.getElementById("pickerGrid").scrollTop=0;}
+  };
+  if(animate===false){apply();viewLock=0;return;}
+  viewLock=Date.now()+300;
+  animateSheet(sheet,apply);
+}
+document.querySelectorAll("#editModal .view-back").forEach(b=>b.addEventListener("click",()=>showView("main")));
+document.getElementById("btnBlacklist").addEventListener("click",()=>showView("black"));
+/* 紮實防誤觸：手指位移超過 10px（捲動格線）或按壓超過 1.5 秒都不算點擊 */
+function attachTap(el,fn){
+  let sx=0,sy=0,st=0,moved=false;
+  el.addEventListener("pointerdown",e=>{sx=e.clientX;sy=e.clientY;st=Date.now();moved=false;});
+  el.addEventListener("pointermove",e=>{if(Math.abs(e.clientX-sx)>10||Math.abs(e.clientY-sy)>10)moved=true;});
+  el.addEventListener("click",e=>{if(moved||Date.now()-st>1500)return;fn(e);});
+}
 function renderChips(){const box=document.getElementById("chips");box.innerHTML="";draft.emojis.forEach((c,i)=>{const chip=document.createElement("span");chip.className="chip";chip.dataset.code=c;chip.appendChild(emojiNode(c,""));const x=document.createElement("button");x.type="button";x.className="chip-x";x.textContent="×";x.setAttribute("aria-label","Remove emoji");x.onclick=()=>{draft.emojis.splice(i,1);renderChips();};chip.appendChild(x);enableChipDrag(chip,box);box.appendChild(chip);});const add=document.createElement("button");add.type="button";add.className="chip-add";add.setAttribute("aria-label","Add emoji");add.innerHTML='<span class="material-symbols-outlined" aria-hidden="true">add</span>';add.onclick=()=>openPicker();box.appendChild(add);syncPickerPicked();}
 /* pointer 拖曳＝插入式排序（其他 chip 擠位動畫），滑鼠／觸控都通 */
 function enableChipDrag(chip,box){
@@ -330,13 +359,13 @@ function enableChipDrag(chip,box){
 }
 function renderChanList(){const box=document.getElementById("chanList");box.innerHTML="";if(!channels.length){box.innerHTML='<p class="chan-empty">No text channels</p>';return;}channels.forEach(c=>{const row=document.createElement("label");row.className="chan-row";const cb=document.createElement("input");cb.type="checkbox";cb.value=c.id;cb.checked=draft.blacklist.indexOf(String(c.id))>=0;cb.addEventListener("change",()=>{const id=String(c.id);const at=draft.blacklist.indexOf(id);if(cb.checked&&at<0)draft.blacklist.push(id);if(!cb.checked&&at>=0)draft.blacklist.splice(at,1);updateBlackCount();});const nm=document.createElement("span");nm.className="chan-name";nm.textContent="#"+c.name;row.appendChild(cb);row.appendChild(nm);box.appendChild(row);});updateBlackCount();}
 function updateBlackCount(){document.getElementById("blackCount").textContent=draft&&draft.blacklist.length?("("+draft.blacklist.length+")"):"";}
-function openEdit(index){editIndex=index;const isNew=index<0;document.getElementById("editTitle").textContent=isNew?"Add rule":"Edit rule";const r=isNew?{trigger:"",emojis:[],blacklist:[]}:items[index];draft={trigger:r.trigger||"",emojis:(r.emojis||[]).slice(),blacklist:(r.blacklist||[]).map(String)};document.getElementById("f-trigger").value=draft.trigger;renderChips();renderChanList();switchEtab("react");openModal("editModal");}
-function saveEdit(){const trigger=document.getElementById("f-trigger").value.trim();if(!trigger){toast("Trigger text required",true);switchEtab("react");return;}if(!draft.emojis.length){toast("Add at least one emoji",true);switchEtab("react");return;}const row={trigger,emojis:draft.emojis.slice(),blacklist:draft.blacklist.slice()};if(editIndex>=0)items[editIndex]=row;else items.push(row);closeModal("editModal");render();}
+function openEdit(index){editIndex=index;const isNew=index<0;document.getElementById("editTitle").textContent=isNew?"Add rule":"Edit rule";const r=isNew?{trigger:"",emojis:[],blacklist:[]}:items[index];draft={trigger:r.trigger||"",emojis:(r.emojis||[]).slice(),blacklist:(r.blacklist||[]).map(String)};document.getElementById("f-trigger").value=draft.trigger;renderChips();renderChanList();showView("main",false);openModal("editModal");}
+function saveEdit(){const trigger=document.getElementById("f-trigger").value.trim();if(!trigger){toast("Trigger text required",true);showView("main",false);return;}if(!draft.emojis.length){toast("Add at least one emoji",true);showView("main",false);return;}const row={trigger,emojis:draft.emojis.slice(),blacklist:draft.blacklist.slice()};if(editIndex>=0)items[editIndex]=row;else items.push(row);closeModal("editModal");render();}
 /* ---- emoji picker（第一分頁＝本伺服器 emoji）---- */
 let pickerTab="__server__";
-function openPicker(){document.getElementById("pickerSearch").value="";renderPickerTabs();renderPickerGrid("");openModal("pickerModal");}
-function renderPickerTabs(){const tabs=document.getElementById("pickerTabs");tabs.innerHTML="";const mk=(id,label,title)=>{const b=document.createElement("button");b.type="button";b.className="picker-tab"+(pickerTab===id?" active":"");b.title=title;if(label.el){b.appendChild(label.el);}else{b.textContent=label;}b.onclick=()=>{pickerTab=id;renderPickerTabs();renderPickerGrid(document.getElementById("pickerSearch").value.trim());animateSheet(document.querySelector("#pickerModal .picker-sheet"),()=>{});};return b;};tabs.appendChild(mk("__server__",{el:(()=>{const s=document.createElement("span");s.className="material-symbols-outlined";s.textContent="apps";return s;})()},"Server emojis"));CATS.forEach(cat=>{tabs.appendChild(mk(cat.n,cat.i,cat.n));});}
-function cellFor(code,title){const cell=document.createElement("button");cell.type="button";cell.className="picker-cell";cell.dataset.code=code;cell.title=title||"";cell.appendChild(emojiNode(code,""));if(draft&&draft.emojis.indexOf(code)>=0)cell.classList.add("picked");cell.onclick=()=>{if(draft.emojis.indexOf(code)>=0){toast("Already added",true);return;}if(draft.emojis.length>=20){toast("Max 20 emojis per rule",true);return;}draft.emojis.push(code);renderChips();cell.classList.add("picked");cell.classList.add("flash");setTimeout(()=>cell.classList.remove("flash"),350);};return cell;}
+function openPicker(){document.getElementById("pickerSearch").value="";renderPickerTabs();renderPickerGrid("");showView("picker");}
+function renderPickerTabs(){const tabs=document.getElementById("pickerTabs");tabs.innerHTML="";const mk=(id,label,title)=>{const b=document.createElement("button");b.type="button";b.className="picker-tab"+(pickerTab===id?" active":"");b.title=title;if(label.el){b.appendChild(label.el);}else{b.textContent=label;}b.onclick=()=>{pickerTab=id;renderPickerTabs();renderPickerGrid(document.getElementById("pickerSearch").value.trim());};return b;};tabs.appendChild(mk("__server__",{el:(()=>{const s=document.createElement("span");s.className="material-symbols-outlined";s.textContent="apps";return s;})()},"Server emojis"));CATS.forEach(cat=>{tabs.appendChild(mk(cat.n,cat.i,cat.n));});}
+function cellFor(code,title){const cell=document.createElement("button");cell.type="button";cell.className="picker-cell";cell.dataset.code=code;cell.title=title||"";cell.appendChild(emojiNode(code,""));if(draft&&draft.emojis.indexOf(code)>=0)cell.classList.add("picked");attachTap(cell,()=>{if(draft.emojis.indexOf(code)>=0){toast("Already added",true);return;}if(draft.emojis.length>=20){toast("Max 20 emojis per rule",true);return;}draft.emojis.push(code);renderChips();cell.classList.add("picked");cell.classList.add("flash");setTimeout(()=>{cell.classList.remove("flash");showView("main",true,true);},280);});return cell;}
 function renderPickerGrid(q){const grid=document.getElementById("pickerGrid");grid.innerHTML="";q=String(q||"").trim().toLowerCase();let placed=0;
   if(!q&&pickerTab==="__server__"){if(!serverEmojis.length){grid.innerHTML='<p class="picker-empty">This server has no custom emojis</p>';return;}serverEmojis.forEach(em=>{const code=(em.animated?"<a:":"<:")+em.name+":"+em.id+">";grid.appendChild(cellFor(code,":"+em.name+":"));placed++;});return;}
   if(q&&serverEmojis.length){serverEmojis.forEach(em=>{if(em.name.toLowerCase().includes(q)){const code=(em.animated?"<a:":"<:")+em.name+":"+em.id+">";grid.appendChild(cellFor(code,":"+em.name+":"));placed++;}});}
@@ -352,11 +381,9 @@ function renderPickerGrid(q){const grid=document.getElementById("pickerGrid");gr
 function syncPickerPicked(){document.querySelectorAll("#pickerGrid .picker-cell").forEach(c=>{c.classList.toggle("picked",!!(draft&&draft.emojis.indexOf(c.dataset.code)>=0));});}
 /* 自訂 emoji 輸入：合法時框內右側即時預覽 */
 document.getElementById("pickerCustom").addEventListener("input",function(){const v=this.value.trim();const prev=document.getElementById("custPrev");prev.innerHTML="";prev.classList.remove("show");if(CUSTOM_RE.test(v)){prev.appendChild(emojiNode(v,""));prev.classList.add("show");}});
-document.getElementById("pickerAddCustom").onclick=()=>{const inp=document.getElementById("pickerCustom");const v=inp.value.trim();if(!CUSTOM_RE.test(v)){toast("Use <:name:id> format",true);return;}if(draft.emojis.indexOf(v)>=0){toast("Already added",true);return;}if(draft.emojis.length>=20){toast("Max 20 emojis per rule",true);return;}draft.emojis.push(v);renderChips();inp.value="";document.getElementById("custPrev").classList.remove("show");};
+document.getElementById("pickerAddCustom").onclick=()=>{const inp=document.getElementById("pickerCustom");const v=inp.value.trim();if(!CUSTOM_RE.test(v)){toast("Use <:name:id> format",true);return;}if(draft.emojis.indexOf(v)>=0){toast("Already added",true);return;}if(draft.emojis.length>=20){toast("Max 20 emojis per rule",true);return;}draft.emojis.push(v);renderChips();inp.value="";document.getElementById("custPrev").classList.remove("show");showView("main",true,true);};
 document.getElementById("pickerCustom").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();document.getElementById("pickerAddCustom").click();}});
 document.getElementById("pickerSearch").addEventListener("input",function(){renderPickerGrid(this.value.trim());});
-document.getElementById("pickerClose").onclick=()=>closeModal("pickerModal");
-document.getElementById("pickerBackdrop").onclick=()=>closeModal("pickerModal");
 /* ---- list events ---- */
 document.getElementById("list").addEventListener("click",e=>{const ed=e.target.closest("[data-edit]");if(ed){openEdit(Number(ed.getAttribute("data-edit")));return;}const del=e.target.closest("[data-del]");if(del){delIndex=Number(del.getAttribute("data-del"));const r=items[delIndex];document.getElementById("delHint").textContent="Remove “"+truncate(r&&r.trigger,40)+"”? Unsaved until you press Save.";openModal("delModal");}});
 document.getElementById("btnAdd").onclick=()=>{if(!enabled){toast("Turn on Auto reaction first",true);return;}openEdit(-1);};
