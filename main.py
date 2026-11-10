@@ -62,6 +62,12 @@ try:
 except ValueError:
     TURSO_SYNC_INTERVAL_SEC = 600
 
+# Auto Mute 即時同步：bot 每 N 秒看一次 sync_meta(scope='auto_mute')；預設 3 秒，可用 env 調
+try:
+    TURSO_FASTPULL_SEC = max(2, int(os.getenv("TURSO_FASTPULL_SEC", "3")))
+except ValueError:
+    TURSO_FASTPULL_SEC = 3
+
 def turso_enabled() -> bool:
     return bool(TURSO_URL and TURSO_TOKEN)
 
@@ -1678,19 +1684,21 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
     except Exception as e:
         logger.warning(f"[Turso] pull_guild_bot_profile_from_turso: {e}")
         return []
-def pull_settings_from_turso() -> None:
+def pull_settings_from_turso(only_tables=None) -> bool:
     """
-    Dashboard / 他端寫入 Turso 後，把設定表整表拉回本機 SQLite（備份）。
+    Dashboard / 他端寫入 Turso 後，把設定表拉回本機 SQLite（備份）。
+    only_tables 有給時只拉那幾張表（auto-mute fast pull 用），並略過結尾 level / 歡迎等其他 pull。
     levelup / level_roles 仍走 pull_level_from_turso，避免互蓋。
+    回傳 True = 完整跑完；False = Turso 沒開或 lock 被佔住（呼叫端可重試）。
     """
     if not turso_enabled():
-        return
+        return False
     if not _turso_pull_lock.acquire(blocking=False):
-        return
+        return False
     try:
         client = _get_turso()
         if client is None:
-            return
+            return False
         skip = {
             "levelup",
             "level_roles",
@@ -1706,6 +1714,8 @@ def pull_settings_from_turso() -> None:
         try:
             for table in TURSO_SETTINGS_TABLES:
                 if table in skip:
+                    continue
+                if only_tables is not None and table not in only_tables:
                     continue
                 try:
                     cols, pk = _settings_table_columns(conn, table)
@@ -1791,11 +1801,12 @@ def pull_settings_from_turso() -> None:
             conn.commit()
         finally:
             conn.close()
-        pull_level_from_turso()
-        pull_counting_settings_from_turso()
-        # pull_auto_ban_from_turso()
-        pull_welcome_from_turso()
-        # pull_guild_bot_profile_from_turso()
+        if only_tables is None:
+            pull_level_from_turso()
+            pull_counting_settings_from_turso()
+            # pull_auto_ban_from_turso()
+            pull_welcome_from_turso()
+            # pull_guild_bot_profile_from_turso()
 
                 # 官網改 mutes / automute 後：本機表已更新，背景重套 Discord AutoMod
         try:
@@ -1806,7 +1817,9 @@ def pull_settings_from_turso() -> None:
                 asyncio.run_coroutine_threadsafe(_resync_automod_after_settings_pull(), loop)
         except Exception as e:
             logger.warning(f"[Turso] schedule automod resync: {e}")
-        logger.info("[Turso] settings pull ok")
+        if only_tables is None:
+            logger.info("[Turso] settings pull ok")
+        return True
     except Exception as e:
         logger.warning(f"[Turso] pull_settings_from_turso: {e}")
     finally:
@@ -1852,6 +1865,43 @@ def schedule_settings_pull() -> None:
         except Exception as e:
             logger.warning(f"[Turso] schedule_settings_pull: {e}")
             
+# ---------- Auto Mute 即時同步：官網儲存 → sync_meta 通知 → bot 馬上拉回套用 ----------
+_automute_meta_primed = None
+
+def check_automute_dashboard_changes() -> None:
+    """官網 Auto Mute 儲存時會 UPSERT sync_meta(scope='auto_mute', source='dashboard')。
+    fast loop 每 TURSO_FASTPULL_SEC 秒看一眼這張小表，updated_at 有變才拉
+    mutes / feature_toggles（含 auto_mute_rule_meta → 本地第 4 欄）並背景重套 AutoMod，
+    不用等 120 秒循環。"""
+    global _automute_meta_primed
+    if not turso_enabled():
+        return
+    rows = _turso_select_rows(
+        "SELECT guild_id, updated_at FROM sync_meta "
+        "WHERE scope = 'auto_mute' AND source = 'dashboard'"
+    )
+    if rows is None:
+        return
+    fresh = {}
+    for r in rows:
+        vals = _turso_row_get(r, ["guild_id", "updated_at"])
+        if len(vals) != 2:
+            continue
+        fresh[str(vals[0])] = str(vals[1])
+    if not fresh:
+        return
+    prev = _automute_meta_primed
+    changed = prev is None or any(fresh.get(g) != ts for g, ts in prev.items()) or any(
+        g not in prev for g in fresh
+    )
+    if not changed:
+        return
+    # 拉 mutes + feature_toggles；pull 內部會背景排 AutoMod resync。lock 被佔住回 False，下輪重試。
+    if pull_settings_from_turso(only_tables=("mutes", "feature_toggles")):
+        logger.info("[Turso] auto-mute dashboard change → fast pull + automod resync")
+        _automute_meta_primed = fresh
+
+
 # =================================================================
 # 🤖 AI 用戶端初始化 (保留 Gemini 直連與 Groq 備援設定)
 # =================================================================
@@ -6056,6 +6106,8 @@ class SixSevenBot(commands.Bot):
                     self.turso_progress_sync.start()
                 if not self.turso_settings_pull.is_running():
                     self.turso_settings_pull.start()
+                if not self.turso_automute_fastpull.is_running():
+                    self.turso_automute_fastpull.start()
                 # 啟動：先推本機備份 → Turso，再拉 Turso（Dashboard）→ 本機
                 asyncio.create_task(asyncio.to_thread(sync_settings_to_turso))
                 asyncio.create_task(asyncio.to_thread(pull_settings_from_turso))
@@ -6138,6 +6190,16 @@ class SixSevenBot(commands.Bot):
             await asyncio.to_thread(sync_progress_to_turso)
         except Exception as e:
             logger.warning(f"[Turso] progress loop: {e}")
+
+    @tasks.loop(seconds=TURSO_FASTPULL_SEC)
+    async def turso_automute_fastpull(self):
+        await self.wait_until_ready()
+        if not turso_enabled():
+            return
+        try:
+            await asyncio.to_thread(check_automute_dashboard_changes)
+        except Exception as e:
+            logger.warning(f"[Turso] automute fastpull: {e}")
 
     @tasks.loop(seconds=120)
     async def turso_settings_pull(self):
@@ -13520,3 +13582,4 @@ async def enlargesticker(interaction: discord.Interaction):
 # 🔑 8. RUN BOT
 # =================================================================
 bot.run(os.getenv("DISCORD_TOKEN"))
+
