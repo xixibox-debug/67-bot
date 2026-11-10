@@ -3493,6 +3493,7 @@ def init_db():
             PRIMARY KEY (guild_id, feature)
         )
     """)
+    ensure_column(cursor, "mutes", "delete_message", "INTEGER DEFAULT 1")
     # 💰 付費解鎖清單（例如「67+Silent」解除自動回覆 67 的限制），只能靠開發者手動新增
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS paid_features (
@@ -5572,45 +5573,83 @@ MAX_AUTOMOD_KEYWORD_RULES = 6
 
 async def sync_automod_rules(guild: discord.Guild) -> str | None:
     """
-    把 mutes 表的違規字詞同步成 Discord 原生 AutoMod 規則。
-    同一個禁言時長的字詞會合併進同一條規則。回傳 None 代表成功，回傳字串代表錯誤訊息。
+    把 mutes 表同步成 Discord 原生 AutoMod 規則。
+    依 (duration, delete_message) 分組合併；同一組合共用一條 keyword 規則。
+    規則名：67bot-automute-{dur}-d0 / -d1
+    回傳 None 成功，字串為錯誤訊息。
     """
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute("SELECT banned_word, duration_str FROM mutes WHERE guild_id = ?", (str(guild.id),))
-    rows = cursor.fetchall(); conn.close()
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    # delete_message 欄位可能尚未 migrate：缺欄時整句會炸，fallback 舊 SELECT
+    try:
+        cursor.execute(
+            "SELECT banned_word, duration_str, COALESCE(delete_message, 1) "
+            "FROM mutes WHERE guild_id = ?",
+            (str(guild.id),),
+        )
+        rows = [(w, d, del_f) for w, d, del_f in cursor.fetchall()]
+    except sqlite3.OperationalError:
+        cursor.execute(
+            "SELECT banned_word, duration_str FROM mutes WHERE guild_id = ?",
+            (str(guild.id),),
+        )
+        rows = [(w, d, 1) for w, d in cursor.fetchall()]
+    conn.close()
 
-    groups = {}
-    for word, dur in rows:
-        groups.setdefault(dur, []).append(word)
+    # key = (duration_str, delete_flag 0|1) -> [words]
+    groups: dict[tuple[str, int], list[str]] = {}
+    for word, dur, del_flag in rows:
+        dur = str(dur or "10m").strip() or "10m"
+        del_i = 0 if del_flag in (0, "0", False, None) else 1
+        # 舊邏輯曾用「全服 automute_delete」；列上已有值就以列為準
+        groups.setdefault((dur, del_i), []).append(str(word))
 
     if len(groups) > MAX_AUTOMOD_KEYWORD_RULES:
-        return (f"❌ There are currently **{len(groups)}** different ban durations, but each Discord AutoMod server can only have a maximum of "
-                f"{MAX_AUTOMOD_KEYWORD_RULES} keyword rules. Please change some of the violating words to the same duration, or reduce the number of categories.")
+        return (
+            f"❌ There are currently **{len(groups)}** different "
+            f"(duration × delete-message) groups, but each Discord AutoMod server "
+            f"can only have a maximum of {MAX_AUTOMOD_KEYWORD_RULES} keyword rules. "
+            f"Please merge some durations or delete flags, or reduce rules."
+        )
 
     try:
         existing_rules = await guild.fetch_automod_rules()
     except discord.Forbidden:
-        return "❌ 我沒有 `Manage Server` 權限，無法建立/讀取 AutoMod 規則。請確認 bot 有這個權限（可能需要重新邀請機器人）。"
+        return (
+            "❌ 我沒有 `Manage Server` 權限，無法建立/讀取 AutoMod 規則。"
+            "請確認 bot 有這個權限（可能需要重新邀請機器人）。"
+        )
 
-    managed_rules = {r.name: r for r in existing_rules if r.name.startswith(AUTOMOD_RULE_PREFIX)}
+    managed_rules = {
+        r.name: r for r in existing_rules if r.name.startswith(AUTOMOD_RULE_PREFIX)
+    }
+    wanted_names: set[str] = set()
 
-    delete_msg = is_automute_delete_enabled(guild.id)
+    for (dur, del_i), words in groups.items():
+        if not words:
+            continue
+        rule_name = f"{AUTOMOD_RULE_PREFIX}{dur}-d{del_i}"
+        wanted_names.add(rule_name)
 
-    for dur, words in groups.items():
-        rule_name = f"{AUTOMOD_RULE_PREFIX}{dur}"
         delta, err = parse_mute_duration(dur)
         if err or not delta:
             continue
 
-        actions = [discord.AutoModRuleAction(duration=delta)]  # timeout：一定要有
-        if delete_msg:
-            actions.insert(0, discord.AutoModRuleAction())     # block_message：訊息直接被擋下，不會送出
+        # timeout 必備；delete_message=1 時加 block_message
+        actions = [discord.AutoModRuleAction(duration=delta)]
+        if del_i:
+            actions.insert(0, discord.AutoModRuleAction())  # block_message
 
         trigger = discord.AutoModTrigger(keyword_filter=words)
 
         try:
             if rule_name in managed_rules:
-                await managed_rules[rule_name].edit(trigger=trigger, actions=actions, enabled=True, reason="67 Bot 自動同步違規字詞")
+                await managed_rules[rule_name].edit(
+                    trigger=trigger,
+                    actions=actions,
+                    enabled=True,
+                    reason="67 Bot 自動同步違規字詞",
+                )
             else:
                 await guild.create_automod_rule(
                     name=rule_name,
@@ -5626,16 +5665,15 @@ async def sync_automod_rules(guild: discord.Guild) -> str | None:
             logger.error(f"[AutoMod 同步錯誤]: {e}")
             return f"❌ 同步 AutoMod 規則時發生錯誤：{e}"
 
-    # 清掉已經沒有對應違規字詞的舊規則（例如某個時長的字全被移除了）
+    # 刪掉不再需要的舊規則（含舊版沒有 -d0/-d1 後綴的名字）
     for name, rule in managed_rules.items():
-        if name not in [f"{AUTOMOD_RULE_PREFIX}{dur}" for dur in groups]:
+        if name not in wanted_names:
             try:
                 await rule.delete(reason="67 Bot 自動同步：已無對應違規字詞")
             except Exception as e:
                 logger.error(f"[AutoMod 刪除規則錯誤]: {e}")
 
     return None
-
 # =================================================================
 # 🤖 4. BOT CORE CLASS (機器人核心類別)
 # =================================================================
@@ -6429,7 +6467,7 @@ class AutoMuteModal(ui.Modal, title="Add Banned Word"):
         super().__init__()
         self.view = view
     async def on_submit(self, interaction: discord.Interaction):
-        if self.word.value == "67": return await interaction.response.send_message("Cannot block '67'!", ephemeral=True)
+        if self.word.value == "67": return await interaction.response.send_message("❌ Don't ban `67`.!", ephemeral=True)
         _, err = parse_mute_duration(self.time.value)
         if err: return await interaction.response.send_message(f"❌ {err}", ephemeral=True)
 
@@ -9116,6 +9154,93 @@ ECO_TEXT = {
     },
 }
 
+AUTOMUTE_TEXT = {
+    "block_67": {
+        "en-US": "❌ Don't ban `67`.",
+        "zh-TW": "❌ 不要 ban 掉 `67`",
+        "zh-CN": "❌ 不要 ban 掉 `67`",
+    },
+    "added": {
+        "en-US": "🔒 Auto mute `{word}` added and synced to Discord AutoMod.",
+        "zh-TW": "🔒 已新增自動禁言 `{word}`，並同步到 Discord AutoMod",
+        "zh-CN": "🔒 已新增自動禁言 `{word}`，並同步到 Discord AutoMod",
+    },
+    "removed": {
+        "en-US": "✅ Removed Auto mute for: `{word}` and synced to Discord AutoMod.",
+        "zh-TW": "✅ 已移除自動禁言：`{word}`，並同步到 Discord AutoMod。",
+        "zh-CN": "✅ 已移除自動禁言：`{word}`，並同步到 Discord AutoMod。",
+    },
+    "err_too_many_groups": {
+        "en-US": (
+            "❌ There are currently **{count}** different (duration × delete-message) groups, "
+            "but each Discord AutoMod server can only have a maximum of **{max}** keyword rules. "
+            "Please merge some durations or delete flags, or reduce rules."
+        ),
+        "zh-TW": (
+            "❌ 目前有 **{count}** 種不同的（時長 × 是否刪訊息）組合，"
+            "但每個伺服器最多只能有 **{max}** 條 AutoMod 關鍵字規則。"
+            "請合併部分時長或刪除設定，或減少規則。"
+        ),
+        "zh-CN": (
+            "❌ 目前有 **{count}** 種不同的（時長 × 是否刪訊息）組合，"
+            "但每個伺服器最多只能有 **{max}** 條 AutoMod 關鍵字規則。"
+            "請合併部分時長或刪除設定，或減少規則。"
+        ),
+    },
+    "err_no_manage": {
+        "en-US": "❌ Gimmie **Manage Server** to create/read AutoMod rules. Re-invite the bot if needed.",
+        "zh-TW": "❌ 給我「管理伺服器」權限才能建立／讀取 AutoMod 規則。若沒有請重新邀請機器人。",
+        "zh-CN": "❌ 給我「管理伺服器」權限才能建立／讀取 AutoMod 規則。若沒有請重新邀請機器人。",
+    },
+    "err_no_timeout": {
+        "en-US": "❌ Gimmie **Manage Server** / **Timeout Members** to create AutoMod rules.",
+        "zh-TW": "❌ 給我「管理伺服器」／「禁言成員」權限才能建立 AutoMod 規則。",
+        "zh-CN": "❌ 給我「管理伺服器」／「禁言成員」權限才能建立 AutoMod 規則。",
+    },
+    "err_sync": {
+        "en-US": "❌ Failed to sync AutoMod rules: {error}",
+        "zh-TW": "❌ 同步 AutoMod 規則時發生錯誤：{error}",
+        "zh-CN": "❌ 同步 AutoMod 規則時發生錯誤：{error}",
+    },
+    "embed_title": {
+        "en-US": "🔒 Auto Mute Filter Settings",
+        "zh-TW": "🔒 自動禁言過濾設定",
+        "zh-CN": "🔒 自動禁言過濾設定",
+    },
+    "embed_off": {
+        "en-US": "Status: **off**",
+        "zh-TW": "狀態：**關閉**",
+        "zh-CN": "狀態：**關閉**",
+    },
+    "embed_on": {
+        "en-US": "Status: **on**\nDelete message: **{delete_status}**\n\n**Banned words:**\n```\n{words}\n```",
+        "zh-TW": "狀態：**開啟**\n刪除訊息：**{delete_status}**\n\n**禁用字詞：**\n```\n{words}\n```",
+        "zh-CN": "狀態：**開啟**\n刪除訊息：**{delete_status}**\n\n**禁用字詞：**\n```\n{words}\n```",
+    },
+    "words_empty": {
+        "en-US": "Not set",
+        "zh-TW": "尚未設定",
+        "zh-CN": "尚未設定",
+    },
+    "on": {"en-US": "on", "zh-TW": "開", "zh-CN": "開"},
+    "off": {"en-US": "off", "zh-TW": "關", "zh-CN": "關"},
+}
+
+
+def AM(interaction: discord.Interaction, key: str, **kwargs) -> str:
+    """與 L() 相同邏輯，讀 AUTOMUTE_TEXT。"""
+    table = AUTOMUTE_TEXT[key]
+    loc = interaction.locale.value
+    text = table.get(loc) or (table.get("zh-TW") if loc.startswith("zh") else None) or table["en-US"]
+    return text.format(**kwargs)
+
+
+def AM_locale(locale: str | None, key: str, **kwargs) -> str:
+    """無 interaction 時（例如只拿 locale 字串）用。"""
+    table = AUTOMUTE_TEXT[key]
+    loc = (locale or "en-US")
+    text = table.get(loc) or (table.get("zh-TW") if str(loc).startswith("zh") else None) or table["en-US"]
+    return text.format(**kwargs)
 
 def L(interaction: discord.Interaction, key: str, **kwargs) -> str:
     """依 Discord 回傳的使用者語言取文字，沒有對應就退回英文"""
