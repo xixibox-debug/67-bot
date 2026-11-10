@@ -6526,9 +6526,16 @@ class BannedWordDeleteSelect(ui.Select):
         self.view.update_select_menu()
         await interaction.response.edit_message(embed=self.view.build_embed(interaction.guild), view=self.view)
         if sync_err:
-            await interaction.followup.send(sync_err, ephemeral=True)
+            if isinstance(sync_err, tuple):
+                key, kw = sync_err
+                msg = AM(interaction, key, **kw)
+            else:
+                msg = str(sync_err)
+            await interaction.followup.send(msg, ephemeral=True)
         else:
-            await interaction.followup.send(AM(interaction, "removed", word=word), ephemeral=True)
+            await interaction.followup.send(
+                AM(interaction, "removed", word=word), ephemeral=True
+            )
 
 class AutoMuteConfigView(ui.View):
     def __init__(self, guild_id: int):
