@@ -230,19 +230,47 @@ export async function onRequestPost(context) {
     const gid = String(guildId);
     await ensureAutoMuteSchema(env);
 
+    // row-level diff：先讀現有列，只寫有變動的（不再整表 DELETE 重插）
+    const [exMutesRes, exMetaRes] = await tursoBatch(env, [
+      { sql: "SELECT banned_word, duration_str FROM mutes WHERE guild_id = ?", args: [gid] },
+      { sql: "SELECT banned_word, delete_message FROM auto_mute_rule_meta WHERE guild_id = ?", args: [gid] },
+    ]);
+    const exDuration = new Map(
+      (exMutesRes.rows || []).map((row) => [String(row[0]), String(row[1] || "10m")])
+    );
+    const exDelete = new Map(
+      (exMetaRes.rows || []).map((row) => [String(row[0]), row[1] === 0 || row[1] === "0" ? 0 : 1])
+    );
+
     const now = Date.now();
-    const stmts = [
-      { sql: "DELETE FROM mutes WHERE guild_id = ?", args: [gid] },
-      { sql: "DELETE FROM auto_mute_rule_meta WHERE guild_id = ?", args: [gid] },
-    ];
+    const stmts = [];
+    const muteUpsert =
+      "INSERT INTO mutes (guild_id, banned_word, duration_str) VALUES (?, ?, ?) " +
+      "ON CONFLICT(guild_id, banned_word) DO UPDATE SET duration_str = excluded.duration_str";
+    const metaUpsert =
+      "INSERT INTO auto_mute_rule_meta (guild_id, banned_word, delete_message) VALUES (?, ?, ?) " +
+      "ON CONFLICT(guild_id, banned_word) DO UPDATE SET delete_message = excluded.delete_message";
+    const keep = new Set();
     for (const r of next.rules) {
+      keep.add(r.word.toLowerCase());
+      if (exDuration.get(r.word) !== r.duration) {
+        stmts.push({ sql: muteUpsert, args: [gid, r.word, r.duration] });
+      }
+      const dm = r.delete_message ? 1 : 0;
+      if (exDelete.get(r.word) !== dm) {
+        stmts.push({ sql: metaUpsert, args: [gid, r.word, dm] });
+      }
+    }
+    const removed = new Set();
+    for (const [w] of exDuration) if (!keep.has(w.toLowerCase())) removed.add(w);
+    for (const [w] of exDelete) if (!keep.has(w.toLowerCase())) removed.add(w);
+    for (const w of removed) {
+      if (exDuration.has(w)) {
+        stmts.push({ sql: "DELETE FROM mutes WHERE guild_id = ? AND banned_word = ?", args: [gid, w] });
+      }
       stmts.push({
-        sql: "INSERT INTO mutes (guild_id, banned_word, duration_str) VALUES (?, ?, ?)",
-        args: [gid, r.word, r.duration],
-      });
-      stmts.push({
-        sql: "INSERT INTO auto_mute_rule_meta (guild_id, banned_word, delete_message) VALUES (?, ?, ?)",
-        args: [gid, r.word, r.delete_message ? 1 : 0],
+        sql: "DELETE FROM auto_mute_rule_meta WHERE guild_id = ? AND banned_word = ?",
+        args: [gid, w],
       });
     }
     const toggleUpsert =

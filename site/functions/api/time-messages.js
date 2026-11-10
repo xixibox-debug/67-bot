@@ -98,6 +98,7 @@ function normalizeItems(list) {
   if (!Array.isArray(list)) return [];
   return list
     .map((r) => {
+      const id = Number(r.id) || 0;
       const time = normalizeTime(r.time);
       const channel_id = String(r.channel_id || "").trim().slice(0, 32);
       const message = String(r.message || "").trim().slice(0, 2000);
@@ -107,7 +108,7 @@ function normalizeItems(list) {
         Number(r.tz) <= 14
           ? String(r.tz).trim()
           : "";
-      return { time, channel_id, message, tz };
+      return { id, time, channel_id, message, tz };
     })
     .filter((r) => r.time && r.channel_id && r.message);
 }
@@ -233,31 +234,58 @@ export async function onRequestPost(context) {
 
     const gid = String(guildId);
 
-    // pick explicit ids so announcements + tz meta can be written in one atomic batch
-    const maxRes = await tursoExecute(env, "SELECT COALESCE(MAX(id), 0) FROM announcements");
-    const maxId = Number((maxRes.rows && maxRes.rows[0] && maxRes.rows[0][0]) || 0);
-
-    const stmts = [
-      { sql: "DELETE FROM time_message_meta WHERE guild_id = ?", args: [gid] },
-    ];
-    if (channels.length) {
-      const ph = channels.map(() => "?").join(", ");
-      stmts.push({
-        sql: "DELETE FROM announcements WHERE channel_id IN (" + ph + ")",
-        args: channels.map(String),
-      });
+    // row-level diff：先讀現有列，只寫有變動的（不再整批 DELETE 重插）
+    const [annRes, metaRes] = await tursoBatch(env, [
+      { sql: "SELECT id, time, message, channel_id FROM announcements" },
+      { sql: "SELECT announcement_id, tz FROM time_message_meta WHERE guild_id = ?", args: [gid] },
+    ]);
+    const exAnn = new Map();
+    for (const row of annRes.rows || []) {
+      if (channelSet.has(String(row[3]))) {
+        exAnn.set(Number(row[0]), {
+          time: String(row[1] || ""),
+          message: String(row[2] || ""),
+          channel_id: String(row[3]),
+        });
+      }
     }
-    items.forEach((r, i) => {
-      const id = maxId + 1 + i;
-      stmts.push({
-        sql: "INSERT INTO announcements (id, time, message, channel_id) VALUES (?, ?, ?, ?)",
-        args: [id, r.time, r.message, r.channel_id],
-      });
-      stmts.push({
-        sql: "INSERT INTO time_message_meta (announcement_id, guild_id, tz) VALUES (?, ?, ?)",
-        args: [id, gid, r.tz],
-      });
-    });
+    const exTz = new Map(
+      (metaRes.rows || []).map((row) => [Number(row[0]), row[1] == null ? "" : String(row[1])])
+    );
+
+    const maxRes = await tursoExecute(env, "SELECT COALESCE(MAX(id), 0) FROM announcements");
+    let nextId = Number((maxRes.rows && maxRes.rows[0] && maxRes.rows[0][0]) || 0);
+
+    const stmts = [];
+    const annUpsert =
+      "INSERT INTO announcements (id, time, message, channel_id) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET time = excluded.time, message = excluded.message, channel_id = excluded.channel_id";
+    const metaUpsert =
+      "INSERT INTO time_message_meta (announcement_id, guild_id, tz) VALUES (?, ?, ?) " +
+      "ON CONFLICT(announcement_id) DO UPDATE SET tz = excluded.tz, guild_id = excluded.guild_id";
+    const usedIds = new Set();
+    for (const r of items) {
+      let id = Number(r.id) || 0;
+      if (!id || usedIds.has(id) || !exAnn.has(id)) {
+        do {
+          id = ++nextId;
+        } while (usedIds.has(id) || exAnn.has(id));
+      }
+      usedIds.add(id);
+      const ex = exAnn.get(id);
+      if (!ex || ex.time !== r.time || ex.message !== r.message || ex.channel_id !== r.channel_id) {
+        stmts.push({ sql: annUpsert, args: [id, r.time, r.message, r.channel_id] });
+      }
+      if ((exTz.get(id) || "") !== (r.tz || "")) {
+        stmts.push({ sql: metaUpsert, args: [id, gid, r.tz] });
+      }
+    }
+    for (const id of exAnn.keys()) {
+      if (!usedIds.has(id)) {
+        stmts.push({ sql: "DELETE FROM announcements WHERE id = ?", args: [id] });
+        stmts.push({ sql: "DELETE FROM time_message_meta WHERE announcement_id = ?", args: [id] });
+      }
+    }
     const toggleUpsert =
       "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, ?, ?) " +
       "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled";
