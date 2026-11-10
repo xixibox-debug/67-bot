@@ -11923,7 +11923,7 @@ async def on_message(message: discord.Message):
         AI_PROGRESS_AFTER_SEC = 2.8  # 少於這時間回完 → 不發進度
 
         try:
-            globals()["active_ai_tasks"][message.id] = (
+            globals().setdefault("active_ai_tasks", {})[message.id] = (
                 asyncio.current_task(),
                 user_id,
             )
@@ -12677,6 +12677,10 @@ async def on_message(message: discord.Message):
                     logger.error(f"[Agent 回覆發送失敗]: {e}")
         except Exception as e:
             logger.error(f"❌ AI 處理過程發生錯誤: {e}")
+            try:
+                await message.reply("❌ 67+AI suck. Try again later.", allowed_mentions=SAFE_MENTIONS)
+            except Exception:
+                pass
 
         finally:
             if progress_task is not None and not progress_task.done():
