@@ -1,10 +1,11 @@
 import { getCookie, openSession } from "../_lib/session.js";
+import {
+  tursoConfigured,
+  tursoBatch,
+  tursoExecute,
+  readFeatureToggle,
+} from "../_lib/turso.js";
 
-function kvKey(guildId) {
-  return "auto_mute:" + guildId;
-}
-
-const PENDING_KEY = "sync_pending";
 const BLOCKED_WORD = "67";
 
 async function requireSession(request, env) {
@@ -60,47 +61,64 @@ function normalizePayload(raw) {
   };
 }
 
-async function loadGuild(env, guildId) {
-  if (!env.STATUS_KV) return normalizePayload({});
-  const raw = await env.STATUS_KV.get(kvKey(guildId));
-  if (!raw) return normalizePayload({});
-  try {
-    return normalizePayload(JSON.parse(raw));
-  } catch {
-    return normalizePayload({});
-  }
+/**
+ * Schema aligned with bot main.py:
+ * - mutes (guild_id, banned_word, duration_str) - same table the bot
+ *   full-syncs and pulls back every 120s (TURSO_SETTINGS_TABLES).
+ * - auto_mute_rule_meta - dashboard-owned per-rule "delete message" flag.
+ *   The bot sync loops only touch known tables, so this side table is safe.
+ * - feature_toggles - bot is_feature_enabled / is_automute_delete_enabled.
+ * - sync_meta - dashboard write bookkeeping (scope "auto_mute").
+ */
+async function ensureAutoMuteSchema(env) {
+  await tursoBatch(env, [
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS mutes (" +
+        "guild_id TEXT NOT NULL, " +
+        "banned_word TEXT NOT NULL, " +
+        "duration_str TEXT, " +
+        "PRIMARY KEY (guild_id, banned_word))",
+    },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS auto_mute_rule_meta (" +
+        "guild_id TEXT NOT NULL, " +
+        "banned_word TEXT NOT NULL, " +
+        "delete_message INTEGER DEFAULT 1, " +
+        "PRIMARY KEY (guild_id, banned_word))",
+    },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS feature_toggles (" +
+        "guild_id TEXT NOT NULL, " +
+        "feature TEXT NOT NULL, " +
+        "enabled INTEGER DEFAULT 0, " +
+        "PRIMARY KEY (guild_id, feature))",
+    },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS sync_meta (" +
+        "scope TEXT NOT NULL, " +
+        "guild_id TEXT NOT NULL, " +
+        "updated_at INTEGER NOT NULL, " +
+        "source TEXT, " +
+        "PRIMARY KEY (scope, guild_id))",
+    },
+  ]);
 }
 
-async function saveGuild(env, guildId, data, sessionId) {
-  const payload = {
-    ...normalizePayload(data),
-    updated_at: Date.now(),
-    updated_by: String(sessionId || ""),
-  };
-  await env.STATUS_KV.put(kvKey(guildId), JSON.stringify(payload));
-  return payload;
-}
-
-async function queuePending(env, guildId, payload) {
-  let pending = {
-    auto_reactions: {},
-    time_messages: {},
-    counting: {},
-    streaks: {},
-    auto_mute: {},
-  };
-  try {
-    const raw = await env.STATUS_KV.get(PENDING_KEY);
-    if (raw) pending = { ...pending, ...JSON.parse(raw) };
-    if (!pending.auto_mute) pending.auto_mute = {};
-  } catch (_) {}
-  pending.auto_mute[guildId] = {
-    enabled: payload.enabled,
-    delete_message: payload.delete_message,
-    rules: payload.rules,
-  };
-  pending.updated_at = Date.now();
-  await env.STATUS_KV.put(PENDING_KEY, JSON.stringify(pending));
+/** bot is_automute_delete_enabled: no row = default ON (unlike readFeatureToggle). */
+async function readAutoMuteDelete(env, guildId) {
+  const r = await tursoExecute(
+    env,
+    "SELECT enabled FROM feature_toggles WHERE guild_id = ? AND feature = ?",
+    [String(guildId), "automute_delete"]
+  );
+  const row = r.rows && r.rows[0];
+  if (!row) return 1;
+  const val = Array.isArray(row) ? row[0] : row.enabled;
+  return val === false || val === 0 || val === "0" ? 0 : 1;
 }
 
 export async function onRequestGet(context) {
@@ -112,26 +130,60 @@ export async function onRequestGet(context) {
   const guildId = (url.searchParams.get("guild_id") || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!env.STATUS_KV) {
+  if (!tursoConfigured(env)) {
     return json({
       ok: true,
       guild_id: guildId,
       ...normalizePayload({}),
-      warning: "no_kv",
+      warning: "no_turso",
       source: "empty",
     });
   }
 
   try {
-    const data = await loadGuild(env, guildId);
+    await ensureAutoMuteSchema(env);
+
+    // bot is_feature_enabled: no "automute" row = disabled
+    const enabled = await readFeatureToggle(env, guildId, "automute");
+    // bot is_automute_delete_enabled: no "automute_delete" row = enabled
+    const deleteMessage = await readAutoMuteDelete(env, guildId);
+
+    const [rulesRes, metaRes] = await tursoBatch(env, [
+      {
+        sql: "SELECT banned_word, duration_str FROM mutes WHERE guild_id = ? ORDER BY rowid",
+        args: [String(guildId)],
+      },
+      {
+        sql: "SELECT banned_word, delete_message FROM auto_mute_rule_meta WHERE guild_id = ?",
+        args: [String(guildId)],
+      },
+    ]);
+
+    const metaMap = new Map();
+    for (const row of (metaRes.rows || [])) {
+      const w = String(row[0]);
+      metaMap.set(w, row[1] === 0 || row[1] === "0" ? 0 : 1);
+    }
+
+    const rules = (rulesRes.rows || []).map((row) => {
+      const word = String(row[0]);
+      return {
+        word,
+        duration: String(row[1] || "10m"),
+        delete_message: metaMap.has(word) ? metaMap.get(word) : deleteMessage,
+      };
+    });
+
     return json({
       ok: true,
       guild_id: guildId,
-      ...data,
-      source: "kv",
+      enabled,
+      delete_message: deleteMessage,
+      rules,
+      source: "turso",
     });
   } catch (e) {
-    return json({ error: "kv_read_failed", message: String(e) }, 500);
+    return json({ error: "turso_read_failed", message: String(e) }, 500);
   }
 }
 
@@ -150,8 +202,11 @@ export async function onRequestPost(context) {
   const guildId = String(body.guild_id || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!env.STATUS_KV) {
-    return json({ error: "no_kv", message: "STATUS_KV binding missing" }, 500);
+  if (!tursoConfigured(env)) {
+    return json(
+      { error: "no_turso", message: "TURSO_DATABASE_URL / TURSO_AUTH_TOKEN missing" },
+      500
+    );
   }
 
   try {
@@ -172,17 +227,48 @@ export async function onRequestPost(context) {
       }
     }
 
-    const saved = await saveGuild(env, guildId, next, session.id);
+    const gid = String(guildId);
+    await ensureAutoMuteSchema(env);
+
+    const now = Date.now();
+    const stmts = [
+      { sql: "DELETE FROM mutes WHERE guild_id = ?", args: [gid] },
+      { sql: "DELETE FROM auto_mute_rule_meta WHERE guild_id = ?", args: [gid] },
+    ];
+    for (const r of next.rules) {
+      stmts.push({
+        sql: "INSERT INTO mutes (guild_id, banned_word, duration_str) VALUES (?, ?, ?)",
+        args: [gid, r.word, r.duration],
+      });
+      stmts.push({
+        sql: "INSERT INTO auto_mute_rule_meta (guild_id, banned_word, delete_message) VALUES (?, ?, ?)",
+        args: [gid, r.word, r.delete_message ? 1 : 0],
+      });
+    }
+    const toggleUpsert =
+      "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, ?, ?) " +
+      "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled";
+    stmts.push({ sql: toggleUpsert, args: [gid, "automute", next.enabled ? 1 : 0] });
+    stmts.push({ sql: toggleUpsert, args: [gid, "automute_delete", next.delete_message ? 1 : 0] });
+    stmts.push({
+      sql:
+        "INSERT INTO sync_meta (scope, guild_id, updated_at, source) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT(scope, guild_id) DO UPDATE SET updated_at = excluded.updated_at, source = excluded.source",
+      args: ["auto_mute", gid, now, "dashboard"],
+    });
+
+    await tursoBatch(env, stmts);
+
     return json({
       ok: true,
       guild_id: guildId,
-      enabled: saved.enabled,
-      delete_message: saved.delete_message,
-      rules: saved.rules,
-      source: "kv",
+      enabled: next.enabled,
+      delete_message: next.delete_message,
+      rules: next.rules,
+      source: "turso",
       updated_by: String(session.id),
     });
   } catch (e) {
-    return json({ error: "kv_write_failed", message: String(e) }, 500);
+    return json({ error: "turso_write_failed", message: String(e) }, 500);
   }
 }
