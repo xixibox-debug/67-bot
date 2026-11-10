@@ -1514,6 +1514,10 @@ def pull_settings_from_turso() -> None:
                         cols = [c[1] for c in cur.fetchall()]
                     if not cols:
                         continue
+                    # 欄數不一致（本機 schema 與 Turso 不同步）→ 先跳過，避免 DELETE 後 INSERT 失敗把本機整表清空
+                    if rows and len(rows[0]) != len(cols):
+                        logger.warning(f"[Turso] pull_settings {table}: column mismatch (turso={len(rows[0])}, local={len(cols)}), skipped")
+                        continue
                     cur.execute(f"DELETE FROM {table}")
                     if not rows:
                         continue
@@ -1539,9 +1543,11 @@ def pull_settings_from_turso() -> None:
 
                 # 官網改 mutes / automute 後：本機表已更新，背景重套 Discord AutoMod
         try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                loop.create_task(_resync_automod_after_settings_pull())
+            # pull 在 worker thread 執行，get_event_loop() 在非主 thread 會直接拋錯；
+            # 必須用 run_coroutine_threadsafe 把 coroutine 排回 bot 的主 loop
+            loop = bot.loop
+            if loop and loop.is_running():
+                asyncio.run_coroutine_threadsafe(_resync_automod_after_settings_pull(), loop)
         except Exception as e:
             logger.warning(f"[Turso] schedule automod resync: {e}")
         logger.info("[Turso] settings pull ok")
@@ -3443,6 +3449,19 @@ def init_db():
         cursor.execute("DROP TABLE levels_old")
         conn.commit()
     cursor.execute("CREATE TABLE IF NOT EXISTS mutes (guild_id TEXT, banned_word TEXT, duration_str TEXT, PRIMARY KEY (guild_id, banned_word))")
+    # 🎯 舊版 mutes 可能有多餘欄位（例：第 4 欄），和 Turso 3 欄對不上會讓 pull_settings 失敗（本機整表被清空），偵測到就重建
+    cursor.execute("PRAGMA table_info(mutes)")
+    _mutes_cols = [c[1] for c in cursor.fetchall()]
+    if _mutes_cols and _mutes_cols != ["guild_id", "banned_word", "duration_str"]:
+        cursor.execute("ALTER TABLE mutes RENAME TO mutes_old")
+        cursor.execute("CREATE TABLE mutes (guild_id TEXT, banned_word TEXT, duration_str TEXT, PRIMARY KEY (guild_id, banned_word))")
+        _shared = [c for c in ("guild_id", "banned_word", "duration_str") if c in _mutes_cols]
+        if _shared:
+            _sel = ", ".join(_shared)
+            cursor.execute(f"INSERT OR IGNORE INTO mutes ({_sel}) SELECT {_sel} FROM mutes_old")
+        cursor.execute("DROP TABLE mutes_old")
+        conn.commit()
+        logger.info(f"[DB] mutes legacy schema migrated: {_mutes_cols}")
     
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS economy (
