@@ -54,11 +54,14 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .item-del{border-color:rgba(255,120,140,.2);background:rgba(255,120,140,.08);color:#ff9aaa}
 .item-del:hover{background:rgba(255,120,140,.16);border-color:rgba(255,120,140,.4)}
 .empty{color:var(--muted);font-size:.9rem;padding:0;margin:0;line-height:1.4;text-align:left}
-.modal-root{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:20px 16px;visibility:hidden;pointer-events:none;transition:visibility .22s}
-.modal-root.open{visibility:visible;pointer-events:auto}
-.modal-backdrop{position:absolute;inset:0;z-index:0;background:rgba(10,2,4,.62);opacity:0;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);transition:opacity .22s cubic-bezier(.2,.8,.2,1)}
-.modal-root.open .modal-backdrop{opacity:1;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
-.modal-sheet{position:relative;z-index:1;width:min(460px,100%);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:0 20px 64px rgba(0,0,0,.5);transform:translateY(18px) scale(.96);opacity:0;transition:transform .22s cubic-bezier(.2,.8,.2,1),opacity .22s cubic-bezier(.2,.8,.2,1);max-height:calc(100dvh - 40px);overflow:auto}
+.modal-root{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:20px 16px;visibility:hidden;pointer-events:none;transition:visibility 0s linear .24s}
+.modal-root.open{visibility:visible;pointer-events:auto;transition:visibility 0s linear 0s}
+.modal-backdrop{position:absolute;inset:0;z-index:0;background:rgba(10,2,4,.58);opacity:0;-webkit-backdrop-filter:blur(0) saturate(1);backdrop-filter:blur(0) saturate(1);transition:opacity .24s ease,backdrop-filter .24s ease,-webkit-backdrop-filter .24s ease}
+.modal-root.open .modal-backdrop{opacity:1;-webkit-backdrop-filter:blur(24px) saturate(1.2);backdrop-filter:blur(24px) saturate(1.2)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .modal-backdrop{background:rgba(10,2,4,.88)}
+}
+.modal-sheet{position:relative;z-index:1;width:min(460px,100%);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:0 20px 64px rgba(0,0,0,.5);transform:translateY(14px) scale(.97);opacity:0;transition:transform .24s cubic-bezier(.2,.8,.2,1),opacity .24s ease;max-height:calc(100dvh - 40px);overflow:auto;will-change:transform,opacity}
 .modal-root.open .modal-sheet{transform:translateY(0) scale(1);opacity:1}
 .modal-title{font-family:Chillax,system-ui,sans-serif;font-size:1.15rem;font-weight:700;color:#fff;line-height:1.25;margin-bottom:16px}
 .field-label{font-size:.82rem;font-weight:600;color:#b5bac1;margin-bottom:6px;display:block}
