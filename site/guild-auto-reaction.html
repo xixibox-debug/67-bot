@@ -1,297 +1,258 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Auto reaction · 67</title>
-  <meta name="theme-color" content="#f7b0b8" />
-  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-  <link rel="icon" href="/67-logo.png" type="image/png" />
-  <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
-  <link rel="stylesheet" href="/shared-nav.css" />
-  <style>
-    :root {
-      --nav: #f7b0b8; --nav-text: #2a1f20; --bg0: #1a0508; --btn: #5b4dff; --btn-hover: #6e63ff;
-      --text: #e8eaed; --muted: #9aa0a6; --card: #16181d; --line: #2a2d36; --radius-bar: 28px;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body {
-      min-height: 100%; min-height: 100dvh; font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
-      background: radial-gradient(120% 90% at 50% 15%, #3a1018 0%, var(--bg0) 50%, #0a0204 100%);
-      background-attachment: fixed; background-color: #0a0204;
-    }
-    h1 { font-family: Chillax, system-ui, sans-serif; font-size: 1.35rem; color: #fff; margin-bottom: 4px; }
-    a { color: inherit; text-decoration: none; }
-    .wrap { max-width: 640px; margin: 0 auto; padding: 20px 16px 120px; }
-    .sub { color: var(--muted); font-size: .9rem; margin-bottom: 20px; }
-    .card {
-      background: var(--card); border: 1px solid var(--line); border-radius: 14px;
-      padding: 16px; margin-bottom: 14px;
-    }
-    .field-label { font-size: .85rem; font-weight: 600; color: #fff; margin-bottom: 8px; display: block; }
-    input[type=text] {
-      width: 100%; background: #0e1014; border: 1px solid var(--line); border-radius: 10px;
-      color: var(--text); padding: 10px 12px; font: inherit; margin-bottom: 12px;
-    }
-    .hint { font-size: .78rem; color: var(--muted); line-height: 1.4; }
-    .row-list { display: flex; flex-direction: column; gap: 8px; }
-    .rule {
-      display: flex; align-items: center; gap: 10px; padding: 12px;
-      background: #12151a; border: 1px solid var(--line); border-radius: 10px;
-    }
-    .rule-body { flex: 1; min-width: 0; }
-    .rule-trigger { font-weight: 600; color: #fff; word-break: break-word; }
-    .rule-emoji { font-size: 1.25rem; flex-shrink: 0; }
-    .rule-del {
-      border: none; background: #2a1a1e; color: #ff8aa0; width: 36px; height: 36px;
-      border-radius: 8px; cursor: pointer; flex-shrink: 0;
-    }
-    .empty { color: var(--muted); font-size: .9rem; padding: 8px 0; }
-    .btn {
-      border: none; border-radius: 10px; padding: 10px 18px; font-weight: 600;
-      cursor: pointer; background: var(--btn); color: #fff; font: inherit;
-    }
-    .btn:hover { background: var(--btn-hover); }
-    .btn:disabled { opacity: .5; cursor: not-allowed; }
-    .loading-box {
-      display: flex; flex-direction: column; align-items: center; justify-content: center;
-      gap: 12px; padding: 48px 16px; color: var(--muted); font-size: .95rem;
-    }
-    /* display:flex on .loading-box overrides native [hidden] — force hide */
-    #loadingBox[hidden],
-    .loading-box[hidden],
-    #mainContent[hidden] {
-      display: none !important;
-    }
-    .spinner {
-      width: 28px; height: 28px; border: 3px solid #2a2d36; border-top-color: #f7b0b8;
-      border-radius: 50%; animation: spin .7s linear infinite;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    .unsaved-bar{
-      position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);
-      width:min(720px,calc(100% - 24px));
-      display:flex;align-items:center;justify-content:space-between;gap:16px;
-      padding:12px 16px 12px 20px;background:#1e1f22;color:#dbdee1;border-radius:8px;
-      box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;
-      opacity:0;visibility:hidden;pointer-events:none;
-      transition:opacity .22s ease,transform .22s ease,visibility .22s;
-    }
-    .unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
-    .unsaved-msg{font-size:.95rem;font-weight:500;color:#fff;min-width:0}
-    .unsaved-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
-    .unsaved-reset{border:none;background:transparent;color:#00a8fc;font:inherit;font-weight:500;font-size:.9rem;cursor:pointer;padding:8px 12px}
-    .unsaved-reset:hover{text-decoration:underline}
-    .unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;font-size:.9rem;cursor:pointer;white-space:nowrap}
-    .unsaved-save:hover{background:#1a6334}
-    .unsaved-save:disabled{opacity:.55;cursor:not-allowed}
-    .toast {
-      position: fixed; bottom: 88px; left: 50%; transform: translateX(-50%);
-      background: #1e2a1e; border: 1px solid #3d5a3d; color: #b6f0b6;
-      padding: 10px 16px; border-radius: 10px; font-size: .9rem; display: none; z-index: 60; max-width: 90%;
-    }
-    .toast.show { display: block; }
-    .toast.err { background: #2a1a1e; border-color: #5a3038; color: #ffb0b8; }
-  </style>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Auto reaction · 67</title>
+<meta name="theme-color" content="#f7b0b8" />
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+<link rel="icon" href="/67-logo.png" type="image/png" />
+<link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
+<link rel="stylesheet" href="/shared-nav.css" />
+<link rel="stylesheet" href="/tap-reset.css" />
+<style>
+:root{--nav:#f7b0b8;--bg0:#1a0508;--text:#e8eaed;--muted:#9aa0a6;--card:#16181d;--line:#2a2d36}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
+h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:0}
+.wrap{max-width:680px;margin:0 auto;padding:20px 16px 140px}
+.title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+.sys-switch{position:relative;width:48px;height:28px;flex-shrink:0}
+.sys-switch input{opacity:0;width:0;height:0;position:absolute}
+.sys-switch .track{position:absolute;inset:0;background:#3a3d46;border-radius:999px;transition:background .25s;cursor:pointer}
+.sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s}
+.sys-switch input:checked+.track{background:#248046}
+.sys-switch input:checked+.track::after{transform:translateX(20px)}
+.sub{color:var(--muted);font-size:.9rem;margin-bottom:22px}
+.loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
+.spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#loadingBox[hidden],#mainContent[hidden],#sysSwitchWrap[hidden]{display:none!important}
+.sched-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px;opacity:1;filter:grayscale(0);transition:opacity .28s ease,filter .28s ease}
+.sched-card.is-disabled{opacity:.42;filter:grayscale(1);pointer-events:none;user-select:none}
+.sched-card.loading-box{padding:48px 16px}
+.section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:16px}
+.sched-title{display:flex;align-items:center;gap:8px;font-family:Chillax,system-ui,sans-serif;font-size:1rem;font-weight:700;color:#fff;line-height:1.3;margin:0;padding:0}
+.sched-title .material-symbols-outlined{color:var(--nav);font-size:20px}
+.sec-desc{margin-top:5px;font-size:.84rem;color:var(--muted);line-height:1.45}
+.add-toggle{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;flex:0 0 42px;border:1px solid rgba(247,176,184,.35);border-radius:12px;background:rgba(247,176,184,.1);color:var(--nav);font:inherit;line-height:1;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .15s ease}
+.add-toggle:hover{background:rgba(247,176,184,.18);border-color:var(--nav)}
+.add-toggle:active{transform:scale(.96)}
+.add-toggle .material-symbols-outlined{font-size:24px}
+.list{display:flex;flex-direction:column;gap:10px}
+.item{display:flex;align-items:center;gap:10px;padding:12px;background:#12151a;border:1px solid #2f333c;border-radius:12px}
+.item-body{flex:1;min-width:0}
+.item-msg{font-weight:600;color:#fff;font-size:.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item-emojis{display:flex;align-items:center;gap:4px;margin-top:5px;font-size:1.15rem;flex-wrap:wrap}
+.item-emojis .more{font-size:.75rem;color:var(--muted)}
+.item-meta{font-size:.8rem;color:var(--muted);margin-top:4px}
+.item-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.item-action{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;border:1px solid transparent;border-radius:10px;font:inherit;line-height:1;white-space:nowrap;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease}
+.item-action .material-symbols-outlined{font-size:20px}
+.item-edit{border-color:rgba(247,176,184,.25);background:rgba(247,176,184,.08);color:#f4bdc3}
+.item-edit:hover{background:rgba(247,176,184,.16);border-color:rgba(247,176,184,.5)}
+.item-del{border-color:rgba(255,120,140,.2);background:rgba(255,120,140,.08);color:#ff9aaa}
+.item-del:hover{background:rgba(255,120,140,.16);border-color:rgba(255,120,140,.4)}
+.empty{color:var(--muted);font-size:.9rem;padding:0;margin:0;line-height:1.4;text-align:left}
+.modal-root{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:20px 16px;visibility:hidden;pointer-events:none;transition:visibility 0s linear .24s}
+.modal-root.open{visibility:visible;pointer-events:auto;transition:visibility 0s linear 0s}
+.modal-backdrop{position:absolute;inset:0;z-index:0;background:rgba(10,2,4,.58);opacity:0;-webkit-backdrop-filter:blur(0) saturate(1);backdrop-filter:blur(0) saturate(1);transition:opacity .24s ease,backdrop-filter .24s ease,-webkit-backdrop-filter .24s ease}
+.modal-root.open .modal-backdrop{opacity:1;-webkit-backdrop-filter:blur(24px) saturate(1.2);backdrop-filter:blur(24px) saturate(1.2)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .modal-backdrop{background:rgba(10,2,4,.88)}
+}
+.modal-sheet{position:relative;z-index:1;width:min(460px,100%);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:0 20px 64px rgba(0,0,0,.5);transform:translateY(14px) scale(.97);opacity:0;transition:transform .24s cubic-bezier(.2,.8,.2,1),opacity .24s ease;max-height:calc(100dvh - 40px);overflow:auto;will-change:transform,opacity}
+.modal-root.open .modal-sheet{transform:translateY(0) scale(1);opacity:1}
+.modal-title{font-family:Chillax,system-ui,sans-serif;font-size:1.15rem;font-weight:700;color:#fff;line-height:1.25;margin-bottom:16px}
+.field-label{font-size:.82rem;font-weight:600;color:#b5bac1;margin-bottom:6px;display:block}
+.modal-sheet input[type=text],.modal-sheet select,.modal-sheet textarea{width:100%;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;outline:none;margin-bottom:12px;transition:border-color .15s ease,box-shadow .15s ease}
+.modal-sheet input:focus,.modal-sheet select:focus,.modal-sheet textarea:focus{border-color:var(--nav);box-shadow:0 0 0 3px rgba(247,176,184,.16)}
+.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:6px;flex-wrap:wrap}
+.btn-primary,.btn-secondary,.btn-danger{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:9px 15px;border:1px solid transparent;border-radius:10px;font:inherit;font-weight:600;cursor:pointer;transition:background .15s ease,border-color .15s ease,filter .15s ease}
+.btn-primary{background:#248046;color:#fff}
+.btn-primary:hover{background:#1a6334}
+.btn-secondary{background:#1e2128;border-color:var(--line);color:#d7d9de}
+.btn-secondary:hover{background:#252932;border-color:#3a3e4a}
+.btn-danger{background:#8f2638;color:#fff}
+.btn-danger:hover{background:#a82f45}
+body.modal-open{overflow:hidden}
+/* emoji chips（可拖曳排序） */
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;min-height:44px}
+.chip{display:inline-flex;align-items:center;gap:4px;background:#0e1014;border:1px solid var(--line);border-radius:10px;padding:5px 8px;font-size:1.2rem;cursor:grab;user-select:none;touch-action:none}
+.chip.dragging{opacity:.45;border-style:dashed}
+.chip.dragover{border-color:var(--nav)}
+.chip-x{border:none;background:transparent;color:var(--muted);font:inherit;font-size:.85rem;line-height:1;cursor:pointer;padding:2px}
+.chip-x:hover{color:#ff9aaa}
+.chip-add{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:36px;padding:0 10px;border:1px dashed rgba(247,176,184,.4);border-radius:10px;background:transparent;color:var(--nav);font:inherit;font-size:1.1rem;cursor:pointer}
+.chip-add:hover{background:rgba(247,176,184,.1)}
+/* emoji picker */
+.picker-sheet{width:min(520px,100%);padding:16px}
+.picker-search{margin-bottom:10px}
+.picker-tabs{display:flex;gap:4px;overflow-x:auto;padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--line)}
+.picker-tab{flex:0 0 auto;border:none;background:transparent;color:var(--muted);font-size:1.25rem;padding:6px 9px;border-radius:9px;cursor:pointer;line-height:1}
+.picker-tab:hover{background:#1e2128}
+.picker-tab.active{background:rgba(247,176,184,.14)}
+.picker-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(42px,1fr));gap:2px;max-height:300px;overflow-y:auto;overscroll-behavior:contain}
+.picker-cell{border:none;background:transparent;font-size:1.45rem;padding:6px 0;border-radius:9px;cursor:pointer;line-height:1.2}
+.picker-cell:hover{background:#1e2128}
+.picker-empty{grid-column:1/-1;color:var(--muted);font-size:.85rem;padding:14px 4px}
+.picker-custom{display:flex;gap:8px;margin-top:10px}
+.picker-custom input{flex:1;margin-bottom:0}
+.picker-custom .btn-secondary{flex:0 0 auto}
+.picker-hint{font-size:.75rem;color:var(--muted);margin-top:8px;line-height:1.4}
+/* blacklist channels */
+.chan-list{max-height:180px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;background:#0e1014;padding:6px;margin-bottom:12px;overscroll-behavior:contain}
+.chan-row{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:8px;cursor:pointer;font-size:.9rem}
+.chan-row:hover{background:#171a20}
+.chan-row input{accent-color:#f7b0b8;width:16px;height:16px;flex:0 0 auto}
+.chan-row .chan-name{color:#d7d9de;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chan-empty{color:var(--muted);font-size:.85rem;padding:8px}
+.emoji-img{width:24px;height:24px;vertical-align:middle;object-fit:contain}
+.item-emojis .emoji-img{width:22px;height:22px}
+.unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;background:#1e1f22;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
+.unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
+.unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+.unsaved-save:disabled{opacity:.55;cursor:not-allowed}
+.unsaved-reset{border:none;background:transparent;color:#00a8fc;font:inherit;cursor:pointer;padding:8px}
+.toast{position:fixed;bottom:calc(88px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;padding:10px 16px;border-radius:10px;font-size:.9rem;display:none;z-index:300;max-width:min(90%,420px)}
+.toast.show{display:block}.toast.err{background:#2a1a1e;border-color:#5a3038;color:#ffb0b8}
+@media(max-width:520px){.wrap{padding:20px 14px 150px}.sched-card{padding:15px}.item{gap:8px;padding:9px}.item-actions{gap:5px}.item-action{width:34px;height:34px}.item-action .material-symbols-outlined{font-size:18px}.modal-root{padding:14px}.modal-sheet{padding:16px;max-height:calc(100dvh - 28px)}.unsaved-bar{align-items:stretch;flex-direction:column;gap:8px}.unsaved-bar>div{display:flex;justify-content:flex-end}}
+</style>
 </head>
 <body class="is-logged-in">
-  <div id="nav-root"></div>
-  <div class="wrap">
+<div id="nav-root"></div>
+<div class="wrap">
+  <div class="title-row">
     <h1>Auto reaction</h1>
-    <p class="sub" id="guildLabel">Loading…</p>
-
-    <div id="loadingBox" class="card loading-box">
-      <div class="spinner" aria-hidden="true"></div>
-      <span>Loading rules…</span>
-    </div>
-
-    <div id="mainContent" hidden>
-      <div class="card">
-        <label class="field-label" for="f-trigger">Trigger text</label>
-        <input type="text" id="f-trigger" maxlength="100" placeholder="e.g. 67" />
-        <label class="field-label" for="f-emoji">Emoji</label>
-        <input type="text" id="f-emoji" maxlength="80" placeholder="🔥 or <:name:id>" />
-        <p class="hint">Unicode emoji or custom Discord emoji format <code><:name:id></code> / <code><a:name:id></code>.</p>
-        <button type="button" class="btn" id="btnAdd" style="margin-top:8px">Add rule</button>
+    <label class="sys-switch" title="Enable auto reactions" id="sysSwitchWrap" hidden>
+      <input type="checkbox" id="sysEnabled" /><span class="track"></span>
+    </label>
+  </div>
+  <p class="sub" id="guildLabel">Loading…</p>
+  <div id="loadingBox" class="sched-card loading-box" role="status" aria-live="polite"><div class="spinner" aria-hidden="true"></div><span>Loading rules…</span></div>
+  <div id="mainContent" hidden>
+    <div class="sched-card" id="schedCard">
+      <div class="section-head">
+        <div>
+          <h2 class="sched-title"><span class="material-symbols-outlined" aria-hidden="true">mood</span>Rules</h2>
+          <p class="sec-desc">When a message contains the trigger text, the bot reacts with every emoji on the rule, in order. Drag emojis to reorder. Blacklisted channels are skipped.</p>
+        </div>
+        <button type="button" class="add-toggle" id="btnAdd" aria-label="Add rule"><span class="material-symbols-outlined" aria-hidden="true">add</span></button>
       </div>
-
-      <div class="card">
-        <div class="field-label">Rules</div>
-        <div class="row-list" id="list"></div>
-      </div>
+      <div class="list" id="list"></div>
     </div>
   </div>
-
-  <div class="unsaved-bar" id="unsavedBar" aria-live="polite">
-    <span class="unsaved-msg">Careful – you have unsaved changes!</span>
-    <div class="unsaved-actions">
-      <button type="button" class="unsaved-reset" id="btnReset">Reset</button>
-      <button type="button" class="unsaved-save" id="btnSave">Save Changes</button>
+</div>
+<div class="modal-root" id="editModal" aria-hidden="true">
+  <div class="modal-backdrop" id="editBackdrop"></div>
+  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="editTitle">
+    <div class="modal-title" id="editTitle">Add rule</div>
+    <label class="field-label" for="f-trigger">Trigger text</label>
+    <input type="text" id="f-trigger" maxlength="100" placeholder="e.g. good morning" />
+    <label class="field-label">Reactions <span style="font-weight:400;color:var(--muted)">(drag to reorder)</span></label>
+    <div class="chips" id="chips"></div>
+    <label class="field-label">Blacklist channels</label>
+    <div class="chan-list" id="chanList"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn-secondary" id="editCancel">Cancel</button>
+      <button type="button" class="btn-primary" id="editDone">Done</button>
     </div>
   </div>
-  <div class="toast" id="toast"></div>
-  <script src="/shared-nav.js"></script>
-  <script>
-    const params = new URLSearchParams(location.search);
-    const guildId = params.get("id") || "";
-    const guildName = params.get("name") || "Server";
-    const guildIcon = params.get("icon") || "";
-    let rules = [];
-    let saved = [];
-
-    function toast(msg, isErr) {
-      const t = document.getElementById("toast");
-      t.textContent = msg;
-      t.classList.toggle("err", !!isErr);
-      t.classList.add("show");
-      setTimeout(function () { t.classList.remove("show"); }, 2400);
-    }
-
-    function snap(arr) { return JSON.stringify(arr || []); }
-    function isDirty() { return snap(rules) !== snap(saved); }
-    function updateBar() {
-      document.getElementById("unsavedBar").classList.toggle("show", isDirty());
-    }
-
-    function render() {
-      const list = document.getElementById("list");
-      list.innerHTML = "";
-      if (!rules.length) {
-        list.innerHTML = '<p class="empty">No rules yet.</p>';
-        updateBar();
-        return;
-      }
-      rules.forEach(function (r, i) {
-        const div = document.createElement("div");
-        div.className = "rule";
-        div.innerHTML =
-          '<span class="rule-emoji"></span>' +
-          '<div class="rule-body"><div class="rule-trigger"></div></div>' +
-          '<button type="button" class="rule-del" data-i="' + i + '" aria-label="Delete">×</button>';
-        div.querySelector(".rule-emoji").textContent = r.emoji || "?";
-        div.querySelector(".rule-trigger").textContent = r.trigger || "";
-        list.appendChild(div);
-      });
-      updateBar();
-    }
-
-    function showMain() {
-      var box = document.getElementById("loadingBox");
-      var main = document.getElementById("mainContent");
-      box.hidden = true;
-      box.style.display = "none";
-      main.hidden = false;
-      main.style.display = "";
-    }
-
-    document.getElementById("list").onclick = function (e) {
-      const btn = e.target.closest(".rule-del");
-      if (!btn) return;
-      rules.splice(Number(btn.dataset.i), 1);
-      render();
-    };
-
-    document.getElementById("btnAdd").onclick = function () {
-      const trigger = document.getElementById("f-trigger").value.trim();
-      const emoji = document.getElementById("f-emoji").value.trim();
-      if (!trigger || !emoji) {
-        toast("Trigger and emoji required", true);
-        return;
-      }
-      rules.push({ trigger: trigger, emoji: emoji });
-      document.getElementById("f-trigger").value = "";
-      document.getElementById("f-emoji").value = "";
-      render();
-    };
-
-    document.getElementById("btnReset").onclick = function () {
-      rules = JSON.parse(JSON.stringify(saved));
-      render();
-    };
-
-    document.getElementById("btnSave").onclick = async function () {
-      if (!guildId) {
-        toast("Missing server id", true);
-        return;
-      }
-      var btn = document.getElementById("btnSave");
-      btn.disabled = true;
-      try {
-        var res = await fetch("/api/auto-reactions", {
-          method: "POST",
-          credentials: "include",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ guild_id: guildId, rules: rules }),
-        });
-        var data = await res.json().catch(function () { return {}; });
-        if (!res.ok) {
-          toast(data.message || data.error || "Save failed", true);
-        } else {
-          rules = Array.isArray(data.rules) ? data.rules : rules;
-          saved = JSON.parse(JSON.stringify(rules));
-          render();
-          toast("Saved");
-        }
-      } catch (e) {
-        toast("Network error", true);
-      }
-      btn.disabled = false;
-    };
-
-    (async function () {
-      var me = {};
-      try {
-        if (window.Nav67 && Nav67.mount) {
-          me = (await Nav67.mount({
-            mode: "guild",
-            guildId: guildId,
-            guildIcon: guildIcon,
-            guildName: guildName,
-            pageTitle: "Auto reaction",
-          })) || {};
-        }
-      } catch (e) {}
-      if (!me.loggedIn) {
-        location.href = "/api/me?go=login";
-        return;
-      }
-
-      if (!guildId) {
-        document.getElementById("guildLabel").textContent = "Missing server id";
-        document.getElementById("loadingBox").innerHTML =
-          '<span>Missing server id — go back to Dashboard</span>';
-        return;
-      }
-
-      document.getElementById("guildLabel").textContent =
-        guildName + " · " + guildId + " · loading";
-
-      try {
-        var res = await fetch(
-          "/api/auto-reactions?guild_id=" + encodeURIComponent(guildId),
-          { cache: "no-store", credentials: "include" }
-        );
-        var data = await res.json().catch(function () { return {}; });
-        if (!res.ok) {
-          document.getElementById("guildLabel").textContent =
-            guildName + " · could not load (" + (data.error || res.status) + ")";
-          document.getElementById("loadingBox").innerHTML =
-            "<span>Could not load rules (" + (data.error || res.status) + ")</span>";
-          return;
-        }
-        rules = Array.isArray(data.rules) ? data.rules : [];
-        saved = JSON.parse(JSON.stringify(rules));
-        document.getElementById("guildLabel").textContent =
-          guildName + " · " + guildId + " · loaded";
-        showMain();
-        render();
-      } catch (e) {
-        document.getElementById("guildLabel").textContent = guildName + " · load failed";
-        document.getElementById("loadingBox").innerHTML = "<span>Network error while loading</span>";
-      }
-    })();
-  </script>
+</div>
+<div class="modal-root" id="pickerModal" aria-hidden="true">
+  <div class="modal-backdrop" id="pickerBackdrop"></div>
+  <div class="modal-sheet picker-sheet" role="dialog" aria-modal="true" aria-label="Pick an emoji">
+    <input type="text" class="picker-search" id="pickerSearch" placeholder="Search emoji…" />
+    <div class="picker-tabs" id="pickerTabs"></div>
+    <div class="picker-grid" id="pickerGrid"></div>
+    <div class="picker-custom">
+      <input type="text" id="pickerCustom" placeholder="<:name:id> or <a:name:id>" />
+      <button type="button" class="btn-secondary" id="pickerAddCustom">Add</button>
+    </div>
+    <p class="picker-hint">Custom server emojis: paste <code>&lt;:name:id&gt;</code> (type <code>:name:</code> in Discord anywhere, then copy it here).</p>
+  </div>
+</div>
+<div class="modal-root" id="delModal" aria-hidden="true">
+  <div class="modal-backdrop" id="delBackdrop"></div>
+  <div class="modal-sheet" role="alertdialog" aria-modal="true" aria-labelledby="deleteTitle" aria-describedby="delHint">
+    <div class="modal-title" id="deleteTitle">Delete rule?</div>
+    <p style="color:#b5bac1;font-size:.9rem;line-height:1.4;margin-bottom:14px" id="delHint">This cannot be undone until you save.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn-secondary" id="delCancel">Cancel</button>
+      <button type="button" class="btn-danger" id="delConfirm">Delete</button>
+    </div>
+  </div>
+</div>
+<div class="unsaved-bar" id="unsavedBar">
+  <span>Careful – you have unsaved changes!</span>
+  <div>
+    <button type="button" class="unsaved-reset" id="btnReset">Reset</button>
+    <button type="button" class="unsaved-save" id="btnSave">Save Changes</button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/shared-nav.js"></script>
+<script>
+const params=new URLSearchParams(location.search);
+const guildId=params.get("id")||"";
+const guildName=params.get("name")||"Server";
+const guildIcon=params.get("icon")||"";
+let items=[];let savedItems=[];let enabled=1;let savedEnabled=1;let channels=[];let editIndex=-1;let delIndex=-1;let draft=null;
+const CUSTOM_RE=/^<a?:[a-zA-Z0-9_]+:\d+>$/;
+const CATS=[
+{n:"Smileys",i:"😀",e:"😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 😐 😑 😶 😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🥵 🥶 😵 🤯 🤠 🥳 😎 🤓 🧐"},
+{n:"Gestures",i:"👋",e:"👋 🤚 ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 🦾 ✍️ 💅 🤳"},
+{n:"Animals",i:"🐶",e:"🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🐤 🦆 🦅 🦉 🦇 🐺 🐗 🐴 🦄 🐝 🐛 🦋 🐌 🐞 🐜 🐢 🐍 🦎 🐙 🦑 🦐 🦀 🐡 🐠 🐟 🐬 🐳 🐋 🦈 🐊 🐅 🐘 🦒 🐪 🦙 🦘 🐃 🐂 🐄 🐎 🐖 🐏 🐑 🐐 🦌 🐕 🐩 🐈 🐓 🦃 🦚 🦜 🦢 🐇 🦝 🦨 🦡 🦦 🦥 🐁 🐀 🦔"},
+{n:"Food",i:"🍕",e:"🍏 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍈 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🍆 🥑 🥦 🥬 🥒 🌶 🌽 🥕 🧄 🧅 🥔 🍠 🥐 🥯 🍞 🥖 🧀 🥚 🍳 🧇 🥞 🧈 🍤 🍗 🍖 🌭 🍔 🍟 🍕 🥪 🌮 🌯 🥗 🍜 🍲 🍣 🍱 🍚 🍛 🍝 🍠 🍦 🍰 🎂 🍫 🍬 🍭 🍩 🍪 ☕ 🍵 🧋 🥤 🧃 🍺 🍻 🥂 🍷"},
+{n:"Activities",i:"⚽",e:"⚽ 🏀 🏈 ⚾ 🥎 🎾 🏐 🏉 🥏 🎱 🪀 🏓 🏸 🏒 🏑 🥍 🏏 ⛳ 🪁 🏹 🎣 🤿 🥊 🥋 🎽 🛹 🛼 🛷 ⛸️ 🥌 🎿 ⛷️ 🏂 🏋️ 🤼 🤸 ⛹️ 🤺 🤾 🏌️ 🏇 🧘 🏄 🏊 🤽 🚣 🧗 🚵 🚴 🏆 🥇 🥈 🥉 🏅 🎖️ 🎗️ 🎫 🎟️ 🎪 🎭 🎨 🎬 🎤 🎧 🎼 🎹 🥁 🎷 🎺 🎸 🪕 🎻 🎲 ♟️ 🎯 🎳 🎮 🎰 🧩"},
+{n:"Travel",i:"🚗",e:"🚗 🚕 🚙 🚌 🚎 🏎️ 🚓 🚑 🚒 🚐 🛻 🚚 🚛 🚜 🛵 🏍️ 🚲 🛴 🚨 🚔 🚍 🚘 🚖 🚡 🚠 🚟 🚃 🚋 🚞 🚝 🚄 🚅 🚈 🚂 🚆 🚇 🚊 🚉 ✈️ 🛫 🛬 🛩️ 💺 🛰️ 🚀 🛸 🚁 🛶 ⛵ 🚤 🛥️ 🛳️ ⛴️ 🚢 ⚓ 🪝 ⛽ 🚧 🔥 🗺️ 🗿 🗽 🗼 🏰 🏯 🏟️ 🎡 🎢 🎠 ⛲ ⛱️ 🏖️ 🏝️ 🏜️ 🌋 ⛰️ 🏔️ 🗻 🏕️ ⛺ 🌃 🏙️ 🌆 🌇 🌉"},
+{n:"Objects",i:"💡",e:"⌚ 📱 💻 ⌨️ 🖥️ 🖨️ 🖱️ 💽 💾 💿 📀 📷 📸 📹 🎥 📞 ☎️ 📟 📠 📺 📻 🎙️ ⏰ ⏱️ ⏲️ 🕰️ 🔋 🔌 💡 🔦 🕯️ 🧯 🛢️ 💸 💵 💰 💳 💎 ⚖️ 🧰 🔧 🔨 ⚒️ 🛠️ ⛏️ 🔩 ⚙️ 🧲 🔫 💣 🔪 🗡️ 🛡️ 🚬 ⚰️ 🏺 🔮 📿 🧿 💈 ⚗️ 🔭 🔬 🕳️ 💊 💉 🩸 🧬 🦠 🧫 🧪 🌡️ 🧹 🧺 🧻 🚽 🚰 🚿 🛁 🛀 🧼 🪒 🧽 🧴 🛎️ 🔑 🗝️ 🚪 🪑 🛋️ 🛏️ 🧸 🖼️ 🛍️ 🎁 🎈 🎏 🎀 🎊 🎉 🪄 📦 📫 ✉️ 📜 📃 📑 📊 📈 📉 📄 📅 📇 🗃️ 🗄️ 🗑️ 📋 📁 📂 🗂️ 📰 📓 📔 📒 📕 📗 📘 📙 📚 📖 🔖 🧷 🔗 📎 🖇️ 📐 📏 🧮 📌 📍 ✂️ 🖊️ 🖋️ ✒️ 🖌️ 🖍️ 📝 ✏️ 🔍 🔎 🔏 🔐 🔒 🔓"},
+{n:"Symbols",i:"❤️",e:"❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 ☮️ ✝️ ☪️ 🕉️ ☸️ ✡️ 🔯 🕎 ☯️ ☦️ ⛎ ♈ ♉ ♊ ♋ ♌ ♍ ♎ ♏ ♐ ♑ ♒ ♓ 🆔 ⚛️ 🉑 ☢️ ☣️ 📴 📳 🈶 🈚 🈸 🈺 🈷️ ✴️ 🆚 💯 🔥 ⭐ 🌟 ✨ ⚡ ☄️ 💥 🔔 🏵️ 🌹 🌺 🌸 🌼 🌻 🌞 🌝 🌛 🌜 🌚 🌕 🌖 🌗 🌘 🌑 🌒 🌓 🌔 🌙 🌎 🌍 🌏 💧 💦 ⛱️ 🎵 🎶 ✅ ❌ ❓ ❗ ♨️"}
+];
+function toast(msg,err){const t=document.getElementById("toast");t.textContent=msg;t.classList.toggle("err",!!err);t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2600);}
+function snap(){return JSON.stringify({enabled,items});}
+function isDirty(){return snap()!==JSON.stringify({enabled:savedEnabled,items:savedItems});}
+function updateBar(){document.getElementById("unsavedBar").classList.toggle("show",isDirty());}
+function paintEnabled(){document.getElementById("sysEnabled").checked=Number(enabled)!==0;document.getElementById("schedCard").classList.toggle("is-disabled",Number(enabled)===0);}
+function truncate(s,n){s=String(s||"");return s.length>n?s.slice(0,n-1)+"…":s;}
+function isCustom(c){return CUSTOM_RE.test(String(c||"").trim());}
+function customUrl(c){const s=String(c).trim();const anim=s.startsWith("<a:");const id=(s.match(/:(\d+)>/)||[])[1];return id?("https://cdn.discordapp.com/emojis/"+id+(anim?".gif":".png")+"?size=32"):"";}
+function emojiNode(code,cls){code=String(code||"").trim();if(isCustom(code)){const img=document.createElement("img");img.className=cls||"emoji-img";img.src=customUrl(code);img.alt=code;return img;}const sp=document.createElement("span");sp.textContent=code;return sp;}
+function chanLabel(id){const c=channels.find(x=>String(x.id)===String(id));return c?("#"+c.name):("#"+id);}
+function render(){const list=document.getElementById("list");list.innerHTML="";if(!items.length){list.innerHTML='<p class="empty">No rules yet</p>';}else{items.forEach((r,i)=>{const div=document.createElement("div");div.className="item";div.innerHTML='<div class="item-body"><div class="item-msg"></div><div class="item-emojis"></div><div class="item-meta"></div></div><div class="item-actions"><button type="button" class="item-action item-edit" data-edit="'+i+'" aria-label="Edit rule"><span class="material-symbols-outlined" aria-hidden="true">edit</span></button><button type="button" class="item-action item-del" data-del="'+i+'" aria-label="Delete rule"><span class="material-symbols-outlined" aria-hidden="true">delete</span></button></div>';div.querySelector(".item-msg").textContent=truncate(r.trigger,32);const emos=div.querySelector(".item-emojis");(r.emojis||[]).slice(0,6).forEach(c=>{emos.appendChild(emojiNode(c));});if((r.emojis||[]).length>6){const more=document.createElement("span");more.className="more";more.textContent="+"+(r.emojis.length-6);emos.appendChild(more);}const bl=(r.blacklist||[]).length;div.querySelector(".item-meta").textContent=bl?bl+" blacklisted channel"+(bl>1?"s":""):"No blacklist";list.appendChild(div);});}paintEnabled();updateBar();}
+function openModal(rootId){const root=document.getElementById(rootId);root.classList.add("open");root.setAttribute("aria-hidden","false");document.body.classList.add("modal-open");}
+function closeModal(rootId){const root=document.getElementById(rootId);root.classList.remove("open");root.setAttribute("aria-hidden","true");if(!document.getElementById("editModal").classList.contains("open")&&!document.getElementById("delModal").classList.contains("open")&&!document.getElementById("pickerModal").classList.contains("open")){document.body.classList.remove("modal-open");}}
+/* ---- edit modal ---- */
+function renderChips(){const box=document.getElementById("chips");box.innerHTML="";draft.emojis.forEach((c,i)=>{const chip=document.createElement("span");chip.className="chip";chip.draggable=true;chip.dataset.i=i;chip.appendChild(emojiNode(c,""));const x=document.createElement("button");x.type="button";x.className="chip-x";x.textContent="×";x.setAttribute("aria-label","Remove emoji");x.onclick=()=>{draft.emojis.splice(i,1);renderChips();};chip.appendChild(x);chip.addEventListener("dragstart",e=>{chip.classList.add("dragging");e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain",String(i));}catch(_){}});chip.addEventListener("dragend",()=>chip.classList.remove("dragging"));chip.addEventListener("dragover",e=>{e.preventDefault();chip.classList.add("dragover");});chip.addEventListener("dragleave",()=>chip.classList.remove("dragover"));chip.addEventListener("drop",e=>{e.preventDefault();chip.classList.remove("dragover");let from=Number(e.dataTransfer.getData("text/plain"));if(isNaN(from))from=draftDragFrom;if(from===i)return;const m=draft.emojis.splice(from,1)[0];draft.emojis.splice(i,0,m);renderChips();});box.appendChild(chip);});const add=document.createElement("button");add.type="button";add.className="chip-add";add.textContent="+";add.setAttribute("aria-label","Add emoji");add.onclick=()=>openPicker();box.appendChild(add);}
+let draftDragFrom=-1;
+function renderChanList(){const box=document.getElementById("chanList");box.innerHTML="";if(!channels.length){box.innerHTML='<p class="chan-empty">No text channels</p>';return;}channels.forEach(c=>{const row=document.createElement("label");row.className="chan-row";const cb=document.createElement("input");cb.type="checkbox";cb.value=c.id;cb.checked=draft.blacklist.indexOf(String(c.id))>=0;cb.addEventListener("change",()=>{const id=String(c.id);const at=draft.blacklist.indexOf(id);if(cb.checked&&at<0)draft.blacklist.push(id);if(!cb.checked&&at>=0)draft.blacklist.splice(at,1);});const nm=document.createElement("span");nm.className="chan-name";nm.textContent="#"+c.name;row.appendChild(cb);row.appendChild(nm);box.appendChild(row);});}
+function openEdit(index){editIndex=index;const isNew=index<0;document.getElementById("editTitle").textContent=isNew?"Add rule":"Edit rule";const r=isNew?{trigger:"",emojis:[],blacklist:[]}:items[index];draft={trigger:r.trigger||"",emojis:(r.emojis||[]).slice(),blacklist:(r.blacklist||[]).map(String)};document.getElementById("f-trigger").value=draft.trigger;renderChips();renderChanList();openModal("editModal");}
+function saveEdit(){const trigger=document.getElementById("f-trigger").value.trim();if(!trigger){toast("Trigger text required",true);return;}if(!draft.emojis.length){toast("Add at least one emoji",true);return;}const row={trigger,emojis:draft.emojis.slice(),blacklist:draft.blacklist.slice()};if(editIndex>=0)items[editIndex]=row;else items.push(row);closeModal("editModal");render();}
+/* ---- emoji picker ---- */
+let pickerTab="Smileys";
+function openPicker(){document.getElementById("pickerSearch").value="";renderPickerTabs();renderPickerGrid("");openModal("pickerModal");}
+function renderPickerTabs(){const tabs=document.getElementById("pickerTabs");tabs.innerHTML="";CATS.forEach(cat=>{const b=document.createElement("button");b.type="button";b.className="picker-tab"+(cat.n===pickerTab?" active":"");b.textContent=cat.i;b.title=cat.n;b.onclick=()=>{pickerTab=cat.n;renderPickerTabs();renderPickerGrid(document.getElementById("pickerSearch").value.trim());};tabs.appendChild(b);});}
+function renderPickerGrid(q){const grid=document.getElementById("pickerGrid");grid.innerHTML="";q=String(q||"").toLowerCase();let placed=0;CATS.forEach(cat=>{const list=[...new Set(cat.e.split(/\s+/).filter(Boolean))];const hits=q?list.filter(c=>c.includes(q)):list;if(!hits.length)return;if(!q&&cat.n!==pickerTab)return;hits.forEach(c=>{const cell=document.createElement("button");cell.type="button";cell.className="picker-cell";cell.textContent=c;cell.onclick=()=>addEmoji(c);grid.appendChild(cell);placed++;});});if(!placed){grid.innerHTML='<p class="picker-empty">No emoji found</p>';}}
+function addEmoji(c){if(draft.emojis.indexOf(c)>=0){toast("Already added",true);return;}if(draft.emojis.length>=20){toast("Max 20 emojis per rule",true);return;}draft.emojis.push(c);renderChips();}
+document.getElementById("pickerSearch").addEventListener("input",function(){renderPickerGrid(this.value.trim());});
+document.getElementById("pickerAddCustom").onclick=()=>{const v=document.getElementById("pickerCustom").value.trim();if(!CUSTOM_RE.test(v)){toast("Use <:name:id> format",true);return;}addEmoji(v);document.getElementById("pickerCustom").value="";};
+document.getElementById("pickerCustom").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();document.getElementById("pickerAddCustom").click();}});
+document.getElementById("pickerBackdrop").onclick=()=>closeModal("pickerModal");
+/* ---- list events ---- */
+document.getElementById("list").addEventListener("click",e=>{const ed=e.target.closest("[data-edit]");if(ed){openEdit(Number(ed.getAttribute("data-edit")));return;}const del=e.target.closest("[data-del]");if(del){delIndex=Number(del.getAttribute("data-del"));const r=items[delIndex];document.getElementById("delHint").textContent="Remove “"+truncate(r&&r.trigger,40)+"”? Unsaved until you press Save.";openModal("delModal");}});
+document.getElementById("btnAdd").onclick=()=>{if(!enabled){toast("Turn on Auto reaction first",true);return;}openEdit(-1);};
+document.getElementById("editCancel").onclick=()=>closeModal("editModal");
+document.getElementById("editBackdrop").onclick=()=>closeModal("editModal");
+document.getElementById("editDone").onclick=saveEdit;
+document.getElementById("delCancel").onclick=()=>closeModal("delModal");
+document.getElementById("delBackdrop").onclick=()=>closeModal("delModal");
+document.getElementById("delConfirm").onclick=()=>{if(delIndex>=0){items.splice(delIndex,1);delIndex=-1;}closeModal("delModal");render();};
+document.getElementById("sysEnabled").addEventListener("change",function(){enabled=this.checked?1:0;paintEnabled();updateBar();});
+document.getElementById("btnReset").onclick=()=>{items=JSON.parse(JSON.stringify(savedItems));enabled=savedEnabled;render();};
+document.getElementById("btnSave").onclick=async()=>{if(!guildId){toast("Missing server id",true);return;}const btn=document.getElementById("btnSave");btn.disabled=true;try{const res=await fetch("/api/auto-reactions",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({guild_id:guildId,enabled,rules:items})});const data=await res.json().catch(()=>({}));if(!res.ok)toast(data.message||data.error||"Save failed",true);else{items=Array.isArray(data.rules)?data.rules:items;if(data.enabled!=null)enabled=data.enabled?1:0;savedItems=JSON.parse(JSON.stringify(items));savedEnabled=enabled;render();toast("Saved — bot applies it in a few seconds");}}catch(e){toast("Network error",true);}btn.disabled=false;};
+(async function init(){let me={};try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Auto reaction"}))||{};}catch(e){}if(!me.loggedIn){location.href="/api/me?go=login";return;}if(!guildId){document.getElementById("guildLabel").textContent="Missing server id";document.getElementById("loadingBox").innerHTML="<span>Missing server id</span>";return;}document.getElementById("guildLabel").textContent=guildName+" · loading";try{const [resAr,resCh]=await Promise.all([fetch("/api/auto-reactions?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"}),fetch("/api/guild-resources?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"})]);const dataAr=await resAr.json().catch(()=>({}));const dataCh=await resCh.json().catch(()=>({}));if(!resAr.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(dataAr.error||resAr.status)+")</span>";return;}channels=Array.isArray(dataCh.channels)?dataCh.channels:[];items=Array.isArray(dataAr.rules)?dataAr.rules:[];enabled=dataAr.enabled===0||dataAr.enabled===false?0:1;savedItems=JSON.parse(JSON.stringify(items));savedEnabled=enabled;document.getElementById("sysSwitchWrap").hidden=false;document.getElementById("loadingBox").hidden=true;document.getElementById("mainContent").hidden=false;document.getElementById("guildLabel").textContent=guildName+" · loaded";render();}catch(e){document.getElementById("loadingBox").innerHTML="<span>Network error</span>";}})();
+</script>
 </body>
 </html>

@@ -317,7 +317,9 @@ def turso_ensure_schema():
             only_selected INTEGER DEFAULT 0, channel_id TEXT)""",
         """CREATE TABLE IF NOT EXISTS auto_reactions (
             id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL,
-            trigger_text TEXT NOT NULL, emoji TEXT NOT NULL)""",
+            trigger_text TEXT NOT NULL, emoji TEXT NOT NULL,
+            emojis TEXT DEFAULT '[]', blacklist TEXT DEFAULT '[]',
+            position INTEGER DEFAULT 0)""",
         """CREATE TABLE IF NOT EXISTS warn_settings (
             guild_id TEXT PRIMARY KEY, dashboard_enabled INTEGER DEFAULT 1,
             reply_allowed INTEGER DEFAULT 1, reply_channel_id TEXT)""",
@@ -340,6 +342,9 @@ def turso_ensure_schema():
         for _alter in (
             "ALTER TABLE economy ADD COLUMN last_rob INTEGER DEFAULT 0",
             "ALTER TABLE economy ADD COLUMN server_coins INTEGER DEFAULT 0",
+            "ALTER TABLE auto_reactions ADD COLUMN emojis TEXT DEFAULT '[]'",
+            "ALTER TABLE auto_reactions ADD COLUMN blacklist TEXT DEFAULT '[]'",
+            "ALTER TABLE auto_reactions ADD COLUMN position INTEGER DEFAULT 0",
         ):
             try:
                 turso_execute(_alter)
@@ -1865,41 +1870,50 @@ def schedule_settings_pull() -> None:
         except Exception as e:
             logger.warning(f"[Turso] schedule_settings_pull: {e}")
             
-# ---------- Auto Mute 即時同步：官網儲存 → sync_meta 通知 → bot 馬上拉回套用 ----------
+# ---------- Auto Mute / Auto Reaction 即時同步：官網儲存 → sync_meta 通知 → bot 馬上拉回套用 ----------
 _automute_meta_primed = None
+_autoreact_meta_primed = None
 
-def check_automute_dashboard_changes() -> None:
-    """官網 Auto Mute 儲存時會 UPSERT sync_meta(scope='auto_mute', source='dashboard')。
-    fast loop 每 TURSO_FASTPULL_SEC 秒看一眼這張小表，updated_at 有變才拉
-    mutes / feature_toggles（含 auto_mute_rule_meta → 本地第 4 欄）並背景重套 AutoMod，
-    不用等 120 秒循環。"""
-    global _automute_meta_primed
+def check_dashboard_fast_changes() -> None:
+    """官網儲存 Auto Mute / Auto Reaction 時會 UPSERT sync_meta(scope=..., source='dashboard')。
+    fast loop 每 TURSO_FASTPULL_SEC 秒看一眼這張小表，哪個 scope 的 updated_at 有變
+    才拉對應的表，不用等 120 秒循環。"""
+    global _automute_meta_primed, _autoreact_meta_primed
     if not turso_enabled():
         return
     rows = _turso_select_rows(
-        "SELECT guild_id, updated_at FROM sync_meta "
-        "WHERE scope = 'auto_mute' AND source = 'dashboard'"
+        "SELECT scope, guild_id, updated_at FROM sync_meta "
+        "WHERE scope IN ('auto_mute', 'auto_reaction') AND source = 'dashboard'"
     )
     if rows is None:
         return
-    fresh = {}
+    fresh = {"auto_mute": {}, "auto_reaction": {}}
     for r in rows:
-        vals = _turso_row_get(r, ["guild_id", "updated_at"])
-        if len(vals) != 2:
+        vals = _turso_row_get(r, ["scope", "guild_id", "updated_at"])
+        if len(vals) != 3 or str(vals[0]) not in fresh:
             continue
-        fresh[str(vals[0])] = str(vals[1])
-    if not fresh:
+        fresh[str(vals[0])][str(vals[1])] = str(vals[2])
+    if not any(fresh.values()):
         return
-    prev = _automute_meta_primed
-    changed = prev is None or any(fresh.get(g) != ts for g, ts in prev.items()) or any(
-        g not in prev for g in fresh
-    )
-    if not changed:
-        return
-    # 拉 mutes + feature_toggles；pull 內部會背景排 AutoMod resync。lock 被佔住回 False，下輪重試。
-    if pull_settings_from_turso(only_tables=("mutes", "feature_toggles")):
-        logger.info("[Turso] auto-mute dashboard change → fast pull + automod resync")
-        _automute_meta_primed = fresh
+    primed = {"auto_mute": _automute_meta_primed, "auto_reaction": _autoreact_meta_primed}
+    for scope, state in (("auto_mute", _automute_meta_primed), ("auto_reaction", _autoreact_meta_primed)):
+        cur = fresh[scope]
+        if not cur:
+            continue
+        changed = state is None or any(cur.get(g) != ts for g, ts in state.items()) or any(
+            g not in state for g in cur
+        )
+        if not changed:
+            continue
+        # auto_mute → mutes + feature_toggles（pull 內會背景排 AutoMod resync）
+        # auto_reaction → auto_reactions（反應器直接讀本地表，不用 resync）
+        only = ("mutes", "feature_toggles") if scope == "auto_mute" else ("auto_reactions",)
+        # lock 被佔住回 False，下輪重試。
+        if pull_settings_from_turso(only_tables=only):
+            logger.info(f"[Turso] {scope} dashboard change → fast pull")
+            primed[scope] = cur
+    _automute_meta_primed = primed["auto_mute"]
+    _autoreact_meta_primed = primed["auto_reaction"]
 
 
 # =================================================================
@@ -3940,6 +3954,9 @@ def init_db():
         emoji TEXT NOT NULL
     )
     """)
+    ensure_column(cursor, "auto_reactions", "emojis", "TEXT DEFAULT '[]'")
+    ensure_column(cursor, "auto_reactions", "blacklist", "TEXT DEFAULT '[]'")
+    ensure_column(cursor, "auto_reactions", "position", "INTEGER DEFAULT 0")
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS plane_orders (
@@ -5234,22 +5251,66 @@ def is_paid_guild(guild_id, feature: str) -> bool:
     row = cursor.fetchone(); conn.close()
     return row is not None
 
-def list_auto_reactions(guild_id) -> list[tuple[int, str, str]]:
+def _parse_emojis_json(raw) -> list[str]:
+    """auto_reactions.emojis 是 JSON array（unicode 或 <:name:id>）；壞資料回空 list。"""
+    try:
+        v = json.loads(raw) if raw else []
+        if isinstance(v, list):
+            return [str(x).strip() for x in v if str(x).strip()][:20]
+    except Exception:
+        pass
+    return []
+
+def _auto_reaction_rules(guild_id) -> list[dict]:
+    """執行用：[{trigger, emojis, blacklist}]；多 emoji 依 position 順序，blacklist 為頻道 id set。"""
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT id, trigger_text, emoji FROM auto_reactions WHERE guild_id = ? ORDER BY id",
+        "SELECT trigger_text, emoji, emojis, blacklist FROM auto_reactions WHERE guild_id = ? ORDER BY position, id",
         (str(guild_id),),
     )
     rows = cursor.fetchall()
     conn.close()
-    return rows
+    out = []
+    for trig, emoji, emojis_json, blacklist_json in rows:
+        ems = _parse_emojis_json(emojis_json)
+        if not ems:
+            ems = [emoji] if (emoji or "").strip() else []
+        black = set()
+        try:
+            bv = json.loads(blacklist_json) if blacklist_json else []
+            if isinstance(bv, list):
+                black = {str(x) for x in bv}
+        except Exception:
+            black = set()
+        if trig and ems:
+            out.append({"trigger": str(trig), "emojis": ems, "blacklist": black})
+    return out
+
+def list_auto_reactions(guild_id) -> list[tuple[int, str, str]]:
+    """/settings 顯示用：一條規則多 emoji 時顯示 Multiple。"""
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT id, trigger_text, emoji, emojis FROM auto_reactions WHERE guild_id = ? ORDER BY position, id",
+        (str(guild_id),),
+    )
+    rows = cursor.fetchall()
+    conn.close()
+    out = []
+    for rid, trig, emoji, emojis_json in rows:
+        ems = _parse_emojis_json(emojis_json)
+        if not ems:
+            ems = [emoji] if (emoji or "").strip() else []
+        display = "Multiple" if len(ems) > 1 else (ems[0] if ems else "?")
+        out.append((rid, trig, display))
+    return out
 
 def apply_dashboard_sync(sync: dict):
     """把網站透過 heartbeat 送來的 pending 寫進本機 SQLite。"""
     if not sync or not isinstance(sync, dict):
         return
-    auto_map = sync.get("auto_reactions") or {}
+    auto_map = {}  # auto_reactions 改走 Turso 直拉（sync_meta scope='auto_reaction'），不再吃 KV heartbeat pending，避免舊資料蓋掉新規則
     time_map = sync.get("time_messages") or {}
 
     # Auto reactions
@@ -5311,8 +5372,13 @@ def add_auto_reaction(guild_id, trigger_text: str, emoji: str) -> None:
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute(
-        "INSERT INTO auto_reactions (guild_id, trigger_text, emoji) VALUES (?, ?, ?)",
-        (str(guild_id), trigger_text.strip(), emoji.strip()),
+        "SELECT COALESCE(MAX(position), 0) + 1 FROM auto_reactions WHERE guild_id = ?",
+        (str(guild_id),),
+    )
+    pos = int(cursor.fetchone()[0] or 1)
+    cursor.execute(
+        "INSERT INTO auto_reactions (guild_id, trigger_text, emoji, emojis, blacklist, position) VALUES (?, ?, ?, ?, ?, ?)",
+        (str(guild_id), trigger_text.strip(), emoji.strip(), json.dumps([emoji.strip()]), "[]", pos),
     )
     conn.commit()
     conn.close()
@@ -5371,16 +5437,23 @@ async def apply_auto_reactions_to_message(message: discord.Message) -> None:
     if not blob:
         return
 
-    for _rid, trigger, emoji_raw in list_auto_reactions(message.guild.id):
-        if not trigger or trigger.lower() not in blob:
+    ch_ids = {str(message.channel.id)}
+    parent = getattr(message.channel, "parent", None)
+    if parent is not None:
+        ch_ids.add(str(parent.id))
+    for rule in _auto_reaction_rules(message.guild.id):
+        if rule["blacklist"] & ch_ids:
+            continue  # 黑名單頻道：整條規則跳過
+        if rule["trigger"].lower() not in blob:
             continue
-        em = parse_reaction_emoji(emoji_raw)
-        if em is None:
-            continue
-        try:
-            await message.add_reaction(em)
-        except (discord.HTTPException, discord.Forbidden):
-            pass
+        for emoji_raw in rule["emojis"]:
+            em = parse_reaction_emoji(emoji_raw)
+            if em is None:
+                continue
+            try:
+                await message.add_reaction(em)
+            except (discord.HTTPException, discord.Forbidden):
+                pass
 
 
 # Display Name Style（Bot 用 guild member 欄位；非官方完整文件）
@@ -6197,7 +6270,7 @@ class SixSevenBot(commands.Bot):
         if not turso_enabled():
             return
         try:
-            await asyncio.to_thread(check_automute_dashboard_changes)
+            await asyncio.to_thread(check_dashboard_fast_changes)
         except Exception as e:
             logger.warning(f"[Turso] automute fastpull: {e}")
 
@@ -7426,6 +7499,7 @@ class AutoReactionAddModal(ui.Modal, title="Add Auto Reaction"):
                 "❌ Invalid emoji. Use 🤔 or `<:name:id>`.", ephemeral=True
             )
         add_auto_reaction(self.guild_id, trig, em)
+        schedule_settings_sync(self.guild_id)
         view = AutoReactionLayoutView(self.guild_id)
         await interaction.response.edit_message(view=view)
 
@@ -7451,6 +7525,7 @@ class AutoReactionPickSelect(ui.Select):
         if self.values[0] == "none":
             return await interaction.response.defer()
         delete_auto_reaction(int(self.values[0]))
+        schedule_settings_sync(self.guild_id)
         await interaction.response.edit_message(
             view=AutoReactionLayoutView(self.guild_id)
         )
@@ -13582,4 +13657,5 @@ async def enlargesticker(interaction: discord.Interaction):
 # 🔑 8. RUN BOT
 # =================================================================
 bot.run(os.getenv("DISCORD_TOKEN"))
+
 
