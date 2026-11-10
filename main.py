@@ -117,6 +117,12 @@ TURSO_SETTINGS_TABLES = (
     "auto_ban_settings",
 )
 
+# 本地有、Turso 沒有的欄位不參與 settings 同步
+# （例：mutes 本地第 4 欄 delete_message，Turso 端對應的是 auto_mute_rule_meta side table）
+_TURSO_SETTINGS_SYNC_COLS = {
+    "mutes": ("guild_id", "banned_word", "duration_str"),
+}
+
 # 高頻進度表（定時同步）
 TURSO_PROGRESS_TABLES = (
     "levels",
@@ -174,6 +180,31 @@ def turso_execute(sql: str, args=None):
         return None
     with _turso_io_lock:
         return client.execute(sql, args if args is not None else [])
+
+def _turso_select_rows(sql: str, args=None):
+    """
+    SELECT 專用（pull 用）：成功回 rows list（可為空）；失敗回 None。
+    和 turso_query 的差別：絕不能把「查詢失敗」當成「表是空的」，
+    否則 pull 會把本地列全部誤刪。
+    """
+    client = _get_turso()
+    if client is None:
+        return None
+    args = args or []
+    try:
+        with _turso_io_lock:
+            rr = client.execute(sql, args)
+        rows = getattr(rr, "rows", None)
+        if rows is None and isinstance(rr, dict):
+            rows = rr.get("rows") or rr.get("result") or []
+        return list(rows or [])
+    except Exception as e:
+        key = sql.strip()[:60]
+        now = time.monotonic()
+        if now - _turso_err_last_log.get(key, 0) > 300:
+            _turso_err_last_log[key] = now
+            logger.warning(f"[Turso] select failed: {e} sql={sql[:80]!r}")
+        return None
 
 def _as_updated_at(v) -> int:
     if v is None or v == "":
@@ -235,7 +266,8 @@ def turso_ensure_schema():
             colors_json TEXT DEFAULT '[]',
             enabled INTEGER DEFAULT 0,
             updated_at TEXT,
-            updated_by TEXT
+            updated_by TEXT,
+            ai_persona TEXT DEFAULT ''
         )""",
         """CREATE TABLE IF NOT EXISTS streaks_settings (
             guild_id TEXT PRIMARY KEY,
@@ -455,6 +487,7 @@ def sync_settings_guild_to_turso(guild_id) -> None:
                 cols, pk = _settings_table_columns(conn, t)
                 if not cols:
                     continue
+                cols = list(_TURSO_SETTINGS_SYNC_COLS.get(t, cols))
                 _push_settings_guild(t, cols, pk, gid)
             except Exception as e:
                 logger.warning(f"[Turso] push_settings {t} guild {gid} error: {e}")
@@ -1648,9 +1681,14 @@ def pull_settings_from_turso() -> None:
                     cols, pk = _settings_table_columns(conn, table)
                     if not cols or not pk:
                         continue
+                    # 只同步兩邊共有的欄位（mutes 本地多 delete_message 第 4 欄）
+                    cols = list(_TURSO_SETTINGS_SYNC_COLS.get(table, cols))
                     col_list = ", ".join(cols)
-                    # 用本地欄位名明確 SELECT；Turso 缺欄會炸 → 被 except 接住跳過該表（schema 天然防護）
-                    rows = turso_query(f"SELECT {col_list} FROM {table}")
+                    # 用本地欄位名明確 SELECT；查詢失敗回 None → 整表跳過，絕不把本地列誤判成「該刪」
+                    rows = _turso_select_rows(f"SELECT {col_list} FROM {table}")
+                    if rows is None:
+                        logger.warning(f"[Turso] pull_settings {table}: select failed, skipped")
+                        continue
                     pk_idx = [cols.index(c) for c in pk]
                     remote_map = {}
                     for r in rows:
@@ -1699,6 +1737,25 @@ def pull_settings_from_turso() -> None:
                             changed += 1
                     if changed:
                         logger.info(f"[Turso] pull_settings {table}: {changed} row(s) updated")
+                    if table == "mutes":
+                        # 官網 per-rule「是否刪除訊息」存在 auto_mute_rule_meta；套回本地 mutes 第 4 欄供 automod 分組
+                        meta_rows = turso_query(
+                            "SELECT guild_id, banned_word, delete_message FROM auto_mute_rule_meta"
+                        )
+                        for mr in meta_rows:
+                            mvals = _turso_row_get(
+                                mr, ["guild_id", "banned_word", "delete_message"]
+                            )
+                            if len(mvals) != 3:
+                                continue
+                            cur.execute(
+                                "UPDATE mutes SET delete_message = ? WHERE guild_id = ? AND banned_word = ?",
+                                (
+                                    0 if mvals[2] in (0, "0", False, None) else 1,
+                                    str(mvals[0]),
+                                    str(mvals[1]),
+                                ),
+                            )
                 except Exception as te:
                     logger.warning(f"[Turso] pull_settings {table}: {te}")
             conn.commit()
