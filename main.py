@@ -9176,6 +9176,46 @@ ECO_TEXT = {
     },
 }
 
+SERVERCOIN_TEXT = {
+    "amount": {
+        "en-US": "**🪙 The server coin amount in `{guild}` is: `{coin}`.**",
+        "zh-TW": "**🪙 `{guild}` 的伺服器代幣總量為：`{coin}`**",
+        "zh-CN": "**🪙 `{guild}` 的伺服器代幣總量為：`{coin}`**",
+    },
+    "not_found": {
+        "en-US": "**❌ Can't find this server:** `{id}`",
+        "zh-TW": "**❌ 找不到這個伺服器：** `{id}`",
+        "zh-CN": "**❌ 找不到這個伺服器：** `{id}",
+    },
+    "need_guild": {
+        "en-US": "**❌ Please use this in a server, or pass a Guild ID.**",
+        "zh-TW": "**❌ 請在伺服器內使用，或填入 Guild ID**",
+        "zh-CN": "**❌ 請在伺服器內使用，或填入 Guild ID**",
+    },
+}
+
+SERVERCOIN_COLOR = 0x626FFF
+
+
+def SC(interaction: discord.Interaction, key: str, **kwargs) -> str:
+    table = SERVERCOIN_TEXT[key]
+    loc = interaction.locale.value
+    text = table.get(loc) or (table.get("zh-TW") if loc.startswith("zh") else None) or table["en-US"]
+    return text.format(**kwargs)
+
+
+def servercoin_total(guild_id: str) -> int:
+    """本機 economy：該服所有人的 server_coins 加總。"""
+    conn = db_connect()
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT COALESCE(SUM(server_coins), 0) FROM economy WHERE guild_id = ?",
+        (str(guild_id),),
+    )
+    row = cur.fetchone()
+    conn.close()
+    return int(row[0] or 0) if row else 0
+
 AUTOMUTE_TEXT = {
     "block_67": {
         "en-US": "❌ Don't ban `67`.",
@@ -10508,6 +10548,71 @@ async def removepaidserver(interaction: discord.Interaction, guild_id: str, feat
     cursor.execute("DELETE FROM paid_features WHERE guild_id = ? AND feature = ?", (guild_id, feature))
     conn.commit(); conn.close()
     await interaction.response.send_message(f"✅ Removed guild `{guild_id}` from `{feature}` whitelist.", ephemeral=True)
+
+@bot.tree.command(
+    name="servercoin",
+    description=app_commands.locale_str(
+        "Show total server coins of a guild",
+        **{"zh-TW": "查看伺服器代幣總量", "zh-CN": "查看伺服器代幣總量"},
+    ),
+)
+@app_commands.describe(
+    guild_id=app_commands.locale_str(
+        "Guild ID",
+        **{"zh-TW": "伺服器 ID", "zh-CN": "伺服器 ID"},
+    )
+)
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+async def servercoin_cmd(
+    interaction: discord.Interaction,
+    guild_id: str | None = None,
+):
+    await interaction.response.defer(thinking=False)
+
+    # 解析目標伺服器
+    target = None
+    raw_id = (guild_id or "").strip() or None
+
+    if raw_id:
+        if not raw_id.isdigit():
+            view = eco_view(
+                ui.Container(
+                    ui.TextDisplay(SC(interaction, "not_found", id=raw_id)),
+                    accent_color=SERVERCOIN_COLOR,
+                )
+            )
+            return await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
+        target = bot.get_guild(int(raw_id))
+        if target is None:
+            view = eco_view(
+                ui.Container(
+                    ui.TextDisplay(SC(interaction, "not_found", id=raw_id)),
+                    accent_color=SERVERCOIN_COLOR,
+                )
+            )
+            return await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
+    else:
+        if interaction.guild is None:
+            view = eco_view(
+                ui.Container(
+                    ui.TextDisplay(SC(interaction, "need_guild")),
+                    accent_color=SERVERCOIN_COLOR,
+                )
+            )
+            return await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
+        target = interaction.guild
+
+    coin = servercoin_total(str(target.id))
+    view = eco_view(
+        ui.Container(
+            ui.TextDisplay(
+                SC(interaction, "amount", guild=target.name, coin=coin)
+            ),
+            accent_color=SERVERCOIN_COLOR,
+        )
+    )
+    await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
 
 # =================================================================
 # ⚡ 7. SYSTEM EVENTS
