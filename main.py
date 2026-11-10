@@ -343,14 +343,152 @@ def _sync_table_full(table: str) -> None:
         conn.close()
 
 
+def _settings_val_norm(v) -> str:
+    """列值正規化：None → ""，其餘轉字串（SQLite 型別鬆散，diff 比對用）。"""
+    if v is None:
+        return ""
+    return str(v)
+
+
+def _turso_row_get(row, cols):
+    """把 turso_query 回傳的列轉成 list（依 cols 順序）。"""
+    if hasattr(row, "keys"):
+        try:
+            return [row[c] for c in cols]
+        except Exception:
+            pass
+    return list(row)
+
+
+def _settings_table_columns(conn, table):
+    """回傳 (cols, pk)；pk 依 PRAGMA table_info 的主鍵順序。"""
+    cur = conn.cursor()
+    cur.execute(f"PRAGMA table_info({table})")
+    info = cur.fetchall()
+    cols = [c[1] for c in info]
+    pk = [c[1] for c in sorted((c for c in info if c[5] > 0), key=lambda c: c[5])]
+    return cols, pk
+
+
+def _push_settings_guild(table, cols, pk, gid) -> None:
+    """單一 guild 的 row-level diff push：只 upsert 有變動的列、刪掉 Turso 多出來的列（不再整表 DELETE 重推）。"""
+    client = _get_turso()
+    if client is None or not pk:
+        return
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cur = conn.cursor()
+        col_list = ", ".join(cols)
+        if table == "announcements":
+            # announcements 沒有 guild_id，用頻道歸屬；guild 未快取時跳過，避免刪掉離線期間網頁寫入的排程
+            try:
+                guild = bot.get_guild(int(gid))
+            except Exception:
+                guild = None
+            if guild is None:
+                return
+            chan_ids = {str(c.id) for c in guild.channels}
+            ci = cols.index("channel_id")
+            cur.execute(f"SELECT {col_list} FROM {table}")
+            local_rows = [list(r) for r in cur.fetchall() if str(r[ci]) in chan_ids]
+            remote_raw = turso_query(f"SELECT {col_list} FROM {table}")
+            remote_rows = [
+                rv
+                for rv in (_turso_row_get(r, cols) for r in remote_raw)
+                if len(rv) == len(cols) and str(rv[ci]) in chan_ids
+            ]
+        else:
+            if "guild_id" not in cols:
+                return
+            cur.execute(f"SELECT {col_list} FROM {table} WHERE guild_id = ?", (gid,))
+            local_rows = [list(r) for r in cur.fetchall()]
+            remote_raw = turso_query(f"SELECT {col_list} FROM {table} WHERE guild_id = ?", (gid,))
+            remote_rows = [
+                rv
+                for rv in (_turso_row_get(r, cols) for r in remote_raw)
+                if len(rv) == len(cols)
+            ]
+        pk_idx = [cols.index(c) for c in pk]
+        local_map = {tuple(_settings_val_norm(r[i]) for i in pk_idx): r for r in local_rows}
+        remote_map = {tuple(_settings_val_norm(r[i]) for i in pk_idx): r for r in remote_rows}
+        placeholders = ", ".join("?" for _ in cols)
+        non_pk = [c for c in cols if c not in pk]
+        # 1) upsert 有變動 / 新增的列（沒變的列完全不碰）
+        for key, r in local_map.items():
+            old = remote_map.get(key)
+            if old is not None and [_settings_val_norm(v) for v in old] == [_settings_val_norm(v) for v in r]:
+                continue
+            if non_pk:
+                sets = ", ".join(f"{c} = excluded.{c}" for c in non_pk)
+                turso_execute(
+                    f"INSERT INTO {table} ({col_list}) VALUES ({placeholders}) "
+                    f"ON CONFLICT({', '.join(pk)}) DO UPDATE SET {sets}",
+                    r,
+                )
+            else:
+                turso_execute(f"INSERT OR REPLACE INTO {table} ({col_list}) VALUES ({placeholders})", r)
+        # 2) Turso 有、本地沒有 → 逐列刪掉（官網端已刪掉的規則）
+        for key in remote_map:
+            if key not in local_map:
+                turso_execute(
+                    f"DELETE FROM {table} WHERE " + " AND ".join(f"{c} = ?" for c in pk),
+                    list(key),
+                )
+    except Exception as e:
+        logger.warning(f"[Turso] push_settings {table} guild {gid} failed: {e}")
+    finally:
+        conn.close()
+
+
+def sync_settings_guild_to_turso(guild_id) -> None:
+    """單一 guild 的 settings → Turso row diff push（/settings 寫入後近即時用）。"""
+    gid = str(guild_id)
+    if not turso_enabled():
+        return
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cur = conn.cursor()
+        for t in TURSO_SETTINGS_TABLES:
+            try:
+                if not _sqlite_table_exists(cur, t):
+                    continue
+                cols, pk = _settings_table_columns(conn, t)
+                if not cols:
+                    continue
+                _push_settings_guild(t, cols, pk, gid)
+            except Exception as e:
+                logger.warning(f"[Turso] push_settings {t} guild {gid} error: {e}")
+    finally:
+        conn.close()
+
+
 def sync_settings_to_turso() -> None:
-    """Settings 相關表 → Turso（供官網）。失敗只打 log。"""
+    """Settings 相關表 → Turso（逐 guild row diff，不再整表覆蓋）。失敗只打 log。"""
     if not turso_enabled():
         return
     try:
         turso_ensure_schema()
-        for t in TURSO_SETTINGS_TABLES:
-            _sync_table_full(t)
+        gids = set()
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            cur = conn.cursor()
+            for t in TURSO_SETTINGS_TABLES:
+                try:
+                    if not _sqlite_table_exists(cur, t):
+                        continue
+                    cur.execute(f"SELECT DISTINCT guild_id FROM {t}")
+                    gids.update(str(r[0]) for r in cur.fetchall())
+                except Exception:
+                    pass
+        finally:
+            conn.close()
+        try:
+            for g in bot.guilds:
+                gids.add(str(g.id))
+        except Exception:
+            pass
+        for gid in sorted(gids):
+            sync_settings_guild_to_turso(gid)
         logger.info("[Turso] settings sync ok")
     except Exception as e:
         logger.warning(f"[Turso] settings sync error: {e}")
@@ -401,15 +539,22 @@ def push_level_user_to_turso(guild_id: str, user_id: str) -> None:
         logger.warning(f"[Turso] push_level_user {gid}/{uid}: {e}")
 
 
-def schedule_settings_sync() -> None:
-    """在寫入設定後呼叫；不阻塞、不影響啟動。"""
+def schedule_settings_sync(guild_id=None) -> None:
+    """在寫入設定後呼叫；帶 guild_id 時只推該 guild（row diff），不阻塞、不影響啟動。"""
     if not turso_enabled():
         return
     try:
-        asyncio.get_event_loop().create_task(asyncio.to_thread(sync_settings_to_turso))
+        loop = asyncio.get_event_loop()
+        if guild_id:
+            loop.create_task(asyncio.to_thread(sync_settings_guild_to_turso, str(guild_id)))
+        else:
+            loop.create_task(asyncio.to_thread(sync_settings_to_turso))
     except Exception:
         try:
-            sync_settings_to_turso()
+            if guild_id:
+                sync_settings_guild_to_turso(str(guild_id))
+            else:
+                sync_settings_to_turso()
         except Exception as e:
             logger.warning(f"[Turso] schedule settings: {e}")
 
@@ -1500,36 +1645,60 @@ def pull_settings_from_turso() -> None:
                 if table in skip:
                     continue
                 try:
-                    rows = turso_query(f"SELECT * FROM {table}")
-                    cols = None
-                    if rows:
-                        r0 = rows[0]
-                        if hasattr(r0, "keys"):
-                            cols = list(r0.keys())
-                        else:
-                            cur.execute(f"PRAGMA table_info({table})")
-                            cols = [c[1] for c in cur.fetchall()]
-                    else:
-                        cur.execute(f"PRAGMA table_info({table})")
-                        cols = [c[1] for c in cur.fetchall()]
-                    if not cols:
+                    cols, pk = _settings_table_columns(conn, table)
+                    if not cols or not pk:
                         continue
-                    # 欄數不一致（本機 schema 與 Turso 不同步）→ 先跳過，避免 DELETE 後 INSERT 失敗把本機整表清空
-                    if rows and len(rows[0]) != len(cols):
-                        logger.warning(f"[Turso] pull_settings {table}: column mismatch (turso={len(rows[0])}, local={len(cols)}), skipped")
-                        continue
-                    cur.execute(f"DELETE FROM {table}")
-                    if not rows:
-                        continue
-                    placeholders = ", ".join("?" for _ in cols)
                     col_list = ", ".join(cols)
-                    sql = f"INSERT INTO {table} ({col_list}) VALUES ({placeholders})"
+                    # 用本地欄位名明確 SELECT；Turso 缺欄會炸 → 被 except 接住跳過該表（schema 天然防護）
+                    rows = turso_query(f"SELECT {col_list} FROM {table}")
+                    pk_idx = [cols.index(c) for c in pk]
+                    remote_map = {}
                     for r in rows:
-                        if hasattr(r, "keys"):
-                            vals = [r[c] for c in cols]
+                        vals = _turso_row_get(r, cols)
+                        if len(vals) != len(cols):
+                            continue
+                        remote_map[tuple(_settings_val_norm(vals[i]) for i in pk_idx)] = vals
+                    cur.execute(f"SELECT {col_list} FROM {table}")
+                    local_map = {
+                        tuple(_settings_val_norm(r[i]) for i in pk_idx): list(r)
+                        for r in cur.fetchall()
+                    }
+                    changed = 0
+                    # 1) upsert 有變動 / Turso 新增的列（沒變的列完全不碰）
+                    for key, vals in remote_map.items():
+                        local = local_map.get(key)
+                        if (
+                            local is not None
+                            and len(local) == len(cols)
+                            and [_settings_val_norm(v) for v in local] == [_settings_val_norm(v) for v in vals]
+                        ):
+                            continue
+                        placeholders = ", ".join("?" for _ in cols)
+                        if local is None:
+                            cur.execute(
+                                f"INSERT INTO {table} ({col_list}) VALUES ({placeholders})",
+                                vals,
+                            )
                         else:
-                            vals = list(r)[: len(cols)]
-                        cur.execute(sql, vals)
+                            sets = ", ".join(f"{c} = ?" for c in cols if c not in pk)
+                            if sets:
+                                cur.execute(
+                                    f"UPDATE {table} SET {sets} WHERE "
+                                    + " AND ".join(f"{c} = ?" for c in pk),
+                                    [vals[cols.index(c)] for c in cols if c not in pk] + list(key),
+                                )
+                        changed += 1
+                    # 2) 本地有、Turso 沒有 → 逐列刪除（官網端已刪掉的規則）
+                    for key in local_map:
+                        if key not in remote_map:
+                            cur.execute(
+                                f"DELETE FROM {table} WHERE "
+                                + " AND ".join(f"{c} = ?" for c in pk),
+                                list(key),
+                            )
+                            changed += 1
+                    if changed:
+                        logger.info(f"[Turso] pull_settings {table}: {changed} row(s) updated")
                 except Exception as te:
                     logger.warning(f"[Turso] pull_settings {table}: {te}")
             conn.commit()
@@ -4736,7 +4905,7 @@ def set_feature_enabled(guild_id, feature: str, enabled: bool):
     conn.commit()
     conn.close()
     # SQLite 當備份；正式以 Turso 為準
-    schedule_settings_sync()
+    schedule_settings_sync(guild_id)
     if feature == "level":
         try:
             schedule_level_push(guild_id)
@@ -5235,7 +5404,7 @@ def save_guild_bot_profile(
     )
     conn.commit()
     conn.close()
-    schedule_settings_sync()  # 若這會整表推 settings，可留；profile 另做單列
+    schedule_settings_sync(guild_id)  # profile 只推該 guild（row diff）
     try:
         push_guild_bot_profile_to_turso(str(guild_id))
     except Exception as e:
@@ -6275,7 +6444,7 @@ class LevelMessageModal(ui.Modal, title="Set Level Up Message"):
         reply_mode = row[1] if row else 0
         cursor.execute("INSERT OR REPLACE INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, ?)", (str(interaction.guild_id), cid, self.level_msg.value, reply_mode))
         conn.commit(); conn.close()
-        schedule_settings_sync()
+        schedule_settings_sync(interaction.guild_id)
         schedule_level_push(interaction.guild_id)
         preview = parse_placeholders(
             self.level_msg.value,
@@ -6307,7 +6476,7 @@ class AdminXpModal(ui.Modal, title="Set Admin XP Per Level"):
             (str(interaction.guild_id), val)
         )
         conn.commit(); conn.close()
-        schedule_settings_sync()
+        schedule_settings_sync(interaction.guild_id)
         schedule_level_push(interaction.guild_id)
         embed = self.view.build_embed(interaction.guild)
         await interaction.response.edit_message(embed=embed, view=self.view)
@@ -6389,7 +6558,7 @@ class LevelSettingsView(ui.View):
         # 🎯 選了頻道 = 自動切回「頻道模式」，跟回覆模式互斥
         cursor.execute("INSERT OR REPLACE INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, 0)", (str(interaction.guild_id), str(cid), msg))
         conn.commit(); conn.close()
-        schedule_settings_sync()
+        schedule_settings_sync(interaction.guild_id)
         schedule_level_push(interaction.guild_id)
         new_view = LevelSettingsView(interaction.guild_id)
         await interaction.response.edit_message(
@@ -6408,7 +6577,7 @@ class LevelSettingsView(ui.View):
         new_mode = 0 if cur_mode else 1
         cursor.execute("INSERT OR REPLACE INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, ?)", (str(interaction.guild_id), cid, msg, new_mode))
         conn.commit(); conn.close()
-        schedule_settings_sync()
+        schedule_settings_sync(interaction.guild_id)
         schedule_level_push(interaction.guild_id)
         new_view = LevelSettingsView(interaction.guild_id)
         await interaction.response.edit_message(
@@ -6453,7 +6622,7 @@ class LevelRoleModal(ui.Modal, title="Set give role to select level"):
         cursor.execute("INSERT OR REPLACE INTO level_roles (guild_id, level, role_id) VALUES (?, ?, ?)", 
                        (str(interaction.guild.id), lvl, str(self.role.id)))
         conn.commit(); conn.close()
-        schedule_settings_sync()
+        schedule_settings_sync(interaction.guild.id)
         schedule_level_push(interaction.guild.id)
         await interaction.response.send_message(
             f"✅ Saved. When user reach **Lv. {lvl}** will received role {self.role.mention}",
@@ -6501,7 +6670,7 @@ class AutoMuteModal(ui.Modal, title="Add Banned Word"):
         conn.commit()
         conn.close()
 
-        schedule_settings_sync()
+        schedule_settings_sync(interaction.guild_id)
 
         sync_err = await sync_automod_rules(interaction.guild)
 
@@ -6538,7 +6707,7 @@ class BannedWordDeleteSelect(ui.Select):
         cursor.execute("DELETE FROM mutes WHERE guild_id = ? AND banned_word = ?", (str(interaction.guild_id), word))
         conn.commit(); conn.close()
 
-        schedule_settings_sync()  # ← 新增
+        schedule_settings_sync(interaction.guild_id)  # ← 新增
 
         sync_err = await sync_automod_rules(interaction.guild)
 
@@ -6795,7 +6964,7 @@ class AnnouncementModal(ui.Modal, title="Add Time Message"):
             )
         conn.commit()
         conn.close()
-        schedule_settings_sync()
+        schedule_settings_sync(interaction.guild_id)
 
         main = TimeMessageConfigView(self.parent_view.guild_id)
         await interaction.response.edit_message(
@@ -6846,7 +7015,7 @@ class TimeMessageActionView(ui.View):
         cursor.execute("DELETE FROM announcements WHERE id = ?", (self.row_id,))
         conn.commit()
         conn.close()
-        schedule_settings_sync()
+        schedule_settings_sync(interaction.guild_id)
         main = TimeMessageConfigView(self.parent.guild_id)
         await interaction.response.edit_message(
             embed=main.build_embed(interaction.guild),
