@@ -1,10 +1,10 @@
 import { getCookie, openSession } from "../_lib/session.js";
-
-function kvKey(guildId) {
-  return "time_messages:" + guildId;
-}
-
-const PENDING_KEY = "sync_pending";
+import {
+  tursoConfigured,
+  tursoBatch,
+  tursoExecute,
+  readFeatureToggle,
+} from "../_lib/turso.js";
 
 async function requireSession(request, env) {
   const raw = getCookie(request, "session");
@@ -20,24 +20,96 @@ function json(data, status = 200) {
   });
 }
 
-async function queuePending(env, guildId, items, enabled) {
-  let pending = { auto_reactions: {}, time_messages: {} };
-  try {
-    const raw = await env.STATUS_KV.get(PENDING_KEY);
-    if (raw) pending = { ...pending, ...JSON.parse(raw) };
-    if (!pending.auto_reactions) pending.auto_reactions = {};
-    if (!pending.time_messages) pending.time_messages = {};
-  } catch (_) {}
-  pending.time_messages[guildId] = {
-    enabled: enabled ? 1 : 0,
-    items: items.map((r) => ({
-      time: r.time,
-      channel_id: r.channel_id,
-      message: r.message,
-    })),
-  };
-  pending.updated_at = Date.now();
-  await env.STATUS_KV.put(PENDING_KEY, JSON.stringify(pending));
+/**
+ * Turso direct — aligned with bot main.py:
+ * - schedules live in the announcements table (time = UTC HH:MM), the exact
+ *   table the bot /settings writes; push (immediate after /settings) and
+ *   pull (every 120s) both cover it, so changes flow both ways.
+ * - the on/off switch is feature_toggles "timemsg" (same as the /settings
+ *   toggle; no row = off, matching bot is_feature_enabled).
+ * - time_message_meta is a dashboard-owned side table (per-rule tz for
+ *   display); the bot sync loops only touch known tables.
+ * - guild ownership of announcements is resolved by channel_id, the same
+ *   way the bot apply_dashboard_sync does it.
+ */
+async function ensureTimeMessageSchema(env) {
+  await tursoBatch(env, [
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS announcements (" +
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+        "time TEXT, " +
+        "message TEXT, " +
+        "channel_id TEXT)",
+    },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS time_message_meta (" +
+        "announcement_id INTEGER PRIMARY KEY, " +
+        "guild_id TEXT NOT NULL, " +
+        "tz TEXT)",
+    },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS feature_toggles (" +
+        "guild_id TEXT NOT NULL, " +
+        "feature TEXT NOT NULL, " +
+        "enabled INTEGER DEFAULT 0, " +
+        "PRIMARY KEY (guild_id, feature))",
+    },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS sync_meta (" +
+        "scope TEXT NOT NULL, " +
+        "guild_id TEXT NOT NULL, " +
+        "updated_at INTEGER NOT NULL, " +
+        "source TEXT, " +
+        "PRIMARY KEY (scope, guild_id))",
+    },
+  ]);
+}
+
+/** Text channels (type 0 / 5) of the guild via bot token, same as /api/guild-resources. Returns null on failure. */
+async function fetchGuildTextChannels(env, guildId) {
+  const botToken = (env.DISCORD_BOT_TOKEN || env.BOT_TOKEN || "").trim();
+  if (!botToken) return null;
+  const res = await fetch(
+    "https://discord.com/api/v10/guilds/" + encodeURIComponent(guildId) + "/channels",
+    { headers: { Authorization: "Bot " + botToken } }
+  );
+  if (!res.ok) return null;
+  const list = await res.json().catch(() => null);
+  if (!Array.isArray(list)) return null;
+  return list
+    .filter((c) => c.type === 0 || c.type === 5)
+    .map((c) => String(c.id));
+}
+
+function normalizeTime(t) {
+  const m = String(t || "").trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return "";
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return "";
+  return (h < 10 ? "0" : "") + h + ":" + (min < 10 ? "0" : "") + min;
+}
+
+function normalizeItems(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((r) => {
+      const time = normalizeTime(r.time);
+      const channel_id = String(r.channel_id || "").trim().slice(0, 32);
+      const message = String(r.message || "").trim().slice(0, 2000);
+      const tz =
+        /^-?\d{1,2}$/.test(String(r.tz ?? "").trim()) &&
+        Number(r.tz) >= -12 &&
+        Number(r.tz) <= 14
+          ? String(r.tz).trim()
+          : "";
+      return { time, channel_id, message, tz };
+    })
+    .filter((r) => r.time && r.channel_id && r.message);
 }
 
 export async function onRequestGet(context) {
@@ -49,24 +121,65 @@ export async function onRequestGet(context) {
   const guildId = (url.searchParams.get("guild_id") || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!env.STATUS_KV) {
-    return json({ ok: true, guild_id: guildId, enabled: 1, items: [], warning: "no_kv" });
+  if (!tursoConfigured(env)) {
+    return json({
+      ok: true,
+      guild_id: guildId,
+      enabled: 0,
+      items: [],
+      warning: "no_turso",
+      source: "empty",
+    });
   }
 
   try {
-    const raw = await env.STATUS_KV.get(kvKey(guildId));
-    let items = [];
-    let enabled = 1;
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      items = Array.isArray(parsed?.items) ? parsed.items : Array.isArray(parsed) ? parsed : [];
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        if (parsed.enabled === 0 || parsed.enabled === false) enabled = 0;
-      }
+    await ensureTimeMessageSchema(env);
+
+    const channels = await fetchGuildTextChannels(env, guildId);
+    if (!channels) {
+      return json({
+        ok: true,
+        guild_id: guildId,
+        enabled: 0,
+        items: [],
+        warning: "channels_unavailable",
+        source: "empty",
+      });
     }
-    return json({ ok: true, guild_id: guildId, enabled, items });
+    const channelSet = new Set(channels);
+
+    // bot is_feature_enabled: no "timemsg" row = off
+    const enabled = await readFeatureToggle(env, guildId, "timemsg");
+
+    const [annRes, metaRes] = await tursoBatch(env, [
+      { sql: "SELECT id, time, message, channel_id FROM announcements ORDER BY id" },
+      {
+        sql: "SELECT announcement_id, tz FROM time_message_meta WHERE guild_id = ?",
+        args: [String(guildId)],
+      },
+    ]);
+
+    const tzMap = new Map();
+    for (const row of metaRes.rows || []) {
+      tzMap.set(Number(row[0]), row[1] == null ? "" : String(row[1]));
+    }
+
+    const items = (annRes.rows || [])
+      .filter((row) => channelSet.has(String(row[3])))
+      .map((row) => {
+        const id = Number(row[0]);
+        return {
+          id,
+          time: String(row[1] || ""),
+          message: String(row[2] || ""),
+          channel_id: String(row[3]),
+          tz: tzMap.has(id) ? tzMap.get(id) : "",
+        };
+      });
+
+    return json({ ok: true, guild_id: guildId, enabled, items, source: "turso" });
   } catch (e) {
-    return json({ error: "kv_read_failed", message: String(e) }, 500);
+    return json({ error: "turso_read_failed", message: String(e) }, 500);
   }
 }
 
@@ -85,39 +198,88 @@ export async function onRequestPost(context) {
   const guildId = String(body.guild_id || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  const enabled = body.enabled === 0 || body.enabled === false ? 0 : 1;
-
-  let items = Array.isArray(body.items) ? body.items : [];
-  items = items
-    .map((r, i) => ({
-      id: r.id != null ? Number(r.id) || i + 1 : i + 1,
-      time: String(r.time || "").trim().slice(0, 8),
-      channel_id: String(r.channel_id || "").trim().slice(0, 32),
-      message: String(r.message || "").trim().slice(0, 2000),
-      tz:
-        /^-?\d{1,2}$/.test(String(r.tz ?? "").trim()) &&
-        Number(r.tz) >= -12 &&
-        Number(r.tz) <= 14
-          ? String(r.tz).trim()
-          : "",
-    }))
-    .filter((r) => r.time && r.channel_id && r.message);
-
-  if (!env.STATUS_KV) {
-    return json({ error: "no_kv", message: "STATUS_KV binding missing" }, 500);
+  if (!tursoConfigured(env)) {
+    return json(
+      { error: "no_turso", message: "TURSO_DATABASE_URL / TURSO_AUTH_TOKEN missing" },
+      500
+    );
   }
 
   try {
-    const payload = {
+    const enabled = body.enabled === 0 || body.enabled === false ? 0 : 1;
+    const items = normalizeItems(body.items);
+
+    const channels = await fetchGuildTextChannels(env, guildId);
+    if (!channels) {
+      return json(
+        {
+          error: "channels_unavailable",
+          message: "Cannot verify guild channels (bot token missing or Discord fetch failed)",
+        },
+        500
+      );
+    }
+    const channelSet = new Set(channels);
+    for (const r of items) {
+      if (!channelSet.has(r.channel_id)) {
+        return json(
+          { error: "invalid_channel", message: "Channel not in this guild: " + r.channel_id },
+          400
+        );
+      }
+    }
+
+    await ensureTimeMessageSchema(env);
+
+    const gid = String(guildId);
+
+    // pick explicit ids so announcements + tz meta can be written in one atomic batch
+    const maxRes = await tursoExecute(env, "SELECT COALESCE(MAX(id), 0) FROM announcements");
+    const maxId = Number((maxRes.rows && maxRes.rows[0] && maxRes.rows[0][0]) || 0);
+
+    const stmts = [
+      { sql: "DELETE FROM time_message_meta WHERE guild_id = ?", args: [gid] },
+    ];
+    if (channels.length) {
+      const ph = channels.map(() => "?").join(", ");
+      stmts.push({
+        sql: "DELETE FROM announcements WHERE channel_id IN (" + ph + ")",
+        args: channels.map(String),
+      });
+    }
+    items.forEach((r, i) => {
+      const id = maxId + 1 + i;
+      stmts.push({
+        sql: "INSERT INTO announcements (id, time, message, channel_id) VALUES (?, ?, ?, ?)",
+        args: [id, r.time, r.message, r.channel_id],
+      });
+      stmts.push({
+        sql: "INSERT INTO time_message_meta (announcement_id, guild_id, tz) VALUES (?, ?, ?)",
+        args: [id, gid, r.tz],
+      });
+    });
+    const toggleUpsert =
+      "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, ?, ?) " +
+      "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled";
+    stmts.push({ sql: toggleUpsert, args: [gid, "timemsg", enabled] });
+    stmts.push({
+      sql:
+        "INSERT INTO sync_meta (scope, guild_id, updated_at, source) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT(scope, guild_id) DO UPDATE SET updated_at = excluded.updated_at, source = excluded.source",
+      args: ["time_messages", gid, Date.now(), "dashboard"],
+    });
+
+    await tursoBatch(env, stmts);
+
+    return json({
+      ok: true,
+      guild_id: guildId,
       enabled,
       items,
-      updated_at: Date.now(),
+      source: "turso",
       updated_by: String(session.id),
-    };
-    await env.STATUS_KV.put(kvKey(guildId), JSON.stringify(payload));
-    await queuePending(env, guildId, items, enabled);
-    return json({ ok: true, guild_id: guildId, enabled, items });
+    });
   } catch (e) {
-    return json({ error: "kv_write_failed", message: String(e) }, 500);
+    return json({ error: "turso_write_failed", message: String(e) }, 500);
   }
 }
