@@ -1570,6 +1570,9 @@ async def _resync_automod_after_settings_pull():
                 continue
             err = await sync_automod_rules(guild)
             if err:
+                if isinstance(err, tuple):
+                    key, kw = err
+                    err = AM_locale("en-US", key, **kw)
                 logger.warning(f"[Turso] automod resync guild={guild.id}: {err}")
         except Exception as e:
             logger.warning(f"[Turso] automod resync guild={guild.id}: {e}")
