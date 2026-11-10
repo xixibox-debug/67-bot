@@ -1536,6 +1536,14 @@ def pull_settings_from_turso() -> None:
         # pull_auto_ban_from_turso()
         pull_welcome_from_turso()
         # pull_guild_bot_profile_from_turso()
+
+                # 官網改 mutes / automute 後：本機表已更新，背景重套 Discord AutoMod
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                loop.create_task(_resync_automod_after_settings_pull())
+        except Exception as e:
+            logger.warning(f"[Turso] schedule automod resync: {e}")
         logger.info("[Turso] settings pull ok")
     except Exception as e:
         logger.warning(f"[Turso] pull_settings_from_turso: {e}")
@@ -1545,6 +1553,26 @@ def pull_settings_from_turso() -> None:
         except Exception:
             pass
 
+async def _resync_automod_after_settings_pull():
+    """pull 完 mutes / feature_toggles 後，對有開 automute 的服重跑 AutoMod。"""
+    await asyncio.sleep(0.5)  # 讓 SQLite commit 先落地
+    for guild in list(bot.guilds):
+        try:
+            if not is_feature_enabled(guild.id, "automute"):
+                # 關閉的服：停用我們管的規則（與面板 toggle 關閉一致）
+                try:
+                    existing = await guild.fetch_automod_rules()
+                    for rule in existing:
+                        if rule.name.startswith(AUTOMOD_RULE_PREFIX) and rule.enabled:
+                            await rule.edit(enabled=False, reason="67 Bot: settings pull (automute off)")
+                except Exception:
+                    pass
+                continue
+            err = await sync_automod_rules(guild)
+            if err:
+                logger.warning(f"[Turso] automod resync guild={guild.id}: {err}")
+        except Exception as e:
+            logger.warning(f"[Turso] automod resync guild={guild.id}: {e}")
 
 def schedule_settings_pull() -> None:
     if not turso_enabled():
@@ -6409,6 +6437,8 @@ class AutoMuteModal(ui.Modal, title="Add Banned Word"):
         cursor.execute("INSERT OR REPLACE INTO mutes VALUES (?, ?, ?)", (str(interaction.guild_id), self.word.value, self.time.value))
         conn.commit(); conn.close()
 
+        schedule_settings_sync()  # ← 新增：SQLite → Turso，官網才讀得到
+
         sync_err = await sync_automod_rules(interaction.guild)
 
         self.view.update_select_menu()
@@ -6434,6 +6464,8 @@ class BannedWordDeleteSelect(ui.Select):
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
         cursor.execute("DELETE FROM mutes WHERE guild_id = ? AND banned_word = ?", (str(interaction.guild_id), word))
         conn.commit(); conn.close()
+
+        schedule_settings_sync()  # ← 新增
 
         sync_err = await sync_automod_rules(interaction.guild)
 
