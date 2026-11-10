@@ -9185,7 +9185,7 @@ SERVERCOIN_TEXT = {
     "not_found": {
         "en-US": "**❌ Can't find this server:** `{id}`",
         "zh-TW": "**❌ 找不到這個伺服器：** `{id}`",
-        "zh-CN": "**❌ 找不到這個伺服器：** `{id}",
+        "zh-CN": "**❌ 找不到這個伺服器：** `{id}`",
     },
     "need_guild": {
         "en-US": "**❌ Please use this in a server, or pass a Guild ID.**",
