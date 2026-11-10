@@ -12063,6 +12063,7 @@ async def on_message(message: discord.Message):
                                 use_tools,
                                 max_tokens=800,
                                 first_token_timeout=per_model_timeout,
+                                channel=message.channel,
                             )
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
@@ -12133,6 +12134,7 @@ async def on_message(message: discord.Message):
                                 message.author,
                                 use_tools,
                                 # 不要再傳 enable_google_search；相容端點無效
+                                channel=message.channel,
                             )
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
@@ -12184,6 +12186,7 @@ async def on_message(message: discord.Message):
                                 use_tools,
                                 max_tokens=800,
                                 first_token_timeout=per_model_timeout,
+                                channel=message.channel,
                             )
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
@@ -12207,6 +12210,7 @@ async def on_message(message: discord.Message):
                             message.author,
                             use_tools,
                             max_tokens=600,
+                            channel=message.channel,
                         )
                         if ai_reply and not re.search(
                             r"<tool_call>|<function\s*=", ai_reply, re.I
