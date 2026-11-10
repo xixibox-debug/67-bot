@@ -5571,12 +5571,13 @@ AUTOMOD_RULE_PREFIX = "67bot-automute-"
 MAX_AUTOMOD_KEYWORD_RULES = 6
 
 
-async def sync_automod_rules(guild: discord.Guild) -> str | None:
+async def sync_automod_rules(
+    guild: discord.Guild,
+) -> tuple[str, dict] | None:
     """
     把 mutes 表同步成 Discord 原生 AutoMod 規則。
-    依 (duration, delete_message) 分組合併；同一組合共用一條 keyword 規則。
-    規則名：67bot-automute-{dur}-d0 / -d1
-    回傳 None 成功，字串為錯誤訊息。
+    依 (duration, delete_message) 分組；規則名 67bot-automute-{dur}-d0/-d1。
+    成功回傳 None；失敗回傳 (AUTOMUTE_TEXT 的 key, format kwargs)。
     """
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
@@ -5605,20 +5606,12 @@ async def sync_automod_rules(guild: discord.Guild) -> str | None:
         groups.setdefault((dur, del_i), []).append(str(word))
 
     if len(groups) > MAX_AUTOMOD_KEYWORD_RULES:
-        return (
-            f"❌ There are currently **{len(groups)}** different "
-            f"(duration × delete-message) groups, but each Discord AutoMod server "
-            f"can only have a maximum of {MAX_AUTOMOD_KEYWORD_RULES} keyword rules. "
-            f"Please merge some durations or delete flags, or reduce rules."
-        )
+        return ("err_too_many_groups", {"count": len(groups), "max": MAX_AUTOMOD_KEYWORD_RULES})
 
     try:
         existing_rules = await guild.fetch_automod_rules()
     except discord.Forbidden:
-        return (
-            "❌ 我沒有 `Manage Server` 權限，無法建立/讀取 AutoMod 規則。"
-            "請確認 bot 有這個權限（可能需要重新邀請機器人）。"
-        )
+        return ("err_no_manage", {})
 
     managed_rules = {
         r.name: r for r in existing_rules if r.name.startswith(AUTOMOD_RULE_PREFIX)
@@ -5660,11 +5653,11 @@ async def sync_automod_rules(guild: discord.Guild) -> str | None:
                     reason="67 Bot 自動同步違規字詞",
                 )
         except discord.Forbidden:
-            return "❌ 我沒有 `Manage Server` / `Timeout Members` 權限，無法建立 AutoMod 規則。"
+            return ("err_no_timeout", {})
         except Exception as e:
             logger.error(f"[AutoMod 同步錯誤]: {e}")
-            return f"❌ 同步 AutoMod 規則時發生錯誤：{e}"
-
+            return ("err_sync", {"error": str(e)})
+            
     # 刪掉不再需要的舊規則（含舊版沒有 -d0/-d1 後綴的名字）
     for name, rule in managed_rules.items():
         if name not in wanted_names:
@@ -6463,28 +6456,48 @@ class LevelRoleSettingsView(ui.View):
 class AutoMuteModal(ui.Modal, title="Add Banned Word"):
     word = ui.TextInput(label="Enter Banned Word", required=True)
     time = ui.TextInput(label="Mute Duration (e.g., 1m, 3m, 1h, 2d)", default="10m", required=True)
-    def __init__(self, view: 'AutoMuteConfigView'):
+
+    def __init__(self, view: "AutoMuteConfigView"):
         super().__init__()
         self.view = view
+
     async def on_submit(self, interaction: discord.Interaction):
-        if self.word.value == "67": return await interaction.response.send_message("❌ Don't ban `67`.!", ephemeral=True)
+        if self.word.value == "67":
+            return await interaction.response.send_message(
+                AM(interaction, "block_67"), ephemeral=True
+            )
         _, err = parse_mute_duration(self.time.value)
-        if err: return await interaction.response.send_message(f"❌ {err}", ephemeral=True)
+        if err:
+            return await interaction.response.send_message(f"❌ {err}", ephemeral=True)
 
-        conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-        cursor.execute("INSERT OR REPLACE INTO mutes VALUES (?, ?, ?)", (str(interaction.guild_id), self.word.value, self.time.value))
-        conn.commit(); conn.close()
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            "INSERT OR REPLACE INTO mutes VALUES (?, ?, ?)",
+            (str(interaction.guild_id), self.word.value, self.time.value),
+        )
+        conn.commit()
+        conn.close()
 
-        schedule_settings_sync()  # ← 新增：SQLite → Turso，官網才讀得到
+        schedule_settings_sync()
 
         sync_err = await sync_automod_rules(interaction.guild)
 
         self.view.update_select_menu()
-        await interaction.response.edit_message(embed=self.view.build_embed(interaction.guild), view=self.view)
+        await interaction.response.edit_message(
+            embed=self.view.build_embed(interaction.guild), view=self.view
+        )
         if sync_err:
-            await interaction.followup.send(sync_err, ephemeral=True)
+            if isinstance(sync_err, tuple):
+                key, kw = sync_err
+                msg = AM(interaction, key, **kw)
+            else:
+                msg = str(sync_err)
+            await interaction.followup.send(msg, ephemeral=True)
         else:
-            await interaction.followup.send(f"🔒 Auto mute `{self.word.value}` added and synced to Discord AutoMod.", ephemeral=True)
+            await interaction.followup.send(
+                AM(interaction, "added", word=self.word.value), ephemeral=True
+            )
 
 
 class BannedWordDeleteSelect(ui.Select):
@@ -6512,8 +6525,7 @@ class BannedWordDeleteSelect(ui.Select):
         if sync_err:
             await interaction.followup.send(sync_err, ephemeral=True)
         else:
-            await interaction.followup.send(f"✅ Removed Auto mute for: `{word}` and synced to Discord AutoMod.", ephemeral=True)
-
+            await interaction.followup.send(AM(interaction, "removed", word=word), ephemeral=True)
 
 class AutoMuteConfigView(ui.View):
     def __init__(self, guild_id: int):
