@@ -25,7 +25,7 @@ async function userCanManageGuild(accessToken, guildId) {
   return (perms & ADMIN) === ADMIN || (perms & MANAGE_GUILD) === MANAGE_GUILD;
 }
 
-/** GET /api/guild-resources?guild_id= → channels + roles (bot token) */
+/** GET /api/guild-resources?guild_id= → channels + roles + emojis (bot token) */
 export async function onRequestGet(context) {
   const { request, env } = context;
   const raw = getCookie(request, "session");
@@ -51,9 +51,10 @@ export async function onRequestGet(context) {
   }
 
   const headers = { Authorization: `Bot ${botToken}` };
-  const [chRes, roleRes] = await Promise.all([
+  const [chRes, roleRes, emojiRes] = await Promise.all([
     fetch(`https://discord.com/api/v10/guilds/${guildId}/channels`, { headers }),
     fetch(`https://discord.com/api/v10/guilds/${guildId}/roles`, { headers }),
+    fetch(`https://discord.com/api/v10/guilds/${guildId}/emojis`, { headers }),
   ]);
 
   if (!chRes.ok || !roleRes.ok) {
@@ -89,5 +90,17 @@ export async function onRequestGet(context) {
       managed: !!r.managed,
     }));
 
-  return json({ ok: true, guild_id: guildId, channels, roles });
+  let emojis = [];
+  if (emojiRes && emojiRes.ok) {
+    try {
+      const emojiRaw = await emojiRes.json();
+      emojis = (Array.isArray(emojiRaw) ? emojiRaw : []).map((e) => ({
+        id: String(e.id),
+        name: e.name || "emoji",
+        animated: !!e.animated,
+      }));
+    } catch (_) {}
+  }
+
+  return json({ ok: true, guild_id: guildId, channels, roles, emojis });
 }
