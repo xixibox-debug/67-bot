@@ -3787,6 +3787,235 @@ def parse_ai_followups(text: str) -> tuple[str, list[str]]:
             break
     return body, labels
 
+class AIAskUserModal(ui.Modal, title="AI needs your answer"):
+    """Free-text answer for ask_user tool."""
+
+    def __init__(self, question_view: "AIAskUserView"):
+        remaining = max(1.0, question_view.deadline - time.monotonic())
+        super().__init__(timeout=remaining)
+        self.question_view = question_view
+        self.answer = ui.TextInput(
+            label="Your answer",
+            style=discord.TextStyle.paragraph,
+            required=True,
+            max_length=2000,
+        )
+        self.add_item(self.answer)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await self.question_view.submit_answer(interaction, str(self.answer))
+
+
+class AIAskUserView(ui.View):
+    """
+    Pause the current AI tool loop, ask the original requester one question,
+    then resume with their answer (or timed_out). Does not start a new AI request.
+    """
+
+    def __init__(self, user_id: int, question: str, choices: list[str], timeout: int = 120):
+        super().__init__(timeout=timeout)
+        self.user_id = int(user_id)
+        self.question = (question or "").strip()[:1500]
+        self.deadline = time.monotonic() + timeout
+        self.timeout_seconds = int(timeout)
+        self.result: dict | None = None
+        self.bound_message: discord.Message | None = None
+        self._event = asyncio.Event()
+        self.modals: list = []
+
+        for choice in choices[:4]:
+            label = (choice or "").strip()[:80]
+            if not label:
+                continue
+            btn = ui.Button(label=label, style=discord.ButtonStyle.secondary, row=0)
+
+            async def _choose(interaction: discord.Interaction, answer=label):
+                await self.submit_answer(interaction, answer)
+
+            btn.callback = _choose
+            self.add_item(btn)
+
+        reply_btn = ui.Button(label="Type a reply", style=discord.ButtonStyle.primary, row=1)
+        reply_btn.callback = self.reply_callback
+        self.add_item(reply_btn)
+
+    def finish(self, status: str, answer: str | None = None) -> None:
+        if self.result is not None:
+            return
+        self.result = {
+            "status": status,
+            "answer": answer,
+            "timeout_seconds": self.timeout_seconds,
+        }
+        for item in self.children:
+            if isinstance(item, ui.Button):
+                item.disabled = True
+        for modal in self.modals:
+            try:
+                modal.stop()
+            except Exception:
+                pass
+        self._event.set()
+        self.stop()
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(
+                "❌ Only the original asker can answer this.",
+                ephemeral=True,
+            )
+            return False
+        if self.result is None and time.monotonic() >= self.deadline:
+            self.finish("timed_out")
+        if self.result is not None:
+            await interaction.response.send_message(
+                "This question is already closed.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    async def reply_callback(self, interaction: discord.Interaction):
+        if self.result is not None or time.monotonic() >= self.deadline:
+            self.finish("timed_out")
+            try:
+                await interaction.response.send_message("Timed out.", ephemeral=True)
+            except Exception:
+                pass
+            return
+        modal = AIAskUserModal(self)
+        self.modals.append(modal)
+        await interaction.response.send_modal(modal)
+
+    async def submit_answer(self, interaction: discord.Interaction, answer: str):
+        if interaction.user.id != self.user_id:
+            try:
+                await interaction.response.send_message(
+                    "❌ Only the original asker can answer this.",
+                    ephemeral=True,
+                )
+            except Exception:
+                pass
+            return
+        if self.result is not None or time.monotonic() >= self.deadline:
+            self.finish("timed_out")
+            try:
+                if not interaction.response.is_done():
+                    await interaction.response.send_message(
+                        "This question is already closed.", ephemeral=True
+                    )
+            except Exception:
+                pass
+            return
+        cleaned = (answer or "").strip()
+        if not cleaned:
+            try:
+                if not interaction.response.is_done():
+                    await interaction.response.send_message(
+                        "Answer cannot be empty.", ephemeral=True
+                    )
+            except Exception:
+                pass
+            return
+        self.finish("answered", cleaned[:2000])
+        try:
+            if not interaction.response.is_done():
+                await interaction.response.defer()
+        except Exception:
+            pass
+        await self._cleanup_message()
+
+    async def on_timeout(self):
+        self.finish("timed_out")
+        await self._cleanup_message()
+
+    async def _cleanup_message(self):
+        msg = self.bound_message
+        self.bound_message = None
+        if not msg:
+            return
+        try:
+            await msg.delete()
+        except Exception:
+            try:
+                await msg.edit(view=self)
+            except Exception:
+                pass
+
+    async def wait_result(self) -> dict:
+        await self._event.wait()
+        return self.result or {
+            "status": "timed_out",
+            "answer": None,
+            "timeout_seconds": self.timeout_seconds,
+        }
+
+
+async def run_ask_user_tool(
+    args: dict,
+    invoker: discord.abc.User,
+    channel: discord.abc.Messageable | None,
+) -> dict:
+    """Validate args, post question, wait for answer or timeout."""
+    question = args.get("question")
+    if not isinstance(question, str) or not question.strip():
+        return {"error": "question is required"}
+    question = question.strip()
+    if len(question) > 1500:
+        return {"error": "question must be at most 1500 characters"}
+
+    choices = args.get("choices") or []
+    if not isinstance(choices, list) or len(choices) > 4:
+        return {"error": "choices must be an array of at most 4 strings"}
+    cleaned = []
+    for c in choices:
+        if not isinstance(c, str) or not c.strip() or len(c.strip()) > 80:
+            return {"error": "each choice must contain 1-80 characters"}
+        cleaned.append(c.strip())
+    if len(set(cleaned)) != len(cleaned):
+        return {"error": "choices must be unique"}
+
+    try:
+        timeout = int(args.get("timeout_seconds") or 120)
+    except Exception:
+        timeout = 120
+    timeout = max(1, min(300, timeout))
+
+    if channel is None or not hasattr(channel, "send"):
+        return {"error": "ask_user requires a channel to send the question"}
+    if getattr(invoker, "id", None) is None:
+        return {"error": "ask_user requires a requester"}
+
+    view = AIAskUserView(invoker.id, question, cleaned, timeout)
+    content = f"**AI needs your input** · <@{invoker.id}>\n{question}"
+    try:
+        view.bound_message = await channel.send(
+            content,
+            view=view,
+            allowed_mentions=discord.AllowedMentions(
+                users=[invoker], roles=False, everyone=False
+            ),
+        )
+    except Exception as e:
+        view.finish("cancelled")
+        return {"error": f"failed to send question: {e}"}
+
+    try:
+        result = await asyncio.wait_for(view.wait_result(), timeout=timeout + 5)
+    except asyncio.TimeoutError:
+        view.finish("timed_out")
+        await view._cleanup_message()
+        result = view.result
+    except asyncio.CancelledError:
+        view.finish("cancelled")
+        await view._cleanup_message()
+        raise
+
+    return result or {
+        "status": "timed_out",
+        "answer": None,
+        "timeout_seconds": timeout,
+    }
 
 class AIFollowupView(ui.View):
     """AI 追問按鈕：只有原提問者能按。"""
