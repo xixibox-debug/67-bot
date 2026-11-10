@@ -174,12 +174,22 @@ def turso_execute(sql: str, args=None):
     """
     寫入 / DDL 專用。必須和 turso_query 同一把 _turso_io_lock，
     否則 progress/settings 併發會讓 libsql sync client 回傳沒有 result 的 JSON。
+    KeyError('result')（沒有 result 的回應）比照 turso_query 重試一次。
     """
     client = _get_turso()
     if client is None:
         return None
-    with _turso_io_lock:
-        return client.execute(sql, args if args is not None else [])
+    args = args if args is not None else []
+    for attempt in range(2):
+        try:
+            with _turso_io_lock:
+                rr = client.execute(sql, args)
+            return rr
+        except KeyError:
+            if attempt == 0:
+                time.sleep(0.15)
+                continue
+            raise
 
 def _turso_select_rows(sql: str, args=None):
     """
@@ -342,39 +352,6 @@ def _sqlite_table_exists(cursor, name: str) -> bool:
     return cursor.fetchone() is not None
 
 
-def _sync_table_full(table: str) -> None:
-    """本地整表覆蓋同步到 Turso（設定量小可接受）。"""
-    if _get_turso() is None:
-        return
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    cur = conn.cursor()
-    if not _sqlite_table_exists(cur, table):
-        conn.close()
-        return
-    try:
-        cur.execute(f"SELECT * FROM {table}")
-        rows = cur.fetchall()
-        cols = [d[0] for d in cur.description] if cur.description else []
-        if not cols:
-            conn.close()
-            return
-        # 簡單策略：DELETE 再 INSERT（設定表資料量通常不大）
-        turso_execute(f"DELETE FROM {table}")
-        if not rows:
-            conn.close()
-            return
-        placeholders = ", ".join("?" for _ in cols)
-        col_list = ", ".join(cols)
-        sql = f"INSERT INTO {table} ({col_list}) VALUES ({placeholders})"
-        for r in rows:
-            turso_execute(sql, list(r))
-    except Exception as e:
-        logger.warning(f"[Turso] sync {table} failed: {e}")
-    finally:
-        conn.close()
-
-
 def _settings_val_norm(v) -> str:
     """列值正規化：None → ""，其餘轉字串（SQLite 型別鬆散，diff 比對用）。"""
     if v is None:
@@ -527,14 +504,67 @@ def sync_settings_to_turso() -> None:
         logger.warning(f"[Turso] settings sync error: {e}")
 
 
+def _push_table_rowdiff(table: str) -> None:
+    """整表 row-level diff push（進度表專用）：只 upsert 有變動的列、刪掉 Turso 多出來的列；不再 DELETE 全表重插。"""
+    if _get_turso() is None:
+        return
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cur = conn.cursor()
+        if not _sqlite_table_exists(cur, table):
+            return
+        cols, pk = _settings_table_columns(conn, table)
+        if not cols or not pk:
+            return
+        col_list = ", ".join(cols)
+        cur.execute(f"SELECT {col_list} FROM {table}")
+        local_rows = [list(r) for r in cur.fetchall()]
+        remote_raw = _turso_select_rows(f"SELECT {col_list} FROM {table}")
+        if remote_raw is None:
+            return
+        remote_rows = [
+            rv
+            for rv in (_turso_row_get(r, cols) for r in remote_raw)
+            if len(rv) == len(cols)
+        ]
+        pk_idx = [cols.index(c) for c in pk]
+        local_map = {tuple(_settings_val_norm(r[i]) for i in pk_idx): r for r in local_rows}
+        remote_map = {tuple(_settings_val_norm(r[i]) for i in pk_idx): r for r in remote_rows}
+        placeholders = ", ".join("?" for _ in cols)
+        non_pk = [c for c in cols if c not in pk]
+        for key, r in local_map.items():
+            old = remote_map.get(key)
+            if old is not None and [_settings_val_norm(v) for v in old] == [_settings_val_norm(v) for v in r]:
+                continue
+            if non_pk:
+                sets = ", ".join(f"{c} = excluded.{c}" for c in non_pk)
+                turso_execute(
+                    f"INSERT INTO {table} ({col_list}) VALUES ({placeholders}) "
+                    f"ON CONFLICT({', '.join(pk)}) DO UPDATE SET {sets}",
+                    r,
+                )
+            else:
+                turso_execute(f"INSERT OR REPLACE INTO {table} ({col_list}) VALUES ({placeholders})", r)
+        for key in remote_map:
+            if key not in local_map:
+                turso_execute(
+                    f"DELETE FROM {table} WHERE " + " AND ".join(f"{c} = ?" for c in pk),
+                    list(key),
+                )
+    except Exception as e:
+        logger.warning(f"[Turso] sync {table} failed: {e}")
+    finally:
+        conn.close()
+
+
 def sync_progress_to_turso() -> None:
-    """levels / economy / streaks → Turso（定時）。"""
+    """levels / streaks → Turso（定時、row-level diff）。失敗只打 log。"""
     if not turso_enabled():
         return
     try:
         turso_ensure_schema()
         for t in TURSO_PROGRESS_TABLES:
-            _sync_table_full(t)
+            _push_table_rowdiff(t)
         logger.info("[Turso] progress sync ok")
     except Exception as e:
         logger.warning(f"[Turso] progress sync error: {e}")
