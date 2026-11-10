@@ -10700,7 +10700,7 @@ async def on_ready():
         await asyncio.sleep(5)
         for g in list(bot.guilds):
             try:
-                n = await asyncio.to_thread(refresh_guild_emoji_cache, g)
+                n = await refresh_guild_emoji_cache(g)
                 if n:
                     logger.info(f"[emoji-cache] ready guild={g.id} updated={n}")
             except Exception as e:
@@ -10863,7 +10863,7 @@ async def ensure_guild_webhook(guild: discord.Guild):
 async def on_guild_join(guild: discord.Guild):
     await ensure_guild_webhook(guild)
     try:
-        n = await asyncio.to_thread(refresh_guild_emoji_cache, guild)
+        n = await refresh_guild_emoji_cache(guild)
         if n:
             logger.info(f"[emoji-cache] join guild={guild.id} updated={n}")
     except Exception as e:
@@ -10876,7 +10876,7 @@ async def on_guild_emojis_update(
     after: tuple,
 ):
     try:
-        n = await asyncio.to_thread(refresh_guild_emoji_cache, guild, force=True)
+        n = await refresh_guild_emoji_cache(guild, force=True)
         logger.info(f"[emoji-cache] emojis_update guild={guild.id} updated={n}")
     except Exception as e:
         logger.warning(f"[emoji-cache] emojis_update {guild.id}: {e}")
