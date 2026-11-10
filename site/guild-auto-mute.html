@@ -37,17 +37,18 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .sec-title{display:flex;align-items:center;gap:8px;font-family:Chillax,system-ui,sans-serif;font-size:1.15rem;font-weight:700;color:#fff;line-height:1.25}
 .sec-title .material-symbols-outlined{color:var(--nav);font-size:20px}
 .sec-desc{margin-top:5px;font-size:.84rem;color:var(--muted);line-height:1.45}
-.add-toggle{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;flex:0 0 42px;border:1px solid rgba(247,176,184,.35);border-radius:12px;background:rgba(247,176,184,.1);color:var(--nav);font:inherit;font-size:1.8rem;font-weight:400;line-height:1;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .15s ease}
+.add-toggle{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;flex:0 0 42px;border:1px solid rgba(247,176,184,.35);border-radius:12px;background:rgba(247,176,184,.1);color:var(--nav);font:inherit;line-height:1;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .15s ease}
 .add-toggle:hover{background:rgba(247,176,184,.18);border-color:var(--nav)}
 .add-toggle:active{transform:scale(.96)}
+.add-toggle .material-symbols-outlined{font-size:24px}
 #loadingBox[hidden],#mainContent[hidden],#sysSwitch[hidden]{display:none!important}
 .add-form{padding:0;margin:0;border:0;border-radius:0;background:transparent}
 body.modal-open{overflow:hidden}
-.add-modal{position:fixed;inset:0;z-index:220;display:grid;place-items:center;padding:20px 16px;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s ease,visibility .18s ease}
-.add-modal.is-open{opacity:1;visibility:visible;pointer-events:auto}
-.modal-backdrop{position:absolute;inset:0;background:rgba(10,2,4,.2);backdrop-filter:blur(0);-webkit-backdrop-filter:blur(0);transition:background .18s ease,backdrop-filter .18s ease,-webkit-backdrop-filter .18s ease}
-.add-modal.is-open .modal-backdrop{background:rgba(10,2,4,.62);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
-.modal-panel{position:relative;z-index:1;width:min(100%,460px);max-height:calc(100dvh - 40px);overflow:auto;padding:20px;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 20px 64px rgba(0,0,0,.5);opacity:0;transform:translateY(16px) scale(.97);transition:opacity .18s ease,transform .22s cubic-bezier(.2,.8,.2,1)}
+.add-modal{position:fixed;inset:0;z-index:220;display:grid;place-items:center;padding:20px 16px;visibility:hidden;pointer-events:none;transition:visibility .18s ease}
+.add-modal.is-open{visibility:visible;pointer-events:auto}
+.modal-backdrop{position:absolute;inset:0;background:rgba(10,2,4,.62);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);opacity:0;transition:opacity .22s cubic-bezier(.2,.8,.2,1)}
+.add-modal.is-open .modal-backdrop{opacity:1}
+.modal-panel{position:relative;z-index:1;width:min(100%,460px);max-height:calc(100dvh - 40px);overflow:auto;padding:20px;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 20px 64px rgba(0,0,0,.5);opacity:0;transform:translateY(18px) scale(.96);transition:opacity .22s cubic-bezier(.2,.8,.2,1),transform .22s cubic-bezier(.2,.8,.2,1)}
 .add-modal.is-open .modal-panel{opacity:1;transform:translateY(0) scale(1)}
 .modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:18px}
 .modal-title{font-family:Chillax,system-ui,sans-serif;font-size:1.15rem;font-weight:700;color:#fff;line-height:1.25}
@@ -94,7 +95,7 @@ input::placeholder{color:#7d838c}
 .rule-del:hover{background:rgba(255,120,140,.16);border-color:rgba(255,120,140,.4)}
 .empty-rules{padding:20px 12px;text-align:center;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:.85rem;line-height:1.45}
 .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
-.spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
+.spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 #mainContent.is-disabled .card{opacity:.45;filter:grayscale(.85);pointer-events:none;user-select:none}
 .unsaved-bar{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(12px);width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;background:#1e1f22;border:1px solid rgba(255,255,255,.06);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
@@ -110,7 +111,7 @@ input::placeholder{color:#7d838c}
 .toast.show{opacity:1;visibility:visible;transform:translateX(-50%) translateY(0)}
 @media(max-width:520px){.wrap{padding:18px 14px 150px}.card{padding:15px}.unsaved-bar{align-items:stretch;flex-direction:column;gap:8px}.unsaved-actions{justify-content:flex-end}.section-head{align-items:center}.rule{gap:8px;padding:9px}.rule-actions{gap:5px}.rule-action{min-height:34px;padding:0 8px;font-size:.72rem}}
 @media(max-width:520px){.add-modal{padding:14px}.modal-panel{padding:16px;max-height:calc(100dvh - 28px)}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01ms!important}}
+@media(prefers-reduced-motion:reduce){*{transition-property:opacity,visibility,background-color,border-color,color,filter,backdrop-filter,-webkit-backdrop-filter,background,box-shadow!important;transition-duration:.15s!important;animation-duration:.01ms!important;animation-iteration-count:1!important}}
   </style>
 </head>
 <body class="is-logged-in">
@@ -139,7 +140,7 @@ input::placeholder{color:#7d838c}
             <h2 class="sec-title" id="secRules"><span class="material-symbols-outlined" aria-hidden="true">block</span>Banned words</h2>
             <p class="sec-desc">Choose what happens when a member uses each word.</p>
           </div>
-          <button type="button" class="add-toggle" id="btnOpenAdd" aria-label="Add a banned word" aria-expanded="false">+</button>
+          <button type="button" class="add-toggle" id="btnOpenAdd" aria-label="Add a banned word" aria-expanded="false"><span class="material-symbols-outlined" aria-hidden="true">add</span></button>
         </div>
         <div id="list" class="rule-list" aria-live="polite"></div>
       </section>
