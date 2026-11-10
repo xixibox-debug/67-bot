@@ -2442,6 +2442,38 @@ AGENT_TOOLS = [
             }
         }
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "ask_user",
+            "description": (
+                "Ask the requester a necessary clarifying question and WAIT for their answer before continuing. "
+                "Use when a tool action is ambiguous (wrong target, missing duration, need confirm before mute/kick/ban). "
+                "Optional choices appear as buttons; free-text reply is always available. "
+                "Returns status=answered with the answer, or status=timed_out with no answer. "
+                "A timeout is NOT consent — do not invent an answer or spam the same question."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": {
+                        "type": "string",
+                        "description": "Clear question for the requester (max 1500 chars)."
+                    },
+                    "choices": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Up to 4 short button labels (max 80 chars each). Optional."
+                    },
+                    "timeout_seconds": {
+                        "type": "integer",
+                        "description": "Wait time 1-300 seconds. Default 120."
+                    }
+                },
+                "required": ["question"]
+            }
+        }
+    },
 ]
 
 
