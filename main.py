@@ -2955,10 +2955,12 @@ async def run_agent_completion(
     use_tools: bool,
     max_tokens: int = None,
     first_token_timeout: float = 20.0,
+    channel=None,
 ):
     """
     回傳 (ai_reply_text, embeds_list, views_list)
     NVIDIA 系模型走串流，first_token_timeout 秒內沒出正文/工具呼叫就丟 TimeoutError。
+    channel：供 ask_user 發送確認問題（訊息頻道）。
     """
     if max_tokens is None:
         max_tokens = 800
@@ -3079,15 +3081,19 @@ async def run_agent_completion(
                 args = json.loads(c["arguments"] or "{}")
             except Exception:
                 args = {}
-            result, err = await execute_agent_tool(c["name"], args, invoker, guild)
-            if result is not None:
-                if isinstance(result, ui.Container):
-                    views.append(result)
-                else:
-                    embeds.append(result)
-                result_text = "Action completed successfully."
+            if c["name"] == "ask_user":
+                ask_result = await run_ask_user_tool(args, invoker, channel)
+                result_text = json.dumps(ask_result, ensure_ascii=False)
             else:
-                result_text = err or "Action failed."
+                result, err = await execute_agent_tool(c["name"], args, invoker, guild)
+                if result is not None:
+                    if isinstance(result, ui.Container):
+                        views.append(result)
+                    else:
+                        embeds.append(result)
+                    result_text = "Action completed successfully."
+                else:
+                    result_text = err or "Action failed."
             messages.append({"role": "tool", "tool_call_id": c["id"], "content": result_text})
 
         follow_kw = {
