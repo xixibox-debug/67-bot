@@ -261,7 +261,13 @@ document.getElementById("editDone").onclick=saveEdit;
 /* ---- 內建 67 開關：關 = 扣幣（每月集資），開 = 免費 ---- */
 function handleBuiltinToggle(el){
   if(el.checked){builtinEnabled=1;postBuiltin({builtin_on:1}).then(ok=>{if(!ok){builtinEnabled=0;el.checked=false;}});return;}
-  /* 先把開關撥回 on，等確認後才真的關（保持動畫由 CSS transition 呈現） */
+  if(paidActive()){
+    /* 已付費期間內：跟其他規則一樣直接存檔，不跳確認視窗 */
+    builtinEnabled=0;
+    postBuiltin({builtin_off_request:1,price:0}).then(ok=>{if(!ok){builtinEnabled=1;el.checked=false;}else{toast("Saved — the bot applies it in a few seconds");}});
+    return;
+  }
+  /* 第一次解鎖（沒有有效付費期）才走扣幣確認視窗 */
   el.checked=true;openOffModal();
 }
 function openOffModal(){
@@ -272,7 +278,7 @@ function openOffModal(){
   bal.classList.toggle("low",!active&&balance>=0&&balance<price);
   document.getElementById("offBody").textContent=active
     ?"Already paid until "+fmtDate(paidUntil)+" — turning it off again within this period is free."
-    :"Cost: "+(price>0?price:"?")+" server coins for 30 days (12 × max(3, "+claimers+" claimers in the last 30 days)). Server Coins belong to the server, not to any member; the amount is deducted from the server's coin wallet. After 30 days it turns back on automatically.";
+    :"Cost: "+(price>0?price:"?")+" server coins for 30 days (12 × max(3, "+claimers+" claimers in the last 30 days)). Server Coins belong to the server, not to any member; the amount is deducted from the server's coin wallet. After 30 days it auto-renews from the server wallet while the balance is enough; otherwise it turns back on.";
   renderHistory();
   document.getElementById("offConfirm").textContent=active?"Turn off":"Pay & turn off";
   openModal("offModal");
