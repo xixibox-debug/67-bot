@@ -4041,11 +4041,22 @@ async def start_voice_keepalive(guild_id: int, voice_client: discord.VoiceClient
 
     async def _loop():
         try:
-            while voice_client.is_connected():
+            while True:
+                # 語音 WebSocket 短暫斷線（如 1006）時 discord.py 會自動重連；
+                # 重連期間 is_connected() 是 False，這裡用等待取代直接跳出，
+                # 重連完成後保活自動繼續（舊寫法會直接死掉、沒人重啟）
+                if discord.utils.get(bot.voice_clients, guild=voice_client.guild) is not voice_client:
+                    break  # 已真正離開語音，或連線被新的取代
+                if not voice_client.is_connected():
+                    await asyncio.sleep(0.5)
+                    continue
                 # 🔇 持續送 Opus 靜音框（機器人已 self_mute + self_deaf，聽不到）
                 # 音樂播放中就不插靜音，避免封包交錯造成爆音；播完會自動繼續
                 if not voice_client.is_playing():
-                    voice_client.send_audio_packet(b'\xF8\xFF\xFE', encode=False)
+                    try:
+                        voice_client.send_audio_packet(b'\xF8\xFF\xFE', encode=False)
+                    except Exception:
+                        pass  # 重連瞬間送包失敗不打緊，下一輪再試
                 await asyncio.sleep(0.02)
         except asyncio.CancelledError:
             pass
