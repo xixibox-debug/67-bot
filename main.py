@@ -9716,8 +9716,20 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     img = bg
     d = ImageDraw.Draw(img)
 
-    # ── 第 2 層：Upper 2635x755 深灰圓角卡，與 BG 同中心（固定不換）──
-    d.rounded_rectangle((ux, uy, ux + UW, uy + UH), radius=80, fill=CARD)
+    # ── 第 2 層：Upper 2635x755 深灰圓角卡，與 BG 同中心（固定不換；放 /home/container/level_upper.png 即用原圖覆蓋）──
+    upper = None
+    try:
+        upper = Image.open("/home/container/level_upper.png").convert("RGBA")
+    except Exception:
+        upper = None
+    if upper is not None:
+        if upper.size == (W, H):
+            img.alpha_composite(upper)
+        else:
+            img.alpha_composite(upper, ((W - upper.width) // 2, (H - upper.height) // 2))
+        d = ImageDraw.Draw(img)
+    else:
+        d.rounded_rectangle((ux, uy, ux + UW, uy + UH), radius=80, fill=CARD)
 
     # ── 第 3 層：Content ──
     disp = str(getattr(target, "display_name", "") or getattr(target, "name", "") or "")[:32]
@@ -9776,10 +9788,21 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     except Exception as e:
         logger.warning(f"[等級卡] 頭貼載入失敗: {e}")
 
-    # 右下角 67 浮水印（紅圈白底黑字，對應 67.png 圖層位置）
-    cx, cy, r = 2483, 915, 52
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255), outline=RED, width=11)
-    d.text((cx, cy - 2), "67", font=f_wm, fill=(17, 17, 17), anchor="mm")
+    # 右下角 67 浮水印（紅圈白底黑字；放 /home/container/level_67.png 即用 2800x1000 原圖層覆蓋）
+    wm = None
+    try:
+        wm = Image.open("/home/container/level_67.png").convert("RGBA")
+    except Exception:
+        wm = None
+    if wm is not None:
+        if wm.size == (W, H):
+            img.alpha_composite(wm)
+        else:
+            img.alpha_composite(wm, ((W - wm.width) // 2, (H - wm.height) // 2))
+    else:
+        cx, cy, r = 2483, 915, 52
+        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255), outline=RED, width=11)
+        d.text((cx, cy - 2), "67", font=f_wm, fill=(17, 17, 17), anchor="mm")
 
     buf = _io.BytesIO()
     img.save(buf, format="PNG")
