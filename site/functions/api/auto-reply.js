@@ -22,11 +22,12 @@ function json(data, status = 200) {
 }
 
 /**
- * Schema aligned with bot main.py auto_replies:
- * - id INTEGER PK AUTOINCREMENT, guild_id, keyword, mode ("reply" | "send")
- * - responses TEXT (JSON array [{t: text, w: weight}]), enabled INTEGER
- * Dashboard is source of truth; bot fast-pulls on sync_meta(scope='auto_reply_rules').
- * feature_toggles.feature = "autoreply67" keeps controlling the built-in "67" reply only.
+ * Schema aligned with bot main.py:
+ * - auto_replies: id, guild_id, keyword, mode ("reply"|"send"), responses (JSON [{t,w}]), enabled
+ * - coin_payments: 扣款佇列（kind='autoreply67_off'），bot fastpull 處理後回寫 status
+ * - coin_prices: bot 每 120 秒寫入當月價格（12 × max(3, 近30日領取人數)）
+ * Dashboard is source of truth for rules; bot fast-pulls on sync_meta(scope='auto_reply_rules').
+ * feature_toggles.feature = "autoreply67" = built-in "67" reply（關閉要扣 Server Coin，走 coin_payments）。
  */
 async function ensureAutoReplySchema(env) {
   await tursoBatch(env, [
@@ -46,6 +47,20 @@ async function ensureAutoReplySchema(env) {
         "scope TEXT NOT NULL, guild_id TEXT NOT NULL, " +
         "updated_at INTEGER NOT NULL, source TEXT, " +
         "PRIMARY KEY (scope, guild_id))",
+    },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS coin_payments (" +
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, " +
+        "kind TEXT DEFAULT 'autoreply67_off', amount INTEGER DEFAULT 0, " +
+        "status TEXT DEFAULT 'pending', note TEXT DEFAULT '', " +
+        "created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0)",
+    },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS coin_prices (" +
+        "guild_id TEXT PRIMARY KEY, price INTEGER DEFAULT 0, " +
+        "claimers INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0)",
     },
   ]);
   await ensureFeatureTogglesSchema(env);
@@ -79,12 +94,13 @@ function normalizeRules(list) {
   for (const r of Array.isArray(list) ? list : []) {
     const keyword = String(r.keyword || "").trim().slice(0, 100);
     const mode = String(r.mode) === "send" ? "send" : "reply";
+    const enabled = r.enabled === false || r.enabled === 0 || r.enabled === "0" ? 0 : 1;
     const responses = normalizeResponses(r.responses);
     if (!keyword || !responses.length) continue;
     const key = keyword.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ keyword, mode, responses });
+    out.push({ keyword, mode, enabled, responses });
   }
   return out;
 }
@@ -92,9 +108,7 @@ function normalizeRules(list) {
 function normalizeResponses(list) {
   const out = [];
   for (const x of Array.isArray(list) ? list : []) {
-    const t = String(
-      x && typeof x === "object" ? x.t : x || ""
-    )
+    const t = String(x && typeof x === "object" ? x.t : x || "")
       .trim()
       .slice(0, 500);
     if (!t) continue;
@@ -103,6 +117,48 @@ function normalizeResponses(list) {
     out.push({ t, w });
   }
   return out.slice(0, 50);
+}
+
+async function readPrice(env, gid) {
+  try {
+    const r = await tursoExecute(
+      env,
+      "SELECT price, claimers FROM coin_prices WHERE guild_id = ?",
+      [gid]
+    );
+    const cols = r.columns || [];
+    const pi = cols.indexOf("price");
+    const ci = cols.indexOf("claimers");
+    const row = (r.rows || [])[0];
+    if (!row) return { price: 0, claimers: 0 };
+    return { price: Number(row[pi] ?? 0) || 0, claimers: Number(row[ci] ?? 0) || 0 };
+  } catch (_) {
+    return { price: 0, claimers: 0 };
+  }
+}
+
+async function readLatestPayment(env, gid) {
+  try {
+    const r = await tursoExecute(
+      env,
+      "SELECT id, status, amount, note, updated_at FROM coin_payments " +
+        "WHERE guild_id = ? AND kind = 'autoreply67_off' ORDER BY id DESC LIMIT 1",
+      [gid]
+    );
+    const cols = r.columns || [];
+    const idx = (n) => cols.indexOf(n);
+    const row = (r.rows || [])[0];
+    if (!row) return null;
+    return {
+      id: row[idx("id")],
+      status: String(row[idx("status")] ?? "pending"),
+      amount: Number(row[idx("amount")] ?? 0) || 0,
+      note: String(row[idx("note")] ?? ""),
+      updated_at: Number(row[idx("updated_at")] ?? 0) || 0,
+    };
+  } catch (_) {
+    return null;
+  }
 }
 
 export async function onRequestGet(context) {
@@ -118,25 +174,31 @@ export async function onRequestGet(context) {
     return json({ error: "no_turso", message: "TURSO_DATABASE_URL / TURSO_AUTH_TOKEN missing" }, 500);
   }
 
+  const gid = String(guildId);
   try {
     await ensureAutoReplySchema(env);
-    const enabled = await readFeatureToggle(env, guildId, "autoreply67");
-    const r = await tursoExecute(
-      env,
-      "SELECT keyword, mode, responses FROM auto_replies WHERE guild_id = ? ORDER BY id",
-      [String(guildId)]
-    );
+    const enabled = await readFeatureToggle(env, gid, "autoreply67");
+    const [r, price, payment] = await Promise.all([
+      tursoExecute(
+        env,
+        "SELECT keyword, mode, responses, enabled FROM auto_replies WHERE guild_id = ? ORDER BY id",
+        [gid]
+      ),
+      readPrice(env, gid),
+      readLatestPayment(env, gid),
+    ]);
     const cols = r.columns || [];
     const idx = (name) => cols.indexOf(name);
     const rules = (r.rows || [])
       .map((row) => {
         const keyword = String(row[idx("keyword")] ?? "").trim();
         const mode = String(row[idx("mode")] ?? "reply") === "send" ? "send" : "reply";
+        const re = row[idx("enabled")];
         const responses = parseResponses(row[idx("responses")], 50);
-        return { keyword, mode, responses };
+        return { keyword, mode, enabled: re === 0 || re === "0" || re === false ? 0 : 1, responses };
       })
       .filter((x) => x.keyword && x.responses.length);
-    return json({ ok: true, guild_id: guildId, enabled, rules });
+    return json({ ok: true, guild_id: gid, enabled, rules, price, payment });
   } catch (e) {
     return json({ error: "turso_read_failed", message: String(e) }, 500);
   }
@@ -161,22 +223,64 @@ export async function onRequestPost(context) {
     return json({ error: "no_turso", message: "TURSO_DATABASE_URL / TURSO_AUTH_TOKEN missing" }, 500);
   }
 
-  const enabled = body.enabled === false || body.enabled === 0 || body.enabled === "0" ? 0 : 1;
-  const rules = normalizeRules(body.rules);
+  const gid = String(guildId);
+  // rules 沒帶（例如純開關請求）→ 完全不動規則表
+  const rules = Array.isArray(body.rules) ? normalizeRules(body.rules) : null;
 
   try {
     await ensureAutoReplySchema(env);
-    const gid = String(guildId);
 
-    // row-level diff：先讀該 guild 現有規則（key = keyword 小寫），只寫有變動的列
+    // 內建 67 回覆：關閉要扣幣（走 coin_payments 佇列，bot 執行）；打開免費
+    if (body.builtin_off_request) {
+      const cur = await readPrice(env, gid);
+      const price = Number(body.price) > 0 ? Math.floor(Number(body.price)) : cur.price;
+      const now = Date.now();
+      await tursoBatch(env, [
+        {
+          sql:
+            "INSERT INTO coin_payments (guild_id, kind, amount, status, note, created_at, updated_at) " +
+            "VALUES (?, 'autoreply67_off', ?, 'pending', '', ?, ?)",
+          args: [gid, price, now, now],
+        },
+        {
+          sql:
+            "INSERT INTO sync_meta (scope, guild_id, updated_at, source) VALUES ('coin_payments', ?, ?, 'dashboard') " +
+            "ON CONFLICT(scope, guild_id) DO UPDATE SET updated_at = excluded.updated_at, source = excluded.source",
+          args: [gid, now],
+        },
+      ]);
+      return json({ ok: true, payment_pending: true, price });
+    }
+    if (body.builtin_on) {
+      const now = Date.now();
+      await tursoBatch(env, [
+        {
+          sql:
+            "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'autoreply67', 1) " +
+            "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled",
+          args: [gid],
+        },
+        { sql: "DELETE FROM paid_features WHERE guild_id = ? AND feature = 'autoreply67_off'", args: [gid] },
+        {
+          sql:
+            "INSERT INTO sync_meta (scope, guild_id, updated_at, source) VALUES ('auto_reply_rules', ?, ?, 'dashboard') " +
+            "ON CONFLICT(scope, guild_id) DO UPDATE SET updated_at = excluded.updated_at, source = excluded.source",
+          args: [gid, now],
+        },
+      ]);
+      // 繼續往下存 rules（同一請求可同時帶規則）
+    }
+
+    // 規則列：row-level diff（key = keyword 小寫），只寫有變動的列
+    if (rules) {
     const exRes = await tursoExecute(
       env,
-      "SELECT id, keyword, mode, responses FROM auto_replies WHERE guild_id = ?",
+      "SELECT id, keyword, mode, responses, enabled FROM auto_replies WHERE guild_id = ?",
       [gid]
     );
     const exCols = exRes.columns || [];
     const exIdx = (name) => exCols.indexOf(name);
-    const existing = new Map(); // key -> {id, mode, responses}
+    const existing = new Map();
     for (const row of exRes.rows || []) {
       const kw = String(row[exIdx("keyword")] ?? "").trim();
       if (!kw) continue;
@@ -184,6 +288,7 @@ export async function onRequestPost(context) {
         id: row[exIdx("id")],
         mode: String(row[exIdx("mode")] ?? "reply"),
         responses: String(row[exIdx("responses")] ?? "[]"),
+        enabled: row[exIdx("enabled")],
       });
     }
 
@@ -195,17 +300,18 @@ export async function onRequestPost(context) {
       const responsesJson = JSON.stringify(r.responses);
       const ex = existing.get(key);
       if (ex) {
-        if (ex.mode !== r.mode || ex.responses !== responsesJson) {
+        const exEnabled = ex.enabled === 0 || ex.enabled === "0" || ex.enabled === false ? 0 : 1;
+        if (ex.mode !== r.mode || ex.responses !== responsesJson || exEnabled !== r.enabled) {
           stmts.push({
-            sql: "UPDATE auto_replies SET mode = ?, responses = ?, enabled = 1 WHERE id = ?",
-            args: [r.mode, responsesJson, ex.id],
+            sql: "UPDATE auto_replies SET mode = ?, responses = ?, enabled = ? WHERE id = ?",
+            args: [r.mode, responsesJson, r.enabled, ex.id],
           });
         }
       } else {
         stmts.push({
           sql:
-            "INSERT INTO auto_replies (guild_id, keyword, mode, responses, enabled) VALUES (?, ?, ?, ?, 1)",
-          args: [gid, r.keyword, r.mode, responsesJson],
+            "INSERT INTO auto_replies (guild_id, keyword, mode, responses, enabled) VALUES (?, ?, ?, ?, ?)",
+          args: [gid, r.keyword, r.mode, responsesJson, r.enabled],
         });
       }
     });
@@ -214,24 +320,19 @@ export async function onRequestPost(context) {
         stmts.push({ sql: "DELETE FROM auto_replies WHERE id = ?", args: [ex.id] });
       }
     }
+    if (stmts.length) {
+      stmts.push({
+        sql:
+          "INSERT INTO sync_meta (scope, guild_id, updated_at, source) VALUES ('auto_reply_rules', ?, ?, 'dashboard') " +
+          "ON CONFLICT(scope, guild_id) DO UPDATE SET updated_at = excluded.updated_at, source = excluded.source",
+        args: [gid, Date.now()],
+      });
+      await tursoBatch(env, stmts);
+    }
+    }
 
-    // 開關（autoreply67）+ 通知旗標（同一個 batch 原子寫入）
-    stmts.push({
-      sql:
-        "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, ?, ?) " +
-        "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled",
-      args: [gid, "autoreply67", enabled],
-    });
-    stmts.push({
-      sql:
-        "INSERT INTO sync_meta (scope, guild_id, updated_at, source) VALUES (?, ?, ?, ?) " +
-        "ON CONFLICT(scope, guild_id) DO UPDATE SET updated_at = excluded.updated_at, source = excluded.source",
-      args: ["auto_reply_rules", gid, Date.now(), "dashboard"],
-    });
-
-    await tursoBatch(env, stmts);
-
-    return json({ ok: true, guild_id: guildId, enabled, rules });
+    const enabled = await readFeatureToggle(env, gid, "autoreply67");
+    return json({ ok: true, guild_id: gid, enabled, rules });
   } catch (e) {
     return json({ error: "turso_write_failed", message: String(e) }, 500);
   }

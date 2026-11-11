@@ -19,19 +19,12 @@ html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-se
 h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:0}
 .wrap{max-width:680px;margin:0 auto;padding:20px 16px 140px}
 .title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
-.sys-switch{position:relative;width:48px;height:28px;flex-shrink:0}
-.sys-switch input{opacity:0;width:0;height:0;position:absolute}
-.sys-switch .track{position:absolute;inset:0;background:#3a3d46;border-radius:999px;transition:background .25s;cursor:pointer}
-.sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s}
-.sys-switch input:checked+.track{background:#248046}
-.sys-switch input:checked+.track::after{transform:translateX(20px)}
 .sub{color:var(--muted);font-size:.9rem;margin-bottom:22px}
 .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
 .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 #loadingBox[hidden],#mainContent[hidden]{display:none!important}
-.sched-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px;opacity:1;filter:grayscale(0);transition:opacity .28s ease,filter .28s ease}
-.sched-card.is-disabled{opacity:.42;filter:grayscale(1);pointer-events:none;user-select:none}
+.sched-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px}
 .sched-card.loading-box{padding:48px 16px}
 .section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:16px}
 .sched-title{display:flex;align-items:center;gap:8px;font-family:Chillax,system-ui,sans-serif;font-size:1rem;font-weight:700;color:#fff;line-height:1.3;margin:0;padding:0}
@@ -41,25 +34,30 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .add-toggle:hover{background:rgba(247,176,184,.18);border-color:var(--nav)}
 .add-toggle:active{transform:scale(.96)}
 .add-toggle .material-symbols-outlined{font-size:24px}
-.builtin-row{display:flex;align-items:center;justify-content:space-between;gap:14px}
-.builtin-row .sched-title{margin-bottom:2px}
 .list{display:flex;flex-direction:column;gap:10px}
 .item{display:flex;align-items:center;gap:10px;padding:12px;background:#12151a;border:1px solid #2f333c;border-radius:12px}
+.item.is-off{opacity:.55}
 .item-body{flex:1;min-width:0}
 .item-msg{font-weight:600;color:#fff;font-size:.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.item-resp{font-size:.85rem;color:#b5bac1;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.item-meta{font-size:.8rem;color:var(--muted);margin-top:4px}
-.mode-badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:.72rem;font-weight:600;line-height:1.6;vertical-align:1px}
+.item-meta{font-size:.8rem;color:var(--muted);margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mode-badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:.72rem;font-weight:600;line-height:1.6}
 .mode-reply{background:rgba(247,176,184,.14);color:#f4bdc3}
 .mode-send{background:rgba(0,168,252,.14);color:#7cc7f0}
+.mode-builtin{background:rgba(122,162,247,.16);color:#9db4f8}
 .item-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
 .item-action{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;padding:0;border:1px solid transparent;border-radius:12px;font:inherit;line-height:1;white-space:nowrap;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease}
 .item-action .material-symbols-outlined{font-size:22px}
 .item-edit{border-color:rgba(247,176,184,.25);background:rgba(247,176,184,.08);color:#f4bdc3}
 .item-edit:hover{background:rgba(247,176,184,.16);border-color:rgba(247,176,184,.5)}
-.item-del{border-color:rgba(255,120,140,.2);background:rgba(255,120,140,.08);color:#ff9aaa}
-.item-del:hover{background:rgba(255,120,140,.16);border-color:rgba(255,120,140,.4)}
 .empty{color:var(--muted);font-size:.9rem;padding:0;margin:0;line-height:1.4;text-align:left}
+.sys-switch{position:relative;width:48px;height:28px;flex-shrink:0}
+.sys-switch input{opacity:0;width:0;height:0;position:absolute}
+.sys-switch .track{position:absolute;inset:0;background:#3a3d46;border-radius:999px;transition:background .25s;cursor:pointer}
+.sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s}
+.sys-switch input:checked+.track{background:#248046}
+.sys-switch input:checked+.track::after{transform:translateX(20px)}
+.sys-switch.locked{opacity:.6;pointer-events:none}
+.pending-note{font-size:.75rem;color:#e8c268;margin-top:4px}
 .modal-root{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:20px 16px;visibility:hidden;pointer-events:none;transition:visibility 0s linear .24s}
 .modal-root.open{visibility:visible;pointer-events:auto;transition:visibility 0s linear 0s}
 .modal-backdrop{position:absolute;inset:0;z-index:0;background:rgba(10,2,4,.58);opacity:0;-webkit-backdrop-filter:blur(0) saturate(1);backdrop-filter:blur(0) saturate(1);transition:opacity .24s ease,backdrop-filter .24s ease,-webkit-backdrop-filter .24s ease}
@@ -77,6 +75,7 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .modal-sheet input[type=text],.modal-sheet input[type=number]{width:100%;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;outline:none;transition:border-color .15s ease,box-shadow .15s ease}
 .modal-sheet input:focus{border-color:var(--nav);box-shadow:0 0 0 3px rgba(247,176,184,.16)}
 .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap}
+.modal-actions .spacer{flex:1}
 .btn-primary,.btn-secondary,.btn-danger{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:9px 15px;border:1px solid transparent;border-radius:10px;font:inherit;font-weight:600;cursor:pointer;transition:background .15s ease,border-color .15s ease,filter .15s ease}
 .btn-primary{background:#248046;color:#fff}
 .btn-primary:hover{background:#1a6334}
@@ -85,14 +84,12 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .btn-danger{background:#8f2638;color:#fff}
 .btn-danger:hover{background:#a82f45}
 body.modal-open{overflow:hidden}
-/* 回覆模式 segmented control */
 .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:8px}
 .seg button{flex:1;min-height:44px;border:none;background:#0e1014;color:var(--muted);font:inherit;font-weight:600;cursor:pointer;transition:background .15s ease,color .15s ease;display:inline-flex;align-items:center;justify-content:center;gap:6px}
 .seg button+.seg button{border-left:1px solid var(--line)}
 .seg button .material-symbols-outlined{font-size:19px}
 .seg button.active{background:rgba(247,176,184,.14);color:var(--nav)}
 .seg-hint{font-size:.78rem;color:var(--muted);margin-bottom:12px;line-height:1.45}
-/* responses 加權清單 */
 .resp-list{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
 .resp-row{display:flex;align-items:center;gap:8px}
 .resp-row .resp-text{flex:1;min-width:0;margin:0}
@@ -106,6 +103,10 @@ body.modal-open{overflow:hidden}
 .resp-add:hover{background:rgba(247,176,184,.08)}
 .resp-add .material-symbols-outlined{font-size:20px}
 .weight-hint{font-size:.75rem;color:var(--muted);margin-top:8px;line-height:1.4}
+.confirm-body{color:#b5bac1;font-size:.9rem;line-height:1.5;margin-bottom:14px}
+.confirm-price{display:flex;align-items:center;gap:8px;background:#0e1014;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.confirm-price .material-symbols-outlined{color:#e8c268;font-size:22px}
+.confirm-price b{color:#fff;font-size:1.05rem}
 .unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;background:#1e1f22;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
 .unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
 .unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;cursor:pointer}
@@ -123,24 +124,13 @@ body.modal-open{overflow:hidden}
     <h1>Auto reply</h1>
   </div>
   <p class="sub" id="guildLabel">Loading…</p>
-  <div id="loadingBox" class="sched-card loading-box" role="status" aria-live="polite"><div class="spinner" aria-hidden="true"></div><span>Loading auto reply…</span></div>
+  <div id="loadingBox" class="sched-card loading-box" role="status" aria-live="polite"><div class="spinner" aria-hidden="true"></div><span>Loading rules…</span></div>
   <div id="mainContent" hidden>
-    <div class="sched-card" id="builtinCard">
-      <div class="builtin-row">
-        <div>
-          <h2 class="sched-title"><span class="material-symbols-outlined" aria-hidden="true">bolt</span>Built-in “67” reply</h2>
-          <p class="sec-desc">When a message contains <code>67</code> (and is not an AI trigger), the bot replies with a short “67!!!!!” ping — same as Discord /settings Auto Reply.</p>
-        </div>
-        <label class="sys-switch" title="Enable built-in 67 reply">
-          <input type="checkbox" id="sysEnabled" /><span class="track"></span>
-        </label>
-      </div>
-    </div>
     <div class="sched-card">
       <div class="section-head">
         <div>
-          <h2 class="sched-title"><span class="material-symbols-outlined" aria-hidden="true">forum</span>Custom rules</h2>
-          <p class="sec-desc">When a message contains the keyword, the bot picks one response by weight and either replies to it or just sends the message. Custom rules run on their own — the switch above only controls the built-in “67” reply.</p>
+          <h2 class="sched-title"><span class="material-symbols-outlined" aria-hidden="true">forum</span>Rules</h2>
+          <p class="sec-desc">When a message contains the keyword, the bot picks one response by weight and either replies to it or just sends the message. The built-in “67” rule is always on top — turning it off costs server coins.</p>
         </div>
         <button type="button" class="add-toggle" id="btnAdd" aria-label="Add rule"><span class="material-symbols-outlined" aria-hidden="true">add</span></button>
       </div>
@@ -166,19 +156,22 @@ body.modal-open{overflow:hidden}
     <button type="button" class="resp-add" id="btnAddResp"><span class="material-symbols-outlined" aria-hidden="true">add</span>Add response</button>
     <p class="weight-hint">Higher weight = picked more often. Chances are proportional: weight 3 vs 1 → 75% / 25%.</p>
     <div class="modal-actions">
+      <button type="button" class="btn-danger" id="editDelete" hidden>Delete rule</button>
+      <span class="spacer"></span>
       <button type="button" class="btn-secondary" id="editCancel">Cancel</button>
       <button type="button" class="btn-primary" id="editDone">Done</button>
     </div>
   </div>
 </div>
-<div class="modal-root" id="delModal" aria-hidden="true">
-  <div class="modal-backdrop" id="delBackdrop"></div>
-  <div class="modal-sheet" role="alertdialog" aria-modal="true" aria-labelledby="deleteTitle" aria-describedby="delHint">
-    <div class="modal-title" id="deleteTitle">Delete rule?</div>
-    <p style="color:#b5bac1;font-size:.9rem;line-height:1.4;margin-bottom:14px" id="delHint">This cannot be undone until you save.</p>
+<div class="modal-root" id="offModal" aria-hidden="true">
+  <div class="modal-backdrop" id="offBackdrop"></div>
+  <div class="modal-sheet" role="alertdialog" aria-modal="true" aria-labelledby="offTitle">
+    <div class="modal-title" id="offTitle">Turn off built-in “67” reply?</div>
+    <div class="confirm-price"><span class="material-symbols-outlined" aria-hidden="true">paid</span><span><b id="offPrice">–</b> server coins this month</span></div>
+    <p class="confirm-body" id="offBody"></p>
     <div class="modal-actions">
-      <button type="button" class="btn-secondary" id="delCancel">Cancel</button>
-      <button type="button" class="btn-danger" id="delConfirm">Delete</button>
+      <button type="button" class="btn-secondary" id="offCancel">Cancel</button>
+      <button type="button" class="btn-primary" id="offConfirm">Pay &amp; turn off</button>
     </div>
   </div>
 </div>
@@ -196,41 +189,93 @@ const params=new URLSearchParams(location.search);
 const guildId=params.get("id")||"";
 const guildName=params.get("name")||"Server";
 const guildIcon=params.get("icon")||"";
-let items=[];let savedItems=[];let enabled=1;let savedEnabled=1;let editIndex=-1;let delIndex=-1;let draft=null;
+let items=[];let savedItems=[];let builtinEnabled=1;let price=0;let claimers=0;let payment=null;let editIndex=-1;let draft=null;let polling=false;
 const MAX_RESP=50;
 function toast(msg,err){const t=document.getElementById("toast");t.textContent=msg;t.classList.toggle("err",!!err);t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2600);}
-function snap(){return JSON.stringify({enabled,items});}
-function isDirty(){return snap()!==JSON.stringify({enabled:savedEnabled,items:savedItems});}
+function snap(){return JSON.stringify(items);}
+function isDirty(){return snap()!==JSON.stringify(savedItems);}
 function updateBar(){document.getElementById("unsavedBar").classList.toggle("show",isDirty());}
-function paintEnabled(){document.getElementById("sysEnabled").checked=Number(enabled)!==0;document.getElementById("builtinCard").classList.toggle("is-disabled",false);}
 function truncate(s,n){s=String(s||"");return s.length>n?s.slice(0,n-1)+"…":s;}
-function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");}
-function render(){const list=document.getElementById("list");list.innerHTML="";if(!items.length){list.innerHTML='<p class="empty">No custom rules yet</p>';}else{items.forEach((r,i)=>{const div=document.createElement("div");div.className="item";div.innerHTML='<div class="item-body"><div class="item-msg"></div><div class="item-resp"></div><div class="item-meta"></div></div><div class="item-actions"><button type="button" class="item-action item-edit" data-edit="'+i+'" aria-label="Edit rule"><span class="material-symbols-outlined" aria-hidden="true">edit</span></button><button type="button" class="item-action item-del" data-del="'+i+'" aria-label="Delete rule"><span class="material-symbols-outlined" aria-hidden="true">delete</span></button></div>';div.querySelector(".item-msg").textContent=truncate(r.keyword,32);const first=(r.responses&&r.responses[0]&&r.responses[0].t)||"";div.querySelector(".item-resp").textContent="→ "+truncate(first,48);const n=(r.responses||[]).length;const badge='<span class="mode-badge '+(r.mode==="send"?"mode-send":"mode-reply")+'">'+(r.mode==="send"?"Send":"Reply")+"</span>";div.querySelector(".item-meta").innerHTML=badge+" "+n+" response"+(n>1?"s":"");list.appendChild(div);});}paintEnabled();updateBar();}
+function paymentPending(){return !!(payment&&payment.status==="pending"&&Date.now()-(payment.updated_at||0)<5*60*1000);}
+function render(){
+  const list=document.getElementById("list");list.innerHTML="";
+  /* 內建 67（第一則，不可編輯不可刪） */
+  const b=document.createElement("div");b.className="item"+(builtinEnabled?"":" is-off");
+  b.innerHTML='<div class="item-body"><div class="item-msg">67</div><div class="item-meta"><span class="mode-badge mode-builtin">Built-in</span><span class="mode-badge mode-reply">Reply</span><span>1 response</span></div>'+(paymentPending()?'<div class="pending-note">Payment pending…</div>':"")+'</div><div class="item-actions"><label class="sys-switch'+(paymentPending()?" locked":"")+'" title="Turn off costs server coins"><input type="checkbox" id="builtinToggle" '+(builtinEnabled?"checked":"")+" "+(paymentPending()?"disabled":"")+"/><span class=\"track\"></span></label></div>";
+  list.appendChild(b);
+  if(!items.length){list.insertAdjacentHTML("beforeend",'<p class="empty">No custom rules yet</p>');}
+  else items.forEach((r,i)=>{
+    const div=document.createElement("div");div.className="item"+(r.enabled?"":" is-off");
+    div.innerHTML='<div class="item-body"><div class="item-msg"></div><div class="item-meta"></div></div><div class="item-actions"><label class="sys-switch" title="Enable rule"><input type="checkbox" data-tog="'+i+'" '+(r.enabled?"checked":"")+"/><span class=\"track\"></span></label><button type=\"button\" class=\"item-action item-edit\" data-edit=\""+i+"\" aria-label=\"Edit rule\"><span class=\"material-symbols-outlined\" aria-hidden=\"true\">edit</span></button></div>";
+    div.querySelector(".item-msg").textContent=truncate(r.keyword,32);
+    const n=(r.responses||[]).length;
+    div.querySelector(".item-meta").innerHTML='<span class="mode-badge '+(r.mode==="send"?"mode-send":"mode-reply")+'">'+(r.mode==="send"?"Send":"Reply")+"</span><span>"+n+" response"+(n>1?"s":"")+"</span>";
+    list.appendChild(div);
+  });
+  updateBar();
+}
 function openModal(rootId){const root=document.getElementById(rootId);root.classList.add("open");root.setAttribute("aria-hidden","false");document.body.classList.add("modal-open");}
-function closeModal(rootId){const root=document.getElementById(rootId);root.classList.remove("open");root.setAttribute("aria-hidden","true");const anyOpen=["editModal","delModal"].some(id=>document.getElementById(id).classList.contains("open"));if(!anyOpen)document.body.classList.remove("modal-open");}
+function closeModal(rootId){const root=document.getElementById(rootId);root.classList.remove("open");root.setAttribute("aria-hidden","true");const anyOpen=["editModal","offModal"].some(id=>document.getElementById(id).classList.contains("open"));if(!anyOpen)document.body.classList.remove("modal-open");}
 /* ---- responses 編輯（文字 + 權重 + 即時百分比）---- */
 function respPct(){const ws=draft.responses.map(r=>Math.max(0,Number(r.w)||0));const sum=ws.reduce((a,b)=>a+b,0);return ws.map(w=>sum>0?Math.round(w/sum*100):Math.round(100/ws.length));}
 function renderResp(){const box=document.getElementById("respList");box.innerHTML="";const pct=respPct();draft.responses.forEach((r,i)=>{const row=document.createElement("div");row.className="resp-row";const txt=document.createElement("input");txt.type="text";txt.className="resp-text";txt.maxLength=500;txt.placeholder="Response text…";txt.value=r.t;txt.addEventListener("input",()=>{r.t=txt.value;});const wt=document.createElement("div");wt.className="resp-weight";const num=document.createElement("input");num.type="number";num.min="1";num.max="100";num.step="1";num.inputMode="numeric";num.value=r.w;num.setAttribute("aria-label","Weight");num.addEventListener("input",()=>{let v=parseInt(num.value,10);if(!isFinite(v)||v<1)v=1;if(v>100)v=100;r.w=v;const p=respPct();box.querySelectorAll(".resp-pct").forEach((el,k)=>{el.textContent=p[k]+"%";});});const pctEl=document.createElement("span");pctEl.className="resp-pct";pctEl.textContent=pct[i]+"%";wt.appendChild(num);wt.appendChild(pctEl);const del=document.createElement("button");del.type="button";del.className="resp-del";del.setAttribute("aria-label","Remove response");del.innerHTML='<span class="material-symbols-outlined" aria-hidden="true">delete</span>';del.onclick=()=>{if(draft.responses.length<=1){toast("Keep at least one response",true);return;}draft.responses.splice(i,1);renderResp();};row.appendChild(txt);row.appendChild(wt);row.appendChild(del);box.appendChild(row);});}
 function paintMode(){document.querySelectorAll("#modeSeg button").forEach(b=>b.classList.toggle("active",b.getAttribute("data-mode")===draft.mode));document.getElementById("modeHint").textContent=draft.mode==="send"?"The bot sends the picked response as a normal message, without replying.":"The bot replies directly to the message that matched the keyword.";}
 document.querySelectorAll("#modeSeg button").forEach(b=>b.addEventListener("click",()=>{if(!draft)return;draft.mode=b.getAttribute("data-mode");paintMode();}));
 document.getElementById("btnAddResp").onclick=()=>{if(!draft)return;if(draft.responses.length>=MAX_RESP){toast("Max "+MAX_RESP+" responses per rule",true);return;}draft.responses.push({t:"",w:1});renderResp();const box=document.getElementById("respList");const last=box.querySelector(".resp-row:last-child .resp-text");if(last)last.focus();};
-/* ---- edit modal ---- */
-function openEdit(index){editIndex=index;const isNew=index<0;document.getElementById("editTitle").textContent=isNew?"Add rule":"Edit rule";const r=isNew?null:items[index];draft={keyword:r?r.keyword||"":"",mode:r&&r.mode==="send"?"send":"reply",responses:r?JSON.parse(JSON.stringify(r.responses||[])):[{t:"",w:1}]};if(!draft.responses.length)draft.responses=[{t:"",w:1}];document.getElementById("f-keyword").value=draft.keyword;paintMode();renderResp();openModal("editModal");setTimeout(()=>{document.getElementById("f-keyword").focus();},80);}
-function saveEdit(){const keyword=document.getElementById("f-keyword").value.trim();if(!keyword){toast("Keyword required",true);return;}const responses=draft.responses.map(r=>({t:String(r.t||"").trim(),w:Math.max(1,Math.min(100,parseInt(r.w,10)||1))})).filter(r=>r.t);if(!responses.length){toast("Add at least one response",true);return;}const dupe=items.some((r,i)=>i!==editIndex&&r.keyword.toLowerCase()===keyword.toLowerCase());if(dupe){toast("A rule with this keyword already exists",true);return;}const row={keyword,mode:draft.mode,responses};if(editIndex>=0)items[editIndex]=row;else items.push(row);closeModal("editModal");render();}
+/* ---- edit modal（刪除在這裡面）---- */
+function openEdit(index){editIndex=index;const isNew=index<0;document.getElementById("editTitle").textContent=isNew?"Add rule":"Edit rule";document.getElementById("editDelete").hidden=isNew;const r=isNew?null:items[index];draft={keyword:r?r.keyword||"":"",mode:r&&r.mode==="send"?"send":"reply",responses:r?JSON.parse(JSON.stringify(r.responses||[])):[{t:"",w:1}]};if(!draft.responses.length)draft.responses=[{t:"",w:1}];document.getElementById("f-keyword").value=draft.keyword;paintMode();renderResp();openModal("editModal");setTimeout(()=>{document.getElementById("f-keyword").focus();},80);}
+function saveEdit(){const keyword=document.getElementById("f-keyword").value.trim();if(!keyword){toast("Keyword required",true);return;}const responses=draft.responses.map(r=>({t:String(r.t||"").trim(),w:Math.max(1,Math.min(100,parseInt(r.w,10)||1))})).filter(r=>r.t);if(!responses.length){toast("Add at least one response",true);return;}const dupe=items.some((r,i)=>i!==editIndex&&r.keyword.toLowerCase()===keyword.toLowerCase());if(dupe){toast("A rule with this keyword already exists",true);return;}const row={keyword,mode:draft.mode,enabled:editIndex>=0?items[editIndex].enabled:1,responses};if(editIndex>=0)items[editIndex]=row;else items.push(row);closeModal("editModal");render();}
+document.getElementById("editDelete").onclick=()=>{if(editIndex>=0){items.splice(editIndex,1);editIndex=-1;}closeModal("editModal");render();};
 /* ---- list events ---- */
-document.getElementById("list").addEventListener("click",e=>{const ed=e.target.closest("[data-edit]");if(ed){openEdit(Number(ed.getAttribute("data-edit")));return;}const del=e.target.closest("[data-del]");if(del){delIndex=Number(del.getAttribute("data-del"));const r=items[delIndex];document.getElementById("delHint").textContent="Remove “"+truncate(r&&r.keyword,40)+"”? Unsaved until you press Save.";openModal("delModal");}});
+document.getElementById("list").addEventListener("click",e=>{const ed=e.target.closest("[data-edit]");if(ed){openEdit(Number(ed.getAttribute("data-edit")));}});
+document.getElementById("list").addEventListener("change",e=>{
+  if(e.target.id==="builtinToggle"){handleBuiltinToggle(e.target);return;}
+  const tog=e.target.getAttribute&&e.target.getAttribute("data-tog");
+  if(tog!==null&&tog!==undefined){const i=Number(tog);items[i].enabled=e.target.checked?1:0;render();}
+});
 document.getElementById("btnAdd").onclick=()=>openEdit(-1);
 document.getElementById("editClose").onclick=()=>closeModal("editModal");
 document.getElementById("editCancel").onclick=()=>closeModal("editModal");
 document.getElementById("editBackdrop").onclick=()=>closeModal("editModal");
 document.getElementById("editDone").onclick=saveEdit;
-document.getElementById("delCancel").onclick=()=>closeModal("delModal");
-document.getElementById("delBackdrop").onclick=()=>closeModal("delModal");
-document.getElementById("delConfirm").onclick=()=>{if(delIndex>=0){items.splice(delIndex,1);delIndex=-1;}closeModal("delModal");render();};
-document.getElementById("sysEnabled").addEventListener("change",function(){enabled=this.checked?1:0;updateBar();});
-document.getElementById("btnReset").onclick=()=>{items=JSON.parse(JSON.stringify(savedItems));enabled=savedEnabled;render();};
-document.getElementById("btnSave").onclick=async()=>{if(!guildId){toast("Missing server id",true);return;}const btn=document.getElementById("btnSave");btn.disabled=true;try{const res=await fetch("/api/auto-reply",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({guild_id:guildId,enabled,rules:items})});const data=await res.json().catch(()=>({}));if(!res.ok)toast(data.message||data.error||"Save failed",true);else{items=Array.isArray(data.rules)?data.rules:items;if(data.enabled!=null)enabled=data.enabled?1:0;savedItems=JSON.parse(JSON.stringify(items));savedEnabled=enabled;render();toast("Saved — bot applies it in a few seconds");}}catch(e){toast("Network error",true);}btn.disabled=false;};
-(async function init(){let me={};try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Auto reply"}))||{};}catch(e){}if(!me.loggedIn){location.href="/api/me?go=login";return;}if(!guildId){document.getElementById("guildLabel").textContent="Missing server id";document.getElementById("loadingBox").innerHTML="<span>Missing server id</span>";return;}document.getElementById("guildLabel").textContent=guildName+" · loading";try{const res=await fetch("/api/auto-reply?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});const data=await res.json().catch(()=>({}));if(!res.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(data.error||res.status)+")</span>";return;}items=Array.isArray(data.rules)?data.rules:[];enabled=data.enabled===0||data.enabled===false?0:1;savedItems=JSON.parse(JSON.stringify(items));savedEnabled=enabled;document.getElementById("loadingBox").hidden=true;document.getElementById("mainContent").hidden=false;document.getElementById("guildLabel").textContent=guildName+" · loaded";render();}catch(e){document.getElementById("loadingBox").innerHTML="<span>Network error</span>";}})();
+/* ---- 內建 67 開關：關 = 扣幣（每月集資），開 = 免費 ---- */
+function handleBuiltinToggle(el){
+  if(el.checked){builtinEnabled=1;render();postBuiltin({builtin_on:1}).then(ok=>{if(!ok){builtinEnabled=0;render();}});return;}
+  document.getElementById("offPrice").textContent=price>0?price:"?";
+  document.getElementById("offBody").textContent="Cost: "+(price>0?price:"?")+" server coins, pooled from this server's coins (12 × max(3, "+claimers+" claimers in the last 30 days)). Paid once = valid 30 days, then it turns back on automatically. The bot deducts from members with the most coins first.";
+  openModal("offModal");el.checked=true;
+}
+document.getElementById("offCancel").onclick=()=>{closeModal("offModal");render();};
+document.getElementById("offBackdrop").onclick=()=>{closeModal("offModal");render();};
+document.getElementById("offConfirm").onclick=async()=>{
+  const btn=document.getElementById("offConfirm");btn.disabled=true;
+  const ok=await postBuiltin({builtin_off_request:1,price});
+  btn.disabled=false;closeModal("offModal");
+  if(ok){toast("Payment requested — the bot is collecting the coins…");render();pollPayment();}
+  else{render();}
+};
+async function postBuiltin(extra){
+  try{const res=await fetch("/api/auto-reply",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify(Object.assign({guild_id:guildId,rules:savedItems},extra))});const data=await res.json().catch(()=>({}));if(!res.ok){toast(data.message||data.error||"Failed",true);return false;}if(data.rules)savedItems=data.rules;return true;}catch(e){toast("Network error",true);return false;}
+}
+async function pollPayment(){
+  if(polling)return;polling=true;
+  for(let k=0;k<14;k++){
+    await new Promise(r=>setTimeout(r,3000));
+    try{
+      const res=await fetch("/api/auto-reply?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});
+      const data=await res.json().catch(()=>({}));
+      if(res.ok){payment=data.payment||null;if(data.price!=null)price=data.price;if(data.claimers!=null)claimers=data.claimers;
+        if(payment&&payment.status==="paid"){builtinEnabled=0;toast("Paid "+payment.amount+" server coins — built-in 67 reply is off for 30 days");render();polling=false;return;}
+        if(payment&&payment.status==="insufficient"){toast("Not enough server coins: need "+payment.amount+" ("+(payment.note||"")+")",true);render();polling=false;return;}
+        render();
+      }
+    }catch(e){}
+  }
+  toast("Still processing — check back in a moment",true);polling=false;render();
+}
+document.getElementById("btnReset").onclick=()=>{items=JSON.parse(JSON.stringify(savedItems));render();};
+document.getElementById("btnSave").onclick=async()=>{if(!guildId){toast("Missing server id",true);return;}const btn=document.getElementById("btnSave");btn.disabled=true;try{const res=await fetch("/api/auto-reply",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({guild_id:guildId,rules:items})});const data=await res.json().catch(()=>({}));if(!res.ok)toast(data.message||data.error||"Save failed",true);else{items=Array.isArray(data.rules)?data.rules:items;savedItems=JSON.parse(JSON.stringify(items));render();toast("Saved — bot applies it in a few seconds");}}catch(e){toast("Network error",true);}btn.disabled=false;};
+(async function init(){let me={};try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Auto reply"}))||{};}catch(e){}if(!me.loggedIn){location.href="/api/me?go=login";return;}if(!guildId){document.getElementById("guildLabel").textContent="Missing server id";document.getElementById("loadingBox").innerHTML="<span>Missing server id</span>";return;}document.getElementById("guildLabel").textContent=guildName+" · loading";try{const res=await fetch("/api/auto-reply?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});const data=await res.json().catch(()=>({}));if(!res.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(data.error||res.status)+")</span>";return;}items=Array.isArray(data.rules)?data.rules:[];builtinEnabled=data.enabled===0||data.enabled===false?0:1;price=Number(data.price&&data.price.price)||0;claimers=Number(data.price&&data.price.claimers)||0;payment=data.payment||null;savedItems=JSON.parse(JSON.stringify(items));document.getElementById("loadingBox").hidden=true;document.getElementById("mainContent").hidden=false;document.getElementById("guildLabel").textContent=guildName+" · loaded";render();}catch(e){document.getElementById("loadingBox").innerHTML="<span>Network error</span>";}})();
 </script>
 </body>
 </html>
