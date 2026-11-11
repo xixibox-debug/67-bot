@@ -332,7 +332,8 @@ def turso_ensure_schema():
             created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0)""",
         """CREATE TABLE IF NOT EXISTS coin_prices (
             guild_id TEXT PRIMARY KEY, price INTEGER DEFAULT 0,
-            claimers INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0)""",
+            claimers INTEGER DEFAULT 0, balance INTEGER DEFAULT 0,
+            updated_at INTEGER DEFAULT 0)""",
         """CREATE TABLE IF NOT EXISTS warn_settings (
             guild_id TEXT PRIMARY KEY, dashboard_enabled INTEGER DEFAULT 1,
             reply_allowed INTEGER DEFAULT 1, reply_channel_id TEXT)""",
@@ -359,6 +360,7 @@ def turso_ensure_schema():
             "ALTER TABLE auto_reactions ADD COLUMN blacklist TEXT DEFAULT '[]'",
             "ALTER TABLE auto_reactions ADD COLUMN position INTEGER DEFAULT 0",
             "ALTER TABLE paid_features ADD COLUMN expires_at INTEGER DEFAULT 0",
+            "ALTER TABLE coin_prices ADD COLUMN balance INTEGER DEFAULT 0",
         ):
             try:
                 turso_execute(_alter)
@@ -1992,13 +1994,13 @@ def _economy_claimers_30d(gid: str) -> int:
     except Exception:
         return 0
 
-def _coinprice_upsert_turso(gid: str, price: int, claimers: int) -> None:
+def _coinprice_upsert_turso(gid: str, price: int, claimers: int, balance: int = 0) -> None:
     try:
         turso_execute(
-            "INSERT INTO coin_prices (guild_id, price, claimers, updated_at) VALUES (?, ?, ?, ?) "
+            "INSERT INTO coin_prices (guild_id, price, claimers, balance, updated_at) VALUES (?, ?, ?, ?, ?) "
             "ON CONFLICT(guild_id) DO UPDATE SET price = excluded.price, claimers = excluded.claimers, "
-            "updated_at = excluded.updated_at",
-            (str(gid), int(price), int(claimers), int(time.time())),
+            "balance = excluded.balance, updated_at = excluded.updated_at",
+            (str(gid), int(price), int(claimers), int(balance), int(time.time())),
         )
     except Exception as e:
         logger.warning(f"[Turso] coin_prices upsert {gid}: {e}")
@@ -2011,7 +2013,7 @@ def _refresh_coin_prices() -> None:
         for guild in list(bot.guilds):
             gid = str(guild.id)
             claimers = _economy_claimers_30d(gid)
-            _coinprice_upsert_turso(gid, _autoreply67_month_price(claimers), claimers)
+            _coinprice_upsert_turso(gid, _autoreply67_month_price(claimers), claimers, servercoin_total(gid))
     except Exception as e:
         logger.warning(f"[Turso] refresh_coin_prices: {e}")
 
@@ -2075,6 +2077,43 @@ def _process_coin_payments() -> None:
             continue
         claimers = _economy_claimers_30d(gid)
         price = _autoreply67_month_price(claimers)
+        paid_exp = 0
+        try:
+            conn = sqlite3.connect(DB_PATH)
+            cur = conn.cursor()
+            cur.execute("SELECT expires_at FROM paid_features WHERE guild_id = ? AND feature = ?", (gid, AUTOREPLY67_OFF_FEATURE))
+            _prow = cur.fetchone()
+            conn.close()
+            paid_exp = int(_prow[0] or 0) if _prow else 0
+        except Exception:
+            paid_exp = 0
+        if paid_exp > int(time.time()):
+            # 付費期還有效：免重複扣款，直接關閉
+            conn = sqlite3.connect(DB_PATH)
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'autoreply67', 0) "
+                    "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = 0",
+                    (gid,),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            try:
+                turso_execute(
+                    "UPDATE coin_payments SET status = 'paid', amount = 0, note = 'already active', updated_at = ? WHERE id = ?",
+                    (int(time.time()), pid),
+                )
+                turso_execute(
+                    "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'autoreply67', 0) "
+                    "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = 0",
+                    (gid,),
+                )
+            except Exception as e:
+                logger.warning(f"[Paid] coin_payments already-active writeback {pid}: {e}")
+            logger.info(f"[Paid] guild {gid} autoreply67_off active until {paid_exp} → no charge")
+            continue
         if servercoin_is_unlimited(gid):
             # 官方設 unlimited：免扣款直接關閉
             conn = sqlite3.connect(DB_PATH)
@@ -2166,7 +2205,7 @@ def _process_coin_payments() -> None:
                 "ON CONFLICT(guild_id, feature) DO UPDATE SET expires_at = excluded.expires_at",
                 (gid, AUTOREPLY67_OFF_FEATURE, expires),
             )
-            _coinprice_upsert_turso(gid, price, claimers)
+            _coinprice_upsert_turso(gid, price, claimers, servercoin_total(gid))
         except Exception as e:
             logger.warning(f"[Paid] coin_payments paid writeback {pid}: {e}")
         logger.info(f"[Paid] guild {gid} paid {price} server coins → autoreply67 off for 30 days")
