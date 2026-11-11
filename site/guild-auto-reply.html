@@ -16,6 +16,9 @@
 :root{--nav:#f7b0b8;--bg0:#1a0508;--text:#e8eaed;--muted:#9aa0a6;--card:#16181d;--line:#2a2d36}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
+/* 超橢圓（連續曲率）圓角，參考 squircle-shape 的平滑曲率（superellipse n=4）；
+   不支援 corner-shape 的瀏覽器會自動忽略，退回一般圓角 */
+.sched-card,.item,.item-action,.add-toggle,.modal-sheet,.modal-close,.modal-sheet input[type=text],.modal-sheet input[type=number],.btn-primary,.btn-secondary,.btn-danger,.seg,.confirm-price,.confirm-balance,.tx-list,.toast,.resp-add,.resp-del,.unsaved-bar{corner-shape:superellipse(4)}
 h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:0}
 .wrap{max-width:680px;margin:0 auto;padding:20px 16px 140px}
 .title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
