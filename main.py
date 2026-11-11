@@ -114,6 +114,7 @@ TURSO_SETTINGS_TABLES = (
     "ai_settings",
     "mutes",
     "auto_reactions",
+    "auto_replies",
     "announcements",
     "guild_bot_profile",
     "warn_settings",
@@ -320,6 +321,10 @@ def turso_ensure_schema():
             trigger_text TEXT NOT NULL, emoji TEXT NOT NULL,
             emojis TEXT DEFAULT '[]', blacklist TEXT DEFAULT '[]',
             position INTEGER DEFAULT 0)""",
+        """CREATE TABLE IF NOT EXISTS auto_replies (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL,
+            keyword TEXT NOT NULL, mode TEXT DEFAULT 'reply',
+            responses TEXT DEFAULT '[]', enabled INTEGER DEFAULT 1)""",
         """CREATE TABLE IF NOT EXISTS warn_settings (
             guild_id TEXT PRIMARY KEY, dashboard_enabled INTEGER DEFAULT 1,
             reply_allowed INTEGER DEFAULT 1, reply_channel_id TEXT)""",
@@ -1870,24 +1875,32 @@ def schedule_settings_pull() -> None:
         except Exception as e:
             logger.warning(f"[Turso] schedule_settings_pull: {e}")
             
-# ---------- Auto Mute / Auto Reaction 即時同步：官網儲存 → sync_meta 通知 → bot 馬上拉回套用 ----------
+# ---------- Auto Mute / Auto Reaction / Auto Reply 即時同步：官網儲存 → sync_meta 通知 → bot 馬上拉回套用 ----------
 _automute_meta_primed = None
 _autoreact_meta_primed = None
+_autoreplyr_meta_primed = None
+
+_FASTPULL_SCOPES = ("auto_mute", "auto_reaction", "auto_reply_rules")
+_FASTPULL_ONLY = {
+    "auto_mute": ("mutes", "feature_toggles"),
+    "auto_reaction": ("auto_reactions",),
+    "auto_reply_rules": ("auto_replies",),
+}
 
 def check_dashboard_fast_changes() -> None:
-    """官網儲存 Auto Mute / Auto Reaction 時會 UPSERT sync_meta(scope=..., source='dashboard')。
+    """官網儲存 Auto Mute / Auto Reaction / Auto Reply 規則時會 UPSERT sync_meta(scope=..., source="dashboard")。
     fast loop 每 TURSO_FASTPULL_SEC 秒看一眼這張小表，哪個 scope 的 updated_at 有變
     才拉對應的表，不用等 120 秒循環。"""
-    global _automute_meta_primed, _autoreact_meta_primed
+    global _automute_meta_primed, _autoreact_meta_primed, _autoreplyr_meta_primed
     if not turso_enabled():
         return
     rows = _turso_select_rows(
         "SELECT scope, guild_id, updated_at FROM sync_meta "
-        "WHERE scope IN ('auto_mute', 'auto_reaction') AND source = 'dashboard'"
+        "WHERE scope IN ('auto_mute', 'auto_reaction', 'auto_reply_rules') AND source = 'dashboard'"
     )
     if rows is None:
         return
-    fresh = {"auto_mute": {}, "auto_reaction": {}}
+    fresh = {s: {} for s in _FASTPULL_SCOPES}
     for r in rows:
         vals = _turso_row_get(r, ["scope", "guild_id", "updated_at"])
         if len(vals) != 3 or str(vals[0]) not in fresh:
@@ -1895,11 +1908,16 @@ def check_dashboard_fast_changes() -> None:
         fresh[str(vals[0])][str(vals[1])] = str(vals[2])
     if not any(fresh.values()):
         return
-    primed = {"auto_mute": _automute_meta_primed, "auto_reaction": _autoreact_meta_primed}
-    for scope, state in (("auto_mute", _automute_meta_primed), ("auto_reaction", _autoreact_meta_primed)):
+    states = {
+        "auto_mute": _automute_meta_primed,
+        "auto_reaction": _autoreact_meta_primed,
+        "auto_reply_rules": _autoreplyr_meta_primed,
+    }
+    for scope in _FASTPULL_SCOPES:
         cur = fresh[scope]
         if not cur:
             continue
+        state = states[scope]
         changed = state is None or any(cur.get(g) != ts for g, ts in state.items()) or any(
             g not in state for g in cur
         )
@@ -1907,13 +1925,15 @@ def check_dashboard_fast_changes() -> None:
             continue
         # auto_mute → mutes + feature_toggles（pull 內會背景排 AutoMod resync）
         # auto_reaction → auto_reactions（反應器直接讀本地表，不用 resync）
-        only = ("mutes", "feature_toggles") if scope == "auto_mute" else ("auto_reactions",)
+        # auto_reply_rules → auto_replies（回覆器直接讀本地表，不用 resync）
+        only = _FASTPULL_ONLY[scope]
         # lock 被佔住回 False，下輪重試。
         if pull_settings_from_turso(only_tables=only):
             logger.info(f"[Turso] {scope} dashboard change → fast pull")
-            primed[scope] = cur
-    _automute_meta_primed = primed["auto_mute"]
-    _autoreact_meta_primed = primed["auto_reaction"]
+            states[scope] = cur
+    _automute_meta_primed = states["auto_mute"]
+    _autoreact_meta_primed = states["auto_reaction"]
+    _autoreplyr_meta_primed = states["auto_reply_rules"]
 
 
 # =================================================================
@@ -3959,6 +3979,17 @@ def init_db():
     ensure_column(cursor, "auto_reactions", "position", "INTEGER DEFAULT 0")
 
     cursor.execute("""
+    CREATE TABLE IF NOT EXISTS auto_replies (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        keyword TEXT NOT NULL,
+        mode TEXT DEFAULT 'reply',
+        responses TEXT DEFAULT '[]',
+        enabled INTEGER DEFAULT 1
+    )
+    """)
+
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS plane_orders (
             thread_id TEXT PRIMARY KEY,
             guild_id TEXT,
@@ -5455,6 +5486,86 @@ async def apply_auto_reactions_to_message(message: discord.Message) -> None:
             except (discord.HTTPException, discord.Forbidden):
                 pass
 
+
+
+# ---------- 進階版 Auto Reply：手動關鍵字規則（回覆／純發送 + 多文案加權抽選） ----------
+def _parse_auto_reply_responses(raw) -> list[dict]:
+    """auto_replies.responses 是 JSON array [{t: 文案, w: 權重}]；壞資料回空 list。"""
+    try:
+        v = json.loads(raw) if raw else []
+        if not isinstance(v, list):
+            return []
+        out = []
+        for x in v[:50]:
+            if isinstance(x, dict):
+                t = str(x.get("t") or "").strip()
+                if not t:
+                    continue
+                try:
+                    w = float(x.get("w", 1))
+                except Exception:
+                    w = 1.0
+                out.append({"t": t[:500], "w": w if w > 0 else 1.0})
+            elif isinstance(x, str) and x.strip():
+                out.append({"t": x.strip()[:500], "w": 1.0})
+        return out
+    except Exception:
+        return []
+
+def _auto_reply_rules(guild_id) -> list[dict]:
+    """執行用：[{keyword, mode, responses}]；只取 enabled=1 且有文案的規則。"""
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT keyword, mode, responses FROM auto_replies WHERE guild_id = ? AND enabled = 1 ORDER BY id",
+        (str(guild_id),),
+    )
+    rows = cursor.fetchall()
+    conn.close()
+    out = []
+    for kw, mode, resp_json in rows:
+        resp = _parse_auto_reply_responses(resp_json)
+        if kw and resp:
+            out.append({
+                "keyword": str(kw),
+                "mode": "send" if str(mode) == "send" else "reply",
+                "responses": resp,
+            })
+    return out
+
+def _pick_auto_reply_text(responses: list[dict]) -> str:
+    """依權重抽一則文案；權重全 <= 0 時平均抽。"""
+    weights = [max(0.0, float(r.get("w", 1) or 0)) for r in responses]
+    if sum(weights) <= 0:
+        return random.choice(responses)["t"]
+    return random.choices(responses, weights=weights, k=1)[0]["t"]
+
+_autoreply_cooldown = {}  # (guild_id, rule_idx) -> monotonic；同規則短冷卻避免洗屏
+
+async def apply_auto_replies_to_message(message: discord.Message) -> None:
+    """進階版 Auto Reply：關鍵字命中 → 依權重抽文案 → reply 或純發送訊息。"""
+    if not message.guild or message.author.bot:
+        return
+    content = (message.content or "").strip().lower()
+    if not content:
+        return
+    now = time.monotonic()
+    gid = str(message.guild.id)
+    for idx, rule in enumerate(_auto_reply_rules(gid)):
+        if rule["keyword"].lower() not in content:
+            continue
+        key = (gid, idx)
+        if now - _autoreply_cooldown.get(key, 0.0) < 10:
+            continue
+        _autoreply_cooldown[key] = now
+        text = _pick_auto_reply_text(rule["responses"])
+        try:
+            if rule["mode"] == "reply":
+                await message.reply(text, mention_author=False)
+            else:
+                await message.channel.send(text)
+        except (discord.HTTPException, discord.Forbidden):
+            pass
 
 # Display Name Style（Bot 用 guild member 欄位；非官方完整文件）
 DISPLAY_NAME_FONTS = {
@@ -12204,6 +12315,7 @@ async def on_message(message: discord.Message):
 
     if message.guild:
         await apply_auto_reactions_to_message(message)
+        await apply_auto_replies_to_message(message)
     
     if trigger_ai:
         clean_content = (
