@@ -9660,6 +9660,114 @@ async def unban_error(interaction: discord.Interaction, error: app_commands.AppC
     if isinstance(error, app_commands.errors.MissingPermissions): 
         await interaction.response.send_message("❌ Bro don't have the ban permission.", ephemeral=True)
 
+def _load_card_font(size: int, bold: bool = False, cjk: bool = False):
+    """等級卡字體：主機 fonts 目錄優先（Bold → Regular），失敗退回 AI 表字體再退預設。"""
+    from PIL import ImageFont
+    base = "/home/container/fonts/"
+    if cjk:
+        paths = [base + "NotoSans-Bold.ttf", base + "NotoSans-Regular.ttf", AI_TABLE_FONT_CJK, AI_TABLE_FONT]
+    else:
+        paths = [base + ("GoogleSans-Bold.ttf" if bold else "GoogleSans-Regular.ttf"), base + "NotoSans-Regular.ttf", AI_TABLE_FONT_LATIN, AI_TABLE_FONT]
+    for p in paths:
+        try:
+            return ImageFont.truetype(p, size)
+        except Exception:
+            continue
+    return ImageFont.load_default()
+
+
+async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count_67, count_67_rank) -> discord.File:
+    """/level 等級卡圖片：暗紅漸層背景 + 黑色圓角卡 + Level 大字 + 進度條 + 右側統計 + 圓形頭貼 + 67 浮水印。"""
+    from PIL import Image, ImageDraw
+    import io as _io
+
+    W, H = 1280, 500
+    SALMON = (242, 162, 162)
+    TRACK = (199, 205, 213)
+    GRAY = (154, 160, 166)
+    RED = (224, 49, 49)
+
+    img = Image.new("RGB", (W, H), (5, 1, 1))
+    d = ImageDraw.Draw(img)
+    # 背景直向漸層：暗紅 → 近黑
+    top, mid, bot = (44, 6, 8), (20, 3, 4), (5, 1, 1)
+    for y in range(H):
+        t = y / (H - 1)
+        if t < 0.55:
+            k = t / 0.55
+            c = tuple(int(top[i] + (mid[i] - top[i]) * k) for i in range(3))
+        else:
+            k = (t - 0.55) / 0.45
+            c = tuple(int(mid[i] + (bot[i] - mid[i]) * k) for i in range(3))
+        d.line([(0, y), (W, y)], fill=c)
+
+    # 黑色圓角卡
+    d.rounded_rectangle((45, 38, W - 45, H - 38), radius=26, fill=(10, 10, 10))
+
+    disp = str(getattr(target, "display_name", "") or getattr(target, "name", "") or "")[:32]
+    f_nick = _load_card_font(44, bold=True, cjk=bool(_CJK_RE.search(disp)))
+    f_label = _load_card_font(34)
+    f_label_b = _load_card_font(34, bold=True)
+    f_level = _load_card_font(58)
+    f_level_num = _load_card_font(128, bold=True)
+    f_xp = _load_card_font(36)
+    f_wm = _load_card_font(34, bold=True)
+
+    # 暱稱（左上）
+    d.text((95, 72), disp, font=f_nick, fill=(255, 255, 255))
+
+    # Level 大字（同一基線）
+    d.text((112, 358), "Level", font=f_level, fill=SALMON, anchor="ls")
+    d.text((280, 358), str(lvl), font=f_level_num, fill=SALMON, anchor="ls")
+
+    # 進度條
+    bx0, by0, bx1, by1 = 80, 380, 880, 440
+    d.rounded_rectangle((bx0, by0, bx1, by1), radius=(by1 - by0) // 2, fill=TRACK)
+    pct = 0 if xp_needed <= 0 else max(0.0, min(1.0, xp / xp_needed))
+    fw = int((bx1 - bx0) * pct)
+    min_w = (by1 - by0)  #圓頭最小寬度
+    if fw < min_w:
+        fw = min_w
+    d.rounded_rectangle((bx0, by0, bx0 + fw, by1), radius=(by1 - by0) // 2, fill=SALMON)
+
+    # 右側統計（標籤、數值兩欄各自右對齊）
+    sx_label, sx_val = 800, 895
+    yy = 172
+    for label, val in (("Rank", str(level_rank)), ("67 Times", str(count_67)), ("67 Rank", str(count_67_rank))):
+        d.text((sx_label, yy), label, font=f_label, fill=(255, 255, 255), anchor="rs")
+        d.text((sx_val, yy), val, font=f_label_b, fill=(255, 255, 255), anchor="rs")
+        yy += 50
+    d.text((845, yy + 8), f"{xp} / {xp_needed}", font=f_xp, fill=(255, 255, 255), anchor="rs")
+    d.text((895, yy + 8), "XP", font=f_xp, fill=GRAY, anchor="rs")
+
+    # 圓形頭貼（右側）
+    ad = 280
+    ax, ay = W - 45 - 20 - ad, 105
+    try:
+        av_bytes = await target.display_avatar.with_format("png").with_size(512).read()
+        av = Image.open(_io.BytesIO(av_bytes)).convert("RGB").resize((ad, ad), Image.LANCZOS)
+        mask = Image.new("L", (ad, ad), 0)
+        ImageDraw.Draw(mask).ellipse((0, 0, ad, ad), fill=255)
+        img.paste(av, (ax, ay), mask)
+    except Exception as e:
+        logger.warning(f"[等級卡] 頭貼載入失敗: {e}")
+
+    # 右下角 67 浮水印
+    cx, cy, r = 1060, 442, 22
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255), outline=RED, width=5)
+    d.text((cx, cy), "67", font=_load_card_font(24, bold=True), fill=RED, anchor="mm")
+    bot_name = str(getattr(bot.user, "name", "67") or "67")
+    disc = str(getattr(bot.user, "discriminator", "0") or "0")
+    if disc and disc != "0":
+        bot_name = f"{bot_name} #{disc}"
+    d.text((cx + r + 12, cy), bot_name, font=f_wm, fill=(255, 255, 255), anchor="lm")
+
+    buf = _io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    return discord.File(buf, filename="level.png")
+
+
 # 🛠️ 修正點：完全遵循圖 6 藍圖重製的 /level 面板，無任何自創欄位或隱藏修改
 class LevelBoardView(ui.View):
     def __init__(self, target: discord.User, guild: discord.Guild):
@@ -9702,25 +9810,16 @@ class LevelBoardView(ui.View):
             count_67_rank = cursor.fetchone()[0] + 1
             conn.close()
 
-            embed = discord.Embed(
-                title=f"{self.target.name}'s Level",
-                color=0x9b59b6,
-                description=(
-                    "**Level**\n"
-                    f"{lvl}\n"
-                    "**XP**\n"
-                    f"{xp}/{xp_needed}\n"
-                    "**67 Times**\n"
-                    f"{count_67}\n\n"
-                    "**Level Rank**\n"
-                    f"#{level_rank}\n"
-                    "**User 67 Rank**\n"
-                    f"#{count_67_rank}"
-                )
+            card = await render_level_card(
+                self.target, self.guild, lvl, xp, xp_needed, level_rank, count_67, count_67_rank,
             )
+            embed = discord.Embed(color=0xF2A2A2)
+            embed.set_image(url="attachment://level.png")
+            await interaction.response.edit_message(attachments=[card], embed=embed, view=self)
+            return
 
         embed.set_footer(text=f"{self.guild.name}｜67")
-        await interaction.response.edit_message(embed=embed, view=self)
+        await interaction.response.edit_message(attachments=[], embed=embed, view=self)
 
 
 @bot.tree.command(name="level", description="Check current activity stats and 67 counts")
@@ -9744,27 +9843,14 @@ async def level(interaction: discord.Interaction, user: Optional[discord.Member]
     count_67_rank = cursor.fetchone()[0] + 1
     conn.close()
     
-    # 🖼️ 建立完全一模一樣的文字嵌入塊
-    embed = discord.Embed(
-        title=f"{target.name}'s Level",
-        color=0x9b59b6, # 絕美紫邊框
-        description=(
-            "**Level**\n"
-            f"{lvl}\n"
-            "**XP**\n"
-            f"{xp}/{xp_needed}\n"
-            "**67 Times**\n"
-            f"{count_67}\n\n"
-            "**Level Rank**\n"
-            f"#{level_rank}\n"
-            "**User 67 Rank**\n"
-            f"#{count_67_rank}"
-        )
+    # 🖼️ 圖片等級卡（參考使用者提供的樣式）
+    card = await render_level_card(
+        target, interaction.guild, lvl, xp, xp_needed, level_rank, count_67, count_67_rank,
     )
-    
-    embed.set_footer(text=f"{interaction.guild.name}｜67" if interaction.guild else "67")
+    embed = discord.Embed(color=0xF2A2A2)
+    embed.set_image(url="attachment://level.png")
     view = LevelBoardView(target, interaction.guild)
-    await interaction.response.send_message(embed=embed, view=view)
+    await interaction.response.send_message(file=card, embed=embed, view=view)
 
 from typing import Literal, Optional
 
