@@ -35,7 +35,7 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .add-toggle:active{transform:scale(.96)}
 .add-toggle .material-symbols-outlined{font-size:24px}
 .list{display:flex;flex-direction:column;gap:10px}
-.item{display:flex;align-items:center;gap:10px;padding:12px;background:#12151a;border:1px solid #2f333c;border-radius:12px}
+.item{display:flex;align-items:center;gap:10px;padding:12px;background:#12151a;border:1px solid #2f333c;border-radius:12px;transition:opacity .2s ease}
 .item.is-off{opacity:.55}
 .item-body{flex:1;min-width:0}
 .item-msg{font-weight:600;color:#fff;font-size:.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -58,6 +58,16 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .sys-switch input:checked+.track::after{transform:translateX(20px)}
 .sys-switch.locked{opacity:.6;pointer-events:none}
 .pending-note{font-size:.75rem;color:#e8c268;margin-top:4px}
+.page-loading{position:fixed;inset:0;z-index:400;background:rgba(10,2,4,.72);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:var(--muted);font-size:.95rem;text-align:center;padding:0 24px}
+.page-loading[hidden]{display:none!important}
+.page-loading .spinner{width:34px;height:34px}
+.confirm-balance{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#0e1014;border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:.9rem;color:var(--muted)}
+.confirm-balance b{color:#fff;font-size:1rem}
+.confirm-balance.low b{color:#ff9aaa}
+.tx-list{display:flex;flex-direction:column;gap:6px;margin-bottom:14px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#0e1014}
+.tx-row{display:flex;justify-content:space-between;gap:10px;font-size:.8rem;color:var(--muted)}
+.tx-row .tx-paid{color:#7ddb9a}.tx-row .tx-insufficient{color:#ff9aaa}.tx-row .tx-pending{color:#e8c268}
+.tx-empty{font-size:.8rem;color:var(--muted)}
 .modal-root{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:20px 16px;visibility:hidden;pointer-events:none;transition:visibility 0s linear .24s}
 .modal-root.open{visibility:visible;pointer-events:auto;transition:visibility 0s linear 0s}
 .modal-backdrop{position:absolute;inset:0;z-index:0;background:rgba(10,2,4,.58);opacity:0;-webkit-backdrop-filter:blur(0) saturate(1);backdrop-filter:blur(0) saturate(1);transition:opacity .24s ease,backdrop-filter .24s ease,-webkit-backdrop-filter .24s ease}
@@ -168,7 +178,9 @@ body.modal-open{overflow:hidden}
   <div class="modal-sheet" role="alertdialog" aria-modal="true" aria-labelledby="offTitle">
     <div class="modal-title" id="offTitle">Turn off built-in “67” reply?</div>
     <div class="confirm-price"><span class="material-symbols-outlined" aria-hidden="true">paid</span><span><b id="offPrice">–</b> server coins this month</span></div>
+    <div class="confirm-balance" id="offBalance"><span>Server wallet</span><b>–</b></div>
     <p class="confirm-body" id="offBody"></p>
+    <div class="tx-list" id="offHistory"></div>
     <div class="modal-actions">
       <button type="button" class="btn-secondary" id="offCancel">Cancel</button>
       <button type="button" class="btn-primary" id="offConfirm">Pay &amp; turn off</button>
@@ -183,13 +195,14 @@ body.modal-open{overflow:hidden}
   </div>
 </div>
 <div class="toast" id="toast"></div>
+<div class="page-loading" id="pageLoading" hidden><div class="spinner" aria-hidden="true"></div><span id="pageLoadingText">Processing…</span></div>
 <script src="/shared-nav.js"></script>
 <script>
 const params=new URLSearchParams(location.search);
 const guildId=params.get("id")||"";
 const guildName=params.get("name")||"Server";
 const guildIcon=params.get("icon")||"";
-let items=[];let savedItems=[];let builtinEnabled=1;let price=0;let claimers=0;let payment=null;let editIndex=-1;let draft=null;let polling=false;
+let items=[];let savedItems=[];let builtinEnabled=1;let price=0;let claimers=0;let balance=0;let payment=null;let paidUntil=0;let payments=[];let editIndex=-1;let draft=null;let polling=false;
 const MAX_RESP=50;
 function toast(msg,err){const t=document.getElementById("toast");t.textContent=msg;t.classList.toggle("err",!!err);t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2600);}
 function snap(){return JSON.stringify(items);}
@@ -197,11 +210,16 @@ function isDirty(){return snap()!==JSON.stringify(savedItems);}
 function updateBar(){document.getElementById("unsavedBar").classList.toggle("show",isDirty());}
 function truncate(s,n){s=String(s||"");return s.length>n?s.slice(0,n-1)+"…":s;}
 function paymentPending(){return !!(payment&&payment.status==="pending"&&Date.now()-(payment.updated_at||0)<5*60*1000);}
+function fmtDate(ts){try{return new Date(Number(ts)*1000).toLocaleDateString();}catch(e){return"";}}
+function paidActive(){return paidUntil>0&&paidUntil*1000>Date.now();}
+function showPageLoading(txt){document.getElementById("pageLoadingText").textContent=txt||"Processing…";document.getElementById("pageLoading").hidden=false;}
+function hidePageLoading(){document.getElementById("pageLoading").hidden=true;}
+function renderHistory(){const box=document.getElementById("offHistory");if(!payments.length){box.innerHTML='<div class="tx-empty">No transactions yet</div>';return;}box.innerHTML=payments.slice(0,5).map(p=>{const st=p.status==="paid"?"Paid":(p.status==="insufficient"?"Insufficient":"Pending");return '<div class="tx-row"><span>'+fmtDate(p.updated_at)+'</span><span>'+(p.amount>0?p.amount+" coins":"free")+'</span><span class="tx-'+p.status+'">'+st+'</span></div>';}).join("");}
 function render(){
   const list=document.getElementById("list");list.innerHTML="";
   /* 內建 67（第一則，不可編輯不可刪） */
   const b=document.createElement("div");b.className="item"+(builtinEnabled?"":" is-off");
-  b.innerHTML='<div class="item-body"><div class="item-msg">67</div><div class="item-meta"><span class="mode-badge mode-builtin">Built-in</span><span class="mode-badge mode-reply">Reply</span><span>1 response</span></div>'+(paymentPending()?'<div class="pending-note">Payment pending…</div>':"")+'</div><div class="item-actions"><label class="sys-switch'+(paymentPending()?" locked":"")+'" title="Turn off costs server coins"><input type="checkbox" id="builtinToggle" '+(builtinEnabled?"checked":"")+" "+(paymentPending()?"disabled":"")+"/><span class=\"track\"></span></label></div>";
+  b.innerHTML='<div class="item-body"><div class="item-meta"><span class="mode-badge mode-builtin">Built-in</span><span class="mode-badge mode-reply">Reply</span></div>'+(paymentPending()?'<div class="pending-note">Payment pending…</div>':"")+'</div><div class="item-actions"><label class="sys-switch'+(paymentPending()?" locked":"")+'" title="Turn off costs server coins"><input type="checkbox" id="builtinToggle" '+(builtinEnabled?"checked":"")+" "+(paymentPending()?"disabled":"")+"/><span class=\"track\"></span></label></div>";
   list.appendChild(b);
   if(!items.length){list.insertAdjacentHTML("beforeend",'<p class="empty">No custom rules yet</p>');}
   else items.forEach((r,i)=>{
@@ -231,7 +249,7 @@ document.getElementById("list").addEventListener("click",e=>{const ed=e.target.c
 document.getElementById("list").addEventListener("change",e=>{
   if(e.target.id==="builtinToggle"){handleBuiltinToggle(e.target);return;}
   const tog=e.target.getAttribute&&e.target.getAttribute("data-tog");
-  if(tog!==null&&tog!==undefined){const i=Number(tog);items[i].enabled=e.target.checked?1:0;render();}
+  if(tog!==null&&tog!==undefined){const i=Number(tog);items[i].enabled=e.target.checked?1:0;const row=e.target.closest(".item");if(row)row.classList.toggle("is-off",!e.target.checked);updateBar();}
 });
 document.getElementById("btnAdd").onclick=()=>openEdit(-1);
 document.getElementById("editClose").onclick=()=>closeModal("editModal");
@@ -240,42 +258,77 @@ document.getElementById("editBackdrop").onclick=()=>closeModal("editModal");
 document.getElementById("editDone").onclick=saveEdit;
 /* ---- 內建 67 開關：關 = 扣幣（每月集資），開 = 免費 ---- */
 function handleBuiltinToggle(el){
-  if(el.checked){builtinEnabled=1;render();postBuiltin({builtin_on:1}).then(ok=>{if(!ok){builtinEnabled=0;render();}});return;}
-  document.getElementById("offPrice").textContent=price>0?price:"?";
-  document.getElementById("offBody").textContent="Cost: "+(price>0?price:"?")+" server coins this month (12 × max(3, "+claimers+" claimers in the last 30 days)). Server Coins belong to the server, not to any member. Paid once = valid 30 days, then it turns back on automatically. The amount is deducted from the server's coin wallet.";
-  openModal("offModal");el.checked=true;
+  if(el.checked){builtinEnabled=1;postBuiltin({builtin_on:1}).then(ok=>{if(!ok){builtinEnabled=0;el.checked=false;}});return;}
+  /* 先把開關撥回 on，等確認後才真的關（保持動畫由 CSS transition 呈現） */
+  el.checked=true;openOffModal();
 }
-document.getElementById("offCancel").onclick=()=>{closeModal("offModal");render();};
-document.getElementById("offBackdrop").onclick=()=>{closeModal("offModal");render();};
+function openOffModal(){
+  const active=paidActive();
+  document.getElementById("offPrice").textContent=active?"0":(price>0?price:"?");
+  const bal=document.getElementById("offBalance");
+  bal.innerHTML="<span>Server wallet</span><b>"+balance+" coins</b>";
+  bal.classList.toggle("low",!active&&balance<price);
+  document.getElementById("offBody").textContent=active
+    ?"Already paid until "+fmtDate(paidUntil)+" — turning it off again within this period is free."
+    :"Cost: "+(price>0?price:"?")+" server coins for 30 days (12 × max(3, "+claimers+" claimers in the last 30 days)). Server Coins belong to the server, not to any member — the amount is deducted from the server's coin wallet. After 30 days it turns back on automatically.";
+  renderHistory();
+  document.getElementById("offConfirm").textContent=active?"Turn off":"Pay & turn off";
+  openModal("offModal");
+}
+document.getElementById("offCancel").onclick=()=>{closeModal("offModal");};
+document.getElementById("offBackdrop").onclick=()=>{closeModal("offModal");};
 document.getElementById("offConfirm").onclick=async()=>{
-  const btn=document.getElementById("offConfirm");btn.disabled=true;
-  const ok=await postBuiltin({builtin_off_request:1,price});
-  btn.disabled=false;closeModal("offModal");
-  if(ok){toast("Payment requested — the bot is collecting the coins…");render();pollPayment();}
-  else{render();}
+  const active=paidActive();
+  closeModal("offModal");
+  showPageLoading(active?"Turning off…":"Processing payment…");
+  const ok=await postBuiltin({builtin_off_request:1,price:active?0:price});
+  if(!ok){hidePageLoading();return;}
+  const result=await pollPayment();
+  hidePageLoading();
+  if(result&&result.status==="paid"){builtinEnabled=0;toast(result.amount>0?("Paid "+result.amount+" server coins — built-in 67 reply is off for 30 days"):"Built-in 67 reply is off");await refreshData();}
+  else if(result&&result.status==="insufficient"){toast("Not enough server coins: need "+result.amount,true);await refreshData();}
+  else{toast("Still processing — check back in a moment",true);await refreshData();}
 };
 async function postBuiltin(extra){
   try{const res=await fetch("/api/auto-reply",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify(Object.assign({guild_id:guildId,rules:savedItems},extra))});const data=await res.json().catch(()=>({}));if(!res.ok){toast(data.message||data.error||"Failed",true);return false;}if(data.rules)savedItems=data.rules;return true;}catch(e){toast("Network error",true);return false;}
 }
 async function pollPayment(){
-  if(polling)return;polling=true;
+  if(polling)return null;polling=true;
+  let out=null;
   for(let k=0;k<14;k++){
     await new Promise(r=>setTimeout(r,3000));
     try{
       const res=await fetch("/api/auto-reply?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});
       const data=await res.json().catch(()=>({}));
-      if(res.ok){payment=data.payment||null;if(data.price!=null)price=data.price;if(data.claimers!=null)claimers=data.claimers;
-        if(payment&&payment.status==="paid"){builtinEnabled=0;toast("Paid "+payment.amount+" server coins — built-in 67 reply is off for 30 days");render();polling=false;return;}
-        if(payment&&payment.status==="insufficient"){toast("Not enough server coins: need "+payment.amount+" ("+(payment.note||"")+")",true);render();polling=false;return;}
-        render();
+      if(res.ok){
+        payment=data.payment||null;
+        if(payment&&(payment.status==="paid"||payment.status==="insufficient")){out=payment;break;}
       }
     }catch(e){}
   }
-  toast("Still processing — check back in a moment",true);polling=false;render();
+  polling=false;return out;
+}
+async function refreshData(){
+  try{
+    const res=await fetch("/api/auto-reply?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});
+    const data=await res.json().catch(()=>({}));
+    if(res.ok){
+      if(Array.isArray(data.rules))items=data.rules;
+      builtinEnabled=data.enabled===0||data.enabled===false?0:1;
+      price=Number(data.price&&data.price.price)||0;
+      claimers=Number(data.price&&data.price.claimers)||0;
+      balance=Number(data.price&&data.price.balance)||0;
+      payment=data.payment||null;
+      paidUntil=Number(data.paid_until)||0;
+      payments=Array.isArray(data.payments)?data.payments:[];
+      savedItems=JSON.parse(JSON.stringify(items));
+    }
+  }catch(e){}
+  render();
 }
 document.getElementById("btnReset").onclick=()=>{items=JSON.parse(JSON.stringify(savedItems));render();};
 document.getElementById("btnSave").onclick=async()=>{if(!guildId){toast("Missing server id",true);return;}const btn=document.getElementById("btnSave");btn.disabled=true;try{const res=await fetch("/api/auto-reply",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({guild_id:guildId,rules:items})});const data=await res.json().catch(()=>({}));if(!res.ok)toast(data.message||data.error||"Save failed",true);else{items=Array.isArray(data.rules)?data.rules:items;savedItems=JSON.parse(JSON.stringify(items));render();toast("Saved — bot applies it in a few seconds");}}catch(e){toast("Network error",true);}btn.disabled=false;};
-(async function init(){let me={};try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Auto reply"}))||{};}catch(e){}if(!me.loggedIn){location.href="/api/me?go=login";return;}if(!guildId){document.getElementById("guildLabel").textContent="Missing server id";document.getElementById("loadingBox").innerHTML="<span>Missing server id</span>";return;}document.getElementById("guildLabel").textContent=guildName+" · loading";try{const res=await fetch("/api/auto-reply?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});const data=await res.json().catch(()=>({}));if(!res.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(data.error||res.status)+")</span>";return;}items=Array.isArray(data.rules)?data.rules:[];builtinEnabled=data.enabled===0||data.enabled===false?0:1;price=Number(data.price&&data.price.price)||0;claimers=Number(data.price&&data.price.claimers)||0;payment=data.payment||null;savedItems=JSON.parse(JSON.stringify(items));document.getElementById("loadingBox").hidden=true;document.getElementById("mainContent").hidden=false;document.getElementById("guildLabel").textContent=guildName+" · loaded";render();}catch(e){document.getElementById("loadingBox").innerHTML="<span>Network error</span>";}})();
+(async function init(){let me={};try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Auto reply"}))||{};}catch(e){}if(!me.loggedIn){location.href="/api/me?go=login";return;}if(!guildId){document.getElementById("guildLabel").textContent="Missing server id";document.getElementById("loadingBox").innerHTML="<span>Missing server id</span>";return;}document.getElementById("guildLabel").textContent=guildName+" · loading";try{const res=await fetch("/api/auto-reply?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});const data=await res.json().catch(()=>({}));if(!res.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(data.error||res.status)+")</span>";return;}items=Array.isArray(data.rules)?data.rules:[];builtinEnabled=data.enabled===0||data.enabled===false?0:1;price=Number(data.price&&data.price.price)||0;claimers=Number(data.price&&data.price.claimers)||0;balance=Number(data.price&&data.price.balance)||0;payment=data.payment||null;paidUntil=Number(data.paid_until)||0;payments=Array.isArray(data.payments)?data.payments:[];savedItems=JSON.parse(JSON.stringify(items));document.getElementById("loadingBox").hidden=true;document.getElementById("mainContent").hidden=false;document.getElementById("guildLabel").textContent=guildName+" · loaded";render();}catch(e){document.getElementById("loadingBox").innerHTML="<span>Network error</span>";}})();
 </script>
 </body>
 </html>

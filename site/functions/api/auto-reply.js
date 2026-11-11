@@ -60,9 +60,24 @@ async function ensureAutoReplySchema(env) {
       sql:
         "CREATE TABLE IF NOT EXISTS coin_prices (" +
         "guild_id TEXT PRIMARY KEY, price INTEGER DEFAULT 0, " +
-        "claimers INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0)",
+        "claimers INTEGER DEFAULT 0, balance INTEGER DEFAULT 0, " +
+        "updated_at INTEGER DEFAULT 0)",
+    },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS paid_features (" +
+        "guild_id TEXT NOT NULL, feature TEXT NOT NULL, " +
+        "expires_at INTEGER DEFAULT 0, " +
+        "PRIMARY KEY (guild_id, feature))",
     },
   ]);
+  // 舊表補欄（已存在時會丟錯，忽略即可）
+  try {
+    await tursoExecute(env, "ALTER TABLE coin_prices ADD COLUMN balance INTEGER DEFAULT 0");
+  } catch (_) {}
+  try {
+    await tursoExecute(env, "ALTER TABLE paid_features ADD COLUMN expires_at INTEGER DEFAULT 0");
+  } catch (_) {}
   await ensureFeatureTogglesSchema(env);
 }
 
@@ -123,17 +138,59 @@ async function readPrice(env, gid) {
   try {
     const r = await tursoExecute(
       env,
-      "SELECT price, claimers FROM coin_prices WHERE guild_id = ?",
+      "SELECT price, claimers, balance FROM coin_prices WHERE guild_id = ?",
       [gid]
     );
     const cols = r.columns || [];
     const pi = cols.indexOf("price");
     const ci = cols.indexOf("claimers");
+    const bi = cols.indexOf("balance");
     const row = (r.rows || [])[0];
-    if (!row) return { price: 0, claimers: 0 };
-    return { price: Number(row[pi] ?? 0) || 0, claimers: Number(row[ci] ?? 0) || 0 };
+    if (!row) return { price: 0, claimers: 0, balance: 0 };
+    return {
+      price: Number(row[pi] ?? 0) || 0,
+      claimers: Number(row[ci] ?? 0) || 0,
+      balance: Number(row[bi] ?? 0) || 0,
+    };
   } catch (_) {
-    return { price: 0, claimers: 0 };
+    return { price: 0, claimers: 0, balance: 0 };
+  }
+}
+
+async function readPaidUntil(env, gid) {
+  try {
+    const r = await tursoExecute(
+      env,
+      "SELECT expires_at FROM paid_features WHERE guild_id = ? AND feature = 'autoreply67_off'",
+      [gid]
+    );
+    const row = (r.rows || [])[0];
+    if (!row) return 0;
+    return Number(row[0] ?? 0) || 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+async function readPayments(env, gid, limit) {
+  try {
+    const r = await tursoExecute(
+      env,
+      "SELECT id, status, amount, note, updated_at FROM coin_payments " +
+        "WHERE guild_id = ? AND kind = 'autoreply67_off' ORDER BY id DESC LIMIT ?",
+      [gid, limit || 8]
+    );
+    const cols = r.columns || [];
+    const idx = (n) => cols.indexOf(n);
+    return (r.rows || []).map((row) => ({
+      id: row[idx("id")],
+      status: String(row[idx("status")] ?? "pending"),
+      amount: Number(row[idx("amount")] ?? 0) || 0,
+      note: String(row[idx("note")] ?? ""),
+      updated_at: Number(row[idx("updated_at")] ?? 0) || 0,
+    }));
+  } catch (_) {
+    return [];
   }
 }
 
@@ -178,7 +235,7 @@ export async function onRequestGet(context) {
   try {
     await ensureAutoReplySchema(env);
     const enabled = await readFeatureToggle(env, gid, "autoreply67");
-    const [r, price, payment] = await Promise.all([
+    const [r, price, payment, paidUntil, payments] = await Promise.all([
       tursoExecute(
         env,
         "SELECT keyword, mode, responses, enabled FROM auto_replies WHERE guild_id = ? ORDER BY id",
@@ -186,6 +243,8 @@ export async function onRequestGet(context) {
       ),
       readPrice(env, gid),
       readLatestPayment(env, gid),
+      readPaidUntil(env, gid),
+      readPayments(env, gid, 8),
     ]);
     const cols = r.columns || [];
     const idx = (name) => cols.indexOf(name);
@@ -198,7 +257,7 @@ export async function onRequestGet(context) {
         return { keyword, mode, enabled: re === 0 || re === "0" || re === false ? 0 : 1, responses };
       })
       .filter((x) => x.keyword && x.responses.length);
-    return json({ ok: true, guild_id: gid, enabled, rules, price, payment });
+    return json({ ok: true, guild_id: gid, enabled, rules, price, payment, paid_until: paidUntil, payments });
   } catch (e) {
     return json({ error: "turso_read_failed", message: String(e) }, 500);
   }
@@ -233,7 +292,11 @@ export async function onRequestPost(context) {
     // 內建 67 回覆：關閉要扣幣（走 coin_payments 佇列，bot 執行）；打開免費
     if (body.builtin_off_request) {
       const cur = await readPrice(env, gid);
-      const price = Number(body.price) > 0 ? Math.floor(Number(body.price)) : cur.price;
+      // 明確帶 price（含 0 = 付費期內免費）就用帶的值；沒帶才用當月價格
+      const price =
+        body.price !== undefined && body.price !== null && isFinite(Number(body.price))
+          ? Math.max(0, Math.floor(Number(body.price)))
+          : cur.price;
       const now = Date.now();
       await tursoBatch(env, [
         {
@@ -253,6 +316,7 @@ export async function onRequestPost(context) {
     }
     if (body.builtin_on) {
       const now = Date.now();
+      // 保留 paid_features 到期列：30 天內重開再關都不用重複付費
       await tursoBatch(env, [
         {
           sql:
@@ -260,7 +324,6 @@ export async function onRequestPost(context) {
             "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled",
           args: [gid],
         },
-        { sql: "DELETE FROM paid_features WHERE guild_id = ? AND feature = 'autoreply67_off'", args: [gid] },
         {
           sql:
             "INSERT INTO sync_meta (scope, guild_id, updated_at, source) VALUES ('auto_reply_rules', ?, ?, 'dashboard') " +
