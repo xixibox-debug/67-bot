@@ -1,10 +1,11 @@
 import { getCookie, openSession } from "../_lib/session.js";
-
-function kvKey(guildId) {
-  return "auto_reply:" + guildId;
-}
-
-const PENDING_KEY = "sync_pending";
+import {
+  tursoConfigured,
+  tursoBatch,
+  tursoExecute,
+  ensureFeatureTogglesSchema,
+  readFeatureToggle,
+} from "../_lib/turso.js";
 
 async function requireSession(request, env) {
   const raw = getCookie(request, "session");
@@ -20,55 +21,88 @@ function json(data, status = 200) {
   });
 }
 
-/** feature_toggles.feature = autoreply67 — default on. */
-function normalize(raw) {
-  const o = raw && typeof raw === "object" ? raw : {};
-  let enabled = 1;
-  if (o.enabled === false || o.enabled === 0 || o.enabled === "0") enabled = 0;
-  else if (o.enabled === true || o.enabled === 1 || o.enabled === "1") enabled = 1;
-  return { enabled };
+/**
+ * Schema aligned with bot main.py auto_replies:
+ * - id INTEGER PK AUTOINCREMENT, guild_id, keyword, mode ("reply" | "send")
+ * - responses TEXT (JSON array [{t: text, w: weight}]), enabled INTEGER
+ * Dashboard is source of truth; bot fast-pulls on sync_meta(scope='auto_reply_rules').
+ * feature_toggles.feature = "autoreply67" keeps controlling the built-in "67" reply only.
+ */
+async function ensureAutoReplySchema(env) {
+  await tursoBatch(env, [
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS auto_replies (" +
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+        "guild_id TEXT NOT NULL, " +
+        "keyword TEXT NOT NULL, " +
+        "mode TEXT DEFAULT 'reply', " +
+        "responses TEXT DEFAULT '[]', " +
+        "enabled INTEGER DEFAULT 1)",
+    },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS sync_meta (" +
+        "scope TEXT NOT NULL, guild_id TEXT NOT NULL, " +
+        "updated_at INTEGER NOT NULL, source TEXT, " +
+        "PRIMARY KEY (scope, guild_id))",
+    },
+  ]);
+  await ensureFeatureTogglesSchema(env);
 }
 
-async function loadGuild(env, guildId) {
-  if (!env.STATUS_KV) return normalize({});
-  const raw = await env.STATUS_KV.get(kvKey(guildId));
-  if (!raw) return normalize({});
+function parseResponses(raw, maxItems) {
+  let v = [];
   try {
-    return normalize(JSON.parse(raw));
-  } catch {
-    return normalize({});
+    v = JSON.parse(raw || "[]");
+  } catch (_) {
+    v = [];
   }
+  if (!Array.isArray(v)) return [];
+  return v
+    .map((x) => {
+      if (x && typeof x === "object") {
+        const t = String(x.t || "").trim().slice(0, 500);
+        let w = Number(x.w);
+        if (!isFinite(w) || w <= 0) w = 1;
+        return { t, w };
+      }
+      return { t: String(x || "").trim().slice(0, 500), w: 1 };
+    })
+    .filter((x) => x.t)
+    .slice(0, maxItems || 50);
 }
 
-async function saveGuild(env, guildId, data, sessionId) {
-  const payload = {
-    ...normalize(data),
-    updated_at: Date.now(),
-    updated_by: String(sessionId || ""),
-  };
-  await env.STATUS_KV.put(kvKey(guildId), JSON.stringify(payload));
-  return payload;
+function normalizeRules(list) {
+  const out = [];
+  const seen = new Set();
+  for (const r of Array.isArray(list) ? list : []) {
+    const keyword = String(r.keyword || "").trim().slice(0, 100);
+    const mode = String(r.mode) === "send" ? "send" : "reply";
+    const responses = normalizeResponses(r.responses);
+    if (!keyword || !responses.length) continue;
+    const key = keyword.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ keyword, mode, responses });
+  }
+  return out;
 }
 
-async function markPending(env, guildId, payload) {
-  let pending = {
-    auto_reactions: {},
-    time_messages: {},
-    counting: {},
-    streaks: {},
-    auto_mute: {},
-    ai_settings: {},
-    warn: {},
-    auto_reply: {},
-  };
-  try {
-    const raw = await env.STATUS_KV.get(PENDING_KEY);
-    if (raw) pending = { ...pending, ...JSON.parse(raw) };
-    if (!pending.auto_reply) pending.auto_reply = {};
-  } catch (_) {}
-  pending.auto_reply[guildId] = { enabled: payload.enabled };
-  pending.updated_at = Date.now();
-  await env.STATUS_KV.put(PENDING_KEY, JSON.stringify(pending));
+function normalizeResponses(list) {
+  const out = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    const t = String(
+      x && typeof x === "object" ? x.t : x || ""
+    )
+      .trim()
+      .slice(0, 500);
+    if (!t) continue;
+    let w = Number(x && typeof x === "object" ? x.w : 1);
+    if (!isFinite(w) || w <= 0) w = 1;
+    out.push({ t, w });
+  }
+  return out.slice(0, 50);
 }
 
 export async function onRequestGet(context) {
@@ -80,26 +114,31 @@ export async function onRequestGet(context) {
   const guildId = (url.searchParams.get("guild_id") || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!env.STATUS_KV) {
-    return json({
-      ok: true,
-      guild_id: guildId,
-      enabled: 1,
-      warning: "no_kv",
-      source: "empty",
-    });
+  if (!tursoConfigured(env)) {
+    return json({ error: "no_turso", message: "TURSO_DATABASE_URL / TURSO_AUTH_TOKEN missing" }, 500);
   }
 
   try {
-    const data = await loadGuild(env, guildId);
-    return json({
-      ok: true,
-      guild_id: guildId,
-      enabled: data.enabled,
-      source: "kv",
-    });
+    await ensureAutoReplySchema(env);
+    const enabled = await readFeatureToggle(env, guildId, "autoreply67");
+    const r = await tursoExecute(
+      env,
+      "SELECT keyword, mode, responses FROM auto_replies WHERE guild_id = ? ORDER BY id",
+      [String(guildId)]
+    );
+    const cols = r.columns || [];
+    const idx = (name) => cols.indexOf(name);
+    const rules = (r.rows || [])
+      .map((row) => {
+        const keyword = String(row[idx("keyword")] ?? "").trim();
+        const mode = String(row[idx("mode")] ?? "reply") === "send" ? "send" : "reply";
+        const responses = parseResponses(row[idx("responses")], 50);
+        return { keyword, mode, responses };
+      })
+      .filter((x) => x.keyword && x.responses.length);
+    return json({ ok: true, guild_id: guildId, enabled, rules });
   } catch (e) {
-    return json({ error: "kv_read_failed", message: String(e) }, 500);
+    return json({ error: "turso_read_failed", message: String(e) }, 500);
   }
 }
 
@@ -118,21 +157,82 @@ export async function onRequestPost(context) {
   const guildId = String(body.guild_id || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!env.STATUS_KV) {
-    return json({ error: "no_kv", message: "STATUS_KV binding missing" }, 500);
+  if (!tursoConfigured(env)) {
+    return json({ error: "no_turso", message: "TURSO_DATABASE_URL / TURSO_AUTH_TOKEN missing" }, 500);
   }
 
+  const enabled = body.enabled === false || body.enabled === 0 || body.enabled === "0" ? 0 : 1;
+  const rules = normalizeRules(body.rules);
+
   try {
-    const saved = await saveGuild(env, guildId, { enabled: body.enabled }, session.id);
-    await markPending(env, guildId, saved);
-    return json({
-      ok: true,
-      guild_id: guildId,
-      enabled: saved.enabled,
-      source: "kv",
-      updated_by: String(session.id),
+    await ensureAutoReplySchema(env);
+    const gid = String(guildId);
+
+    // row-level diff：先讀該 guild 現有規則（key = keyword 小寫），只寫有變動的列
+    const exRes = await tursoExecute(
+      env,
+      "SELECT id, keyword, mode, responses FROM auto_replies WHERE guild_id = ?",
+      [gid]
+    );
+    const exCols = exRes.columns || [];
+    const exIdx = (name) => exCols.indexOf(name);
+    const existing = new Map(); // key -> {id, mode, responses}
+    for (const row of exRes.rows || []) {
+      const kw = String(row[exIdx("keyword")] ?? "").trim();
+      if (!kw) continue;
+      existing.set(kw.toLowerCase(), {
+        id: row[exIdx("id")],
+        mode: String(row[exIdx("mode")] ?? "reply"),
+        responses: String(row[exIdx("responses")] ?? "[]"),
+      });
+    }
+
+    const stmts = [];
+    const keep = new Set();
+    rules.forEach((r) => {
+      const key = r.keyword.toLowerCase();
+      keep.add(key);
+      const responsesJson = JSON.stringify(r.responses);
+      const ex = existing.get(key);
+      if (ex) {
+        if (ex.mode !== r.mode || ex.responses !== responsesJson) {
+          stmts.push({
+            sql: "UPDATE auto_replies SET mode = ?, responses = ?, enabled = 1 WHERE id = ?",
+            args: [r.mode, responsesJson, ex.id],
+          });
+        }
+      } else {
+        stmts.push({
+          sql:
+            "INSERT INTO auto_replies (guild_id, keyword, mode, responses, enabled) VALUES (?, ?, ?, ?, 1)",
+          args: [gid, r.keyword, r.mode, responsesJson],
+        });
+      }
     });
+    for (const [key, ex] of existing) {
+      if (!keep.has(key)) {
+        stmts.push({ sql: "DELETE FROM auto_replies WHERE id = ?", args: [ex.id] });
+      }
+    }
+
+    // 開關（autoreply67）+ 通知旗標（同一個 batch 原子寫入）
+    stmts.push({
+      sql:
+        "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, ?, ?) " +
+        "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled",
+      args: [gid, "autoreply67", enabled],
+    });
+    stmts.push({
+      sql:
+        "INSERT INTO sync_meta (scope, guild_id, updated_at, source) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT(scope, guild_id) DO UPDATE SET updated_at = excluded.updated_at, source = excluded.source",
+      args: ["auto_reply_rules", gid, Date.now(), "dashboard"],
+    });
+
+    await tursoBatch(env, stmts);
+
+    return json({ ok: true, guild_id: guildId, enabled, rules });
   } catch (e) {
-    return json({ error: "kv_write_failed", message: String(e) }, 500);
+    return json({ error: "turso_write_failed", message: String(e) }, 500);
   }
 }
