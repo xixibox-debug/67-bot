@@ -2019,42 +2019,101 @@ def _refresh_coin_prices() -> None:
         logger.warning(f"[Turso] refresh_coin_prices: {e}")
 
 def _reenable_expired_autoreply67() -> None:
-    """付費關閉 67 回覆到期 → 自動恢復開啟（本機 + Turso）。"""
+    """付費關閉 67 回覆到期 → 餘額足夠（或 unlimited）自動續約下個月；不足才恢復開啟。"""
     try:
         now_ts = int(time.time())
         conn = sqlite3.connect(DB_PATH)
         cur = conn.cursor()
         cur.execute(
-            "SELECT guild_id FROM paid_features WHERE feature = ? AND expires_at > 0 AND expires_at < ?",
+            "SELECT guild_id, expires_at FROM paid_features WHERE feature = ? AND expires_at > 0 AND expires_at < ?",
             (AUTOREPLY67_OFF_FEATURE, now_ts),
         )
         rows = cur.fetchall()
         if not rows:
             conn.close()
             return
-        for (gid,) in rows:
+        for (gid, old_exp) in rows:
+            gid = str(gid)
+            # 67 已被手動重開 → 到期列直接清掉，不續約不扣款
             cur.execute(
-                "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'autoreply67', 1) "
-                "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = 1",
-                (str(gid),),
+                "SELECT enabled FROM feature_toggles WHERE guild_id = ? AND feature = 'autoreply67'",
+                (gid,),
             )
-            cur.execute(
-                "DELETE FROM paid_features WHERE guild_id = ? AND feature = ?",
-                (str(gid), AUTOREPLY67_OFF_FEATURE),
-            )
-            try:
-                turso_execute(
+            frow = cur.fetchone()
+            if frow and int(frow[0] or 0):
+                cur.execute(
+                    "DELETE FROM paid_features WHERE guild_id = ? AND feature = ?",
+                    (gid, AUTOREPLY67_OFF_FEATURE),
+                )
+                conn.commit()
+                try:
+                    turso_execute(
+                        "DELETE FROM paid_features WHERE guild_id = ? AND feature = ?",
+                        [gid, AUTOREPLY67_OFF_FEATURE],
+                    )
+                except Exception as e:
+                    logger.warning(f"[Turso] autoreply67 expiry cleanup {gid}: {e}")
+                logger.info(f"[Paid] autoreply67_off expired but 67 already re-enabled → cleanup only, guild {gid}")
+                continue
+            claimers = _economy_claimers_30d(gid)
+            price = _autoreply67_month_price(claimers)
+            unlimited = servercoin_is_unlimited(gid)
+            total = servercoin_total(gid)
+            if unlimited or total >= price:
+                # 自動續約：扣款（unlimited 免）→ 到期日往後延 30 天，維持關閉
+                if not unlimited:
+                    servercoin_deduct(gid, price)
+                new_exp = max(now_ts, int(old_exp or 0)) + 30 * 86400
+                cur.execute(
+                    "UPDATE paid_features SET expires_at = ? WHERE guild_id = ? AND feature = ?",
+                    (new_exp, gid, AUTOREPLY67_OFF_FEATURE),
+                )
+                conn.commit()
+                try:
+                    turso_execute(
+                        "INSERT INTO paid_features (guild_id, feature, expires_at) VALUES (?, ?, ?) "
+                        "ON CONFLICT(guild_id, feature) DO UPDATE SET expires_at = excluded.expires_at",
+                        [gid, AUTOREPLY67_OFF_FEATURE, new_exp],
+                    )
+                    turso_execute(
+                        "INSERT INTO coin_payments (guild_id, kind, amount, status, note, created_at, updated_at) "
+                        "VALUES (?, 'autoreply67_off', ?, 'paid', ?, ?, ?)",
+                        [gid, 0 if unlimited else price, "auto-renewed (unlimited)" if unlimited else "auto-renewed", now_ts, now_ts],
+                    )
+                    _coinprice_upsert_turso(gid, price, claimers, servercoin_display(gid))
+                except Exception as e:
+                    logger.warning(f"[Turso] autoreply67 auto-renew sync {gid}: {e}")
+                logger.info(f"[Paid] autoreply67_off auto-renewed for guild {gid} until {new_exp} (price={price})")
+            else:
+                # 餘額不足：恢復開啟（原本行為），並留一筆 insufficient 紀錄給官網交易記錄
+                cur.execute(
                     "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'autoreply67', 1) "
                     "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = 1",
-                    (str(gid),),
+                    (gid,),
                 )
-                turso_execute(
+                cur.execute(
                     "DELETE FROM paid_features WHERE guild_id = ? AND feature = ?",
-                    (str(gid), AUTOREPLY67_OFF_FEATURE),
+                    (gid, AUTOREPLY67_OFF_FEATURE),
                 )
-            except Exception as e:
-                logger.warning(f"[Turso] autoreply67 expiry sync {gid}: {e}")
-            logger.info(f"[Paid] autoreply67_off expired → re-enabled for guild {gid}")
+                conn.commit()
+                try:
+                    turso_execute(
+                        "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'autoreply67', 1) "
+                        "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = 1",
+                        [gid],
+                    )
+                    turso_execute(
+                        "DELETE FROM paid_features WHERE guild_id = ? AND feature = ?",
+                        [gid, AUTOREPLY67_OFF_FEATURE],
+                    )
+                    turso_execute(
+                        "INSERT INTO coin_payments (guild_id, kind, amount, status, note, created_at, updated_at) "
+                        "VALUES (?, 'autoreply67_off', ?, 'insufficient', ?, ?, ?)",
+                        [gid, price, "auto-renew failed: need %d, have %d" % (price, total), now_ts, now_ts],
+                    )
+                except Exception as e:
+                    logger.warning(f"[Turso] autoreply67 expiry sync {gid}: {e}")
+                logger.info(f"[Paid] autoreply67_off expired, insufficient ({total}/{price}) → re-enabled for guild {gid}")
         conn.commit()
         conn.close()
     except Exception as e:
