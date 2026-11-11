@@ -9665,9 +9665,13 @@ def _load_card_font(size: int, bold: bool = False, cjk: bool = False):
     from PIL import ImageFont
     base = "/home/container/fonts/"
     if cjk:
-        paths = [base + "NotoSans-Bold.ttf", base + "NotoSans-Regular.ttf", AI_TABLE_FONT_CJK, AI_TABLE_FONT]
+        paths = [base + "NotoSansTC-Bold.ttf", base + "NotoSansTC-Regular.ttf",
+                 base + "NotoSans-Bold.ttf", base + "NotoSans-Regular.ttf",
+                 AI_TABLE_FONT_CJK, AI_TABLE_FONT]
     else:
-        paths = [base + ("GoogleSans-Bold.ttf" if bold else "GoogleSans-Regular.ttf"), base + "NotoSans-Regular.ttf", AI_TABLE_FONT_LATIN, AI_TABLE_FONT]
+        paths = [base + ("GoogleSans-Bold.ttf" if bold else "GoogleSans-Regular.ttf"),
+                 base + ("NotoSans-Bold.ttf" if bold else "NotoSans-Regular.ttf"),
+                 AI_TABLE_FONT_LATIN, AI_TABLE_FONT]
     for p in paths:
         try:
             return ImageFont.truetype(p, size)
@@ -9677,72 +9681,91 @@ def _load_card_font(size: int, bold: bool = False, cjk: bool = False):
 
 
 async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count_67, count_67_rank) -> discord.File:
-    """/level 等級卡圖片：暗紅漸層背景 + 黑色圓角卡 + Level 大字 + 進度條 + 右側統計 + 圓形頭貼 + 67 浮水印。"""
+    """/level 等級卡：三層合成 — Default BG（可換）→ Upper 深灰圓角卡 → Content（暱稱/Level/進度條/統計/頭貼）+ 右下 67 浮水印。"""
     from PIL import Image, ImageDraw
     import io as _io
 
-    W, H = 1280, 500
+    W, H = 1280, 640
     SALMON = (242, 162, 162)
     TRACK = (199, 205, 213)
-    GRAY = (154, 160, 166)
+    GRAY = (180, 186, 193)
     RED = (224, 49, 49)
+    CARD = (51, 51, 51)
 
-    img = Image.new("RGB", (W, H), (5, 1, 1))
+    def _default_bg(w: int, h: int):
+        """預設背景：暗紅 → 近黑 對角漸層（對應 Default BG.png，低解析繪製再放大求平滑）。"""
+        small = Image.new("RGB", (64, 32))
+        px = small.load()
+        tl, br = (46, 8, 9), (3, 1, 2)
+        for yy in range(32):
+            for xx in range(64):
+                t = (xx / 63 + yy / 31) / 2
+                px[xx, yy] = tuple(int(tl[i] + (br[i] - tl[i]) * t) for i in range(3))
+        return small.resize((w, h), Image.BILINEAR)
+
+    # ── 第 1 層：Default BG（之後跟 Customize Profile 連動：放 /home/container/level_bg.png 即自動覆蓋）──
+    bg = None
+    try:
+        bg = Image.open("/home/container/level_bg.png").convert("RGB").resize((W, H), Image.LANCZOS)
+    except Exception:
+        bg = None
+    if bg is None:
+        bg = _default_bg(W, H)
+    img = bg
     d = ImageDraw.Draw(img)
-    # 背景直向漸層：暗紅 → 近黑
-    top, mid, bot = (44, 6, 8), (20, 3, 4), (5, 1, 1)
-    for y in range(H):
-        t = y / (H - 1)
-        if t < 0.55:
-            k = t / 0.55
-            c = tuple(int(top[i] + (mid[i] - top[i]) * k) for i in range(3))
-        else:
-            k = (t - 0.55) / 0.45
-            c = tuple(int(mid[i] + (bot[i] - mid[i]) * k) for i in range(3))
-        d.line([(0, y), (W, y)], fill=c)
 
-    # 黑色圓角卡
-    d.rounded_rectangle((45, 38, W - 45, H - 38), radius=26, fill=(10, 10, 10))
+    # ── 第 2 層：Upper 深灰圓角卡（固定不換）──
+    m = 32
+    d.rounded_rectangle((m, m, W - m, H - m), radius=44, fill=CARD)
 
+    # ── 第 3 層：Content ──
     disp = str(getattr(target, "display_name", "") or getattr(target, "name", "") or "")[:32]
-    f_nick = _load_card_font(44, bold=True, cjk=bool(_CJK_RE.search(disp)))
-    f_label = _load_card_font(34)
-    f_label_b = _load_card_font(34, bold=True)
-    f_level = _load_card_font(58)
-    f_level_num = _load_card_font(128, bold=True)
+    f_nick = _load_card_font(42, bold=True, cjk=bool(_CJK_RE.search(disp)))
+    f_label = _load_card_font(36)
+    f_label_b = _load_card_font(36, bold=True)
+    f_level = _load_card_font(68)
+    f_level_num = _load_card_font(150, bold=True)
     f_xp = _load_card_font(36)
-    f_wm = _load_card_font(34, bold=True)
+    f_wm = _load_card_font(30, bold=True)
 
     # 暱稱（左上）
-    d.text((95, 72), disp, font=f_nick, fill=(255, 255, 255))
+    d.text((84, 74), disp, font=f_nick, fill=(255, 255, 255))
 
-    # Level 大字（同一基線）
-    d.text((112, 358), "Level", font=f_level, fill=SALMON, anchor="ls")
-    d.text((280, 358), str(lvl), font=f_level_num, fill=SALMON, anchor="ls")
+    # Level 大字（細+粗，同一基線）
+    ly = 402
+    d.text((84, ly), "Level", font=f_level, fill=SALMON, anchor="ls")
+    lw = d.textlength("Level", font=f_level)
+    d.text((84 + lw + 20, ly), str(lvl), font=f_level_num, fill=SALMON, anchor="ls")
 
-    # 進度條
-    bx0, by0, bx1, by1 = 80, 380, 880, 440
-    d.rounded_rectangle((bx0, by0, bx1, by1), radius=(by1 - by0) // 2, fill=TRACK)
+    # 進度條（灰軌 + 粉填，圓頭）
+    bx0, by0, bx1, by1 = 84, 468, 880, 534
+    rad = (by1 - by0) // 2
+    d.rounded_rectangle((bx0, by0, bx1, by1), radius=rad, fill=TRACK)
     pct = 0 if xp_needed <= 0 else max(0.0, min(1.0, xp / xp_needed))
     fw = int((bx1 - bx0) * pct)
     min_w = (by1 - by0)  #圓頭最小寬度
     if fw < min_w:
         fw = min_w
-    d.rounded_rectangle((bx0, by0, bx0 + fw, by1), radius=(by1 - by0) // 2, fill=SALMON)
+    d.rounded_rectangle((bx0, by0, bx0 + fw, by1), radius=rad, fill=SALMON)
 
-    # 右側統計（標籤、數值兩欄各自右對齊）
-    sx_label, sx_val = 800, 895
-    yy = 172
+    # XP（右對齊於進度條右端上方：目前值白、"/ need XP" 灰）
+    xp_tail = f" / {xp_needed} XP"
+    tw_tail = d.textlength(xp_tail, font=f_xp)
+    d.text((bx1, 446), xp_tail, font=f_xp, fill=GRAY, anchor="rs")
+    d.text((bx1 - tw_tail, 446), str(xp), font=f_xp, fill=(255, 255, 255), anchor="rs")
+
+    # 統計（Rank / 67 Times / 67 Rank，標籤與數值兩欄各自右對齊）
+    sx_label, sx_val = 780, 900
+    yy = 190
     for label, val in (("Rank", str(level_rank)), ("67 Times", str(count_67)), ("67 Rank", str(count_67_rank))):
         d.text((sx_label, yy), label, font=f_label, fill=(255, 255, 255), anchor="rs")
         d.text((sx_val, yy), val, font=f_label_b, fill=(255, 255, 255), anchor="rs")
-        yy += 50
-    d.text((845, yy + 8), f"{xp} / {xp_needed}", font=f_xp, fill=(255, 255, 255), anchor="rs")
-    d.text((895, yy + 8), "XP", font=f_xp, fill=GRAY, anchor="rs")
+        yy += 58
 
     # 圓形頭貼（右側）
-    ad = 280
-    ax, ay = W - 45 - 20 - ad, 105
+    ad = 320
+    acx, acy = 1075, 310
+    ax, ay = acx - ad // 2, acy - ad // 2
     try:
         av_bytes = await target.display_avatar.with_format("png").with_size(512).read()
         av = Image.open(_io.BytesIO(av_bytes)).convert("RGB").resize((ad, ad), Image.LANCZOS)
@@ -9752,15 +9775,10 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     except Exception as e:
         logger.warning(f"[等級卡] 頭貼載入失敗: {e}")
 
-    # 右下角 67 浮水印
-    cx, cy, r = 1060, 442, 22
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255), outline=RED, width=5)
-    d.text((cx, cy), "67", font=_load_card_font(24, bold=True), fill=RED, anchor="mm")
-    bot_name = str(getattr(bot.user, "name", "67") or "67")
-    disc = str(getattr(bot.user, "discriminator", "0") or "0")
-    if disc and disc != "0":
-        bot_name = f"{bot_name} #{disc}"
-    d.text((cx + r + 12, cy), bot_name, font=f_wm, fill=(255, 255, 255), anchor="lm")
+    # 右下角 67 浮水印（紅圈白底黑字，對應 67.png）
+    cx, cy, r = 1180, 566, 32
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255), outline=RED, width=7)
+    d.text((cx, cy - 1), "67", font=f_wm, fill=(17, 17, 17), anchor="mm")
 
     buf = _io.BytesIO()
     img.save(buf, format="PNG")
