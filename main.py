@@ -273,7 +273,7 @@ def turso_ensure_schema():
             guild_id TEXT, feature TEXT, enabled INTEGER DEFAULT 1,
             PRIMARY KEY (guild_id, feature))""",
         """CREATE TABLE IF NOT EXISTS paid_features (
-            guild_id TEXT, feature TEXT, PRIMARY KEY (guild_id, feature))""",
+            guild_id TEXT, feature TEXT, expires_at INTEGER DEFAULT 0, PRIMARY KEY (guild_id, feature))""",
         """CREATE TABLE IF NOT EXISTS guild_bot_profile (
             guild_id TEXT PRIMARY KEY,
             nick TEXT,
@@ -325,6 +325,14 @@ def turso_ensure_schema():
             id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL,
             keyword TEXT NOT NULL, mode TEXT DEFAULT 'reply',
             responses TEXT DEFAULT '[]', enabled INTEGER DEFAULT 1)""",
+        """CREATE TABLE IF NOT EXISTS coin_payments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL,
+            kind TEXT DEFAULT 'autoreply67_off', amount INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'pending', note TEXT DEFAULT '',
+            created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0)""",
+        """CREATE TABLE IF NOT EXISTS coin_prices (
+            guild_id TEXT PRIMARY KEY, price INTEGER DEFAULT 0,
+            claimers INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0)""",
         """CREATE TABLE IF NOT EXISTS warn_settings (
             guild_id TEXT PRIMARY KEY, dashboard_enabled INTEGER DEFAULT 1,
             reply_allowed INTEGER DEFAULT 1, reply_channel_id TEXT)""",
@@ -350,6 +358,7 @@ def turso_ensure_schema():
             "ALTER TABLE auto_reactions ADD COLUMN emojis TEXT DEFAULT '[]'",
             "ALTER TABLE auto_reactions ADD COLUMN blacklist TEXT DEFAULT '[]'",
             "ALTER TABLE auto_reactions ADD COLUMN position INTEGER DEFAULT 0",
+            "ALTER TABLE paid_features ADD COLUMN expires_at INTEGER DEFAULT 0",
         ):
             try:
                 turso_execute(_alter)
@@ -1879,24 +1888,30 @@ def schedule_settings_pull() -> None:
 _automute_meta_primed = None
 _autoreact_meta_primed = None
 _autoreplyr_meta_primed = None
+_coinpay_meta_primed = None
 
-_FASTPULL_SCOPES = ("auto_mute", "auto_reaction", "auto_reply_rules")
+_FASTPULL_SCOPES = ("auto_mute", "auto_reaction", "auto_reply_rules", "coin_payments")
 _FASTPULL_ONLY = {
     "auto_mute": ("mutes", "feature_toggles"),
     "auto_reaction": ("auto_reactions",),
-    "auto_reply_rules": ("auto_replies",),
+    "auto_reply_rules": ("auto_replies", "feature_toggles", "paid_features"),
+    "coin_payments": (),
 }
 
 def check_dashboard_fast_changes() -> None:
     """官網儲存 Auto Mute / Auto Reaction / Auto Reply 規則時會 UPSERT sync_meta(scope=..., source="dashboard")。
     fast loop 每 TURSO_FASTPULL_SEC 秒看一眼這張小表，哪個 scope 的 updated_at 有變
     才拉對應的表，不用等 120 秒循環。"""
-    global _automute_meta_primed, _autoreact_meta_primed, _autoreplyr_meta_primed
+    global _automute_meta_primed, _autoreact_meta_primed, _autoreplyr_meta_primed, _coinpay_meta_primed
     if not turso_enabled():
         return
+    try:
+        _reenable_expired_autoreply67()
+    except Exception:
+        pass
     rows = _turso_select_rows(
         "SELECT scope, guild_id, updated_at FROM sync_meta "
-        "WHERE scope IN ('auto_mute', 'auto_reaction', 'auto_reply_rules') AND source = 'dashboard'"
+        "WHERE scope IN ('auto_mute', 'auto_reaction', 'auto_reply_rules', 'coin_payments') AND source = 'dashboard'"
     )
     if rows is None:
         return
@@ -1912,6 +1927,7 @@ def check_dashboard_fast_changes() -> None:
         "auto_mute": _automute_meta_primed,
         "auto_reaction": _autoreact_meta_primed,
         "auto_reply_rules": _autoreplyr_meta_primed,
+        "coin_payments": _coinpay_meta_primed,
     }
     for scope in _FASTPULL_SCOPES:
         cur = fresh[scope]
@@ -1926,6 +1942,14 @@ def check_dashboard_fast_changes() -> None:
         # auto_mute → mutes + feature_toggles（pull 內會背景排 AutoMod resync）
         # auto_reaction → auto_reactions（反應器直接讀本地表，不用 resync）
         # auto_reply_rules → auto_replies（回覆器直接讀本地表，不用 resync）
+        if scope == "coin_payments":
+            # 扣款佇列：直接處理 pending 請求（不走 pull_settings）
+            try:
+                _process_coin_payments()
+                states[scope] = cur
+            except Exception as e:
+                logger.warning(f"[Turso] coin_payments process: {e}")
+            continue
         only = _FASTPULL_ONLY[scope]
         # lock 被佔住回 False，下輪重試。
         if pull_settings_from_turso(only_tables=only):
@@ -1934,7 +1958,184 @@ def check_dashboard_fast_changes() -> None:
     _automute_meta_primed = states["auto_mute"]
     _autoreact_meta_primed = states["auto_reaction"]
     _autoreplyr_meta_primed = states["auto_reply_rules"]
+    _coinpay_meta_primed = states["coin_payments"]
 
+
+# ---------- 內建 67 回覆關閉收費：Server Coin 每月集資制 ----------
+# 價格 = 12 × max(3, 近 30 日有 /daily 領取的人數)；付一次有效 30 天，到期自動恢復開啟。
+# 流程：官網寫 coin_payments(status='pending') + sync_meta(scope='coin_payments')
+#       → fastpull 呼叫 _process_coin_payments() → 全服集資扣款 → 回寫狀態給官網。
+AUTOREPLY67_OFF_KIND = "autoreply67_off"
+AUTOREPLY67_OFF_FEATURE = "autoreply67_off"
+
+def _autoreply67_month_price(claimers: int) -> int:
+    try:
+        c = int(claimers)
+    except Exception:
+        c = 0
+    return 12 * max(3, c)
+
+def _economy_claimers_30d(gid: str) -> int:
+    """近 30 日有領 /daily 的人數（last_daily 是 UTC+8 的 YYYY-MM-DD 字串）。"""
+    try:
+        tz = datetime.timezone(datetime.timedelta(hours=8))
+        cutoff = (datetime.datetime.now(tz) - datetime.timedelta(days=30)).strftime("%Y-%m-%d")
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT COUNT(DISTINCT user_id) FROM economy WHERE guild_id = ? AND last_daily >= ?",
+            (str(gid), cutoff),
+        )
+        row = cur.fetchone()
+        conn.close()
+        return int(row[0] or 0) if row else 0
+    except Exception:
+        return 0
+
+def _coinprice_upsert_turso(gid: str, price: int, claimers: int) -> None:
+    try:
+        turso_execute(
+            "INSERT INTO coin_prices (guild_id, price, claimers, updated_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(guild_id) DO UPDATE SET price = excluded.price, claimers = excluded.claimers, "
+            "updated_at = excluded.updated_at",
+            (str(gid), int(price), int(claimers), int(time.time())),
+        )
+    except Exception as e:
+        logger.warning(f"[Turso] coin_prices upsert {gid}: {e}")
+
+def _refresh_coin_prices() -> None:
+    """120 秒循環用：把每個伺服器的當月價格寫進 Turso 給官網顯示。"""
+    if not turso_enabled():
+        return
+    try:
+        for guild in list(bot.guilds):
+            gid = str(guild.id)
+            claimers = _economy_claimers_30d(gid)
+            _coinprice_upsert_turso(gid, _autoreply67_month_price(claimers), claimers)
+    except Exception as e:
+        logger.warning(f"[Turso] refresh_coin_prices: {e}")
+
+def _reenable_expired_autoreply67() -> None:
+    """付費關閉 67 回覆到期 → 自動恢復開啟（本機 + Turso）。"""
+    try:
+        now_ts = int(time.time())
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT guild_id FROM paid_features WHERE feature = ? AND expires_at > 0 AND expires_at < ?",
+            (AUTOREPLY67_OFF_FEATURE, now_ts),
+        )
+        rows = cur.fetchall()
+        if not rows:
+            conn.close()
+            return
+        for (gid,) in rows:
+            cur.execute(
+                "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'autoreply67', 1) "
+                "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = 1",
+                (str(gid),),
+            )
+            cur.execute(
+                "DELETE FROM paid_features WHERE guild_id = ? AND feature = ?",
+                (str(gid), AUTOREPLY67_OFF_FEATURE),
+            )
+            try:
+                turso_execute(
+                    "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'autoreply67', 1) "
+                    "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = 1",
+                    (str(gid),),
+                )
+                turso_execute(
+                    "DELETE FROM paid_features WHERE guild_id = ? AND feature = ?",
+                    (str(gid), AUTOREPLY67_OFF_FEATURE),
+                )
+            except Exception as e:
+                logger.warning(f"[Turso] autoreply67 expiry sync {gid}: {e}")
+            logger.info(f"[Paid] autoreply67_off expired → re-enabled for guild {gid}")
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.warning(f"[Paid] reenable_expired_autoreply67: {e}")
+
+def _process_coin_payments() -> None:
+    """官網請求關閉內建 67 回覆：讀 coin_payments(pending) → 全服集資扣款 → 回寫結果。"""
+    if not turso_enabled():
+        return
+    rows = _turso_select_rows(
+        "SELECT id, guild_id, kind FROM coin_payments WHERE status = 'pending' ORDER BY id ASC LIMIT 20"
+    )
+    if not rows:
+        return
+    for r in rows:
+        vals = _turso_row_get(r, ["id", "guild_id", "kind"])
+        if len(vals) != 3:
+            continue
+        pid, gid, kind = vals[0], str(vals[1]), str(vals[2])
+        if str(kind) != AUTOREPLY67_OFF_KIND:
+            continue
+        claimers = _economy_claimers_30d(gid)
+        price = _autoreply67_month_price(claimers)
+        total = servercoin_total(gid)
+        if total < price:
+            try:
+                turso_execute(
+                    "UPDATE coin_payments SET status = 'insufficient', amount = ?, note = ?, updated_at = ? WHERE id = ?",
+                    (price, "need %d, have %d" % (price, total), int(time.time()), pid),
+                )
+            except Exception as e:
+                logger.warning(f"[Paid] coin_payments insufficient writeback {pid}: {e}")
+            continue
+        # 全服集資：從 server_coins 最多的成員開始扣，扣滿 price 為止
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        try:
+            cur.execute(
+                "SELECT user_id, server_coins FROM economy WHERE guild_id = ? AND server_coins > 0 ORDER BY server_coins DESC",
+                (gid,),
+            )
+            remaining = int(price)
+            for uid, sc in cur.fetchall():
+                if remaining <= 0:
+                    break
+                take = min(int(sc), remaining)
+                cur.execute(
+                    "UPDATE economy SET server_coins = server_coins - ? WHERE guild_id = ? AND user_id = ?",
+                    (take, gid, uid),
+                )
+                remaining -= take
+            expires = int(time.time()) + 30 * 86400
+            cur.execute(
+                "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'autoreply67', 0) "
+                "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = 0",
+                (gid,),
+            )
+            cur.execute(
+                "INSERT INTO paid_features (guild_id, feature, expires_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(guild_id, feature) DO UPDATE SET expires_at = excluded.expires_at",
+                (gid, AUTOREPLY67_OFF_FEATURE, expires),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        try:
+            turso_execute(
+                "UPDATE coin_payments SET status = 'paid', amount = ?, note = 'valid 30 days', updated_at = ? WHERE id = ?",
+                (price, int(time.time()), pid),
+            )
+            turso_execute(
+                "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'autoreply67', 0) "
+                "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = 0",
+                (gid,),
+            )
+            turso_execute(
+                "INSERT INTO paid_features (guild_id, feature, expires_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(guild_id, feature) DO UPDATE SET expires_at = excluded.expires_at",
+                (gid, AUTOREPLY67_OFF_FEATURE, expires),
+            )
+            _coinprice_upsert_turso(gid, price, claimers)
+        except Exception as e:
+            logger.warning(f"[Paid] coin_payments paid writeback {pid}: {e}")
+        logger.info(f"[Paid] guild {gid} paid {price} server coins → autoreply67 off for 30 days")
 
 # =================================================================
 # 🤖 AI 用戶端初始化 (保留 Gemini 直連與 Groq 備援設定)
@@ -3861,9 +4062,11 @@ def init_db():
         CREATE TABLE IF NOT EXISTS paid_features (
             guild_id TEXT,
             feature TEXT,
+            expires_at INTEGER DEFAULT 0,
             PRIMARY KEY (guild_id, feature)
         )
     """)
+    ensure_column(cursor, "paid_features", "expires_at", "INTEGER DEFAULT 0")
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS guild_bot_profile (
             guild_id TEXT PRIMARY KEY,
@@ -6394,6 +6597,11 @@ class SixSevenBot(commands.Bot):
             await asyncio.to_thread(pull_settings_from_turso)
         except Exception as e:
             logger.warning(f"[Turso] settings pull: {e}")
+        # 內建 67 關閉價格 → Turso 給官網顯示
+        try:
+            await asyncio.to_thread(_refresh_coin_prices)
+        except Exception as e:
+            logger.warning(f"[Turso] coin prices refresh: {e}")
         # Auto-ban：dashboard 開／換頻道 → 貼說明卡
         try:
             jobs = await asyncio.to_thread(pull_auto_ban_from_turso)
