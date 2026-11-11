@@ -105,8 +105,9 @@ def _get_turso():
 TURSO_SETTINGS_TABLES = (
     "feature_toggles",
     "paid_features",
-    "welcome",
-    "welcome_roles",
+    # welcome / welcome_roles 改走 push_welcome_guild_to_turso / pull_welcome_from_turso 專用同步；
+    # 放在這裡會讓「任何其他 /settings 寫入」順手把本地（可能較舊）的 welcome 整列推上 Turso，
+    # 蓋掉官網較新的編輯（整表刪蓋的殘餘 race）。
     # levelup / level_roles 改走 push_level_guild / pull_level，勿整表 DELETE
     "streaks_settings",
     "streaks_roles",
@@ -3493,7 +3494,7 @@ async def _stream_once(
     client,
     kwargs: dict,
     first_token_timeout: float,
-    total_timeout: float = 90.0,
+    total_timeout: float = 240.0,
 ):
     """
     串流請求。
@@ -3519,7 +3520,7 @@ async def _stream_once(
             if not got_progress:
                 limit = first_token_timeout - elapsed
             else:
-                limit = min(20.0, total_timeout - elapsed)
+                limit = min(45.0, total_timeout - elapsed)
             if limit <= 0:
                 raise TimeoutError(
                     f"no progress within {first_token_timeout:.0f}s"
@@ -3614,7 +3615,7 @@ async def run_agent_completion(
     channel：供 ask_user 發送確認問題（訊息頻道）。
     """
     if max_tokens is None:
-        max_tokens = 800
+        max_tokens = 2000
 
     base_kwargs = {
         "model": model,
@@ -3666,7 +3667,7 @@ async def run_agent_completion(
                 if is_nv_family:
                     return await _stream_once(client, kw2, first_token_timeout)
                 resp = await asyncio.wait_for(
-                    client.chat.completions.create(**kw2), timeout=30
+                    client.chat.completions.create(**kw2), timeout=45
                 )
                 msg = resp.choices[0].message
                 calls = [
@@ -4805,7 +4806,7 @@ class AIFollowupButton(ui.Button):
                 guild,
                 author,
                 use_tools=False,
-                max_tokens=800,
+                max_tokens=2000,
             )
             if not ai_reply:
                 await interaction.followup.send("❌ Empty reply.", ephemeral=True)
@@ -6942,10 +6943,17 @@ class WelcomeGoodbyeModal(ui.Modal, title="Set Welcome Message"):
     async def on_submit(self, interaction: discord.Interaction):
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
         # 🎯 保留現有 channel_id 不動，只更新文字內容；沒設過頻道就存 None，等使用者用下拉選單設定
-        cursor.execute(
-            "INSERT OR REPLACE INTO welcome (guild_id, channel_id, w_title, w_desc, g_title, g_desc) VALUES (?, ?, ?, ?, ?, ?)",
-            (str(interaction.guild_id), self.existing_cid, self.w_title.value, self.w_desc.value, self.g_title.value, self.g_desc.value)
-        )
+        # 帶上 updated_at（地表沒這欄就退回舊寫法），避免 pull_welcome 因本地時間戳被清成 0 而回滾
+        try:
+            cursor.execute(
+                "INSERT OR REPLACE INTO welcome (guild_id, channel_id, w_title, w_desc, g_title, g_desc, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (str(interaction.guild_id), self.existing_cid, self.w_title.value, self.w_desc.value, self.g_title.value, self.g_desc.value, int(time.time() * 1000))
+            )
+        except sqlite3.OperationalError:
+            cursor.execute(
+                "INSERT OR REPLACE INTO welcome (guild_id, channel_id, w_title, w_desc, g_title, g_desc) VALUES (?, ?, ?, ?, ?, ?)",
+                (str(interaction.guild_id), self.existing_cid, self.w_title.value, self.w_desc.value, self.g_title.value, self.g_desc.value)
+            )
         conn.commit(); conn.close()
         schedule_welcome_push(interaction.guild_id)
         w_t = parse_placeholders(self.w_title.value, interaction.user, interaction.guild)
@@ -13402,7 +13410,7 @@ async def on_message(message: discord.Message):
                                 message.guild,
                                 message.author,
                                 use_tools,
-                                max_tokens=800,
+                                max_tokens=2000,
                                 first_token_timeout=per_model_timeout,
                                 channel=message.channel,
                             )
@@ -13474,6 +13482,7 @@ async def on_message(message: discord.Message):
                                 message.guild,
                                 message.author,
                                 use_tools,
+                                max_tokens=2000,
                                 # 不要再傳 enable_google_search；相容端點無效
                                 channel=message.channel,
                             )
@@ -13525,7 +13534,7 @@ async def on_message(message: discord.Message):
                                 message.guild,
                                 message.author,
                                 use_tools,
-                                max_tokens=800,
+                                max_tokens=2000,
                                 first_token_timeout=per_model_timeout,
                                 channel=message.channel,
                             )
@@ -13567,8 +13576,8 @@ async def on_message(message: discord.Message):
                     )
                     return
 
-                if used_provider == "groq" and len(ai_reply) > 1400:
-                    ai_reply = ai_reply[:1397] + "..."
+                if used_provider == "groq" and len(ai_reply) > 1900:
+                    ai_reply = ai_reply[:1897] + "..."
 
                 followup_labels = []
                 if ai_reply:
