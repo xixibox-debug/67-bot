@@ -242,7 +242,7 @@ document.getElementById("editDone").onclick=saveEdit;
 function handleBuiltinToggle(el){
   if(el.checked){builtinEnabled=1;render();postBuiltin({builtin_on:1}).then(ok=>{if(!ok){builtinEnabled=0;render();}});return;}
   document.getElementById("offPrice").textContent=price>0?price:"?";
-  document.getElementById("offBody").textContent="Cost: "+(price>0?price:"?")+" server coins, pooled from this server's coins (12 × max(3, "+claimers+" claimers in the last 30 days)). Paid once = valid 30 days, then it turns back on automatically. The bot deducts from members with the most coins first.";
+  document.getElementById("offBody").textContent="Cost: "+(price>0?price:"?")+" server coins this month (12 × max(3, "+claimers+" claimers in the last 30 days)). Server Coins belong to the server, not to any member. Paid once = valid 30 days, then it turns back on automatically. The amount is deducted from the server's coin wallet.";
   openModal("offModal");el.checked=true;
 }
 document.getElementById("offCancel").onclick=()=>{closeModal("offModal");render();};

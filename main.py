@@ -2123,33 +2123,20 @@ def _process_coin_payments() -> None:
             except Exception as e:
                 logger.warning(f"[Paid] coin_payments insufficient writeback {pid}: {e}")
             continue
-        # 全服集資：從 server_coins 最多的成員開始扣，扣滿 price 為止
+        # 從伺服器錢包扣款（Server Coin 屬於伺服器，不屬於個人）
+        if not servercoin_deduct(gid, int(price)):
+            # 理論上不會發生（total 已檢查過）；保險起見記 insufficient
+            try:
+                turso_execute(
+                    "UPDATE coin_payments SET status = 'insufficient', amount = ?, note = 'race: balance changed', updated_at = ? WHERE id = ?",
+                    (price, int(time.time()), pid),
+                )
+            except Exception as e:
+                logger.warning(f"[Paid] coin_payments race writeback {pid}: {e}")
+            continue
         conn = sqlite3.connect(DB_PATH)
         cur = conn.cursor()
         try:
-            cur.execute(
-                "SELECT user_id, server_coins FROM economy WHERE guild_id = ? AND server_coins > 0 ORDER BY server_coins DESC",
-                (gid,),
-            )
-            remaining = int(price)
-            for uid, sc in cur.fetchall():
-                if remaining <= 0:
-                    break
-                take = min(int(sc), remaining)
-                cur.execute(
-                    "UPDATE economy SET server_coins = server_coins - ? WHERE guild_id = ? AND user_id = ?",
-                    (take, gid, uid),
-                )
-                remaining -= take
-            if remaining > 0:
-                # 成員扣完不足 → 從官方調整池補扣
-                cur.execute("SELECT COALESCE(extra, 0) FROM servercoin_pool WHERE guild_id = ?", (gid,))
-                prow = cur.fetchone()
-                pool_extra = int(prow[0] or 0) if prow else 0
-                take = min(max(0, pool_extra), remaining)
-                if take > 0:
-                    cur.execute("UPDATE servercoin_pool SET extra = extra - ? WHERE guild_id = ?", (take, gid))
-                    remaining -= take
             expires = int(time.time()) + 30 * 86400
             cur.execute(
                 "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'autoreply67', 0) "
@@ -4075,14 +4062,27 @@ def init_db():
         cursor.execute("ALTER TABLE economy ADD COLUMN server_coins INTEGER DEFAULT 0")
         conn.commit()
 
-    # 🪙 官方調整池／unlimited 旗標（/owner addservercoin、/owner setservercoin 用）
+    # 🪙 伺服器錢包（Server Coin 屬於伺服器，不屬於個人；/owner addservercoin、/owner setservercoin 用）
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS servercoin_pool (
             guild_id TEXT PRIMARY KEY,
-            extra INTEGER DEFAULT 0,
+            coins INTEGER DEFAULT 0,
             unlimited INTEGER DEFAULT 0
         )
     """)
+    # 舊 schema（extra）→ coins；沒有舊值時由成員 server_coins 總和遷移（每日領取 +1 全屬於伺服器）
+    cursor.execute("PRAGMA table_info(servercoin_pool)")
+    scp_cols = {c[1] for c in cursor.fetchall()}
+    if "coins" not in scp_cols:
+        cursor.execute("ALTER TABLE servercoin_pool ADD COLUMN coins INTEGER DEFAULT 0")
+        if "extra" in scp_cols:
+            cursor.execute("UPDATE servercoin_pool SET coins = COALESCE(extra, 0)")
+        else:
+            cursor.execute(
+                "UPDATE servercoin_pool SET coins = "
+                "(SELECT COALESCE(SUM(e.server_coins), 0) FROM economy e WHERE e.guild_id = servercoin_pool.guild_id)"
+            )
+        conn.commit()
         
     # 🎯 新增：建立等級身分組獎勵配置表
     cursor.execute("""
@@ -9991,25 +9991,34 @@ def SC(interaction: discord.Interaction, key: str, **kwargs) -> str:
     return text.format(**kwargs)
 
 
-def servercoin_total(guild_id: str) -> int:
-    """本機 economy：該服所有人的 server_coins 加總（＋官方調整池）。"""
+def servercoin_ensure(guild_id: str) -> None:
+    """確保該服有錢包列；首次建立時由成員 server_coins 總和遷移（舊資料全屬於伺服器）。"""
     conn = db_connect()
     cur = conn.cursor()
-    cur.execute(
-        "SELECT COALESCE(SUM(server_coins), 0) FROM economy WHERE guild_id = ?",
-        (str(guild_id),),
-    )
+    cur.execute("SELECT 1 FROM servercoin_pool WHERE guild_id = ?", (str(guild_id),))
+    if cur.fetchone():
+        conn.close()
+        return
+    cur.execute("SELECT COALESCE(SUM(server_coins), 0) FROM economy WHERE guild_id = ?", (str(guild_id),))
     row = cur.fetchone()
-    total = int(row[0] or 0) if row else 0
-    try:
-        cur.execute("SELECT COALESCE(extra, 0) FROM servercoin_pool WHERE guild_id = ?", (str(guild_id),))
-        prow = cur.fetchone()
-        if prow:
-            total += int(prow[0] or 0)
-    except Exception:
-        pass
+    coins = int(row[0] or 0) if row else 0
+    cur.execute(
+        "INSERT INTO servercoin_pool (guild_id, coins, unlimited) VALUES (?, ?, 0) "
+        "ON CONFLICT(guild_id) DO NOTHING",
+        (str(guild_id), max(0, coins)),
+    )
+    conn.commit()
     conn.close()
-    return max(0, total)
+
+def servercoin_total(guild_id: str) -> int:
+    """該服的 Server Coin 錢包餘額（屬於伺服器，不屬於個人）。"""
+    servercoin_ensure(guild_id)
+    conn = db_connect()
+    cur = conn.cursor()
+    cur.execute("SELECT COALESCE(coins, 0) FROM servercoin_pool WHERE guild_id = ?", (str(guild_id),))
+    row = cur.fetchone()
+    conn.close()
+    return max(0, int(row[0] or 0)) if row else 0
 
 def servercoin_is_unlimited(guild_id: str) -> bool:
     """該服是否被官方設為 Server Coin 無上限。"""
@@ -10024,37 +10033,33 @@ def servercoin_is_unlimited(guild_id: str) -> bool:
     finally:
         conn.close()
 
-def servercoin_adjust_extra(guild_id: str, delta: int) -> int:
-    """官方調整池 += delta（可負），回傳新的 extra。"""
+def servercoin_add(guild_id: str, delta: int) -> int:
+    """錢包 += delta（可負＝扣，地板 0），回傳新餘額。"""
+    servercoin_ensure(guild_id)
     conn = db_connect()
     cur = conn.cursor()
     cur.execute(
-        "INSERT INTO servercoin_pool (guild_id, extra, unlimited) VALUES (?, ?, 0) "
-        "ON CONFLICT(guild_id) DO UPDATE SET extra = COALESCE(extra, 0) + ?",
-        (str(guild_id), int(delta), int(delta)),
+        "UPDATE servercoin_pool SET coins = MAX(0, COALESCE(coins, 0) + ?) WHERE guild_id = ?",
+        (int(delta), str(guild_id)),
     )
-    cur.execute("SELECT extra FROM servercoin_pool WHERE guild_id = ?", (str(guild_id),))
+    cur.execute("SELECT COALESCE(coins, 0) FROM servercoin_pool WHERE guild_id = ?", (str(guild_id),))
     row = cur.fetchone()
     conn.commit()
     conn.close()
     return int(row[0] or 0) if row else 0
 
-def servercoin_set_total(guild_id: str, target: int) -> tuple[int, int]:
-    """把總量設成 target：extra = target - 成員持有總和（同時清除 unlimited）。回傳 (extra, members_sum)。"""
+def servercoin_set_total(guild_id: str, target: int) -> int:
+    """直接設定錢包餘額（同時解除 unlimited），回傳新餘額。"""
     conn = db_connect()
     cur = conn.cursor()
-    cur.execute("SELECT COALESCE(SUM(server_coins), 0) FROM economy WHERE guild_id = ?", (str(guild_id),))
-    row = cur.fetchone()
-    members = int(row[0] or 0) if row else 0
-    extra = int(target) - members
     cur.execute(
-        "INSERT INTO servercoin_pool (guild_id, extra, unlimited) VALUES (?, ?, 0) "
-        "ON CONFLICT(guild_id) DO UPDATE SET extra = ?, unlimited = 0",
-        (str(guild_id), extra, extra),
+        "INSERT INTO servercoin_pool (guild_id, coins, unlimited) VALUES (?, ?, 0) "
+        "ON CONFLICT(guild_id) DO UPDATE SET coins = ?, unlimited = 0",
+        (str(guild_id), int(target), int(target)),
     )
     conn.commit()
     conn.close()
-    return extra, members
+    return max(0, int(target))
 
 def servercoin_set_unlimited(guild_id: str, on: bool) -> None:
     """設定／解除該服的 Server Coin 無上限旗標。"""
@@ -10062,12 +10067,28 @@ def servercoin_set_unlimited(guild_id: str, on: bool) -> None:
     cur = conn.cursor()
     flag = 1 if on else 0
     cur.execute(
-        "INSERT INTO servercoin_pool (guild_id, extra, unlimited) VALUES (?, 0, ?) "
+        "INSERT INTO servercoin_pool (guild_id, coins, unlimited) VALUES (?, 0, ?) "
         "ON CONFLICT(guild_id) DO UPDATE SET unlimited = ?",
         (str(guild_id), flag, flag),
     )
     conn.commit()
     conn.close()
+
+def servercoin_deduct(guild_id: str, amount: int) -> bool:
+    """從錢包扣款；餘額不足回 False（不扣）。"""
+    servercoin_ensure(guild_id)
+    conn = db_connect()
+    cur = conn.cursor()
+    cur.execute("SELECT COALESCE(coins, 0) FROM servercoin_pool WHERE guild_id = ?", (str(guild_id),))
+    row = cur.fetchone()
+    coins = int(row[0] or 0) if row else 0
+    if coins < int(amount):
+        conn.close()
+        return False
+    cur.execute("UPDATE servercoin_pool SET coins = coins - ? WHERE guild_id = ?", (int(amount), str(guild_id)))
+    conn.commit()
+    conn.close()
+    return True
 
 
 AUTOMUTE_TEXT = {
@@ -10222,8 +10243,9 @@ async def ecodaily(interaction: discord.Interaction):
         last_work=last_work,
         last_pay=last_pay,
         last_rob=last_rob,
-        server_coins=server_coins + 1,
+        server_coins=server_coins,  # 🪙 Server Coin 屬於伺服器：個人欄位不再累加
     )
+    servercoin_add(gid, 1)  # 🪙 每日領取 = 伺服器錢包 +1
 
     view = eco_view(
         eco_card(
@@ -11516,20 +11538,19 @@ async def owner_addservercoin(
                 _t(interaction, "❌ Pass a Guild ID or use this in a server.", "❌ 請填伺服器 ID，或在伺服器內使用。"), ephemeral=True
             )
         gid = str(interaction.guild.id)
-    new_extra = servercoin_adjust_extra(gid, int(amount))
-    total = servercoin_total(gid)
+    new_total = servercoin_add(gid, int(amount))
     unlimited = servercoin_is_unlimited(gid)
     await interaction.response.send_message(
         _t(
             interaction,
             (
                 f"🪙 {'Added' if amount >= 0 else 'Deducted'} **{abs(int(amount))}** server coins "
-                f"{'to' if amount >= 0 else 'from'} guild `{gid}` "
-                f"(adjustment pool {new_extra}). Total is now **{'∞ (unlimited)' if unlimited else total}**."
+                f"{'to' if amount >= 0 else 'from'} guild `{gid}`. "
+                f"Wallet is now **{'∞ (unlimited)' if unlimited else new_total}**."
             ),
             (
-                f"🪙 已{'灌入' if amount >= 0 else '砍掉'}伺服器 `{gid}` **{abs(int(amount))}** 枚 Server Coin"
-                f"（調整池 {new_extra}）。目前總量：**{'∞（無上限）' if unlimited else total}**。"
+                f"🪙 已{'灌入' if amount >= 0 else '砍掉'}伺服器 `{gid}` **{abs(int(amount))}** 枚 Server Coin。"
+                f"錢包餘額：**{'∞（無上限）' if unlimited else new_total}**。"
             ),
         ),
         ephemeral=True,
@@ -11592,13 +11613,12 @@ async def owner_setservercoin(
         return await interaction.response.send_message(
             _t(interaction, "❌ amount must be an integer or `unlimited`.", "❌ 數量必須是整數或 `unlimited`。"), ephemeral=True
         )
-    extra, members = servercoin_set_total(gid, target)
-    total = servercoin_total(gid)
+    new_total = servercoin_set_total(gid, target)
     await interaction.response.send_message(
         _t(
             interaction,
-            f"🪙 Set guild `{gid}` server coins to **{target}** (members hold {members}, adjustment pool {extra}, total now {total}).",
-            f"🪙 已將伺服器 `{gid}` 的 Server Coin 設為 **{target}**（成員持有 {members}，調整池 {extra}，目前總量 {total}）。",
+            f"🪙 Set guild `{gid}` server coins to **{target}**. Wallet is now **{new_total}**.",
+            f"🪙 已將伺服器 `{gid}` 的 Server Coin 設為 **{target}**。錢包餘額：**{new_total}**。",
         ),
         ephemeral=True,
     )
