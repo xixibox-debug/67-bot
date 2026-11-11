@@ -65,7 +65,9 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .confirm-balance b{color:#fff;font-size:1rem}
 .confirm-balance.low b{color:#ff9aaa}
 .tx-list{display:flex;flex-direction:column;gap:6px;margin-bottom:14px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#0e1014}
-.tx-row{display:flex;justify-content:space-between;gap:10px;font-size:.8rem;color:var(--muted)}
+.tx-row{display:grid;grid-template-columns:1fr 78px 92px;gap:8px;align-items:center;font-size:.8rem;color:var(--muted)}
+.tx-row span:nth-child(2){text-align:right}
+.tx-row span:nth-child(3){text-align:right}
 .tx-row .tx-paid{color:#7ddb9a}.tx-row .tx-insufficient{color:#ff9aaa}.tx-row .tx-pending{color:#e8c268}
 .tx-empty{font-size:.8rem;color:var(--muted)}
 .modal-root{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:20px 16px;visibility:hidden;pointer-events:none;transition:visibility 0s linear .24s}
@@ -140,7 +142,7 @@ body.modal-open{overflow:hidden}
       <div class="section-head">
         <div>
           <h2 class="sched-title"><span class="material-symbols-outlined" aria-hidden="true">forum</span>Rules</h2>
-          <p class="sec-desc">When a message contains the keyword, the bot picks one response by weight and either replies to it or just sends the message. The built-in “67” rule is always on top — turning it off costs server coins.</p>
+          <p class="sec-desc">Reply a random content automatically when a message contains the keyword.</p>
         </div>
         <button type="button" class="add-toggle" id="btnAdd" aria-label="Add rule"><span class="material-symbols-outlined" aria-hidden="true">add</span></button>
       </div>
@@ -219,7 +221,7 @@ function render(){
   const list=document.getElementById("list");list.innerHTML="";
   /* 內建 67（第一則，不可編輯不可刪） */
   const b=document.createElement("div");b.className="item"+(builtinEnabled?"":" is-off");
-  b.innerHTML='<div class="item-body"><div class="item-meta"><span class="mode-badge mode-builtin">Built-in</span><span class="mode-badge mode-reply">Reply</span></div>'+(paymentPending()?'<div class="pending-note">Payment pending…</div>':"")+'</div><div class="item-actions"><label class="sys-switch'+(paymentPending()?" locked":"")+'" title="Turn off costs server coins"><input type="checkbox" id="builtinToggle" '+(builtinEnabled?"checked":"")+" "+(paymentPending()?"disabled":"")+"/><span class=\"track\"></span></label></div>";
+  b.innerHTML='<div class="item-body"><div class="item-msg">67</div><div class="item-meta"><span class="mode-badge mode-builtin">Built-in</span><span class="mode-badge mode-reply">Reply</span></div>'+(paymentPending()?'<div class="pending-note">Payment pending…</div>':"")+'</div><div class="item-actions"><label class="sys-switch'+(paymentPending()?" locked":"")+'" title="Turn off costs server coins"><input type="checkbox" id="builtinToggle" '+(builtinEnabled?"checked":"")+" "+(paymentPending()?"disabled":"")+"/><span class=\"track\"></span></label></div>";
   list.appendChild(b);
   if(!items.length){list.insertAdjacentHTML("beforeend",'<p class="empty">No custom rules yet</p>');}
   else items.forEach((r,i)=>{
@@ -266,11 +268,11 @@ function openOffModal(){
   const active=paidActive();
   document.getElementById("offPrice").textContent=active?"0":(price>0?price:"?");
   const bal=document.getElementById("offBalance");
-  bal.innerHTML="<span>Server wallet</span><b>"+balance+" coins</b>";
-  bal.classList.toggle("low",!active&&balance<price);
+  bal.innerHTML="<span>Server wallet</span><b>"+(balance<0?"Unlimited":balance+" coins")+"</b>";
+  bal.classList.toggle("low",!active&&balance>=0&&balance<price);
   document.getElementById("offBody").textContent=active
     ?"Already paid until "+fmtDate(paidUntil)+" — turning it off again within this period is free."
-    :"Cost: "+(price>0?price:"?")+" server coins for 30 days (12 × max(3, "+claimers+" claimers in the last 30 days)). Server Coins belong to the server, not to any member — the amount is deducted from the server's coin wallet. After 30 days it turns back on automatically.";
+    :"Cost: "+(price>0?price:"?")+" server coins for 30 days (12 × max(3, "+claimers+" claimers in the last 30 days)). Server Coins belong to the server, not to any member; the amount is deducted from the server's coin wallet. After 30 days it turns back on automatically.";
   renderHistory();
   document.getElementById("offConfirm").textContent=active?"Turn off":"Pay & turn off";
   openModal("offModal");
