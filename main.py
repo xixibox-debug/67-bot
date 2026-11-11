@@ -2013,7 +2013,7 @@ def _refresh_coin_prices() -> None:
         for guild in list(bot.guilds):
             gid = str(guild.id)
             claimers = _economy_claimers_30d(gid)
-            _coinprice_upsert_turso(gid, _autoreply67_month_price(claimers), claimers, servercoin_total(gid))
+            _coinprice_upsert_turso(gid, _autoreply67_month_price(claimers), claimers, servercoin_display(gid))
     except Exception as e:
         logger.warning(f"[Turso] refresh_coin_prices: {e}")
 
@@ -2205,7 +2205,7 @@ def _process_coin_payments() -> None:
                 "ON CONFLICT(guild_id, feature) DO UPDATE SET expires_at = excluded.expires_at",
                 (gid, AUTOREPLY67_OFF_FEATURE, expires),
             )
-            _coinprice_upsert_turso(gid, price, claimers, servercoin_total(gid))
+            _coinprice_upsert_turso(gid, price, claimers, servercoin_display(gid))
         except Exception as e:
             logger.warning(f"[Paid] coin_payments paid writeback {pid}: {e}")
         logger.info(f"[Paid] guild {gid} paid {price} server coins → autoreply67 off for 30 days")
@@ -10071,6 +10071,12 @@ def servercoin_is_unlimited(guild_id: str) -> bool:
         return False
     finally:
         conn.close()
+
+def servercoin_display(guild_id: str) -> int:
+    """寫給官網顯示的餘額：unlimited 用 -1 哨兵值，其餘同 servercoin_total。"""
+    if servercoin_is_unlimited(guild_id):
+        return -1
+    return servercoin_total(guild_id)
 
 def servercoin_add(guild_id: str, delta: int) -> int:
     """錢包 += delta（可負＝扣，地板 0），回傳新餘額。"""
