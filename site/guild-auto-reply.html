@@ -204,11 +204,11 @@ const params=new URLSearchParams(location.search);
 const guildId=params.get("id")||"";
 const guildName=params.get("name")||"Server";
 const guildIcon=params.get("icon")||"";
-let items=[];let savedItems=[];let builtinEnabled=1;let price=0;let claimers=0;let balance=0;let payment=null;let paidUntil=0;let payments=[];let editIndex=-1;let draft=null;let polling=false;
+let items=[];let savedItems=[];let builtinEnabled=1;let savedBuiltinEnabled=1;let price=0;let claimers=0;let balance=0;let payment=null;let paidUntil=0;let payments=[];let editIndex=-1;let draft=null;let polling=false;
 const MAX_RESP=50;
 function toast(msg,err){const t=document.getElementById("toast");t.textContent=msg;t.classList.toggle("err",!!err);t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2600);}
 function snap(){return JSON.stringify(items);}
-function isDirty(){return snap()!==JSON.stringify(savedItems);}
+function isDirty(){return snap()!==JSON.stringify(savedItems)||builtinEnabled!==savedBuiltinEnabled;}
 function updateBar(){document.getElementById("unsavedBar").classList.toggle("show",isDirty());}
 function truncate(s,n){s=String(s||"");return s.length>n?s.slice(0,n-1)+"…":s;}
 function paymentPending(){return !!(payment&&payment.status==="pending"&&Date.now()-(payment.updated_at||0)<5*60*1000);}
@@ -260,15 +260,13 @@ document.getElementById("editBackdrop").onclick=()=>closeModal("editModal");
 document.getElementById("editDone").onclick=saveEdit;
 /* ---- 內建 67 開關：關 = 扣幣（每月集資），開 = 免費 ---- */
 function handleBuiltinToggle(el){
-  if(el.checked){builtinEnabled=1;postBuiltin({builtin_on:1}).then(ok=>{if(!ok){builtinEnabled=0;el.checked=false;}});return;}
-  if(paidActive()){
-    /* 已付費期間內：跟其他規則一樣直接存檔，不跳確認視窗 */
-    builtinEnabled=0;
-    postBuiltin({builtin_off_request:1,price:0}).then(ok=>{if(!ok){builtinEnabled=1;el.checked=false;}else{toast("Saved — the bot applies it in a few seconds");}});
-    return;
-  }
-  /* 第一次解鎖（沒有有效付費期）才走扣幣確認視窗 */
-  el.checked=true;openOffModal();
+  const on=el.checked;
+  const row=el.closest(".item");if(row)row.classList.toggle("is-off",!on);
+  builtinEnabled=on?1:0;
+  /* 關掉且沒有有效付費期 → 退回開，走扣幣解鎖視窗 */
+  if(!on&&!paidActive()){el.checked=true;builtinEnabled=1;if(row)row.classList.remove("is-off");updateBar();openOffModal();return;}
+  /* 其他情況（付費期內開/關、重開）跟一般規則一樣：只改本地，按底部 Save Changes 才送出 */
+  updateBar();
 }
 function openOffModal(){
   const active=paidActive();
@@ -330,13 +328,25 @@ async function refreshData(){
       paidUntil=Number(data.paid_until)||0;
       payments=Array.isArray(data.payments)?data.payments:[];
       savedItems=JSON.parse(JSON.stringify(items));
+      savedBuiltinEnabled=builtinEnabled;
     }
   }catch(e){}
   render();
 }
-document.getElementById("btnReset").onclick=()=>{items=JSON.parse(JSON.stringify(savedItems));render();};
-document.getElementById("btnSave").onclick=async()=>{if(!guildId){toast("Missing server id",true);return;}const btn=document.getElementById("btnSave");btn.disabled=true;try{const res=await fetch("/api/auto-reply",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({guild_id:guildId,rules:items})});const data=await res.json().catch(()=>({}));if(!res.ok)toast(data.message||data.error||"Save failed",true);else{items=Array.isArray(data.rules)?data.rules:items;savedItems=JSON.parse(JSON.stringify(items));render();toast("Saved — bot applies it in a few seconds");}}catch(e){toast("Network error",true);}btn.disabled=false;};
-(async function init(){let me={};try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Auto reply"}))||{};}catch(e){}if(!me.loggedIn){location.href="/api/me?go=login";return;}if(!guildId){document.getElementById("guildLabel").textContent="Missing server id";document.getElementById("loadingBox").innerHTML="<span>Missing server id</span>";return;}document.getElementById("guildLabel").textContent=guildName+" · loading";try{const res=await fetch("/api/auto-reply?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});const data=await res.json().catch(()=>({}));if(!res.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(data.error||res.status)+")</span>";return;}items=Array.isArray(data.rules)?data.rules:[];builtinEnabled=data.enabled===0||data.enabled===false?0:1;price=Number(data.price&&data.price.price)||0;claimers=Number(data.price&&data.price.claimers)||0;balance=Number(data.price&&data.price.balance)||0;payment=data.payment||null;paidUntil=Number(data.paid_until)||0;payments=Array.isArray(data.payments)?data.payments:[];savedItems=JSON.parse(JSON.stringify(items));document.getElementById("loadingBox").hidden=true;document.getElementById("mainContent").hidden=false;document.getElementById("guildLabel").textContent=guildName+" · loaded";render();}catch(e){document.getElementById("loadingBox").innerHTML="<span>Network error</span>";}})();
+document.getElementById("btnReset").onclick=()=>{items=JSON.parse(JSON.stringify(savedItems));builtinEnabled=savedBuiltinEnabled;render();};
+document.getElementById("btnSave").onclick=async()=>{if(!guildId){toast("Missing server id",true);return;}const btn=document.getElementById("btnSave");btn.disabled=true;try{
+  const body={guild_id:guildId,rules:items};
+  if(builtinEnabled!==savedBuiltinEnabled){
+    if(builtinEnabled===1)body.builtin_on=1;
+    else if(paidActive()){body.builtin_off_request=1;body.price=0;}
+    else{toast("Paid period expired — toggle 67 off again to pay",true);btn.disabled=false;return;}
+  }
+  const res=await fetch("/api/auto-reply",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok)toast(data.message||data.error||"Save failed",true);
+  else{items=Array.isArray(data.rules)?data.rules:items;if(typeof data.enabled!=="undefined")builtinEnabled=data.enabled===0||data.enabled===false?0:1;savedItems=JSON.parse(JSON.stringify(items));savedBuiltinEnabled=builtinEnabled;render();toast("Saved — bot applies it in a few seconds");}
+}catch(e){toast("Network error",true);}btn.disabled=false;};
+(async function init(){let me={};try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Auto reply"}))||{};}catch(e){}if(!me.loggedIn){location.href="/api/me?go=login";return;}if(!guildId){document.getElementById("guildLabel").textContent="Missing server id";document.getElementById("loadingBox").innerHTML="<span>Missing server id</span>";return;}document.getElementById("guildLabel").textContent=guildName+" · loading";try{const res=await fetch("/api/auto-reply?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});const data=await res.json().catch(()=>({}));if(!res.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(data.error||res.status)+")</span>";return;}items=Array.isArray(data.rules)?data.rules:[];builtinEnabled=data.enabled===0||data.enabled===false?0:1;price=Number(data.price&&data.price.price)||0;claimers=Number(data.price&&data.price.claimers)||0;balance=Number(data.price&&data.price.balance)||0;payment=data.payment||null;paidUntil=Number(data.paid_until)||0;payments=Array.isArray(data.payments)?data.payments:[];savedItems=JSON.parse(JSON.stringify(items));savedBuiltinEnabled=builtinEnabled;document.getElementById("loadingBox").hidden=true;document.getElementById("mainContent").hidden=false;document.getElementById("guildLabel").textContent=guildName+" · loaded";render();}catch(e){document.getElementById("loadingBox").innerHTML="<span>Network error</span>";}})();
 </script>
 </body>
 </html>
