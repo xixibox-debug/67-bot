@@ -9738,7 +9738,7 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     f_label_b = _load_card_font(62, bold=True)
     f_level = _load_card_font(195)
     f_level_num = _load_card_font(285, bold=True)
-    f_xp = _load_card_font(60)
+    f_xp = _load_card_font(45)
     f_wm = _load_card_font(54, bold=True)
 
     # 暱稱（左上）
