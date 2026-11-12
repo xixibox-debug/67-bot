@@ -9733,16 +9733,20 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
 
     # ── 第 3 層：Content ──
     disp = str(getattr(target, "display_name", "") or getattr(target, "name", "") or "")[:32]
-    f_nick = _load_card_font(72, bold=True, cjk=bool(_CJK_RE.search(disp)))
     f_label = _load_card_font(62)
     f_label_b = _load_card_font(62, bold=True)
-    f_level = _load_card_font(90)
-    f_level_num = _load_card_font(165, bold=True)
-    f_xp = _load_card_font(50)
+    f_level = _load_card_font(110)
+    f_level_num = _load_card_font(185, bold=True)
+    f_xp = _load_card_font(70)
     f_wm = _load_card_font(54, bold=True)
 
-    # 暱稱（左上）
-    d.text((165, 235), disp, font=f_nick, fill=(255, 255, 255))
+    # 暱稱（左上：左切齊軌左端 x=162、距 Upper 頂 85px → y=207；字級 100，寬 ≤950 超過自動縮小）
+    nick_size = 100
+    f_nick = _load_card_font(nick_size, bold=True, cjk=bool(_CJK_RE.search(disp)))
+    while nick_size > 20 and d.textlength(disp, font=f_nick) > 950:
+        nick_size -= 1
+        f_nick = _load_card_font(nick_size, bold=True, cjk=bool(_CJK_RE.search(disp)))
+    d.text((162, 207), disp, font=f_nick, fill=(255, 255, 255))
 
     # Level 大字（細+粗，同一基線；左切齊軌左端 x=162、基線與 XP 小字同高 662；色 #FF9F9F；總寬 ≤1250 超過等比縮小）
     LEVEL_PINK = (255, 159, 159)
@@ -9752,8 +9756,8 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     total = lw + 30 + nw
     if total > 1250:
         k = 1250 / total
-        f_level = _load_card_font(max(20, int(90 * k)))
-        f_level_num = _load_card_font(max(20, int(165 * k)), bold=True)
+        f_level = _load_card_font(max(20, int(110 * k)))
+        f_level_num = _load_card_font(max(20, int(185 * k)), bold=True)
     d.text((162, ly), "Level", font=f_level, fill=LEVEL_PINK, anchor="ls")
     lw = d.textlength("Level", font=f_level)
     d.text((162 + lw + 30, ly), str(lvl), font=f_level_num, fill=LEVEL_PINK, anchor="ls")
@@ -9767,10 +9771,10 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     fw = int(120 + (1780 - 120) * pct)   # 內距 10：滿格寬 1780 = 1800 − 10 − 10，右緣 1952 = 1962 − 10
     d.rounded_rectangle((fx0, fy0, fx0 + fw, fy0 + fh), radius=fh // 2, fill=SALMON)
 
-    # XP（右切齊軌右端 x=1962，基線 662；字級 50，整串最寬 550px，超過自動縮小）
+    # XP（右切齊軌右端 x=1962，基線 662；字級 70，整串最寬 550px，超過自動縮小）
     tail = f" / {xp_needed} XP"
     xp_text = f"{xp}{tail}"
-    xp_size = 50
+    xp_size = 70
     while xp_size > 20 and d.textlength(xp_text, font=f_xp) > 550:
         xp_size -= 1
         f_xp = _load_card_font(xp_size)
