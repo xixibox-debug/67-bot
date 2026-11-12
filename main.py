@@ -10046,12 +10046,14 @@ class LevelBoardView(ui.View):
             count_67_rank = cursor.fetchone()[0] + 1
             conn.close()
 
+            # 先 defer：渲染含頭貼／自訂 BG 下載，可能超過 3 秒 interaction 時限
+            await interaction.response.defer()
             card = await render_level_card(
                 self.target, self.guild, lvl, xp, xp_needed, level_rank, count_67, count_67_rank,
             )
             embed = discord.Embed(color=0xF2A2A2)
             embed.set_image(url="attachment://level.png")
-            await interaction.response.edit_message(attachments=[card], embed=embed, view=self)
+            await interaction.edit_original_response(attachments=[card], embed=embed, view=self)
             return
 
         embed.set_footer(text=f"{self.guild.name}｜67")
@@ -10080,13 +10082,15 @@ async def level(interaction: discord.Interaction, user: Optional[discord.Member]
     conn.close()
     
     # 🖼️ 圖片等級卡（參考使用者提供的樣式）
+    # 先 defer：渲染含頭貼／自訂 BG 下載，可能超過 3 秒 interaction 時限（10062 Unknown interaction）
+    await interaction.response.defer()
     card = await render_level_card(
         target, interaction.guild, lvl, xp, xp_needed, level_rank, count_67, count_67_rank,
     )
     embed = discord.Embed(color=0xF2A2A2)
     embed.set_image(url="attachment://level.png")
     view = LevelBoardView(target, interaction.guild)
-    await interaction.response.send_message(file=card, embed=embed, view=view)
+    await interaction.followup.send(file=card, embed=embed, view=view)
 
 from typing import Literal, Optional
 
@@ -10911,6 +10915,7 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
     tid = str(user.id)
     ensure_eco_user(gid, uid)
     ensure_eco_user(gid, tid)
+
     now = int(datetime.datetime.now().timestamp())
 
     my_bal, my_ld, my_lw, my_lp, last_rob, my_sc = eco_get_row(gid, uid)
@@ -10919,7 +10924,6 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
     if now - last_rob < 3600:
         rem = 3600 - (now - last_rob)
         return await interaction.followup.send(
-
             f"❌ You are laying low. Try robbing again in {rem // 60}m {rem % 60}s.",
             ephemeral=True,
         )
@@ -12458,13 +12462,13 @@ async def tavily_search(query: str) -> str:
                     data = await response.json()
                     results = data.get("results", [])
                     if not results:
+
                         return "網路搜尋不到相關結果。"
                     
                     # 萃取網頁標題與精煉內容
                     search_results = []
                     for r in results:
                         search_results.append(f"標題: {r.get('title')}\n內容: {r.get('content')}\n")
-
                     return "\n".join(search_results)
                 else:
                     logger.error(f"[Tavily API 錯誤] 狀態碼: {response.status}")
@@ -13893,6 +13897,7 @@ async def on_message(message: discord.Message):
                                     used_provider = "gemini_loop"
                                 else:
                                     used_provider = "gemini_lite"
+
                                 break
                         except Exception as gemini_err:
                             logger.warning(
@@ -13900,7 +13905,6 @@ async def on_message(message: discord.Message):
                             )
 
                 # ───【Agent 失敗 → NVIDIA 輕量】───
-
                 if is_agent and (nvidia_client is not None) and not ai_reply:  # 去掉 not image_url
                     nv_deadline = time.monotonic() + 90
                     for model_name in (
