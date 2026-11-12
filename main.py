@@ -9768,16 +9768,16 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     d.text((bx1 - tw_tail, 655), str(xp), font=f_xp, fill=(255, 255, 255), anchor="rs")
 
     # 統計（Rank / 67 Times / 67 Rank，標籤與數值兩欄各自右對齊，頭貼左側）
-    sx_label, sx_val = 1780, 2010
+    sx_label, sx_val = 1700, 1890
     yy = 255
     for label, val in (("Rank", str(level_rank)), ("67 Times", str(count_67)), ("67 Rank", str(count_67_rank))):
         d.text((sx_label, yy), label, font=f_label, fill=(255, 255, 255), anchor="rs")
         d.text((sx_val, yy), val, font=f_label_b, fill=(255, 255, 255), anchor="rs")
         yy += 80
 
-    # 圓形頭貼（右側，直徑 660）
-    ad = 660
-    acx, acy = 2330, 540
+    # 圓形頭貼（右側，直徑 740 ≈ 卡片高度，對應 Content 示意圖預留位置）
+    ad = 740
+    acx, acy = 2300, 500
     ax, ay = acx - ad // 2, acy - ad // 2
     try:
         av_bytes = await target.display_avatar.with_format("png").with_size(1024).read()
