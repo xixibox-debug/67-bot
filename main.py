@@ -9736,19 +9736,27 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     f_nick = _load_card_font(72, bold=True, cjk=bool(_CJK_RE.search(disp)))
     f_label = _load_card_font(62)
     f_label_b = _load_card_font(62, bold=True)
-    f_level = _load_card_font(195)
-    f_level_num = _load_card_font(285, bold=True)
-    f_xp = _load_card_font(45)
+    f_level = _load_card_font(90)
+    f_level_num = _load_card_font(165, bold=True)
+    f_xp = _load_card_font(50)
     f_wm = _load_card_font(54, bold=True)
 
     # 暱稱（左上）
     d.text((165, 235), disp, font=f_nick, fill=(255, 255, 255))
 
-    # Level 大字（細+粗，同一基線）
-    ly = 645
-    d.text((165, ly), "Level", font=f_level, fill=SALMON, anchor="ls")
+    # Level 大字（細+粗，同一基線；左切齊軌左端 x=162、基線與 XP 小字同高 662；色 #FF9F9F；總寬 ≤1250 超過等比縮小）
+    LEVEL_PINK = (255, 159, 159)
+    ly = 662
     lw = d.textlength("Level", font=f_level)
-    d.text((165 + lw + 30, ly), str(lvl), font=f_level_num, fill=SALMON, anchor="ls")
+    nw = d.textlength(str(lvl), font=f_level_num)
+    total = lw + 30 + nw
+    if total > 1250:
+        k = 1250 / total
+        f_level = _load_card_font(max(20, int(90 * k)))
+        f_level_num = _load_card_font(max(20, int(165 * k)), bold=True)
+    d.text((162, ly), "Level", font=f_level, fill=LEVEL_PINK, anchor="ls")
+    lw = d.textlength("Level", font=f_level)
+    d.text((162 + lw + 30, ly), str(lvl), font=f_level_num, fill=LEVEL_PINK, anchor="ls")
 
     # 進度條（灰軌 #C8D1D9；軌距 Upper 左緣 80、下緣 85，高 100、長 1800，寫死座標）
     # 粉填：距軌上下左各 5px，推滿時距右 5px；0% 時寬 120
@@ -9759,16 +9767,16 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     fw = int(120 + (1780 - 120) * pct)   # 內距 10：滿格寬 1780 = 1800 − 10 − 10，右緣 1952 = 1962 − 10
     d.rounded_rectangle((fx0, fy0, fx0 + fw, fy0 + fh), radius=fh // 2, fill=SALMON)
 
-    # XP（右切齊軌右端 x=1962，基線在軌頂往上 20px=672；字級 45，整串最寬 550px，超過自動縮小）
+    # XP（右切齊軌右端 x=1962，基線 662；字級 50，整串最寬 550px，超過自動縮小）
     tail = f" / {xp_needed} XP"
     xp_text = f"{xp}{tail}"
-    xp_size = 45
+    xp_size = 50
     while xp_size > 20 and d.textlength(xp_text, font=f_xp) > 550:
         xp_size -= 1
         f_xp = _load_card_font(xp_size)
     tw_tail = d.textlength(tail, font=f_xp)
-    d.text((bx1, 672), tail, font=f_xp, fill=GRAY, anchor="rs")
-    d.text((bx1 - tw_tail, 672), str(xp), font=f_xp, fill=(255, 255, 255), anchor="rs")
+    d.text((bx1, 662), tail, font=f_xp, fill=GRAY, anchor="rs")
+    d.text((bx1 - tw_tail, 662), str(xp), font=f_xp, fill=(255, 255, 255), anchor="rs")
 
     # 統計（Rank / 67 Times / 67 Rank，標籤與數值兩欄各自右對齊，頭貼左側）
     sx_label, sx_val = 1700, 1890
