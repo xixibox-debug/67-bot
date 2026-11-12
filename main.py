@@ -2659,6 +2659,26 @@ _CJK_RE = re.compile(
     r"\uf900-\ufaff\uff00-\uffef\uac00-\ud7af]"
 )
 
+# emoji 偵測：含 ZWJ 連接與變異選擇符，整段連續 emoji 會併成一個 token
+_EMOJI_CHARS = (
+    "\U0001F000-\U0001FAFF\u2190-\u21FF\u2300-\u23FF\u25A0-\u25FF"
+    "\u2600-\u27BF\u2900-\u297F\u2B00-\u2BFF\u3030\u303D\u3297\u3299"
+    "\uFE0F\u20E3\u200D"
+)
+_EMOJI_SPLIT_RE = re.compile("([" + _EMOJI_CHARS + "]+)")
+_EMOJI_CHAR_RE = re.compile("[" + _EMOJI_CHARS + "]")
+
+def _load_emoji_font():
+    """Noto Color Emoji（彩色位圖字體）；只在 size 109 有點陣，載入後自行縮放。"""
+    from PIL import ImageFont
+    for p in ("/home/container/fonts/NotoColorEmoji.ttf",
+              os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "NotoColorEmoji.ttf")):
+        try:
+            return ImageFont.truetype(p, 109)
+        except Exception:
+            continue
+    return None
+
 
 def _md_split_row(line: str) -> list[str]:
     line = line.strip().strip("|")
@@ -9752,12 +9772,50 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     f_wm = _load_card_font(54, bold=True)
 
     # 暱稱（左上：左切齊軌左端 x=162、距 Upper 頂 85px → y=207；字級 100，寬 ≤950 超過自動縮小）
+    # emoji 用 Noto Color Emoji 疊繪；沒有該字體檔時 emoji 會被略過（不出豆腐方塊）
+    emoji_font = _load_emoji_font()
+    em_h = lambda fnt: max(1, int(fnt.size * 1.02))   # emoji 縮放目標高
+
+    def _mixed_width(text, fnt):
+        w = 0
+        for seg in _EMOJI_SPLIT_RE.split(text):
+            if not seg:
+                continue
+            if _EMOJI_CHAR_RE.match(seg):
+                w += em_h(fnt) + 4
+            else:
+                w += d.textlength(seg, font=fnt)
+        return w
+
+    def _draw_mixed(x, base_y, text, fnt, fill):
+        """base_y = 基線。回傳結束 x 座標。"""
+        cx = x
+        for seg in _EMOJI_SPLIT_RE.split(text):
+            if not seg:
+                continue
+            if _EMOJI_CHAR_RE.match(seg):
+                if emoji_font is not None:
+                    tmp = Image.new("RGBA", (170, 170), (0, 0, 0, 0))
+                    ImageDraw.Draw(tmp).text((20, 20), seg, font=emoji_font, embedded_color=True)
+                    box = tmp.getbbox()
+                    if box:
+                        tmp = tmp.crop(box)
+                    h = em_h(fnt)
+                    wd = max(1, int(tmp.width * h / tmp.height))
+                    tmp = tmp.resize((wd, h), Image.LANCZOS)
+                    img.alpha_composite(tmp, (int(cx), int(base_y - h + fnt.size * 0.12)))
+                    cx += wd + 4
+            else:
+                d.text((cx, base_y), seg, font=fnt, fill=fill, anchor="ls")
+                cx += d.textlength(seg, font=fnt)
+        return cx
+
     nick_size = 100
     f_nick = _load_card_font(nick_size, bold=True, cjk=bool(_CJK_RE.search(disp)))
-    while nick_size > 20 and d.textlength(disp, font=f_nick) > 950:
+    while nick_size > 20 and _mixed_width(disp, f_nick) > 950:
         nick_size -= 1
         f_nick = _load_card_font(nick_size, bold=True, cjk=bool(_CJK_RE.search(disp)))
-    d.text((162, 207), disp, font=f_nick, fill=(255, 255, 255))
+    _draw_mixed(162, 207 + f_nick.getmetrics()[0], disp, f_nick, (255, 255, 255))
 
     # Level 大字（細+粗，同一基線；左切齊軌左端 x=162、基線 652；色 #FF9F9F；總寬 ≤1250 超過等比縮小）
     LEVEL_PINK = (255, 159, 159)
