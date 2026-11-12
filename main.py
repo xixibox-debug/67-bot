@@ -9661,17 +9661,22 @@ async def unban_error(interaction: discord.Interaction, error: app_commands.AppC
         await interaction.response.send_message("❌ Bro don't have the ban permission.", ephemeral=True)
 
 def _load_card_font(size: int, bold: bool = False, cjk: bool = False):
-    """等級卡字體：主機 fonts 目錄優先（Bold → Regular），失敗退回 AI 表字體再退預設。"""
+    """等級卡字體：主機 /home/container/fonts/ 優先，再找 repo 的 fonts/，失敗退回 AI 表字體再退預設。"""
     from PIL import ImageFont
     base = "/home/container/fonts/"
+    try:
+        local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts") + os.sep
+    except Exception:
+        local = base
     if cjk:
-        paths = [base + "NotoSansTC-Bold.ttf", base + "NotoSansTC-Regular.ttf",
-                 base + "NotoSans-Bold.ttf", base + "NotoSans-Regular.ttf",
-                 AI_TABLE_FONT_CJK, AI_TABLE_FONT]
+        names = ["NotoSansTC-Bold.ttf", "NotoSansTC-Regular.ttf",
+                 "NotoSansJP-Bold.ttf", "NotoSansJP-Regular.ttf",
+                 "NotoSans-Bold.ttf", "NotoSans-Regular.ttf"]
+        paths = [base + n for n in names] + [local + n for n in names] + [AI_TABLE_FONT_CJK, AI_TABLE_FONT]
     else:
-        paths = [base + ("GoogleSans-Bold.ttf" if bold else "GoogleSans-Regular.ttf"),
-                 base + ("NotoSans-Bold.ttf" if bold else "NotoSans-Regular.ttf"),
-                 AI_TABLE_FONT_LATIN, AI_TABLE_FONT]
+        names = ["GoogleSans-Bold.ttf" if bold else "GoogleSans-Regular.ttf",
+                 "NotoSans-Bold.ttf" if bold else "NotoSans-Regular.ttf"]
+        paths = [base + n for n in names] + [local + n for n in names] + [AI_TABLE_FONT_LATIN, AI_TABLE_FONT]
     for p in paths:
         try:
             return ImageFont.truetype(p, size)
@@ -9705,23 +9710,27 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
                 px[xx, yy] = tuple(int(tl[i] + (br[i] - tl[i]) * t) for i in range(3))
         return small.resize((w, h), Image.BILINEAR)
 
-    # ── 第 1 層：Default BG 2800x1000（之後跟 Customize Profile 連動：放 /home/container/level_bg.png 即自動覆蓋）──
+    # ── 第 1 層：Default BG 2800x1000（之後跟 Customize Profile 連動；主機或 repo 根目錄的 level_bg.png 皆可）──
     bg = None
-    try:
-        bg = Image.open("/home/container/level_bg.png").convert("RGB").resize((W, H), Image.LANCZOS)
-    except Exception:
-        bg = None
+    for p in ("/home/container/level_bg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "level_bg.png")):
+        try:
+            bg = Image.open(p).convert("RGB").resize((W, H), Image.LANCZOS)
+            break
+        except Exception:
+            bg = None
     if bg is None:
         bg = _default_bg(W, H)
     img = bg
     d = ImageDraw.Draw(img)
 
-    # ── 第 2 層：Upper 2635x755 深灰圓角卡，與 BG 同中心（固定不換；放 /home/container/level_upper.png 即用原圖覆蓋）──
+    # ── 第 2 層：Upper 2635x755 深灰圓角卡，與 BG 同中心（固定不換；主機或 repo 根目錄的 level_upper.png 皆可）──
     upper = None
-    try:
-        upper = Image.open("/home/container/level_upper.png").convert("RGBA")
-    except Exception:
-        upper = None
+    for p in ("/home/container/level_upper.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "level_upper.png")):
+        try:
+            upper = Image.open(p).convert("RGBA")
+            break
+        except Exception:
+            upper = None
     if upper is not None:
         if upper.size == (W, H):
             img.alpha_composite(upper)
