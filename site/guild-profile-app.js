@@ -41,7 +41,7 @@ const FONT_CSS = {
 };
 const SWATCHES = [0xffffff, 0x000000, 0xed4245, 0xfee75c, 0x57f287, 0x5865f2, 0xeb459e, 0xf47b67, 0x00a8fc, 0x9b59b6];
 
-let state = { name: "", bio: "", avatar_url: "", banner_url: "", enabled: 0, font_id: 11, effect_id: 1, colors: [0xffffff] };
+let state = { name: "", bio: "", avatar_url: "", banner_url: "", enabled: 0, font_id: 11, effect_id: 1, colors: [0xffffff], ai_persona: "", level_bg_url: "", level_watermark: 1 };
 let saved = { ...state };
 let defaults = { name: "67", bio: "", avatar_url: "", banner_url: "", font_id: 11, effect_id: 1, colors: [0xffffff] };
 let fonts = FALLBACK_FONTS.slice();
@@ -67,10 +67,12 @@ function toast(msg, err) {
 function isDirty() {
   return JSON.stringify({
     name: state.name, bio: state.bio, avatar_url: state.avatar_url, banner_url: state.banner_url,
-    enabled: state.enabled, font_id: state.font_id, effect_id: state.effect_id, colors: state.colors
+    enabled: state.enabled, font_id: state.font_id, effect_id: state.effect_id, colors: state.colors,
+    ai_persona: state.ai_persona, level_bg_url: state.level_bg_url, level_watermark: state.level_watermark
   }) !== JSON.stringify({
     name: saved.name, bio: saved.bio, avatar_url: saved.avatar_url, banner_url: saved.banner_url,
-    enabled: saved.enabled, font_id: saved.font_id, effect_id: saved.effect_id, colors: saved.colors
+    enabled: saved.enabled, font_id: saved.font_id, effect_id: saved.effect_id, colors: saved.colors,
+    ai_persona: saved.ai_persona, level_bg_url: saved.level_bg_url, level_watermark: saved.level_watermark
   });
 }
 function updateUnsaved() {
@@ -149,6 +151,12 @@ function renderPreview() {
       ban.style.backgroundImage = "";
     }
   }
+  const lbg = $("levelBgInput");
+  if (lbg) lbg.value = state.level_bg_url || "";
+  const wm = $("wmToggle");
+  if (wm) wm.checked = !!state.level_watermark;
+  const per = $("personaInput");
+  if (per) per.value = state.ai_persona || "";
   paintEnabled();
   updateUnsaved();
 }
@@ -335,6 +343,9 @@ async function saveProfile() {
     font_id: state.font_id ?? 11,
     effect_id: state.effect_id ?? 1,
     colors: state.colors || [0xffffff],
+    ai_persona: state.ai_persona || "",
+    level_bg_url: state.level_bg_url || "",
+    level_watermark: state.level_watermark ? 1 : 0,
   };
   try {
     const res = await fetch("/api/profile", {
@@ -401,6 +412,9 @@ async function refreshStatus() {
       font_id: data.font_id ?? 11,
       effect_id: data.effect_id ?? 1,
       colors: Array.isArray(data.colors) && data.colors.length ? data.colors : [0xffffff],
+      ai_persona: data.ai_persona || "",
+      level_bg_url: data.level_bg_url || "",
+      level_watermark: data.level_watermark === 0 ? 0 : 1,
     };
     saved = { ...state };
     document.getElementById("loadingBox").hidden = true;
@@ -413,6 +427,18 @@ async function refreshStatus() {
     $("sysEnabled")?.addEventListener("change", (e) => {
       state.enabled = e.target.checked ? 1 : 0;
       paintEnabled(); updateUnsaved();
+    });
+    $("levelBgInput")?.addEventListener("input", (e) => {
+      state.level_bg_url = e.target.value.trim();
+      updateUnsaved();
+    });
+    $("wmToggle")?.addEventListener("change", (e) => {
+      state.level_watermark = e.target.checked ? 1 : 0;
+      updateUnsaved();
+    });
+    $("personaInput")?.addEventListener("input", (e) => {
+      state.ai_persona = e.target.value;
+      updateUnsaved();
     });
     document.querySelectorAll("[data-feature]").forEach(el => {
       el.addEventListener("click", () => {

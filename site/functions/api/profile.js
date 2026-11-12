@@ -50,6 +50,15 @@ function isDiscordCdnUrl(url) {
   }
 }
 
+function isHttpUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 function sanitizeBio(s) {
   let t = String(s || "");
   t = t.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
@@ -178,7 +187,10 @@ async function loadTursoProfile(env, guildId) {
   await ensureGuildBotProfileSchema(env);
   const rr = await tursoExecute(
     env,
-    `SELECT nick, bio, font_id, effect_id, colors_json, enabled, updated_at, updated_by
+    `SELECT nick, bio, font_id, effect_id, colors_json, enabled, updated_at, updated_by,
+            COALESCE(ai_persona, '') AS ai_persona,
+            COALESCE(level_bg_url, '') AS level_bg_url,
+            COALESCE(level_watermark, 1) AS level_watermark
      FROM guild_bot_profile WHERE guild_id = ?`,
     [String(guildId)]
   );
@@ -191,6 +203,9 @@ async function loadTursoProfile(env, guildId) {
     ...style,
     colors_json: JSON.stringify(style.colors),
     enabled: o.enabled === false || o.enabled === 0 || o.enabled === "0" ? 0 : 1,
+    ai_persona: o.ai_persona != null ? String(o.ai_persona) : "",
+    level_bg_url: o.level_bg_url != null ? String(o.level_bg_url) : "",
+    level_watermark: o.level_watermark === 0 || o.level_watermark === "0" || o.level_watermark === false ? 0 : 1,
     updated_at: o.updated_at != null ? String(o.updated_at) : null,
     updated_by: o.updated_by != null ? String(o.updated_by) : null,
   };
@@ -204,8 +219,9 @@ async function saveTursoProfile(env, guildId, data, sessionId) {
     env,
     `INSERT INTO guild_bot_profile (
        guild_id, nick, bio, font_id, effect_id, colors_json,
-       enabled, updated_at, updated_by
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       enabled, updated_at, updated_by,
+       ai_persona, level_bg_url, level_watermark
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(guild_id) DO UPDATE SET
        nick = excluded.nick,
        bio = excluded.bio,
@@ -214,7 +230,10 @@ async function saveTursoProfile(env, guildId, data, sessionId) {
        colors_json = excluded.colors_json,
        enabled = excluded.enabled,
        updated_at = excluded.updated_at,
-       updated_by = excluded.updated_by`,
+       updated_by = excluded.updated_by,
+       ai_persona = excluded.ai_persona,
+       level_bg_url = excluded.level_bg_url,
+       level_watermark = excluded.level_watermark`,
     [
       String(guildId),
       data.nick || "",
@@ -225,6 +244,9 @@ async function saveTursoProfile(env, guildId, data, sessionId) {
       data.enabled ? 1 : 0,
       nowIso,
       String(sessionId || "dashboard"),
+      data.ai_persona != null ? String(data.ai_persona).slice(0, 500) : "",
+      data.level_bg_url != null ? String(data.level_bg_url).slice(0, 500) : "",
+      data.level_watermark === 0 || data.level_watermark === false ? 0 : 1,
     ]
   );
   try {
@@ -260,6 +282,9 @@ export async function onRequestGet(context) {
       font_id: 11,
       effect_id: 1,
       colors: [],
+      ai_persona: "",
+      level_bg_url: "",
+      level_watermark: 1,
       fonts: PROFILE_FONTS,
       effects: PROFILE_EFFECTS,
       defaults: {
@@ -319,6 +344,9 @@ export async function onRequestGet(context) {
     let font_id = 11;
     let effect_id = 1;
     let colors = [];
+    let ai_persona = "";
+    let level_bg_url = "";
+    let level_watermark = 1;
     let source = "discord";
     let hasGuildNick = false;
 
@@ -360,6 +388,9 @@ export async function onRequestGet(context) {
             font_id = stored.font_id;
             effect_id = stored.effect_id;
             colors = stored.colors || [];
+            ai_persona = stored.ai_persona || "";
+            level_bg_url = stored.level_bg_url || "";
+            level_watermark = stored.level_watermark === 0 ? 0 : 1;
           }
         } catch (_) {
           source = "turso_error";
@@ -402,6 +433,9 @@ export async function onRequestGet(context) {
         font_id,
         effect_id,
         colors,
+        ai_persona,
+        level_bg_url,
+        level_watermark,
         fonts: PROFILE_FONTS,
         effects: PROFILE_EFFECTS,
         defaults: {
@@ -526,6 +560,28 @@ export async function onRequestPost(context) {
       );
     }
 
+    const ai_persona =
+      body.ai_persona != null ? String(body.ai_persona).trim().slice(0, 500) : prev?.ai_persona ?? "";
+    const level_bg_url =
+      body.level_bg_url != null ? String(body.level_bg_url).trim().slice(0, 500) : prev?.level_bg_url ?? "";
+    if (level_bg_url && !level_bg_url.startsWith("data:") && !isHttpUrl(level_bg_url)) {
+      return new Response(
+        JSON.stringify({
+          error: "level_bg_must_be_url",
+          message: "Level card background must be an image URL.",
+        }),
+        { status: 400, headers: { "content-type": "application/json" } }
+      );
+    }
+    const level_watermark =
+      body.level_watermark === 0 || body.level_watermark === false
+        ? 0
+        : body.level_watermark === 1 || body.level_watermark === true
+          ? 1
+          : prev?.level_watermark === 0
+            ? 0
+            : 1;
+
     const saved = await saveTursoProfile(
       env,
       guildId,
@@ -536,6 +592,9 @@ export async function onRequestPost(context) {
         font_id: styleIn.font_id,
         effect_id: styleIn.effect_id,
         colors: styleIn.colors,
+        ai_persona,
+        level_bg_url,
+        level_watermark,
       },
       session.id
     );
