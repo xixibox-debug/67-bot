@@ -9689,7 +9689,7 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     UW, UH = 2635, 755                      # Upper 尺寸，與 BG 同中心疊放
     ux, uy = (W - UW) // 2, (H - UH) // 2   # 82, 122
     SALMON = (242, 162, 162)
-    TRACK = (199, 205, 213)
+    TRACK = (200, 209, 217)
     GRAY = (180, 186, 193)
     RED = (224, 49, 49)
     CARD = (51, 51, 51)
@@ -9750,8 +9750,11 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     lw = d.textlength("Level", font=f_level)
     d.text((165 + lw + 30, ly), str(lvl), font=f_level_num, fill=SALMON, anchor="ls")
 
-    # 進度條（灰軌 + 粉填，圓頭）
-    bx0, by0, bx1, by1 = 165, 700, 1930, 790
+    # 進度條（灰軌 #C8D1D9 + 粉填，圓頭；距 Upper 左緣 80px、下緣 85px，高 100、長 1800）
+    bx0 = ux + 80                 # 162
+    by1 = uy + UH - 85            # 792
+    bx1 = bx0 + 1800              # 1962
+    by0 = by1 - 100               # 692
     rad = (by1 - by0) // 2
     d.rounded_rectangle((bx0, by0, bx1, by1), radius=rad, fill=TRACK)
     pct = 0 if xp_needed <= 0 else max(0.0, min(1.0, xp / xp_needed))
