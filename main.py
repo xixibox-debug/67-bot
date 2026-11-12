@@ -9750,19 +9750,14 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     lw = d.textlength("Level", font=f_level)
     d.text((165 + lw + 30, ly), str(lvl), font=f_level_num, fill=SALMON, anchor="ls")
 
-    # 進度條（灰軌 #C8D1D9 + 粉填，圓頭；距 Upper 左緣 80px、下緣 85px，高 100、長 1800）
-    bx0 = ux + 80                 # 162
-    by1 = uy + UH - 85            # 792
-    bx1 = bx0 + 1800              # 1962
-    by0 = by1 - 100               # 692
-    rad = (by1 - by0) // 2
-    d.rounded_rectangle((bx0, by0, bx1, by1), radius=rad, fill=TRACK)
+    # 進度條（灰軌 #C8D1D9；軌距 Upper 左緣 80、下緣 85，高 100、長 1800，寫死座標）
+    # 粉填：距軌上下左各 5px，推滿時距右 5px；0% 時寬 120
+    bx0, by0, bx1, by1 = 162, 692, 1962, 792
+    d.rounded_rectangle((bx0, by0, bx1, by1), radius=50, fill=TRACK)
     pct = 0 if xp_needed <= 0 else max(0.0, min(1.0, xp / xp_needed))
-    fw = int((bx1 - bx0) * pct)
-    min_w = (by1 - by0)  #圓頭最小寬度
-    if fw < min_w:
-        fw = min_w
-    d.rounded_rectangle((bx0, by0, bx0 + fw, by1), radius=rad, fill=SALMON)
+    fx0, fy0, fh = 167, 697, 90
+    fw = int(120 + (1790 - 120) * pct)   # 滿格寬 1790 = 1800 − 5 − 5，右緣 1957 = 1962 − 5
+    d.rounded_rectangle((fx0, fy0, fx0 + fw, fy0 + fh), radius=fh // 2, fill=SALMON)
 
     # XP（右對齊於進度條右端上方：目前值白、"/ need XP" 灰）
     xp_tail = f" / {xp_needed} XP"
