@@ -9755,15 +9755,20 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     bx0, by0, bx1, by1 = 162, 692, 1962, 792
     d.rounded_rectangle((bx0, by0, bx1, by1), radius=50, fill=TRACK)
     pct = 0 if xp_needed <= 0 else max(0.0, min(1.0, xp / xp_needed))
-    fx0, fy0, fh = 167, 697, 90
-    fw = int(120 + (1790 - 120) * pct)   # 滿格寬 1790 = 1800 − 5 − 5，右緣 1957 = 1962 − 5
+    fx0, fy0, fh = 172, 702, 80
+    fw = int(120 + (1780 - 120) * pct)   # 內距 10：滿格寬 1780 = 1800 − 10 − 10，右緣 1952 = 1962 − 10
     d.rounded_rectangle((fx0, fy0, fx0 + fw, fy0 + fh), radius=fh // 2, fill=SALMON)
 
-    # XP（右對齊於進度條右端上方：目前值白、"/ need XP" 灰）
-    xp_tail = f" / {xp_needed} XP"
-    tw_tail = d.textlength(xp_tail, font=f_xp)
-    d.text((bx1, 655), xp_tail, font=f_xp, fill=GRAY, anchor="rs")
-    d.text((bx1 - tw_tail, 655), str(xp), font=f_xp, fill=(255, 255, 255), anchor="rs")
+    # XP（右切齊軌右端 x=1962，基線在軌頂往上 20px=672；字級 45，整串最寬 550px，超過自動縮小）
+    tail = f" / {xp_needed} XP"
+    xp_text = f"{xp}{tail}"
+    xp_size = 45
+    while xp_size > 20 and d.textlength(xp_text, font=f_xp) > 550:
+        xp_size -= 1
+        f_xp = _load_card_font(xp_size)
+    tw_tail = d.textlength(tail, font=f_xp)
+    d.text((bx1, 672), tail, font=f_xp, fill=GRAY, anchor="rs")
+    d.text((bx1 - tw_tail, 672), str(xp), font=f_xp, fill=(255, 255, 255), anchor="rs")
 
     # 統計（Rank / 67 Times / 67 Rank，標籤與數值兩欄各自右對齊，頭貼左側）
     sx_label, sx_val = 1700, 1890
