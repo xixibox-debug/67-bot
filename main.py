@@ -9720,6 +9720,8 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
             bg = None
     if bg is None:
         bg = _default_bg(W, H)
+    if bg.mode != "RGBA":
+        bg = bg.convert("RGBA")   # alpha_composite 需要 RGBA 底圖
     img = bg
     d = ImageDraw.Draw(img)
 
