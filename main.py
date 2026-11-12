@@ -9733,11 +9733,11 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
 
     # ── 第 3 層：Content ──
     disp = str(getattr(target, "display_name", "") or getattr(target, "name", "") or "")[:32]
-    f_label = _load_card_font(82)
-    f_label_b = _load_card_font(82, bold=True)
+    f_label = _load_card_font(80)
+    f_label_b = _load_card_font(80, bold=True)
     f_level = _load_card_font(110)
     f_level_num = _load_card_font(185, bold=True)
-    f_xp = _load_card_font(70)
+    f_xp = _load_card_font(80)
     f_wm = _load_card_font(54, bold=True)
 
     # 暱稱（左上：左切齊軌左端 x=162、距 Upper 頂 85px → y=207；字級 100，寬 ≤950 超過自動縮小）
@@ -9774,7 +9774,7 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     # XP（右切齊軌右端 x=1962，基線 662；字級 70，整串最寬 550px，超過自動縮小）
     tail = f" / {xp_needed} XP"
     xp_text = f"{xp}{tail}"
-    xp_size = 70
+    xp_size = 80
     while xp_size > 20 and d.textlength(xp_text, font=f_xp) > 550:
         xp_size -= 1
         f_xp = _load_card_font(xp_size)
@@ -9782,12 +9782,14 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     d.text((bx1, 652), tail, font=f_xp, fill=GRAY, anchor="rs")
     d.text((bx1 - tw_tail, 652), str(xp), font=f_xp, fill=(255, 255, 255), anchor="rs")
 
-    # 統計（Rank / 67 Times / 67 Rank）：數據靠左成欄、欄右緣切齊 XP 右端 x=1962；標題在數據欄左 35px、靠右切齊
+    # 統計（Rank / 67 Times / 67 Rank）：字級 80（與 XP 相同）；數據靠左成欄、欄右緣確實切齊軌右端 1962；
+    # 數據文字框上緣切齊暱稱上緣（207 + ascent）；標題右切齊於數據框左 35px
     stats = (("Rank", str(level_rank)), ("67 Times", str(count_67)), ("67 Rank", str(count_67_rank)))
     vals_w = max(d.textlength(v, font=f_label_b) for _, v in stats)
-    val_left = 1962 - vals_w               # 數據欄左緣（整欄靠右切齊 1962）
+    val_left = 1962 - vals_w               # 數據欄左緣（最寬數據右緣 = 1962）
     lab_right = val_left - 35              # 標題右切齊於數據欄左 35px
-    yy = 255
+    ascent = f_label_b.getmetrics()[0]
+    yy = 207 + ascent                      # 上緣切齊暱稱上緣 y=207
     for label, val in stats:
         d.text((val_left, yy), val, font=f_label_b, fill=(255, 255, 255), anchor="ls")
         d.text((lab_right, yy), label, font=f_label, fill=(255, 255, 255), anchor="rs")
