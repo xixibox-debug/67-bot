@@ -9788,21 +9788,19 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     except Exception as e:
         logger.warning(f"[等級卡] 頭貼載入失敗: {e}")
 
-    # 右下角 67 浮水印（紅圈白底黑字；放 /home/container/level_67.png 即用 2800x1000 原圖層覆蓋）
+    # ── 第 4 層：右下 67 浮水印 — 直接疊使用者的 67.png 原圖（2800×1000 圖層），不程式繪製 ──
     wm = None
-    try:
-        wm = Image.open("/home/container/level_67.png").convert("RGBA")
-    except Exception:
-        wm = None
+    for wm_path in ("/home/container/level_67.png", "/home/container/67.png", "level_67.png", "67.png"):
+        try:
+            wm = Image.open(wm_path).convert("RGBA")
+            break
+        except Exception:
+            wm = None
     if wm is not None:
         if wm.size == (W, H):
             img.alpha_composite(wm)
         else:
             img.alpha_composite(wm, ((W - wm.width) // 2, (H - wm.height) // 2))
-    else:
-        cx, cy, r = 2483, 915, 52
-        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255), outline=RED, width=11)
-        d.text((cx, cy - 2), "67", font=f_wm, fill=(17, 17, 17), anchor="mm")
 
     buf = _io.BytesIO()
     img.save(buf, format="PNG")
