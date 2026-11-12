@@ -9733,8 +9733,8 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
 
     # ── 第 3 層：Content ──
     disp = str(getattr(target, "display_name", "") or getattr(target, "name", "") or "")[:32]
-    f_label = _load_card_font(62)
-    f_label_b = _load_card_font(62, bold=True)
+    f_label = _load_card_font(82)
+    f_label_b = _load_card_font(82, bold=True)
     f_level = _load_card_font(110)
     f_level_num = _load_card_font(185, bold=True)
     f_xp = _load_card_font(70)
@@ -9748,9 +9748,9 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
         f_nick = _load_card_font(nick_size, bold=True, cjk=bool(_CJK_RE.search(disp)))
     d.text((162, 207), disp, font=f_nick, fill=(255, 255, 255))
 
-    # Level 大字（細+粗，同一基線；左切齊軌左端 x=162、基線與 XP 小字同高 662；色 #FF9F9F；總寬 ≤1250 超過等比縮小）
+    # Level 大字（細+粗，同一基線；左切齊軌左端 x=162、基線 652；色 #FF9F9F；總寬 ≤1250 超過等比縮小）
     LEVEL_PINK = (255, 159, 159)
-    ly = 662
+    ly = 652
     lw = d.textlength("Level", font=f_level)
     nw = d.textlength(str(lvl), font=f_level_num)
     total = lw + 30 + nw
@@ -9779,15 +9779,18 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
         xp_size -= 1
         f_xp = _load_card_font(xp_size)
     tw_tail = d.textlength(tail, font=f_xp)
-    d.text((bx1, 662), tail, font=f_xp, fill=GRAY, anchor="rs")
-    d.text((bx1 - tw_tail, 662), str(xp), font=f_xp, fill=(255, 255, 255), anchor="rs")
+    d.text((bx1, 652), tail, font=f_xp, fill=GRAY, anchor="rs")
+    d.text((bx1 - tw_tail, 652), str(xp), font=f_xp, fill=(255, 255, 255), anchor="rs")
 
-    # 統計（Rank / 67 Times / 67 Rank，標籤與數值兩欄各自右對齊，頭貼左側）
-    sx_label, sx_val = 1700, 1890
+    # 統計（Rank / 67 Times / 67 Rank）：數據靠左成欄、欄右緣切齊 XP 右端 x=1962；標題在數據欄左 35px、靠右切齊
+    stats = (("Rank", str(level_rank)), ("67 Times", str(count_67)), ("67 Rank", str(count_67_rank)))
+    vals_w = max(d.textlength(v, font=f_label_b) for _, v in stats)
+    val_left = 1962 - vals_w               # 數據欄左緣（整欄靠右切齊 1962）
+    lab_right = val_left - 35              # 標題右切齊於數據欄左 35px
     yy = 255
-    for label, val in (("Rank", str(level_rank)), ("67 Times", str(count_67)), ("67 Rank", str(count_67_rank))):
-        d.text((sx_label, yy), label, font=f_label, fill=(255, 255, 255), anchor="rs")
-        d.text((sx_val, yy), val, font=f_label_b, fill=(255, 255, 255), anchor="rs")
+    for label, val in stats:
+        d.text((val_left, yy), val, font=f_label_b, fill=(255, 255, 255), anchor="ls")
+        d.text((lab_right, yy), label, font=f_label, fill=(255, 255, 255), anchor="rs")
         yy += 80
 
     # 圓形頭貼（右側：直徑 570，距 Upper 右緣 75.5px，對 Upper 垂直置中）
