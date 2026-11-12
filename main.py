@@ -9775,9 +9775,10 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
         d.text((sx_val, yy), val, font=f_label_b, fill=(255, 255, 255), anchor="rs")
         yy += 80
 
-    # 圓形頭貼（右側，直徑 740 ≈ 卡片高度，對應 Content 示意圖預留位置）
-    ad = 740
-    acx, acy = 2300, 500
+    # 圓形頭貼（右側：直徑 570，距 Upper 右緣 75.5px，對 Upper 垂直置中）
+    ad = 570
+    acx = int(ux + UW - 75.5 - ad / 2)        # 2356
+    acy = uy + UH // 2                         # 499，Upper 垂直置中
     ax, ay = acx - ad // 2, acy - ad // 2
     try:
         av_bytes = await target.display_avatar.with_format("png").with_size(1024).read()
