@@ -2690,12 +2690,18 @@ _EMOJI_SPLIT_RE = re.compile("([" + _EMOJI_CHARS + "]+)")
 _EMOJI_CHAR_RE = re.compile("[" + _EMOJI_CHARS + "]")
 
 def _load_emoji_font():
-    """Noto Color Emoji（彩色位圖字體）；只在 size 109 有點陣，載入後自行縮放。"""
-    from PIL import ImageFont
+    """Noto Color Emoji（彩色位圖字體）；只在 size 109 有點陣，載入後自行縮放。
+    注意：Google Fonts 上的新版是 COLRv1，Pillow 畫不出像素（空白），
+    所以載入後先試畫 🔥 驗證真的有點陣，畫不出的檔案當作沒有。"""
+    from PIL import Image, ImageDraw, ImageFont
     for p in ("/home/container/fonts/NotoColorEmoji.ttf",
               os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "NotoColorEmoji.ttf")):
         try:
-            return ImageFont.truetype(p, 109)
+            f = ImageFont.truetype(p, 109)
+            tmp = Image.new("RGBA", (170, 170), (0, 0, 0, 0))
+            ImageDraw.Draw(tmp).text((20, 20), "\U0001F525", font=f, embedded_color=True)
+            if tmp.getbbox():
+                return f
         except Exception:
             continue
     return None
@@ -3168,12 +3174,12 @@ AGENT_TOOLS = [
         "type": "function",
         "function": {
             "name": "set_level",
+
             "description": "Set a member's level to a specific number. Use when asked to change/give someone a level.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "user_id": {"type": "string", "description": "The Discord user ID of the member."},
-
                     "level": {"type": "integer", "description": "The new level (must be >= 1)."}
                 },
                 "required": ["user_id", "level"]
@@ -4816,6 +4822,7 @@ async def run_ask_user_tool(
         view.bound_message = await channel.send(
             content,
             view=view,
+
             allowed_mentions=discord.AllowedMentions(
                 users=[invoker], roles=False, everyone=False
             ),
@@ -4825,7 +4832,6 @@ async def run_ask_user_tool(
         return {"error": f"failed to send question: {e}"}
 
     try:
-
         result = await asyncio.wait_for(view.wait_result(), timeout=timeout + 5)
     except asyncio.TimeoutError:
         view.finish("timed_out")
@@ -6575,6 +6581,7 @@ async def sync_automod_rules(
     except sqlite3.OperationalError:
         cursor.execute(
             "SELECT banned_word, duration_str FROM mutes WHERE guild_id = ?",
+
             (str(guild.id),),
         )
         rows = [(w, d, 1) for w, d in cursor.fetchall()]
@@ -6583,7 +6590,6 @@ async def sync_automod_rules(
     # key = (duration_str, delete_flag 0|1) -> [words]
     groups: dict[tuple[str, int], list[str]] = {}
     for word, dur, del_flag in rows:
-
         dur = str(dur or "10m").strip() or "10m"
         del_i = 0 if del_flag in (0, "0", False, None) else 1
         # 舊邏輯曾用「全服 automute_delete」；列上已有值就以列為準
@@ -7942,12 +7948,12 @@ class TimeMessageConfigView(ui.View):
             sched_text = "\n".join(lines) if lines else "Not set"
             embed.description = (
                 f"Status: **on**\n\n"
+
                 f"**Schedule (times stored as UTC):**\n```\n{sched_text}\n```\n"
                 f"**Add** opens a form (channel + timezone + time + content).\n"
                 f"**Select** a schedule to Edit or Delete."
             )
         embed.set_footer(text=f"{guild.name}｜67")
-
         return embed
 
     @ui.button(label="Back", style=discord.ButtonStyle.secondary, row=0)
@@ -9439,13 +9445,13 @@ class SettingsView(ui.View):
         embed = view.build_embed(interaction.guild)
         await interaction.response.edit_message(embed=embed, view=view)
 
+
     @ui.button(label="Counting", style=discord.ButtonStyle.secondary, emoji="🔢")
     async def btn_c(self, interaction: discord.Interaction, btn: ui.Button):
         view = CountingConfigView(interaction.guild_id)
         embed = view.build_embed(interaction.guild)
         await interaction.response.edit_message(embed=embed, view=view)
         
-
     @ui.button(label="Customize profile", style=discord.ButtonStyle.secondary, emoji="👮‍♀️", row=2)
     async def btn_profile(self, interaction: discord.Interaction, btn: ui.Button):
         view = ProfileSettingsView(interaction.guild_id)
@@ -9896,8 +9902,9 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
                     tmp = Image.new("RGBA", (170, 170), (0, 0, 0, 0))
                     ImageDraw.Draw(tmp).text((20, 20), seg, font=emoji_font, embedded_color=True)
                     box = tmp.getbbox()
-                    if box:
-                        tmp = tmp.crop(box)
+                    if not box:
+                        continue  # 畫不出像素（缺字或 COLRv1 字體）→ 不佔寬
+                    tmp = tmp.crop(box)
                     h = em_h(fnt)
                     wd = max(1, int(tmp.width * h / tmp.height))
                     tmp = tmp.resize((wd, h), Image.LANCZOS)
@@ -10912,6 +10919,7 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
     if now - last_rob < 3600:
         rem = 3600 - (now - last_rob)
         return await interaction.followup.send(
+
             f"❌ You are laying low. Try robbing again in {rem // 60}m {rem % 60}s.",
             ephemeral=True,
         )
@@ -10925,7 +10933,6 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
 
     if success:
         amount = int(target_bal * rate)
-
         eco_save_row(
             gid,
             uid,
@@ -12457,6 +12464,7 @@ async def tavily_search(query: str) -> str:
                     search_results = []
                     for r in results:
                         search_results.append(f"標題: {r.get('title')}\n內容: {r.get('content')}\n")
+
                     return "\n".join(search_results)
                 else:
                     logger.error(f"[Tavily API 錯誤] 狀態碼: {response.status}")
@@ -12469,7 +12477,6 @@ async def gemini_native_search_reply(
     model: str,
     system: str,
     user_text: str,
-
     image_urls: list[str] | None = None,
 ) -> str | None:
     """原生 generateContent + google_search；失敗回 None。"""
@@ -13893,6 +13900,7 @@ async def on_message(message: discord.Message):
                             )
 
                 # ───【Agent 失敗 → NVIDIA 輕量】───
+
                 if is_agent and (nvidia_client is not None) and not ai_reply:  # 去掉 not image_url
                     nv_deadline = time.monotonic() + 90
                     for model_name in (
@@ -13902,7 +13910,6 @@ async def on_message(message: discord.Message):
                             _is_cn_sensitive_model(model_name)
                             and is_political_topic(clean_content)
                         ):
-
                             logger.info(f"🚫 政治相關，跳過 {model_name}")
                             continue
                         remaining = nv_deadline - time.monotonic()
