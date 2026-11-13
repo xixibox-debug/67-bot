@@ -4089,23 +4089,23 @@ async def start_voice_keepalive(guild_id: int, voice_client: discord.VoiceClient
 
     async def _loop():
         try:
+            guild = bot.get_guild(guild_id)
             while True:
-                # 語音 WebSocket 短暫斷線（如 1006）時 discord.py 會自動重連；
-                # 重連期間 is_connected() 是 False，這裡用等待取代直接跳出，
-                # 重連完成後保活自動繼續（舊寫法會直接死掉、沒人重啟）
-                if discord.utils.get(bot.voice_clients, guild=voice_client.guild) is not voice_client:
-                    break  # 已真正離開語音，或連線被新的取代
-                if not voice_client.is_connected():
-                    await asyncio.sleep(0.5)
-                    continue
-                # 🔇 持續送 Opus 靜音框（機器人已 self_mute + self_deaf，聽不到）
-                # 音樂播放中就不插靜音，避免封包交錯造成爆音；播完會自動繼續
-                if not voice_client.is_playing():
-                    try:
-                        voice_client.send_audio_packet(b'\xF8\xFF\xFE', encode=False)
-                    except Exception:
-                        pass  # 重連瞬間送包失敗不打緊，下一輪再試
-                await asyncio.sleep(0.02)
+                # 🎯 每輪重新抓當下的 VoiceClient：斷線重連後物件會換新，
+                # 舊寫法綁死物件、重連後保活就悄悄死掉沒人重啟
+                vc = discord.utils.get(bot.voice_clients, guild=guild) if guild else None
+                if vc is not None and vc.is_connected():
+                    # 🔇 持續送 Opus 靜音框（機器人已 self_mute + self_deaf，聽不到）
+                    # 音樂播放中就不插靜音，避免封包交錯造成爆音；播完會自動繼續
+                    if not vc.is_playing():
+                        try:
+                            vc.send_audio_packet(b'\xF8\xFF\xFE', encode=False)
+                        except Exception:
+                            pass  # 重連瞬間送包失敗不打緊，下一輪再試
+                    await asyncio.sleep(0.02)
+                else:
+                    # 🎯 斷線/重連中：放慢空轉等看門狗把連線帶回來，不要直接死掉
+                    await asyncio.sleep(1)
         except asyncio.CancelledError:
             pass
         except Exception as e:
@@ -4119,6 +4119,87 @@ def stop_voice_keepalive(guild_id: int):
     task = voice_keepalive_tasks.pop(guild_id, None)
     if task and not task.done():
         task.cancel()
+
+
+# 🎯 AFK 語音看門狗：voice_watch 登記的連線斷掉/被踢/被拖走時自動恢復
+_afk_reconnecting = set()  # 正在重連的 guild_id，防止重複觸發
+_afk_watchdog_task = None  # on_ready 會多次觸發，確保看門狗只有一個
+
+def _afk_music_busy(gid_int: int) -> bool:
+    """點歌功能正在用這個伺服器的語音（播放中/排隊中/要切回 afk）就不要干擾"""
+    st = music_states.get(gid_int)
+    return bool(st and (st.was_afk_channel or st.current or st.queue))
+
+async def _afk_reconnect(guild_id: int, delay: float = 0):
+    """把機器人帶回 voice_watch 登記的頻道（帶延遲與防重入）"""
+    if delay:
+        await asyncio.sleep(delay)
+    gid = str(guild_id)
+    if gid in _afk_reconnecting:
+        return
+    _afk_reconnecting.add(gid)
+    try:
+        conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+        cursor.execute("SELECT channel_id FROM voice_watch WHERE guild_id = ?", (gid,))
+        row = cursor.fetchone(); conn.close()
+        if not row or not row[0]:
+            return  # 已被 /afk voice 取消
+        guild = bot.get_guild(guild_id)
+        channel = guild.get_channel(int(row[0])) if guild else None
+        if guild is None or channel is None:
+            return  # 伺服器不在或頻道被刪，看門狗下一輪再確認
+        if _afk_music_busy(guild_id):
+            return  # 點歌使用中，交給點歌流程切回
+        try:
+            vc = discord.utils.get(bot.voice_clients, guild=guild)
+            if vc is not None and vc.is_connected():
+                if vc.channel and vc.channel.id == channel.id:
+                    # 連線正常，只是保活任務不見了 → 補啟動
+                    ka = voice_keepalive_tasks.get(guild_id)
+                    if ka is None or ka.done():
+                        await start_voice_keepalive(guild_id, vc)
+                    return
+                await asyncio.wait_for(vc.move_to(channel), timeout=15)
+            else:
+                # 徹底斷線：先清掉卡住的連線再重連
+                if vc is not None:
+                    try: await vc.disconnect(force=True)
+                    except Exception: pass
+                vc = await asyncio.wait_for(channel.connect(self_mute=True, self_deaf=True, timeout=15), timeout=20)
+            await start_voice_keepalive(guild_id, vc)
+            now = datetime.datetime.now().timestamp()
+            for m in channel.members:
+                if not m.bot and (gid, str(m.id)) not in voice_sessions:
+                    voice_sessions[(gid, str(m.id))] = now
+            logger.info(f"[AFK 看門狗] 已恢復語音連線 guild={gid} channel={channel.id}")
+        except Exception as e:
+            logger.error(f"[AFK 看門狗] 重連失敗 guild={gid}: {type(e).__name__}: {e}")
+    finally:
+        _afk_reconnecting.discard(gid)
+
+async def _afk_watchdog():
+    await bot.wait_until_ready()
+    while True:
+        try:
+            conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+            cursor.execute("SELECT guild_id, channel_id FROM voice_watch")
+            rows = cursor.fetchall(); conn.close()
+            for gid, cid in rows:
+                guild = bot.get_guild(int(gid))
+                channel = guild.get_channel(int(cid)) if guild else None
+                if guild is None or channel is None:
+                    continue
+                if _afk_music_busy(int(gid)):
+                    continue  # 點歌使用中不干擾
+                vc = discord.utils.get(bot.voice_clients, guild=guild)
+                ok = vc is not None and vc.is_connected() and vc.channel is not None and vc.channel.id == int(cid)
+                ka = voice_keepalive_tasks.get(int(gid))
+                if ok and ka is not None and not ka.done():
+                    continue  # 一切正常
+                await _afk_reconnect(int(gid))
+        except Exception as e:
+            logger.error(f"[AFK 看門狗] 錯誤: {e}")
+        await asyncio.sleep(30)
 
 # =================================================================
 # 🗄️ 2. DATABASE INITIALIZATION (資料庫初始化)
@@ -4707,6 +4788,7 @@ class AIAskUserView(ui.View):
 
     async def reply_callback(self, interaction: discord.Interaction):
         if self.result is not None or time.monotonic() >= self.deadline:
+
             self.finish("timed_out")
             try:
                 await interaction.response.send_message("Timed out.", ephemeral=True)
@@ -4822,7 +4904,6 @@ async def run_ask_user_tool(
         view.bound_message = await channel.send(
             content,
             view=view,
-
             allowed_mentions=discord.AllowedMentions(
                 users=[invoker], roles=False, everyone=False
             ),
@@ -6470,6 +6551,7 @@ async def send_text_announce(
     reply_to: discord.Message | None = None,
     accent_color: int | None = None,
 ):
+
     # 純文字；accent_color 保留參數以免呼叫端改簽名，暫不使用
     text = (body or "").strip() or "—"
     if reply_to is not None:
@@ -6581,7 +6663,6 @@ async def sync_automod_rules(
     except sqlite3.OperationalError:
         cursor.execute(
             "SELECT banned_word, duration_str FROM mutes WHERE guild_id = ?",
-
             (str(guild.id),),
         )
         rows = [(w, d, 1) for w, d in cursor.fetchall()]
@@ -7846,6 +7927,7 @@ class TimeMessageActionView(ui.View):
         )
         await interaction.followup.send("✅ Schedule deleted.", ephemeral=True)
 
+
     @ui.button(label="Cancel", style=discord.ButtonStyle.secondary, row=0)
     async def cancel(self, interaction: discord.Interaction, button: ui.Button):
         main = TimeMessageConfigView(self.parent.guild_id)
@@ -7948,7 +8030,6 @@ class TimeMessageConfigView(ui.View):
             sched_text = "\n".join(lines) if lines else "Not set"
             embed.description = (
                 f"Status: **on**\n\n"
-
                 f"**Schedule (times stored as UTC):**\n```\n{sched_text}\n```\n"
                 f"**Add** opens a form (channel + timezone + time + content).\n"
                 f"**Select** a schedule to Edit or Delete."
@@ -9362,6 +9443,7 @@ class SettingsLayoutView(ui.LayoutView):
                 ui.TextDisplay("# 67 Settings"),
                 ui.Separator(spacing=discord.SeparatorSpacing.large),  # 粗分隔
                 ui.TextDisplay(body_server),
+
                 ui.TextDisplay(body_activity),
                 ui.TextDisplay(body_ent),
                 ui.TextDisplay(body_mod),
@@ -9444,7 +9526,6 @@ class SettingsView(ui.View):
         view = TimeMessageConfigView(interaction.guild_id)
         embed = view.build_embed(interaction.guild)
         await interaction.response.edit_message(embed=embed, view=view)
-
 
     @ui.button(label="Counting", style=discord.ButtonStyle.secondary, emoji="🔢")
     async def btn_c(self, interaction: discord.Interaction, btn: ui.Button):
@@ -10788,6 +10869,7 @@ async def ecowork(interaction: discord.Interaction):
         last_work=now,
         last_pay=last_pay,
         last_rob=last_rob,
+
         server_coins=server_coins,
     )
 
@@ -10915,7 +10997,6 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
     tid = str(user.id)
     ensure_eco_user(gid, uid)
     ensure_eco_user(gid, tid)
-
     now = int(datetime.datetime.now().timestamp())
 
     my_bal, my_ld, my_lw, my_lp, last_rob, my_sc = eco_get_row(gid, uid)
@@ -12137,6 +12218,13 @@ async def on_ready():
 
     if not plane_rc_delivery_reminders.is_running():
         plane_rc_delivery_reminders.start()
+    # 🎯 AFK 語音看門狗：on_ready 可能多次觸發，確保只有一個在跑
+    global _afk_watchdog_task
+    try:
+        if _afk_watchdog_task is None or _afk_watchdog_task.done():
+            _afk_watchdog_task = asyncio.create_task(_afk_watchdog())
+    except Exception as e:
+        logger.error(f"[AFK 看門狗] 啟動失敗: {e}")
     # 本機 emoji cache：啟動時背景掃各服（不阻塞 ready）
     async def _warm_emoji_caches():
         await asyncio.sleep(5)
@@ -12204,22 +12292,42 @@ async def on_ready():
     for gid, cid in watch_rows[:MAX_VOICE_WATCH]:
         guild = bot.get_guild(int(gid))
         channel = guild.get_channel(int(cid)) if guild else None
-        if channel:
-            try:
-                vc = await channel.connect(self_mute=True, self_deaf=True)
-                await start_voice_keepalive(int(gid), vc)  # 🎯 重連後也要啟動保活
-                now = datetime.datetime.now().timestamp()
-                for m in channel.members:
-                    if not m.bot:
-                        voice_sessions[(gid, str(m.id))] = now
-            except Exception as e:
-                logger.error(f"[Voice Reconnect 錯誤]: {e}")
+        if not channel:
+            continue
+        try:
+            # 🎯 on_ready 會多次觸發：已連線就不要重複 connect（會炸 ClientException）
+            existing = discord.utils.get(bot.voice_clients, guild=guild)
+            if existing is not None and existing.is_connected():
+                vc = existing
+            else:
+                vc = await asyncio.wait_for(channel.connect(self_mute=True, self_deaf=True, timeout=15), timeout=20)
+            await start_voice_keepalive(int(gid), vc)  # 🎯 重連後也要啟動保活
+            now = datetime.datetime.now().timestamp()
+            for m in channel.members:
+                if not m.bot:
+                    voice_sessions[(gid, str(m.id))] = now
+        except Exception as e:
+            logger.error(f"[Voice Reconnect 錯誤]: {e}")
+        await asyncio.sleep(1)  # 🎯 錯開各服握手，避免同時連線互搶
 
 
 
 @bot.event
 async def on_voice_state_update(member: discord.Member, before: discord.VoiceState, after: discord.VoiceState):
     if member.bot:
+        # 🎯 機器人自己被斷線/被拖走：排定自動恢復（點歌使用中不干擾，交給點歌流程）
+        try:
+            if member.id == bot.user.id and member.guild is not None:
+                gid = str(member.guild.id)
+                conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+                cursor.execute("SELECT channel_id FROM voice_watch WHERE guild_id = ?", (gid,))
+                row = cursor.fetchone(); conn.close()
+                if row and row[0] and not _afk_music_busy(member.guild.id):
+                    watched_id = int(row[0])
+                    if after.channel is None or after.channel.id != watched_id:
+                        asyncio.create_task(_afk_reconnect(member.guild.id, delay=5))
+        except Exception as e:
+            logger.error(f"[AFK 看門狗] voice_state 錯誤: {e}")
         return
     gid = str(member.guild.id)
     conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
@@ -12353,6 +12461,7 @@ async def on_member_join(member: discord.Member):
                 else:
                     if new_inv.uses > 0:
                         inviter_found = new_inv.inviter
+
                         break
                         
             # 2. 備援檢查：如果是「單次使用網址」，用完就從新清單消失了，比對誰不見了
@@ -12462,7 +12571,6 @@ async def tavily_search(query: str) -> str:
                     data = await response.json()
                     results = data.get("results", [])
                     if not results:
-
                         return "網路搜尋不到相關結果。"
                     
                     # 萃取網頁標題與精煉內容
@@ -13799,6 +13907,7 @@ async def on_message(message: discord.Message):
                             per_model_timeout = min(90, remaining)
                         else:
                             per_model_timeout = min(25, remaining)
+
                         try:
                             logger.info(f"🤖 [chat/NV] ({model_name})...")
                             ai_reply, tool_embeds, tool_views = await run_agent_completion(
@@ -13897,7 +14006,6 @@ async def on_message(message: discord.Message):
                                     used_provider = "gemini_loop"
                                 else:
                                     used_provider = "gemini_lite"
-
                                 break
                         except Exception as gemini_err:
                             logger.warning(
