@@ -1540,7 +1540,8 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
         cur.execute(
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
             "enabled, updated_at, updated_by, COALESCE(ai_persona, ''), "
-            "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1) "
+            "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), "
+            "COALESCE(level_accent, '') "
             "FROM guild_bot_profile WHERE guild_id = ?",
             (gid,),
         )
@@ -1554,8 +1555,8 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
             INSERT INTO guild_bot_profile (
                 guild_id, nick, bio, font_id, effect_id, colors_json,
                 enabled, updated_at, updated_by, ai_persona,
-                level_bg_url, level_watermark
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                level_bg_url, level_watermark, level_accent
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id) DO UPDATE SET
                 nick = excluded.nick,
                 bio = excluded.bio,
@@ -1567,7 +1568,8 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
                 updated_by = excluded.updated_by,
                 ai_persona = excluded.ai_persona,
                 level_bg_url = excluded.level_bg_url,
-                level_watermark = excluded.level_watermark
+                level_watermark = excluded.level_watermark,
+                level_accent = excluded.level_accent
             """,
             (
                 str(row[0]),
@@ -1583,6 +1585,7 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
                 (row[9] or "")[:500],
                 (row[10] or "")[:500],
                 int(row[11]) if row[11] is not None and int(row[11]) == 0 else 1,
+                (row[12] or "")[:7],
             ),
         )
         try:
@@ -1609,7 +1612,8 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
         rows = turso_query(
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
             "enabled, updated_at, updated_by, COALESCE(ai_persona, ''), "
-            "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1) "
+            "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), "
+            "COALESCE(level_accent, '') "
             "FROM guild_bot_profile"
         )
         remote = {}
@@ -1629,6 +1633,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     or "",
                     "level_bg_url": (r["level_bg_url"] if "level_bg_url" in r.keys() else "") or "",
                     "level_watermark": 0 if (r["level_watermark"] if "level_watermark" in r.keys() else 1) is not None and int(r["level_watermark"] if "level_watermark" in r.keys() else 1) == 0 else 1,
+                    "level_accent": ((r["level_accent"] if "level_accent" in r.keys() else "") or "")[:7],
                 }
             else:
                 gid = str(r[0])
@@ -1643,18 +1648,21 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     "updated_by": (r[8] or "") if len(r) > 8 else "",
                     "ai_persona": ((r[9] or "") if len(r) > 9 else "")[:500],
                     "level_bg_url": ((r[10] or "") if len(r) > 10 else "")[:500],
+
                     "level_watermark": 0 if len(r) > 11 and r[11] is not None and int(r[11]) == 0 else 1,
+                    "level_accent": ((r[12] or "") if len(r) > 12 else "")[:7],
                 }
             remote[gid]["ai_persona"] = (remote[gid].get("ai_persona") or "")[:500]
             remote[gid]["level_bg_url"] = (remote[gid].get("level_bg_url") or "")[:500]
+            remote[gid]["level_accent"] = (remote[gid].get("level_accent") or "")[:7]
 
         conn = db_connect()
-
         cur = conn.cursor()
         cur.execute(
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
             "enabled, updated_at, updated_by, COALESCE(ai_persona, ''), "
-            "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1) "
+            "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), "
+            "COALESCE(level_accent, '') "
             "FROM guild_bot_profile"
         )
         local = {}
@@ -1671,6 +1679,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                 "ai_persona": (row[9] or "")[:500] if len(row) > 9 else "",
                 "level_bg_url": (row[10] or "")[:500] if len(row) > 10 else "",
                 "level_watermark": 0 if len(row) > 11 and row[11] is not None and int(row[11]) == 0 else 1,
+                "level_accent": (row[12] or "")[:7] if len(row) > 12 else "",
             }
 
         applied: list[str] = []
@@ -1685,8 +1694,8 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                 INSERT INTO guild_bot_profile (
                     guild_id, nick, bio, font_id, effect_id, colors_json,
                     enabled, updated_at, updated_by, ai_persona,
-                    level_bg_url, level_watermark
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    level_bg_url, level_watermark, level_accent
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(guild_id) DO UPDATE SET
                     nick = excluded.nick,
                     bio = excluded.bio,
@@ -1698,7 +1707,8 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     updated_by = excluded.updated_by,
                     ai_persona = excluded.ai_persona,
                     level_bg_url = excluded.level_bg_url,
-                    level_watermark = excluded.level_watermark
+                    level_watermark = excluded.level_watermark,
+                    level_accent = excluded.level_accent
                 """,
                 (
                     gid,
@@ -1714,6 +1724,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     (rv.get("ai_persona") or "")[:500],
                     (rv.get("level_bg_url") or "")[:500],
                     int(rv.get("level_watermark") or 0) if int(rv.get("level_watermark") if rv.get("level_watermark") is not None else 1) == 0 else 1,
+                    (rv.get("level_accent") or "")[:7],
                 ),
             )
             applied.append(gid)
@@ -3153,6 +3164,7 @@ AGENT_TOOLS = [
                 },
                 "required": ["user_id", "role_id"]
             }
+
         }
     },
     {
@@ -3174,7 +3186,6 @@ AGENT_TOOLS = [
         "type": "function",
         "function": {
             "name": "set_level",
-
             "description": "Set a member's level to a specific number. Use when asked to change/give someone a level.",
             "parameters": {
                 "type": "object",
@@ -4383,6 +4394,7 @@ def init_db():
         pass
     ensure_column(cursor, "guild_bot_profile", "level_bg_url", "TEXT DEFAULT ''")
     ensure_column(cursor, "guild_bot_profile", "level_watermark", "INTEGER DEFAULT 1")
+    ensure_column(cursor, "guild_bot_profile", "level_accent", "TEXT DEFAULT ''")
     ensure_column(cursor, "guild_bot_profile", "font_id", "INTEGER DEFAULT 11")
     ensure_column(cursor, "guild_bot_profile", "effect_id", "INTEGER DEFAULT 1")
     ensure_column(cursor, "guild_bot_profile", "colors_json", "TEXT DEFAULT '[]'")
@@ -4769,6 +4781,7 @@ class AIAskUserView(ui.View):
         self._event.set()
         self.stop()
 
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
             await interaction.response.send_message(
@@ -4788,7 +4801,6 @@ class AIAskUserView(ui.View):
 
     async def reply_callback(self, interaction: discord.Interaction):
         if self.result is not None or time.monotonic() >= self.deadline:
-
             self.finish("timed_out")
             try:
                 await interaction.response.send_message("Timed out.", ephemeral=True)
@@ -5059,31 +5071,45 @@ def get_guild_ai_persona(guild_id) -> str:
     except Exception:
         return ""
 
+def _valid_hex_color(s: str) -> str:
+    """'#rrggbb' / 'rrggbb' → 正規化 '#rrggbb'；不合法回 ''。"""
+    m = re.fullmatch(r"#?([0-9a-fA-F]{6})", (s or "").strip())
+    return f"#{m.group(1).lower()}" if m else ""
+
+def _accent_rgb(s: str, default: tuple):
+    """accent 色字串 → RGB tuple；空/不合法回 default。"""
+    m = re.fullmatch(r"#?([0-9a-fA-F]{6})", (s or "").strip())
+    if not m:
+        return default
+    v = int(m.group(1), 16)
+    return ((v >> 16) & 255, (v >> 8) & 255, v & 255)
+
 def get_guild_level_card_settings(guild_id):
-    """Customize Profile 的等級卡設定 → (bg_url, watermark)；未付費或未開啟回 ('', 1)。"""
+    """Customize Profile 的等級卡設定 → (bg_url, watermark, accent)；未付費或未開啟回 ('', 1, '')。"""
     if not guild_id:
-        return "", 1
+        return "", 1, ""
     if not is_paid_guild(guild_id, "67profile"):
-        return "", 1
+        return "", 1, ""
     try:
         conn = sqlite3.connect(DB_PATH)
         cur = conn.cursor()
         cur.execute(
-            "SELECT COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), enabled "
+            "SELECT COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), enabled, "
+            "COALESCE(level_accent, '') "
             "FROM guild_bot_profile WHERE guild_id = ?",
             (str(guild_id),),
         )
         row = cur.fetchone()
         conn.close()
         if not row:
-            return "", 1
+            return "", 1, ""
         if not int(row[2] or 0):
-            return "", 1
+            return "", 1, ""
         bg_url = (row[0] or "").strip()
         wm = 0 if int(row[1] if row[1] is not None else 1) == 0 else 1
-        return bg_url[:500], wm
+        return bg_url[:500], wm, _valid_hex_color(row[3])
     except Exception:
-        return "", 1
+        return "", 1, ""
 
 # 等級卡自訂背景快取：gid → (url, bytes)
 _LEVEL_BG_CACHE: dict = {}
@@ -6505,6 +6531,7 @@ def parse_placeholders(text: str, member: discord.Member, guild: discord.Guild, 
         "{server.name}": guild.name if guild else "",
         "{guild.name}": guild.name if guild else "",
         "{member.count}": str(guild.member_count) if guild else "0",
+
         "{guild.membercount}": str(guild.member_count) if guild else "0",
         "{guild.members}": str(guild.member_count) if guild else "0",
         "{inviter.name}": inviter.name if inviter else "Someone",
@@ -6551,7 +6578,6 @@ async def send_text_announce(
     reply_to: discord.Message | None = None,
     accent_color: int | None = None,
 ):
-
     # 純文字；accent_color 保留參數以免呼叫端改簽名，暫不使用
     text = (body or "").strip() or "—"
     if reply_to is not None:
@@ -7891,6 +7917,7 @@ class TimeMessageActionView(ui.View):
         conn = sqlite3.connect(DB_PATH)
         cursor = conn.cursor()
         cursor.execute(
+
             "SELECT time, message, channel_id FROM announcements WHERE id = ?",
             (self.row_id,),
         )
@@ -7926,7 +7953,6 @@ class TimeMessageActionView(ui.View):
             view=main,
         )
         await interaction.followup.send("✅ Schedule deleted.", ephemeral=True)
-
 
     @ui.button(label="Cancel", style=discord.ButtonStyle.secondary, row=0)
     async def cancel(self, interaction: discord.Interaction, button: ui.Button):
@@ -9407,6 +9433,7 @@ class SettingsSelect(ui.Select):
                 await interaction.response.send_message(f"❌ {e}", ephemeral=True)
 
 
+
 class SettingsLayoutView(ui.LayoutView):
     def __init__(self, guild_id: int):
         super().__init__(timeout=None)
@@ -9443,7 +9470,6 @@ class SettingsLayoutView(ui.LayoutView):
                 ui.TextDisplay("# 67 Settings"),
                 ui.Separator(spacing=discord.SeparatorSpacing.large),  # 粗分隔
                 ui.TextDisplay(body_server),
-
                 ui.TextDisplay(body_activity),
                 ui.TextDisplay(body_ent),
                 ui.TextDisplay(body_mod),
@@ -9885,7 +9911,7 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     W, H = 2800, 1000
     UW, UH = 2635, 755                      # Upper 尺寸，與 BG 同中心疊放
     ux, uy = (W - UW) // 2, (H - UH) // 2   # 82, 122
-    SALMON = (242, 162, 162)
+    SALMON = _accent_rgb(_accent, (242, 162, 162))  # 🎯 進度條粉填：Customize Profile 自訂色，沒設用預設
     TRACK = (200, 209, 217)
     GRAY = (180, 186, 193)
     RED = (224, 49, 49)
@@ -9905,7 +9931,7 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     # ── 第 1 層：BG 2800x1000 — Customize Profile 自訂 CDN 圖 → 主機/repo level_bg.png → 預設漸層 ──
     bg = None
     try:
-        _bg_url, _wm_on = get_guild_level_card_settings(getattr(guild, "id", None))
+        _bg_url, _wm_on, _accent = get_guild_level_card_settings(getattr(guild, "id", None))
     except Exception:
         _bg_url, _wm_on = "", 1
     if _bg_url:
@@ -10003,8 +10029,8 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
         f_nick = _load_card_font(nick_size, bold=True, cjk=bool(_CJK_RE.search(disp)))
     _draw_mixed(162, 207 + f_nick.getmetrics()[0], disp, f_nick, (255, 255, 255))
 
-    # Level 大字（細+粗，同一基線；左切齊軌左端 x=162、基線 652；色 #FF9F9F；總寬 ≤1250 超過等比縮小）
-    LEVEL_PINK = (255, 159, 159)
+    # Level 大字（細+粗，同一基線；左切齊軌左端 x=162、基線 652；色自訂 accent，預設 #FF9F9F；總寬 ≤1250 超過等比縮小）
+    LEVEL_PINK = _accent_rgb(_accent, (255, 159, 159))
     ly = 652
     lw = d.textlength("Level", font=f_level)
     nw = d.textlength(str(lvl), font=f_level_num)
@@ -10825,6 +10851,7 @@ async def ecowork(interaction: discord.Interaction):
         "found a lost wallet and returned it for a reward",
         "wrote a Discord bot for a friend",
         "mowed ur neighbor's lawn",
+
         "streamed on Twitch and got some generous donations",
     ]
     work_fail_reasons = [
@@ -10869,7 +10896,6 @@ async def ecowork(interaction: discord.Interaction):
         last_work=now,
         last_pay=last_pay,
         last_rob=last_rob,
-
         server_coins=server_coins,
     )
 
@@ -12422,6 +12448,7 @@ async def on_guild_join(guild: discord.Guild):
 @bot.event
 async def on_guild_emojis_update(
     guild: discord.Guild,
+
     before: tuple,
     after: tuple,
 ):
@@ -12461,7 +12488,6 @@ async def on_member_join(member: discord.Member):
                 else:
                     if new_inv.uses > 0:
                         inviter_found = new_inv.inviter
-
                         break
                         
             # 2. 備援檢查：如果是「單次使用網址」，用完就從新清單消失了，比對誰不見了
@@ -13876,6 +13902,7 @@ async def on_message(message: discord.Message):
                     env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
                     if env_m:
                         nvidia_models.append(env_m)
+
                     nvidia_models.extend(
                         [
                             "mistralai/mistral-large-4-1t-a52b",
@@ -13907,7 +13934,6 @@ async def on_message(message: discord.Message):
                             per_model_timeout = min(90, remaining)
                         else:
                             per_model_timeout = min(25, remaining)
-
                         try:
                             logger.info(f"🤖 [chat/NV] ({model_name})...")
                             ai_reply, tool_embeds, tool_views = await run_agent_completion(

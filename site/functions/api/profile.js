@@ -190,7 +190,8 @@ async function loadTursoProfile(env, guildId) {
     `SELECT nick, bio, font_id, effect_id, colors_json, enabled, updated_at, updated_by,
             COALESCE(ai_persona, '') AS ai_persona,
             COALESCE(level_bg_url, '') AS level_bg_url,
-            COALESCE(level_watermark, 1) AS level_watermark
+            COALESCE(level_watermark, 1) AS level_watermark,
+            COALESCE(level_accent, '') AS level_accent
      FROM guild_bot_profile WHERE guild_id = ?`,
     [String(guildId)]
   );
@@ -206,6 +207,7 @@ async function loadTursoProfile(env, guildId) {
     ai_persona: o.ai_persona != null ? String(o.ai_persona) : "",
     level_bg_url: o.level_bg_url != null ? String(o.level_bg_url) : "",
     level_watermark: o.level_watermark === 0 || o.level_watermark === "0" || o.level_watermark === false ? 0 : 1,
+    level_accent: o.level_accent != null ? String(o.level_accent) : "",
     updated_at: o.updated_at != null ? String(o.updated_at) : null,
     updated_by: o.updated_by != null ? String(o.updated_by) : null,
   };
@@ -220,8 +222,8 @@ async function saveTursoProfile(env, guildId, data, sessionId) {
     `INSERT INTO guild_bot_profile (
        guild_id, nick, bio, font_id, effect_id, colors_json,
        enabled, updated_at, updated_by,
-       ai_persona, level_bg_url, level_watermark
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ai_persona, level_bg_url, level_watermark, level_accent
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(guild_id) DO UPDATE SET
        nick = excluded.nick,
        bio = excluded.bio,
@@ -233,7 +235,8 @@ async function saveTursoProfile(env, guildId, data, sessionId) {
        updated_by = excluded.updated_by,
        ai_persona = excluded.ai_persona,
        level_bg_url = excluded.level_bg_url,
-       level_watermark = excluded.level_watermark`,
+       level_watermark = excluded.level_watermark,
+       level_accent = excluded.level_accent`,
     [
       String(guildId),
       data.nick || "",
@@ -247,6 +250,7 @@ async function saveTursoProfile(env, guildId, data, sessionId) {
       data.ai_persona != null ? String(data.ai_persona).slice(0, 500) : "",
       data.level_bg_url != null ? String(data.level_bg_url).slice(0, 500) : "",
       data.level_watermark === 0 || data.level_watermark === false ? 0 : 1,
+      data.level_accent != null ? String(data.level_accent).slice(0, 7) : "",
     ]
   );
   try {
@@ -285,6 +289,7 @@ export async function onRequestGet(context) {
       ai_persona: "",
       level_bg_url: "",
       level_watermark: 1,
+      level_accent: "",
       fonts: PROFILE_FONTS,
       effects: PROFILE_EFFECTS,
       defaults: {
@@ -347,6 +352,7 @@ export async function onRequestGet(context) {
     let ai_persona = "";
     let level_bg_url = "";
     let level_watermark = 1;
+    let level_accent = "";
     let source = "discord";
     let hasGuildNick = false;
 
@@ -391,6 +397,7 @@ export async function onRequestGet(context) {
             ai_persona = stored.ai_persona || "";
             level_bg_url = stored.level_bg_url || "";
             level_watermark = stored.level_watermark === 0 ? 0 : 1;
+            level_accent = stored.level_accent || "";
           }
         } catch (_) {
           source = "turso_error";
@@ -436,6 +443,7 @@ export async function onRequestGet(context) {
         ai_persona,
         level_bg_url,
         level_watermark,
+        level_accent,
         fonts: PROFILE_FONTS,
         effects: PROFILE_EFFECTS,
         defaults: {
@@ -582,6 +590,18 @@ export async function onRequestPost(context) {
             ? 0
             : 1;
 
+    const level_accent =
+      body.level_accent != null ? String(body.level_accent).trim().slice(0, 7) : prev?.level_accent ?? "";
+    if (level_accent && !/^#?[0-9a-fA-F]{6}$/.test(level_accent)) {
+      return new Response(
+        JSON.stringify({
+          error: "level_accent_invalid",
+          message: "Level card accent must be a hex color like #ff9f9f.",
+        }),
+        { status: 400, headers: { "content-type": "application/json" } }
+      );
+    }
+
     const saved = await saveTursoProfile(
       env,
       guildId,
@@ -595,6 +615,7 @@ export async function onRequestPost(context) {
         ai_persona,
         level_bg_url,
         level_watermark,
+        level_accent,
       },
       session.id
     );
