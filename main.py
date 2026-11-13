@@ -2853,13 +2853,27 @@ def render_table_png(
     return buf.getvalue()
 
 
+def _fmt_thought_secs(sec) -> str:
+    """思考時長 → '-# **Thought for Xs**'；不到 1 秒或無資料回空字串（不顯示）。"""
+    try:
+        sec = float(sec)
+    except (TypeError, ValueError):
+        return ""
+    if sec < 1:
+        return ""
+    m, s = divmod(int(sec), 60)
+    dur = f"{m}m {s}s" if m else f"{s}s"
+    return f"-# **Thought for {dur}**"
+
+
 def build_ai_reply_view_and_files(
     ai_reply: str,
     wm_text: str,
     *,
     max_tables: int = 3,
+    think_text: str = "",
 ) -> tuple:
-    """同一則 LayoutView：文字 → 表圖 → 文字 → … → 浮水印。回傳 (view, files)。"""
+    """同一則 LayoutView：思考時長 → 文字 → 表圖 → 文字 → … → 浮水印。回傳 (view, files)。"""
     import io as _io
 
     segments = parse_md_segments(ai_reply)
@@ -2867,6 +2881,10 @@ def build_ai_reply_view_and_files(
     files: list = []
     text_budget = AI_REPLY_MAX_CHARS
     table_i = 0
+
+    # 🎯 回覆本文上方：思考時長小字（有才加）
+    if think_text:
+        view.add_item(ui.TextDisplay(think_text))
 
     for seg in segments:
         if seg["type"] == "text":
@@ -3153,6 +3171,7 @@ AGENT_TOOLS = [
     },
     {
         "type": "function",
+
         "function": {
             "name": "remove_role",
             "description": "Remove a role from a member. Use when asked to remove/take away someone's role, or demote them.",
@@ -3164,7 +3183,6 @@ AGENT_TOOLS = [
                 },
                 "required": ["user_id", "role_id"]
             }
-
         }
     },
     {
@@ -3613,13 +3631,14 @@ async def _stream_once(
     kwargs: dict,
     first_token_timeout: float,
     total_timeout: float = 240.0,
+    status_slot: dict | None = None,
 ):
     """
     串流請求。
     - 開流：最多 min(25, first_token_timeout)
     - 任一進度（reasoning_content / <think> / 可見正文 / tool_calls）後：
       總長 total_timeout（預設 90s = 1.5 分），片段間隔最多 20s
-    回傳 (content, calls, assistant_msg)。
+    回傳 (content, calls, assistant_msg, think_secs)。
     """
     loop = asyncio.get_running_loop()
     start = loop.time()
@@ -3631,6 +3650,7 @@ async def _stream_once(
 
     parts, tools = [], {}
     got_progress = False
+    first_visible_at = None  # 🎯 第一個可見正文出現的秒數 = 思考時長
     it = stream.__aiter__()
     try:
         while True:
@@ -3658,6 +3678,8 @@ async def _stream_once(
             reasoning = getattr(delta, "reasoning_content", None)
             if reasoning:
                 got_progress = True
+                if status_slot is not None:
+                    status_slot["phase"] = "thinking"
                 logger.debug("[stream] reasoning chunk")
 
             text = getattr(delta, "content", None)
@@ -3667,9 +3689,16 @@ async def _stream_once(
                     got_progress = True
                 if _has_visible_text("".join(parts)):
                     got_progress = True
+                    if first_visible_at is None:
+                        first_visible_at = loop.time() - start
+                    if status_slot is not None:
+                        status_slot["phase"] = "writing"
+                        status_slot["chars"] = len("".join(parts))
 
             for tc in (getattr(delta, "tool_calls", None) or []):
                 got_progress = True
+                if status_slot is not None:
+                    status_slot["phase"] = "tool"
                 idx = tc.index if getattr(tc, "index", None) is not None else (
                     len(tools) - 1 if (tools and not tc.id) else len(tools)
                 )
@@ -3680,6 +3709,8 @@ async def _stream_once(
                 if fn:
                     if fn.name:
                         slot["name"] = fn.name
+                        if status_slot is not None:
+                            status_slot["tool"] = fn.name
                     if fn.arguments:
                         slot["arguments"] += fn.arguments
     finally:
@@ -3704,6 +3735,8 @@ async def _stream_once(
             }
         )
     assistant_msg = {"role": "assistant", "content": content or None}
+    # 🎯 思考時長：從開流到第一個可見正文（沒正文就到串流結束）
+    think_secs = first_visible_at if first_visible_at is not None else (loop.time() - start)
     if calls:
         assistant_msg["tool_calls"] = [
             {
@@ -3713,7 +3746,7 @@ async def _stream_once(
             }
             for c in calls
         ]
-    return content, calls, assistant_msg
+    return content, calls, assistant_msg, think_secs
 
 
 async def run_agent_completion(
@@ -3726,11 +3759,13 @@ async def run_agent_completion(
     max_tokens: int = None,
     first_token_timeout: float = 20.0,
     channel=None,
+    status_slot: dict | None = None,
 ):
     """
-    回傳 (ai_reply_text, embeds_list, views_list)
+    回傳 (ai_reply_text, embeds_list, views_list, think_secs)
     NVIDIA 系模型走串流，first_token_timeout 秒內沒出正文/工具呼叫就丟 TimeoutError。
     channel：供 ask_user 發送確認問題（訊息頻道）。
+    status_slot：串流即時狀態 dict（phase/tool/chars），供進度訊息輪詢顯示。
     """
     if max_tokens is None:
         max_tokens = 2000
@@ -3783,10 +3818,12 @@ async def run_agent_completion(
                 kw2["extra_body"] = merged
             try:
                 if is_nv_family:
-                    return await _stream_once(client, kw2, first_token_timeout)
+                    return await _stream_once(client, kw2, first_token_timeout, status_slot=status_slot)
+                _t0 = time.monotonic()
                 resp = await asyncio.wait_for(
                     client.chat.completions.create(**kw2), timeout=45
                 )
+                _think = time.monotonic() - _t0
                 msg = resp.choices[0].message
                 calls = [
                     {
@@ -3796,7 +3833,7 @@ async def run_agent_completion(
                     }
                     for tc in (getattr(msg, "tool_calls", None) or [])
                 ]
-                return msg.content, calls, msg
+                return msg.content, calls, msg, _think
             except Exception as e:
                 status = getattr(e, "status_code", None)
                 if extra and status in (400, 422):
@@ -3840,7 +3877,7 @@ async def run_agent_completion(
         s = s.strip()
         return s or None
 
-    content, calls, assistant_msg = await _request(base_kwargs)
+    content, calls, assistant_msg, think_secs = await _request(base_kwargs)
     embeds = []
     views = []
 
@@ -3873,8 +3910,10 @@ async def run_agent_completion(
             "max_tokens": max_tokens,
         }
         try:
-            text, _, _ = await _request(follow_kw)
+            text, _, _, _ts = await _request(follow_kw)
             ai_reply_text = _strip_think(text)
+            if _ts:
+                think_secs = (think_secs or 0) + _ts
         except Exception as e:
             logger.warning(f"⚠️ 工具執行後的總結回覆失敗（{model}）: {e}")
             ai_reply_text = None
@@ -3884,7 +3923,7 @@ async def run_agent_completion(
     else:
         ai_reply_text = _strip_think(content)
 
-    return ai_reply_text, embeds, views
+    return ai_reply_text, embeds, views, think_secs
 ai_cooldowns = {}
 ai_cooldowns = {}
 
@@ -4729,6 +4768,7 @@ class AIAskUserModal(ui.Modal, title="AI needs your answer"):
         await self.question_view.submit_answer(interaction, str(self.answer))
 
 
+
 class AIAskUserView(ui.View):
     """
     Pause the current AI tool loop, ask the original requester one question,
@@ -4780,7 +4820,6 @@ class AIAskUserView(ui.View):
                 pass
         self._event.set()
         self.stop()
-
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.user_id:
@@ -5013,7 +5052,7 @@ class AIFollowupButton(ui.Button):
                 await interaction.followup.send("❌ AI unavailable.", ephemeral=True)
                 return
 
-            ai_reply, tool_embeds, tool_views = await run_agent_completion(
+            ai_reply, tool_embeds, tool_views, _ts_fu = await run_agent_completion(
                 client,
                 model,
                 ai_messages,
@@ -5031,7 +5070,11 @@ class AIFollowupButton(ui.Button):
                 "-# <:67_plus_AI:1553035960961466368> **67+AI** (follow-up)｜"
                 "[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
             )
-            v, files = build_ai_reply_view_and_files(body or ai_reply, wm_text)
+            v, files = build_ai_reply_view_and_files(
+                body or ai_reply,
+                wm_text,
+                think_text=_fmt_thought_secs(_ts_fu),
+            )
             kw = {"view": v, "allowed_mentions": SAFE_MENTIONS}
             if files:
                 kw["files"] = files
@@ -6488,6 +6531,7 @@ async def revert_streak_nickname(member: discord.Member):
 
 def get_week_start(dt: datetime.datetime) -> str:
     monday = dt - datetime.timedelta(days=dt.weekday())
+
     return monday.strftime("%Y-%m-%d")
 
 
@@ -6531,7 +6575,6 @@ def parse_placeholders(text: str, member: discord.Member, guild: discord.Guild, 
         "{server.name}": guild.name if guild else "",
         "{guild.name}": guild.name if guild else "",
         "{member.count}": str(guild.member_count) if guild else "0",
-
         "{guild.membercount}": str(guild.member_count) if guild else "0",
         "{guild.members}": str(guild.member_count) if guild else "0",
         "{inviter.name}": inviter.name if inviter else "Someone",
@@ -7865,6 +7908,7 @@ class AnnouncementModal(ui.Modal, title="Add Time Message"):
             return await interaction.response.send_message(
                 "❌ Invalid time. Use HH:MM (00:00–23:59).",
                 ephemeral=True,
+
             )
 
         text = (self.message_field.component.value or "").strip()
@@ -7917,7 +7961,6 @@ class TimeMessageActionView(ui.View):
         conn = sqlite3.connect(DB_PATH)
         cursor = conn.cursor()
         cursor.execute(
-
             "SELECT time, message, channel_id FROM announcements WHERE id = ?",
             (self.row_id,),
         )
@@ -9383,6 +9426,7 @@ class SettingsSelect(ui.Select):
                 )
 
             if key == "autoreply":
+
                 cur = is_autoreply_enabled(gid)
                 set_feature_enabled(gid, "autoreply67", not cur)
                 state = "ON" if not cur else "OFF"
@@ -9431,7 +9475,6 @@ class SettingsSelect(ui.Select):
                 await interaction.followup.send(f"❌ {e}", ephemeral=True)
             else:
                 await interaction.response.send_message(f"❌ {e}", ephemeral=True)
-
 
 
 class SettingsLayoutView(ui.LayoutView):
@@ -10799,6 +10842,7 @@ async def ecodaily(interaction: discord.Interaction):
         last_work=last_work,
         last_pay=last_pay,
         last_rob=last_rob,
+
         server_coins=server_coins,  # 🪙 Server Coin 屬於伺服器：個人欄位不再累加
     )
     servercoin_add(gid, 1)  # 🪙 每日領取 = 伺服器錢包 +1
@@ -10851,7 +10895,6 @@ async def ecowork(interaction: discord.Interaction):
         "found a lost wallet and returned it for a reward",
         "wrote a Discord bot for a friend",
         "mowed ur neighbor's lawn",
-
         "streamed on Twitch and got some generous donations",
     ]
     work_fail_reasons = [
@@ -12403,6 +12446,7 @@ async def ensure_guild_webhook(guild: discord.Guild):
             target_channel = ch
             break
 
+
     if not target_channel:
         logger.warning(f"[Webhook 建立失敗] 在 {guild.name} 找不到任何有 Manage Webhooks 權限的頻道，很可能是用舊版邀請連結加進來的")
         return
@@ -12448,7 +12492,6 @@ async def on_guild_join(guild: discord.Guild):
 @bot.event
 async def on_guild_emojis_update(
     guild: discord.Guild,
-
     before: tuple,
     after: tuple,
 ):
@@ -13499,6 +13542,8 @@ async def on_message(message: discord.Message):
         progress_msg = None
         progress_task = None
         AI_PROGRESS_AFTER_SEC = 2.8  # 少於這時間回完 → 不發進度
+        # 🎯 串流即時狀態：_stream_once 寫入，進度任務每 3 秒讀取更新「那一則」
+        ai_status = {"phase": "thinking", "t0": time.monotonic(), "chars": 0, "tool": ""}
 
         try:
             globals().setdefault("active_ai_tasks", {})[message.id] = (
@@ -13511,9 +13556,24 @@ async def on_message(message: discord.Message):
                 try:
                     await asyncio.sleep(AI_PROGRESS_AFTER_SEC)
                     progress_msg = await message.reply(
-                        "⏳ …",
+                        "🤔 Thinking…",
                         allowed_mentions=SAFE_MENTIONS,
                     )
+                    # 🎯 串流進度：每 3 秒依 ai_status 即時更新那一則
+                    while progress_msg is not None:
+                        await asyncio.sleep(3)
+                        el = int(time.monotonic() - ai_status.get("t0", time.monotonic()))
+                        phase = ai_status.get("phase")
+                        if phase == "tool":
+                            txt = f"🔧 {ai_status.get('tool') or 'Tool'}… {el}s"
+                        elif phase == "writing":
+                            txt = f"✍️ Writing… {el}s"
+                        else:
+                            txt = f"🤔 Thinking… {el}s"
+                        try:
+                            await progress_msg.edit(content=txt)
+                        except Exception:
+                            pass
                 except asyncio.CancelledError:
                     return
                 except Exception:
@@ -13852,6 +13912,7 @@ async def on_message(message: discord.Message):
                             + (
                                 "【People】User messages are labeled as [display_name | username | id:ID]: text. "
                                 "Always identify who is speaking by that label. "
+
                                 "Do not mix up different people. "
                                 "When referring to someone, prefer their display_name; use @mention only if the id is clear. "
                                 "The current question is from the speaker labeled on the latest user message.\n\n"
@@ -13887,6 +13948,7 @@ async def on_message(message: discord.Message):
                 used_provider = None
                 tool_embeds = []
                 tool_views = []
+                think_secs = None  # 🎯 思考時長（秒），由成功回覆的 provider 寫入
 
                 # ===========================================================
                 # 🛡️ 三陣營：聊天 NVIDIA→Gemini→Groq；Agent Gemini-lite 優先
@@ -13902,7 +13964,6 @@ async def on_message(message: discord.Message):
                     env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
                     if env_m:
                         nvidia_models.append(env_m)
-
                     nvidia_models.extend(
                         [
                             "mistralai/mistral-large-4-1t-a52b",
@@ -13936,7 +13997,7 @@ async def on_message(message: discord.Message):
                             per_model_timeout = min(25, remaining)
                         try:
                             logger.info(f"🤖 [chat/NV] ({model_name})...")
-                            ai_reply, tool_embeds, tool_views = await run_agent_completion(
+                            ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
                                 nvidia_client,
                                 model_name,
                                 ai_messages,
@@ -13946,6 +14007,7 @@ async def on_message(message: discord.Message):
                                 max_tokens=2000,
                                 first_token_timeout=per_model_timeout,
                                 channel=message.channel,
+                                status_slot=ai_status,
                             )
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
@@ -13985,6 +14047,7 @@ async def on_message(message: discord.Message):
                                         sys_txt = c if isinstance(c, str) else str(c)
                                         break
                                 logger.info(f"🤖 [{tag}/Gemini native] ({model_name})...")
+                                _t0_native = time.monotonic()
                                 native = await gemini_native_search_reply(
                                     model_name,
                                     sys_txt or "You are 67+AI in Discord.",
@@ -13993,6 +14056,7 @@ async def on_message(message: discord.Message):
                                 )
                                 if native and native.strip():
                                     ai_reply = native.strip()
+                                    think_secs = time.monotonic() - _t0_native
                                     has_web_search = True
                                     # ★ 仍算 Gemini，不要 gemini_native
                                     if model_name in (
@@ -14008,7 +14072,7 @@ async def on_message(message: discord.Message):
                                     break
 
                             logger.info(f"🤖 [{tag}/Gemini] ({model_name})...")
-                            ai_reply, tool_embeds, tool_views = await run_agent_completion(
+                            ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
                                 gemini_client,
                                 model_name,
                                 ai_messages,
@@ -14018,6 +14082,7 @@ async def on_message(message: discord.Message):
                                 max_tokens=2000,
                                 # 不要再傳 enable_google_search；相容端點無效
                                 channel=message.channel,
+                                status_slot=ai_status,
                             )
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
@@ -14060,7 +14125,7 @@ async def on_message(message: discord.Message):
                             per_model_timeout = min(25, remaining)
                         try:
                             logger.info(f"🤖 [agent/NV fallback] ({model_name})...")
-                            ai_reply, tool_embeds, tool_views = await run_agent_completion(
+                            ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
                                 nvidia_client,
                                 model_name,
                                 ai_messages,
@@ -14070,6 +14135,7 @@ async def on_message(message: discord.Message):
                                 max_tokens=2000,
                                 first_token_timeout=per_model_timeout,
                                 channel=message.channel,
+                                status_slot=ai_status,
                             )
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
@@ -14085,7 +14151,7 @@ async def on_message(message: discord.Message):
                 if not ai_reply:
                     try:
                         logger.info("🤖 [Groq] llama-3.3-70b-versatile...")
-                        ai_reply, tool_embeds, tool_views = await run_agent_completion(
+                        ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
                             groq_client,
                             "llama-3.3-70b-versatile",
                             ai_messages,
@@ -14094,6 +14160,7 @@ async def on_message(message: discord.Message):
                             use_tools,
                             max_tokens=600,
                             channel=message.channel,
+                            status_slot=ai_status,
                         )
                         if ai_reply and not re.search(
                             r"<tool_call>|<function\s*=", ai_reply, re.I
@@ -14212,6 +14279,7 @@ async def on_message(message: discord.Message):
                         view, table_files = build_ai_reply_view_and_files(
                             ai_reply or "",
                             wm_text,
+                            think_text=_fmt_thought_secs(think_secs),
                         )
                         send_kw = {
                             "view": view,
