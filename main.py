@@ -151,7 +151,9 @@ def turso_query(sql: str, args=None):
     if client is None:
         return []
     args = args or []
-    for attempt in range(2):
+    # 🎯 KeyError('result') 是 libsql sync client 偶發回應（併發/瞬斷），
+    #    加到 3 次重試 + 遞增退避，大幅降低偶發 WARNING
+    for attempt in range(3):
         try:
             with _turso_io_lock:
                 rr = client.execute(sql, args)
@@ -160,8 +162,8 @@ def turso_query(sql: str, args=None):
                 rows = rr.get("rows") or rr.get("result") or []
             return list(rows or [])
         except KeyError as e:
-            if attempt == 0:
-                time.sleep(0.15)
+            if attempt < 2:
+                time.sleep(0.15 + 0.35 * attempt)
                 continue
             key = sql.strip()[:60]
             now = time.monotonic()
@@ -188,14 +190,15 @@ def turso_execute(sql: str, args=None):
     if client is None:
         return None
     args = args if args is not None else []
-    for attempt in range(2):
+    # 🎯 KeyError('result') 比照 turso_query：3 次重試 + 遞增退避
+    for attempt in range(3):
         try:
             with _turso_io_lock:
                 rr = client.execute(sql, args)
             return rr
         except KeyError:
-            if attempt == 0:
-                time.sleep(0.15)
+            if attempt < 2:
+                time.sleep(0.15 + 0.35 * attempt)
                 continue
             raise
 
@@ -1035,21 +1038,24 @@ def pull_level_from_turso(since_ms: int | None = None) -> int:
                          reply_mode=excluded.reply_mode, admin_xp_per_level=excluded.admin_xp_per_level""",
                     (str(gid), channel_id or "", message or "", int(reply_mode or 0), int(admin_xp or 500)),
                 )
-            # roles 整服覆蓋
-            cur.execute("DELETE FROM level_roles WHERE guild_id=?", (str(gid),))
-            rr = turso_query(
+            # roles 整服覆蓋；🎯 先查遠端、查成功才覆蓋（turso_query 失敗回 []，
+            # 舊寫法先 DELETE 再查，查詢失敗會把本地 roles 清空；且 rr 是 list，
+            # 舊的 getattr(rr, "rows") 永遠是 None → 拉了也沒塞進去）
+            rr = _turso_select_rows(
                 "SELECT level, role_id FROM level_roles WHERE guild_id=? ORDER BY level",
                 [gid],
             )
-            for lr in (getattr(rr, "rows", None) or []):
-                if hasattr(lr, "keys"):
-                    lvl, rid = lr["level"], lr["role_id"]
-                else:
-                    lvl, rid = lr[0], lr[1]
-                cur.execute(
-                    "INSERT OR REPLACE INTO level_roles (guild_id, level, role_id) VALUES (?, ?, ?)",
-                    (str(gid), int(lvl), str(rid)),
-                )
+            if rr is not None:
+                cur.execute("DELETE FROM level_roles WHERE guild_id=?", (str(gid),))
+                for lr in rr:
+                    if hasattr(lr, "keys"):
+                        lvl, rid = lr["level"], lr["role_id"]
+                    else:
+                        lvl, rid = lr[0], lr[1]
+                    cur.execute(
+                        "INSERT OR REPLACE INTO level_roles (guild_id, level, role_id) VALUES (?, ?, ?)",
+                        (str(gid), int(lvl), str(rid)),
+                    )
             conn.commit()
             conn.close()
             max_ts = max(max_ts, ts)
@@ -1481,19 +1487,20 @@ def pull_welcome_from_turso() -> None:
                         rv["g_desc"],
                     ),
                 )
-            # 該 guild 角色：只刪這個服再塞遠端
-            cur.execute("DELETE FROM welcome_roles WHERE guild_id = ?", (gid,))
+            # 該 guild 角色：🎯 先查遠端、查成功才刪+塞（查詢失敗不動本地，避免誤清空）
             try:
-                role_rows = turso_query(
+                role_rows = _turso_select_rows(
                     "SELECT role_id FROM welcome_roles WHERE guild_id = ?",
                     [gid],
                 )
-                for rr in role_rows:
-                    rid = rr["role_id"] if hasattr(rr, "keys") else rr[0]
-                    cur.execute(
-                        "INSERT OR IGNORE INTO welcome_roles (guild_id, role_id) VALUES (?, ?)",
-                        (gid, str(rid)),
-                    )
+                if role_rows is not None:
+                    cur.execute("DELETE FROM welcome_roles WHERE guild_id = ?", (gid,))
+                    for rr in role_rows:
+                        rid = rr["role_id"] if hasattr(rr, "keys") else rr[0]
+                        cur.execute(
+                            "INSERT OR IGNORE INTO welcome_roles (guild_id, role_id) VALUES (?, ?)",
+                            (gid, str(rid)),
+                        )
             except Exception as re:
                 logger.warning(f"[Turso] pull_welcome roles {gid}: {re}")
             # 開關
@@ -1638,6 +1645,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
             else:
                 gid = str(r[0])
                 remote[gid] = {
+
                     "nick": (r[1] or "") if len(r) > 1 else "",
                     "bio": (r[2] or "") if len(r) > 2 else "",
                     "font_id": int(r[3] or 11) if len(r) > 3 else 11,
@@ -1648,7 +1656,6 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     "updated_by": (r[8] or "") if len(r) > 8 else "",
                     "ai_persona": ((r[9] or "") if len(r) > 9 else "")[:500],
                     "level_bg_url": ((r[10] or "") if len(r) > 10 else "")[:500],
-
                     "level_watermark": 0 if len(r) > 11 and r[11] is not None and int(r[11]) == 0 else 1,
                     "level_accent": ((r[12] or "") if len(r) > 12 else "")[:7],
                 }
@@ -3151,6 +3158,7 @@ AGENT_TOOLS = [
                     "warn_message": {"type": "string", "description": "The warning message content, write it yourself based on the context."}
                 },
                 "required": ["user_id", "warn_message"]
+
             }
         }
     },
@@ -3171,7 +3179,6 @@ AGENT_TOOLS = [
     },
     {
         "type": "function",
-
         "function": {
             "name": "remove_role",
             "description": "Remove a role from a member. Use when asked to remove/take away someone's role, or demote them.",
@@ -4747,6 +4754,7 @@ def parse_ai_followups(text: str) -> tuple[str, list[str]]:
             labels.append(lab)
         if len(labels) >= 3:
             break
+
     return body, labels
 
 class AIAskUserModal(ui.Modal, title="AI needs your answer"):
@@ -4766,7 +4774,6 @@ class AIAskUserModal(ui.Modal, title="AI needs your answer"):
 
     async def on_submit(self, interaction: discord.Interaction):
         await self.question_view.submit_answer(interaction, str(self.answer))
-
 
 
 class AIAskUserView(ui.View):
@@ -6513,6 +6520,7 @@ async def apply_streak_nickname(member: discord.Member, cur_streak: int):
             pass
 
 
+
 async def revert_streak_nickname(member: discord.Member):
     """連擊斷掉時自動偵測並還原成原本的名稱"""
     conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
@@ -6531,7 +6539,6 @@ async def revert_streak_nickname(member: discord.Member):
 
 def get_week_start(dt: datetime.datetime) -> str:
     monday = dt - datetime.timedelta(days=dt.weekday())
-
     return monday.strftime("%Y-%m-%d")
 
 
@@ -7891,6 +7898,7 @@ class AnnouncementModal(ui.Modal, title="Add Time Message"):
         channel = ch_values[0]
         channel_id = channel.id if hasattr(channel, "id") else int(channel)
 
+
         tz_values = getattr(self.timezone_field.component, "values", None) or []
         if not tz_values:
             return await interaction.response.send_message(
@@ -7908,7 +7916,6 @@ class AnnouncementModal(ui.Modal, title="Add Time Message"):
             return await interaction.response.send_message(
                 "❌ Invalid time. Use HH:MM (00:00–23:59).",
                 ephemeral=True,
-
             )
 
         text = (self.message_field.component.value or "").strip()
@@ -9406,6 +9413,7 @@ class SettingsSelect(ui.Select):
 
             if key == "counting":
                 view = CountingConfigView(gid)
+
                 return await interaction.response.send_message(
                     embed=view.build_embed(interaction.guild),
                     view=view,
@@ -9426,7 +9434,6 @@ class SettingsSelect(ui.Select):
                 )
 
             if key == "autoreply":
-
                 cur = is_autoreply_enabled(gid)
                 set_feature_enabled(gid, "autoreply67", not cur)
                 state = "ON" if not cur else "OFF"
@@ -10819,6 +10826,7 @@ async def ecodaily(interaction: discord.Interaction):
     now_local = datetime.datetime.now(tz)
     current_day = now_local.strftime("%Y-%m-%d")
     reset_ts = int(
+
         datetime.datetime.combine(
             (now_local + datetime.timedelta(days=1)).date(),
             datetime.time(0),
@@ -10842,7 +10850,6 @@ async def ecodaily(interaction: discord.Interaction):
         last_work=last_work,
         last_pay=last_pay,
         last_rob=last_rob,
-
         server_coins=server_coins,  # 🪙 Server Coin 屬於伺服器：個人欄位不再累加
     )
     servercoin_add(gid, 1)  # 🪙 每日領取 = 伺服器錢包 +1
@@ -12429,6 +12436,7 @@ async def on_voice_state_update(member: discord.Member, before: discord.VoiceSta
                 conn.commit(); conn.close()
 
 async def ensure_guild_webhook(guild: discord.Guild):
+
     """幫指定伺服器確保有一個 Webhook 可用，優先沿用既有的，不會重複建立"""
     # 🎯 資料庫已經有紀錄就直接跳過，不用再做任何事
     conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
@@ -12445,7 +12453,6 @@ async def ensure_guild_webhook(guild: discord.Guild):
         if ch and ch.permissions_for(guild.me).manage_webhooks:
             target_channel = ch
             break
-
 
     if not target_channel:
         logger.warning(f"[Webhook 建立失敗] 在 {guild.name} 找不到任何有 Manage Webhooks 權限的頻道，很可能是用舊版邀請連結加進來的")
@@ -13900,6 +13907,7 @@ async def on_message(message: discord.Message):
                                 "NEVER output <tool_call>, </tool_call>, <function=...>, </function>, "
                                 "<parameter=...>, tool XML, or pretend to call search/APIs/moderation. "
                                 "If you need live web facts, use ONLY the web-search block below when present; "
+
                                 "if it is missing or says no data, say you do not have live info — do not invent a search.\n\n"
                             )
                             + f"{web_search_instruction}\n\n"
@@ -13912,7 +13920,6 @@ async def on_message(message: discord.Message):
                             + (
                                 "【People】User messages are labeled as [display_name | username | id:ID]: text. "
                                 "Always identify who is speaking by that label. "
-
                                 "Do not mix up different people. "
                                 "When referring to someone, prefer their display_name; use @mention only if the id is clear. "
                                 "The current question is from the speaker labeled on the latest user message.\n\n"
