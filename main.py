@@ -1645,7 +1645,6 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
             else:
                 gid = str(r[0])
                 remote[gid] = {
-
                     "nick": (r[1] or "") if len(r) > 1 else "",
                     "bio": (r[2] or "") if len(r) > 2 else "",
                     "font_id": int(r[3] or 11) if len(r) > 3 else 11,
@@ -3158,7 +3157,6 @@ AGENT_TOOLS = [
                     "warn_message": {"type": "string", "description": "The warning message content, write it yourself based on the context."}
                 },
                 "required": ["user_id", "warn_message"]
-
             }
         }
     },
@@ -4754,7 +4752,6 @@ def parse_ai_followups(text: str) -> tuple[str, list[str]]:
             labels.append(lab)
         if len(labels) >= 3:
             break
-
     return body, labels
 
 class AIAskUserModal(ui.Modal, title="AI needs your answer"):
@@ -6520,7 +6517,6 @@ async def apply_streak_nickname(member: discord.Member, cur_streak: int):
             pass
 
 
-
 async def revert_streak_nickname(member: discord.Member):
     """連擊斷掉時自動偵測並還原成原本的名稱"""
     conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
@@ -7897,7 +7893,6 @@ class AnnouncementModal(ui.Modal, title="Add Time Message"):
             )
         channel = ch_values[0]
         channel_id = channel.id if hasattr(channel, "id") else int(channel)
-
 
         tz_values = getattr(self.timezone_field.component, "values", None) or []
         if not tz_values:
@@ -9413,7 +9408,6 @@ class SettingsSelect(ui.Select):
 
             if key == "counting":
                 view = CountingConfigView(gid)
-
                 return await interaction.response.send_message(
                     embed=view.build_embed(interaction.guild),
                     view=view,
@@ -10161,6 +10155,199 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     return discord.File(buf, filename="level.png")
 
 
+async def render_streaks_card(target, guild, cur_streak, msgs_today, msgs_needed, longest, streak_rank, day_status) -> discord.File:
+    """/streaks 卡片：四層合成（同 /level）— Default BG → Upper 黑色圓角卡 → Content（頭貼/暱稱/統計/? days/1 / 20/週點）→ 右下 67 浮水印。"""
+    from PIL import Image, ImageDraw
+    import io as _io
+
+    W, H = 2800, 1000
+    UW, UH = 2635, 755                      # Upper 尺寸，與 BG 同中心疊放
+    ux, uy = (W - UW) // 2, (H - UH) // 2   # 82, 122
+    try:
+        _bg_url, _wm_on, _accent = get_guild_level_card_settings(getattr(guild, "id", None))
+    except Exception:
+        _bg_url, _wm_on, _accent = "", 1, ""
+    PINK = _accent_rgb(_accent, (242, 162, 162))   # 粉色跟隨 Customize Profile 的 level_accent，沒設用預設
+    GRAY = (180, 186, 193)
+    CARD = (0, 0, 0)
+
+    def _default_bg(w: int, h: int):
+        """預設背景：暗紅 → 近黑 對角漸層（同 /level，低解析繪製再放大求平滑）。"""
+        small = Image.new("RGB", (64, 32))
+        px = small.load()
+        tl, br = (46, 8, 9), (3, 1, 2)
+        for yy in range(32):
+            for xx in range(64):
+                t = (xx / 63 + yy / 31) / 2
+                px[xx, yy] = tuple(int(tl[i] + (br[i] - tl[i]) * t) for i in range(3))
+        return small.resize((w, h), Image.BILINEAR)
+
+    # ── 第 1 層：BG 2800x1000 — 主機/repo level_bg.png → 預設漸層（Streaks 暫無自訂 BG 欄位）──
+    bg = None
+    for p in ("/home/container/level_bg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "level_bg.png")):
+        try:
+            bg = Image.open(p).convert("RGB").resize((W, H), Image.LANCZOS)
+            break
+        except Exception:
+            bg = None
+    if bg is None:
+        bg = _default_bg(W, H)
+    if bg.mode != "RGBA":
+        bg = bg.convert("RGBA")
+    img = bg
+    d = ImageDraw.Draw(img)
+
+    # ── 第 2 層：Upper 2635x755 黑色圓角卡（radius 80），與 BG 同中心 ──
+    d.rounded_rectangle((ux, uy, ux + UW, uy + UH), radius=80, fill=CARD)
+
+    # ── 第 3 層：Content ──
+    disp = str(getattr(target, "display_name", "") or getattr(target, "name", "") or "")[:32]
+    f_label = _load_card_font(80)
+    f_label_b = _load_card_font(80, bold=True)
+    f_days = _load_card_font(110)
+    f_num = _load_card_font(185, bold=True)
+    f_wk = _load_card_font(64, bold=True)
+    emoji_font = _load_emoji_font()
+    em_h = lambda fnt: max(1, int(fnt.size * 1.02))   # emoji 縮放目標高
+
+    def _mixed_width(text, fnt):
+        w = 0
+        for seg in _EMOJI_SPLIT_RE.split(text):
+            if not seg:
+                continue
+            if _EMOJI_CHAR_RE.match(seg):
+                w += em_h(fnt) + 4
+            else:
+                w += d.textlength(seg, font=fnt)
+        return w
+
+    def _draw_mixed(x, base_y, text, fnt, fill):
+        """base_y = 基線。回傳結束 x 座標。"""
+        cx = x
+        for seg in _EMOJI_SPLIT_RE.split(text):
+            if not seg:
+                continue
+            if _EMOJI_CHAR_RE.match(seg):
+                if emoji_font is not None:
+                    tmp = Image.new("RGBA", (170, 170), (0, 0, 0, 0))
+                    ImageDraw.Draw(tmp).text((20, 20), seg, font=emoji_font, embedded_color=True)
+                    box = tmp.getbbox()
+                    if not box:
+                        continue  # 畫不出像素（缺字或 COLRv1 字體）→ 不佔寬
+                    tmp = tmp.crop(box)
+                    h = em_h(fnt)
+                    wd = max(1, int(tmp.width * h / tmp.height))
+                    tmp = tmp.resize((wd, h), Image.LANCZOS)
+                    img.alpha_composite(tmp, (int(cx), int(base_y - h + fnt.size * 0.12)))
+                    cx += wd + 4
+            else:
+                d.text((cx, base_y), seg, font=fnt, fill=fill, anchor="ls")
+                cx += d.textlength(seg, font=fnt)
+        return cx
+
+    # 暱稱：靠左 x=847（頭貼右緣 737 + 110）、上緣距 Upper 頂 70 → 192；字級 100（同 /level），寬 ≤900 超過自動縮小
+    nick_size = 100
+    f_nick = _load_card_font(nick_size, bold=True, cjk=bool(_CJK_RE.search(disp)))
+    while nick_size > 20 and _mixed_width(disp, f_nick) > 900:
+        nick_size -= 1
+        f_nick = _load_card_font(nick_size, bold=True, cjk=bool(_CJK_RE.search(disp)))
+    nick_ascent = f_nick.getmetrics()[0]
+    _draw_mixed(847, 192 + nick_ascent, disp, f_nick, (255, 255, 255))
+
+    # 統計（Rank / Top Streaks）：同 /level Rank 規格與邏輯 — 數據粗體 80 靠左成欄（最寬數據右緣 = 2637 切齊 S 圓右緣）、
+    # 標題細體 80 右切齊數據欄左 35px；整坨上緣切齊暱稱上緣 192；行距 80
+    stats = (("Rank", str(streak_rank)), ("Top Streaks", str(longest)))
+    vals_w = max(d.textlength(v, font=f_label_b) for _, v in stats)
+    val_left = 2637 - vals_w               # 數據欄左緣（最寬數據右緣 = 2637）
+    lab_right = val_left - 35              # 標題右切齊於數據欄左 35px
+    ascent = f_label_b.getmetrics()[0]
+    yy = 192 + ascent                      # 上緣切齊暱稱上緣 y=192
+    for label, val in stats:
+        d.text((val_left, yy), val, font=f_label_b, fill=(255, 255, 255), anchor="ls")
+        d.text((lab_right, yy), label, font=f_label, fill=(255, 255, 255), anchor="rs")
+        yy += 80
+
+    # ? days：數字 185 粗體 + days 110 細體（同 /level 的 Level 組合）、間距 30、同一基線；
+    # 靠左切齊暱稱 x=847；基線距週點圓頂（601）40px（= /level 的 Level 基線到軌頂距離 a）→ 561；總寬 ≤1000 等比壓縮
+    ly = 561
+    num_str = str(cur_streak)
+    lw = d.textlength("days", font=f_days)
+    nw = d.textlength(num_str, font=f_num)
+    total = nw + 30 + lw
+    if total > 1000:
+        k = 1000 / total
+        f_days = _load_card_font(max(20, int(110 * k)))
+        f_num = _load_card_font(max(20, int(185 * k)), bold=True)
+    d.text((847, ly), num_str, font=f_num, fill=PINK, anchor="ls")
+    nw = d.textlength(num_str, font=f_num)
+    d.text((847 + nw + 30, ly), "days", font=f_days, fill=PINK, anchor="ls")
+
+    # 1 / 20：同 /level XP 小字 — 字級 80、數字白、其餘灰 #B4BAC1；右切齊 S 圓右緣 2637、基線切齊 days 基線 561
+    tail = f" / {msgs_needed}"
+    msg_text = f"{msgs_today}{tail}"
+    msg_size = 80
+    f_msg = _load_card_font(msg_size)
+    while msg_size > 20 and d.textlength(msg_text, font=f_msg) > 550:
+        msg_size -= 1
+        f_msg = _load_card_font(msg_size)
+    tw_tail = d.textlength(tail, font=f_msg)
+    d.text((2637, 561), tail, font=f_msg, fill=GRAY, anchor="rs")
+    d.text((2637 - tw_tail, 561), str(msgs_today), font=f_msg, fill=(255, 255, 255), anchor="rs")
+
+    # 週點：7 組，圓直徑 120（圓心 y=661）；達標實心粉、未達標透明心 + 20px 粉框；
+    # 第一組 M 左緣切齊暱稱左緣 847（圓心 907）、最後一組 S 右緣距 Upper 右緣 80（圓心 2577），中間水平等寬分佈；
+    # 字母 64 粗體白、與圓同垂直軸、基線 807（字母底距 Upper 下緣 70）
+    wk_labels = ("M", "T", "W", "T", "F", "S", "S")
+    first_c, last_c = 907, 2577
+    step = (last_c - first_c) / 6.0
+    for i, lab in enumerate(wk_labels):
+        cx = int(round(first_c + step * i))
+        achieved = i < len(day_status) and day_status[i] == "1"
+        if achieved:
+            d.ellipse((cx - 60, 601, cx + 60, 721), fill=PINK)
+        else:
+            d.ellipse((cx - 60, 601, cx + 60, 721), outline=PINK, width=20)
+        d.text((cx, 807), lab, font=f_wk, fill=(255, 255, 255), anchor="ms")
+
+    # 圓形頭貼（左側：直徑 570，距 Upper 左緣 85px、上緣 85px）
+    ad = 570
+    ax, ay = ux + 85, uy + 85               # 167, 207
+    acx, acy = ax + ad // 2, ay + ad // 2
+    try:
+        av_bytes = await target.display_avatar.with_format("png").with_size(1024).read()
+        av = Image.open(_io.BytesIO(av_bytes)).convert("RGB").resize((ad, ad), Image.LANCZOS)
+        mask = Image.new("L", (ad, ad), 0)
+        ImageDraw.Draw(mask).ellipse((0, 0, ad, ad), fill=255)
+        img.paste(av, (ax, ay), mask)
+    except Exception as e:
+        logger.warning(f"[Streaks 卡] 頭貼載入失敗: {e}")
+
+    # ── 第 4 層：右下 67 浮水印 — 直接疊使用者的 67.png 原圖（2800×1000 圖層，同 /level）；Customize Profile 可關閉 ──
+    if _wm_on:
+        wm = None
+        for wm_path in ("/home/container/level_67.png", "/home/container/67.png", "level_67.png", "67.png"):
+            try:
+                wm = Image.open(wm_path).convert("RGBA")
+                break
+            except Exception:
+                wm = None
+        if wm is None:
+            # 沒有 67.png 時的備援：手繪 67 圓形 logo（白色圓 + 紅環 + 黑字 67）
+            f_wm = _load_card_font(54, bold=True)
+            d.ellipse((2328, 863, 2432, 967), fill=(255, 255, 255), outline=(224, 49, 49), width=11)
+            d.text((2380, 915), "67", font=f_wm, fill=(17, 17, 17), anchor="mm")
+        if wm is not None:
+            if wm.size == (W, H):
+                img.alpha_composite(wm)
+            else:
+                img.alpha_composite(wm, ((W - wm.width) // 2, (H - wm.height) // 2))
+
+    buf = _io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    return discord.File(buf, filename="streaks.png")
+
+
 # 🛠️ 修正點：完全遵循圖 6 藍圖重製的 /level 面板，無任何自創欄位或隱藏修改
 class LevelBoardView(ui.View):
     def __init__(self, target: discord.User, guild: discord.Guild):
@@ -10826,7 +11013,6 @@ async def ecodaily(interaction: discord.Interaction):
     now_local = datetime.datetime.now(tz)
     current_day = now_local.strftime("%Y-%m-%d")
     reset_ts = int(
-
         datetime.datetime.combine(
             (now_local + datetime.timedelta(days=1)).date(),
             datetime.time(0),
@@ -12436,7 +12622,6 @@ async def on_voice_state_update(member: discord.Member, before: discord.VoiceSta
                 conn.commit(); conn.close()
 
 async def ensure_guild_webhook(guild: discord.Guild):
-
     """幫指定伺服器確保有一個 Webhook 可用，優先沿用既有的，不會重複建立"""
     # 🎯 資料庫已經有紀錄就直接跳過，不用再做任何事
     conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
@@ -13907,7 +14092,6 @@ async def on_message(message: discord.Message):
                                 "NEVER output <tool_call>, </tool_call>, <function=...>, </function>, "
                                 "<parameter=...>, tool XML, or pretend to call search/APIs/moderation. "
                                 "If you need live web facts, use ONLY the web-search block below when present; "
-
                                 "if it is missing or says no data, say you do not have live info — do not invent a search.\n\n"
                             )
                             + f"{web_search_instruction}\n\n"
@@ -14608,6 +14792,42 @@ class StreaksBoardView(ui.View):
         embed.set_footer(text=f"{self.guild.name}｜67")
         return embed
 
+    async def build_personal_card(self):
+        """個人模式：組 Streaks 卡片圖（含頭貼下載），回傳 (embed, discord.File)。"""
+        gid = str(self.guild.id)
+        uid = str(self.target.id)
+        conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+        cursor.execute("SELECT current_streak, longest_streak, messages_today, last_message_date FROM streaks_data WHERE guild_id = ? AND user_id = ?", (gid, uid))
+        row = cursor.fetchone()
+
+        cursor.execute("SELECT messages_needed FROM streaks_settings WHERE guild_id = ?", (gid,))
+        srow = cursor.fetchone()
+        msgneeded = srow[0] if srow else 20
+
+        s_tz = get_guild_streak_tz(gid)
+        s_now = datetime.datetime.now(s_tz)
+        today_str = s_now.strftime("%Y-%m-%d")
+        week_start = get_week_start(s_now)
+
+        cursor.execute("SELECT day_status FROM streaks_weekly WHERE guild_id = ? AND user_id = ? AND week_start = ?", (gid, uid, week_start))
+        wrow = cursor.fetchone()
+        day_status = wrow[0] if wrow else "0000000"
+
+        if row:
+            cur_streak, longest, msgs_today, last_msg_date = row
+            today_count = msgs_today if last_msg_date == today_str else 0
+        else:
+            cur_streak, longest, today_count = 0, 0, 0
+
+        cursor.execute("SELECT COUNT(*) FROM streaks_data WHERE guild_id = ? AND current_streak > ?", (gid, cur_streak))
+        streak_rank = cursor.fetchone()[0] + 1
+        conn.close()
+
+        card = await render_streaks_card(self.target, self.guild, cur_streak, today_count, msgneeded, longest, streak_rank, day_status)
+        embed = discord.Embed(color=0xF2A2A2)
+        embed.set_image(url="attachment://streaks.png")
+        return embed, card
+
     def build_leaderboard_embed(self) -> discord.Embed:
         gid = str(self.guild.id)
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
@@ -14626,17 +14846,25 @@ class StreaksBoardView(ui.View):
 
     @ui.button(label="Leaderboard / Personal 🔄", style=discord.ButtonStyle.primary)
     async def toggle(self, interaction: discord.Interaction, button: ui.Button):
-        self.mode = "leaderboard" if self.mode == "personal" else "personal"
-        embed = self.build_leaderboard_embed() if self.mode == "leaderboard" else self.build_personal_embed()
-        await interaction.response.edit_message(embed=embed, view=self)
+        if self.mode == "personal":
+            self.mode = "leaderboard"
+            await interaction.response.edit_message(embed=self.build_leaderboard_embed(), view=self)
+            return
+        # 個人模式：渲染卡片圖（含頭貼下載）先 defer，避免超過 3 秒 interaction 時限（同 /level）
+        self.mode = "personal"
+        await interaction.response.defer()
+        embed, card = await self.build_personal_card()
+        await interaction.edit_original_response(attachments=[card], embed=embed, view=self)
 
 
 @bot.tree.command(name="streaks", description="Check your current message streak or view the leaderboard")
 async def streaks(interaction: discord.Interaction, user: Optional[discord.Member] = None):
     target = user or interaction.user
     view = StreaksBoardView(target, interaction.guild)
-    embed = view.build_personal_embed()
-    await interaction.response.send_message(embed=embed, view=view)
+    # 先 defer：渲染含頭貼的卡片圖可能超過 3 秒 interaction 時限（同 /level）
+    await interaction.response.defer()
+    embed, card = await view.build_personal_card()
+    await interaction.followup.send(file=card, embed=embed, view=view)
 
 def get_emoji_manage_guilds(user: discord.abc.User) -> list[discord.Guild]:
     """Bot 有在、使用者有在、且使用者有 Manage Expressions 的伺服器。"""
