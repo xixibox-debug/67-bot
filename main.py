@@ -4433,12 +4433,14 @@ def init_db():
     try:
         cursor.execute(
             "ALTER TABLE guild_bot_profile ADD COLUMN ai_persona TEXT DEFAULT ''"
+            "ALTER TABLE guild_bot_profile ADD COLUMN level_board_bg_url TEXT DEFAULT ''"
         )
     except Exception:
         pass
     ensure_column(cursor, "guild_bot_profile", "level_bg_url", "TEXT DEFAULT ''")
     ensure_column(cursor, "guild_bot_profile", "level_watermark", "INTEGER DEFAULT 1")
     ensure_column(cursor, "guild_bot_profile", "level_accent", "TEXT DEFAULT ''")
+    ensure_column(cursor, "guild_bot_profile", "level_board_bg_url", "TEXT DEFAULT ''")
     ensure_column(cursor, "guild_bot_profile", "font_id", "INTEGER DEFAULT 11")
     ensure_column(cursor, "guild_bot_profile", "effect_id", "INTEGER DEFAULT 1")
     ensure_column(cursor, "guild_bot_profile", "colors_json", "TEXT DEFAULT '[]'")
@@ -10192,12 +10194,13 @@ async def render_streaks_card(target, guild, cur_streak, msgs_today, msgs_needed
             except Exception as e:
                 logger.warning(f"[Streaks 卡] 自訂背景開啟失敗: {e}")
                 bg = None
-    for p in ("/home/container/level_bg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "level_bg.png")):
-        try:
-            bg = Image.open(p).convert("RGB").resize((W, H), Image.LANCZOS)
-            break
-        except Exception:
-            bg = None
+    if bg is None:   # ← 一定要加
+        for p in ("/home/container/level_bg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "level_bg.png")):
+            try:
+                bg = Image.open(p).convert("RGB").resize((W, H), Image.LANCZOS)
+                break
+            except Exception:
+                bg = None
     if bg is None:
         bg = _default_bg(W, H)
     if bg.mode != "RGBA":
