@@ -10356,6 +10356,214 @@ async def render_streaks_card(target, guild, cur_streak, msgs_today, msgs_needed
     return discord.File(buf, filename="streaks.png")
 
 
+async def render_streaks_leaderboard_card(guild, rows, commander, commander_rank) -> discord.File:
+    """/leaderboard streaks 排行榜卡：四層合成（同 Streaks 個人卡）— BG → Upper → Content（標題/表格/footer）→ 67 浮水印。
+    rows = [(name, current_streak, longest_streak), ...] 最多 10 筆（已解析顯示名稱）。"""
+    from PIL import Image, ImageDraw
+    import io as _io
+
+    W, H = 1500, 1846
+    UW, UH = 1372, 1612
+    ux, uy = 65, 100
+    try:
+        _bg_url, _wm_on, _accent = get_guild_level_card_settings(getattr(guild, "id", None))
+    except Exception:
+        _bg_url, _wm_on, _accent = "", 1, ""
+    PINK = _accent_rgb(_accent, (242, 162, 162))
+    GRAY_LINE = (154, 163, 173)
+    CARD = (51, 51, 51)
+    GOLD = (245, 200, 66)
+    BRONZE = (232, 131, 58)
+    WHITE = (255, 255, 255)
+
+    def _default_bg(w: int, h: int):
+        """預設背景：暗紅 → 近黑 對角漸層（同其他卡）。"""
+        small = Image.new("RGB", (64, 32))
+        px = small.load()
+        tl, br = (46, 8, 9), (3, 1, 2)
+        for yy in range(32):
+            for xx in range(64):
+                t = (xx / 63 + yy / 31) / 2
+                px[xx, yy] = tuple(int(tl[i] + (br[i] - tl[i]) * t) for i in range(3))
+        return small.resize((w, h), Image.BILINEAR)
+
+    # ── 第 1 層：BG 1500x1846 — 自訂 CDN 圖 → defultbg.png → 預設漸層 ──
+    bg = None
+    if _bg_url:
+        _data = await _fetch_level_bg_bytes(_bg_url, str(getattr(guild, "id", "")))
+        if _data:
+            try:
+                bg = Image.open(_io.BytesIO(_data)).convert("RGB").resize((W, H), Image.LANCZOS)
+            except Exception as e:
+                logger.warning(f"[Streaks 排行榜] 自訂背景開啟失敗: {e}")
+                bg = None
+    if bg is None:
+        for p in ("/home/container/defultbg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "defultbg.png")):
+            try:
+                bg = Image.open(p).convert("RGB").resize((W, H), Image.LANCZOS)
+                break
+            except Exception:
+                bg = None
+    if bg is None:
+        bg = _default_bg(W, H)
+    if bg.mode != "RGBA":
+        bg = bg.convert("RGBA")
+    img = bg
+    d = ImageDraw.Draw(img)
+
+    # ── 第 2 層：Upper 1372x1612 — upper.png → 深灰圓角卡（radius 45）──
+    upper = None
+    for p in ("/home/container/upper.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "upper.png")):
+        try:
+            upper = Image.open(p).convert("RGBA")
+            break
+        except Exception:
+            upper = None
+    if upper is not None:
+        if upper.size == (W, H):
+            img.alpha_composite(upper)
+        else:
+            img.alpha_composite(upper, ((W - upper.width) // 2, (H - upper.height) // 2))
+        d = ImageDraw.Draw(img)
+    else:
+        d.rounded_rectangle((ux, uy, ux + UW, uy + UH), radius=45, fill=CARD)
+
+    # ── 第 3 層：Content ──
+    f_title = _load_card_font(92, bold=True)
+    f_head = _load_card_font(54, bold=True)
+    f_row = _load_card_font(48)
+    f_rank = _load_card_font(48, bold=True)
+    emoji_font = _load_emoji_font()
+    em_h = lambda fnt: max(1, int(fnt.size * 1.02))
+
+    def _mixed_width(text, fnt):
+        w = 0
+        for seg in _EMOJI_SPLIT_RE.split(text):
+            if not seg:
+                continue
+            if _EMOJI_CHAR_RE.match(seg):
+                w += em_h(fnt) + 4
+            else:
+                w += d.textlength(seg, font=fnt)
+        return w
+
+    def _draw_mixed(x, base_y, text, fnt, fill):
+        """base_y = 基線。回傳結束 x 座標。"""
+        cx = x
+        for seg in _EMOJI_SPLIT_RE.split(text):
+            if not seg:
+                continue
+            if _EMOJI_CHAR_RE.match(seg):
+                if emoji_font is not None:
+                    tmp = Image.new("RGBA", (170, 170), (0, 0, 0, 0))
+                    ImageDraw.Draw(tmp).text((20, 20), seg, font=emoji_font, embedded_color=True)
+                    box = tmp.getbbox()
+                    if not box:
+                        continue
+                    tmp = tmp.crop(box)
+                    h = em_h(fnt)
+                    wd = max(1, int(tmp.width * h / tmp.height))
+                    tmp = tmp.resize((wd, h), Image.LANCZOS)
+                    img.alpha_composite(tmp, (int(cx), int(base_y - h + fnt.size * 0.12)))
+                    cx += wd + 4
+            else:
+                d.text((cx, base_y), seg, font=fnt, fill=fill, anchor="ls")
+                cx += d.textlength(seg, font=fnt)
+        return cx
+
+    div_x0, div_x1 = 130, 1372
+    div1_y, div2_y, DIV_H = 372, 1560, 6
+
+    # 標題組（Streaks Leaderboard + guild 名）：對 Upper 上緣與上分隔線等高置中
+    guild_name = str(getattr(guild, "name", "") or "")[:32]
+    f_guild = _load_card_font(46, cjk=bool(_CJK_RE.search(guild_name)))
+    ta, td = f_title.getmetrics()
+    ga, gd = f_guild.getmetrics()
+    c1 = (uy + div1_y + DIV_H / 2) / 2
+    gh = ta + td + 14 + ga + gd
+    title_base = c1 - gh / 2 + ta
+    guild_base = title_base + td + 14 + ga
+    d.text((130, title_base), "Streaks Leaderboard", font=f_title, fill=PINK, anchor="ls")
+    _draw_mixed(130, guild_base, guild_name, f_guild, WHITE)
+
+    # 上下分隔線
+    d.rounded_rectangle((div_x0, div1_y, div_x1, div1_y + DIV_H), radius=3, fill=GRAY_LINE)
+    d.rounded_rectangle((div_x0, div2_y, div_x1, div2_y + DIV_H), radius=3, fill=GRAY_LINE)
+
+    # 表格組（表頭 + 10 列）：對上下分隔線等高置中；列距 103、首列基線 = 表頭基線 + 115
+    ha_, hd_ = f_head.getmetrics()
+    ra_, rd_ = f_row.getmetrics()
+    c2 = (div1_y + DIV_H + div2_y) / 2
+    group_h = (115 + 9 * 103) + rd_ + ha_
+    head_base = c2 - group_h / 2 + ha_
+    d.text((500, head_base), "User", font=f_head, fill=WHITE, anchor="ms")
+    d.text((950, head_base), "Streaks", font=f_head, fill=WHITE, anchor="ms")
+    d.text((1220, head_base), "Top", font=f_head, fill=WHITE, anchor="ms")
+
+    for i, (nm, cur, top) in enumerate(rows[:10]):
+        row_base = head_base + 115 + 103 * i
+        rank_color = GOLD if i == 0 else (BRONZE if i == 2 else WHITE)
+        d.text((205, row_base), str(i + 1), font=f_rank, fill=rank_color, anchor="rs")
+        nm_size = 48
+        f_name = _load_card_font(nm_size, cjk=bool(_CJK_RE.search(nm)))
+        while nm_size > 20 and _mixed_width(nm, f_name) > 550:
+            nm_size -= 1
+            f_name = _load_card_font(nm_size, cjk=bool(_CJK_RE.search(nm)))
+        _draw_mixed(265, row_base, nm, f_name, WHITE)
+        d.text((950, row_base), str(cur), font=f_row, fill=WHITE, anchor="ms")
+        d.text((1220, row_base), str(top), font=f_row, fill=WHITE, anchor="ms")
+
+    # footer：對下分隔線與 Upper 下緣等高置中；@name's rank is {rank}.（rank 粗體）
+    cmd_name = str(getattr(commander, "display_name", "") or getattr(commander, "name", "") or "")[:32]
+    f_foot = _load_card_font(46, cjk=bool(_CJK_RE.search(cmd_name)))
+    f_foot_b = _load_card_font(46, bold=True, cjk=bool(_CJK_RE.search(cmd_name)))
+    fa_, fd_ = f_foot.getmetrics()
+    c3 = (div2_y + DIV_H + uy + UH) / 2
+    foot_base = c3 + (fa_ - fd_) / 2
+    part1 = f"@{cmd_name}'s rank is "
+    part2 = str(commander_rank)
+    part3 = "."
+    foot_size = 46
+    while foot_size > 20:
+        f_foot = _load_card_font(foot_size, cjk=bool(_CJK_RE.search(cmd_name)))
+        f_foot_b = _load_card_font(foot_size, bold=True, cjk=bool(_CJK_RE.search(cmd_name)))
+        total_w = d.textlength(part1, font=f_foot) + d.textlength(part2, font=f_foot_b) + d.textlength(part3, font=f_foot)
+        if total_w <= 1242:
+            break
+        foot_size -= 1
+    fa_, fd_ = f_foot.getmetrics()
+    foot_base = c3 + (fa_ - fd_) / 2
+    fx = 130
+    fx = _draw_mixed(fx, foot_base, part1, f_foot, WHITE)
+    d.text((fx, foot_base), part2, font=f_foot_b, fill=WHITE, anchor="ls")
+    fx += d.textlength(part2, font=f_foot_b)
+    d.text((fx, foot_base), part3, font=f_foot, fill=WHITE, anchor="ls")
+
+    # ── 第 4 層：右下 67 浮水印 — 疊 wm.png（1500×1846 圖層）；沒有檔案時備援手繪 67 圓形 logo ──
+    if _wm_on:
+        wm = None
+        for wm_path in ("/home/container/wm.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "wm.png")):
+            try:
+                wm = Image.open(wm_path).convert("RGBA")
+                break
+            except Exception:
+                wm = None
+        if wm is None:
+            d.ellipse((1177, 1742, 1233, 1798), fill=(255, 255, 255), outline=(224, 49, 49), width=7)
+            f_wm = _load_card_font(30, bold=True)
+            d.text((1205, 1770), "67", font=f_wm, fill=(17, 17, 17), anchor="mm")
+        if wm is not None:
+            if wm.size == (W, H):
+                img.alpha_composite(wm)
+            else:
+                img.alpha_composite(wm, ((W - wm.width) // 2, (H - wm.height) // 2))
+
+    buf = _io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    return discord.File(buf, filename="streaksboard.png")
+
+
 # 🛠️ 修正點：完全遵循圖 6 藍圖重製的 /level 面板，無任何自創欄位或隱藏修改
 class LevelBoardView(ui.View):
     def __init__(self, target: discord.User, guild: discord.Guild):
@@ -14865,14 +15073,82 @@ class StreaksBoardView(ui.View):
         await interaction.edit_original_response(attachments=[card], embed=embed, view=self)
 
 
-@bot.tree.command(name="streaks", description="Check your current message streak or view the leaderboard")
+@bot.tree.command(
+    name="streaks",
+    description=app_commands.locale_str(
+        "Check someone's current streaks",
+        **{"zh-TW": "查看某人的連擊天數", "zh-CN": "查看某人的連擊天數"},
+    ),
+)
 async def streaks(interaction: discord.Interaction, user: Optional[discord.Member] = None):
     target = user or interaction.user
     view = StreaksBoardView(target, interaction.guild)
     # 先 defer：渲染含頭貼的卡片圖可能超過 3 秒 interaction 時限（同 /level）
     await interaction.response.defer()
-    embed, card = await view.build_personal_card()
-    await interaction.followup.send(file=card, embed=embed, view=view)
+    _embed, card = await view.build_personal_card()
+    # Component V2：只發一張卡片圖 + 一顆不能按的提示按鈕
+    lview = ui.LayoutView()
+    lview.add_item(
+        ui.Container(
+            ui.MediaGallery(
+                discord.MediaGalleryItem(media="attachment://streaks.png", description="Streaks card")
+            ),
+            ui.ActionRow(
+                ui.Button(
+                    label=_t(interaction, "Use /streaks leaderboard", "改用 /streaks leaderboard"),
+                    style=discord.ButtonStyle.secondary,
+                    disabled=True,
+                )
+            ),
+        )
+    )
+    await interaction.followup.send(file=card, view=lview)
+
+
+leaderboard_group = app_commands.Group(
+    name="leaderboard",
+    description=app_commands.locale_str(
+        "Check leaderboards",
+        **{"zh-TW": "查看排行榜", "zh-CN": "查看排行榜"},
+    ),
+)
+bot.tree.add_command(leaderboard_group)
+
+
+@leaderboard_group.command(
+    name="streaks",
+    description=app_commands.locale_str(
+        "Check rank of this server",
+        **{"zh-TW": "查看本伺服器的連擊天數排行榜", "zh-CN": "查看本伺服器的連擊天數排行榜"},
+    ),
+)
+async def leaderboard_streaks(interaction: discord.Interaction):
+    gid = str(interaction.guild_id)
+    await interaction.response.defer()
+    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+    cursor.execute("SELECT user_id, current_streak, longest_streak FROM streaks_data WHERE guild_id = ? ORDER BY current_streak DESC LIMIT 10", (gid,))
+    rows = cursor.fetchall()
+    cursor.execute("SELECT current_streak FROM streaks_data WHERE guild_id = ? AND user_id = ?", (gid, str(interaction.user.id)))
+    my_row = cursor.fetchone()
+    my_streak = my_row[0] if my_row else 0
+    cursor.execute("SELECT COUNT(*) FROM streaks_data WHERE guild_id = ? AND current_streak > ?", (gid, my_streak))
+    commander_rank = cursor.fetchone()[0] + 1
+    conn.close()
+
+    resolved = []
+    for uid, cur, top in rows:
+        u = bot.get_user(int(uid))
+        nm = (getattr(u, "display_name", None) or u.name) if u is not None else f"User {uid}"
+        resolved.append((nm, cur, top))
+
+    card = await render_streaks_leaderboard_card(interaction.guild, resolved, interaction.user, commander_rank)
+    lview = ui.LayoutView()
+    lview.add_item(
+        ui.MediaGallery(
+            discord.MediaGalleryItem(media="attachment://streaksboard.png", description="Streaks leaderboard")
+        )
+    )
+    await interaction.followup.send(file=card, view=lview)
 
 def get_emoji_manage_guilds(user: discord.abc.User) -> list[discord.Guild]:
     """Bot 有在、使用者有在、且使用者有 Manage Expressions 的伺服器。"""
