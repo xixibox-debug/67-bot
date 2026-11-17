@@ -15095,7 +15095,7 @@ async def streaks(interaction: discord.Interaction, user: Optional[discord.Membe
             ),
             ui.ActionRow(
                 ui.Button(
-                    label=_t(interaction, "Use /streaks leaderboard", "改用 /streaks leaderboard"),
+                    label=_t(interaction, "Use /leaderboard streaks", "改用 /leaderboard streaks"),
                     style=discord.ButtonStyle.secondary,
                     disabled=True,
                 )
