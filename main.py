@@ -10387,7 +10387,7 @@ async def render_streaks_leaderboard_card(guild, rows, commander, commander_rank
                 px[xx, yy] = tuple(int(tl[i] + (br[i] - tl[i]) * t) for i in range(3))
         return small.resize((w, h), Image.BILINEAR)
 
-    # ── 第 1 層：BG 1500x1846 — 自訂 CDN 圖 → defultbg.png → 預設漸層 ──
+    # ── 第 1 層：BG 1500x1846 — 自訂 CDN 圖 → streaksboard_bg.png → 預設漸層 ──
     bg = None
     if _bg_url:
         _data = await _fetch_level_bg_bytes(_bg_url, str(getattr(guild, "id", "")))
@@ -10398,7 +10398,7 @@ async def render_streaks_leaderboard_card(guild, rows, commander, commander_rank
                 logger.warning(f"[Streaks 排行榜] 自訂背景開啟失敗: {e}")
                 bg = None
     if bg is None:
-        for p in ("/home/container/defultbg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "defultbg.png")):
+        for p in ("/home/container/streaksboard_bg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "streaksboard_bg.png")):
             try:
                 bg = Image.open(p).convert("RGB").resize((W, H), Image.LANCZOS)
                 break
@@ -10413,7 +10413,7 @@ async def render_streaks_leaderboard_card(guild, rows, commander, commander_rank
 
     # ── 第 2 層：Upper 1372x1612 — upper.png → 深灰圓角卡（radius 45）──
     upper = None
-    for p in ("/home/container/upper.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "upper.png")):
+    for p in ("/home/container/streaksboard_upper.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "streaksboard_upper.png")):
         try:
             upper = Image.open(p).convert("RGBA")
             break
@@ -10542,7 +10542,7 @@ async def render_streaks_leaderboard_card(guild, rows, commander, commander_rank
     # ── 第 4 層：右下 67 浮水印 — 疊 wm.png（1500×1846 圖層）；沒有檔案時備援手繪 67 圓形 logo ──
     if _wm_on:
         wm = None
-        for wm_path in ("/home/container/wm.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "wm.png")):
+        for wm_path in ("/home/container/streaksboard_wm.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "streaksboard_wm.png")):
             try:
                 wm = Image.open(wm_path).convert("RGBA")
                 break
@@ -15095,7 +15095,7 @@ async def streaks(interaction: discord.Interaction, user: Optional[discord.Membe
             ),
             ui.ActionRow(
                 ui.Button(
-                    label=_t(interaction, "Use /leaderboard streaks", "改用 /leaderboard streaks"),
+                    label=_t(interaction, "Use /streaks leaderboard", "改用 /streaks leaderboard"),
                     style=discord.ButtonStyle.secondary,
                     disabled=True,
                 )
