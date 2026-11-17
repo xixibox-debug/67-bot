@@ -9955,7 +9955,6 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     W, H = 2800, 1000
     UW, UH = 2635, 755                      # Upper 尺寸，與 BG 同中心疊放
     ux, uy = (W - UW) // 2, (H - UH) // 2   # 82, 122
-    SALMON = _accent_rgb(_accent, (242, 162, 162))  # 🎯 進度條粉填：Customize Profile 自訂色，沒設用預設
     TRACK = (200, 209, 217)
     GRAY = (180, 186, 193)
     RED = (224, 49, 49)
@@ -9977,7 +9976,8 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     try:
         _bg_url, _wm_on, _accent = get_guild_level_card_settings(getattr(guild, "id", None))
     except Exception:
-        _bg_url, _wm_on = "", 1
+        _bg_url, _wm_on, _accent = "", 1, ""
+    SALMON = _accent_rgb(_accent, (242, 162, 162))  # 🎯 進度條粉填：Customize Profile 自訂色，沒設用預設（須在讀取設定之後）
     if _bg_url:
         _data = await _fetch_level_bg_bytes(_bg_url, str(getattr(guild, "id", "")))
         if _data:
@@ -10182,8 +10182,16 @@ async def render_streaks_card(target, guild, cur_streak, msgs_today, msgs_needed
                 px[xx, yy] = tuple(int(tl[i] + (br[i] - tl[i]) * t) for i in range(3))
         return small.resize((w, h), Image.BILINEAR)
 
-    # ── 第 1 層：BG 2800x1000 — 主機/repo level_bg.png → 預設漸層（Streaks 暫無自訂 BG 欄位）──
+    # ── 第 1 層：BG 2800x1000 — Customize Profile 自訂 CDN 圖 → 主機/repo level_bg.png → 預設漸層（與 /level 同一設定）──
     bg = None
+    if _bg_url:
+        _data = await _fetch_level_bg_bytes(_bg_url, str(getattr(guild, "id", "")))
+        if _data:
+            try:
+                bg = Image.open(_io.BytesIO(_data)).convert("RGB").resize((W, H), Image.LANCZOS)
+            except Exception as e:
+                logger.warning(f"[Streaks 卡] 自訂背景開啟失敗: {e}")
+                bg = None
     for p in ("/home/container/level_bg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "level_bg.png")):
         try:
             bg = Image.open(p).convert("RGB").resize((W, H), Image.LANCZOS)
