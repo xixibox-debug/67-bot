@@ -5134,31 +5134,30 @@ def _accent_rgb(s: str, default: tuple):
     return ((v >> 16) & 255, (v >> 8) & 255, v & 255)
 
 def get_guild_level_card_settings(guild_id):
-    """Customize Profile 的等級卡設定 → (bg_url, watermark, accent)；未付費或未開啟回 ('', 1, '')。"""
+    """→ (card_bg_url, watermark, accent, board_bg_url)；未付費或未開啟回 ('', 1, '', '')。"""
     if not guild_id:
-        return "", 1, ""
+        return "", 1, "", ""
     if not is_paid_guild(guild_id, "67profile"):
-        return "", 1, ""
+        return "", 1, "", ""
     try:
         conn = sqlite3.connect(DB_PATH)
         cur = conn.cursor()
         cur.execute(
             "SELECT COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), enabled, "
-            "COALESCE(level_accent, '') "
+            "COALESCE(level_accent, ''), COALESCE(level_board_bg_url, '') "
             "FROM guild_bot_profile WHERE guild_id = ?",
             (str(guild_id),),
         )
         row = cur.fetchone()
         conn.close()
-        if not row:
-            return "", 1, ""
-        if not int(row[2] or 0):
-            return "", 1, ""
+        if not row or not int(row[2] or 0):
+            return "", 1, "", ""
         bg_url = (row[0] or "").strip()
         wm = 0 if int(row[1] if row[1] is not None else 1) == 0 else 1
-        return bg_url[:500], wm, _valid_hex_color(row[3])
+        board_url = (row[4] or "").strip() if len(row) > 4 else ""
+        return bg_url[:500], wm, _valid_hex_color(row[3]), board_url[:500]
     except Exception:
-        return "", 1, ""
+        return "", 1, "", ""
 
 # 等級卡自訂背景快取：gid → (url, bytes)
 _LEVEL_BG_CACHE: dict = {}
@@ -9976,9 +9975,9 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     # ── 第 1 層：BG 2800x1000 — Customize Profile 自訂 CDN 圖 → 主機/repo level_bg.png → 預設漸層 ──
     bg = None
     try:
-        _bg_url, _wm_on, _accent = get_guild_level_card_settings(getattr(guild, "id", None))
+        _bg_url, _wm_on, _accent, _ = get_guild_level_card_settings(getattr(guild, "id", None))
     except Exception:
-        _bg_url, _wm_on, _accent = "", 1, ""
+        _bg_url, _wm_on, _accent, _ = "", 1, ""
     SALMON = _accent_rgb(_accent, (242, 162, 162))  # 🎯 進度條粉填：Customize Profile 自訂色，沒設用預設（須在讀取設定之後）
     if _bg_url:
         _data = await _fetch_level_bg_bytes(_bg_url, str(getattr(guild, "id", "")))
@@ -10166,9 +10165,9 @@ async def render_streaks_card(target, guild, cur_streak, msgs_today, msgs_needed
     UW, UH = 2635, 755                      # Upper 尺寸，與 BG 同中心疊放
     ux, uy = (W - UW) // 2, (H - UH) // 2   # 82, 122
     try:
-        _bg_url, _wm_on, _accent = get_guild_level_card_settings(getattr(guild, "id", None))
+        _bg_url, _wm_on, _accent, _ = get_guild_level_card_settings(getattr(guild, "id", None))
     except Exception:
-        _bg_url, _wm_on, _accent = "", 1, ""
+        _bg_url, _wm_on, _accent, _ = "", 1, ""
     PINK = _accent_rgb(_accent, (242, 162, 162))   # 粉色跟隨 Customize Profile 的 level_accent，沒設用預設
     GRAY = (180, 186, 193)
     CARD = (0, 0, 0)
@@ -10369,9 +10368,9 @@ async def render_streaks_leaderboard_card(guild, rows, commander, commander_rank
     UW, UH = 1372, 1612
     ux, uy = 65, 100
     try:
-        _bg_url, _wm_on, _accent = get_guild_level_card_settings(getattr(guild, "id", None))
+        _bg_url, _wm_on, _accent, _board_url = get_guild_level_card_settings(getattr(guild, "id", None))
     except Exception:
-        _bg_url, _wm_on, _accent = "", 1, ""
+        _bg_url, _wm_on, _accent, _board_url = "", 1, ""
     PINK = _accent_rgb(_accent, (242, 162, 162))
     GRAY_LINE = (154, 163, 173)
     CARD = (51, 51, 51)
