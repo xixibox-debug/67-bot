@@ -191,7 +191,8 @@ async function loadTursoProfile(env, guildId) {
             COALESCE(ai_persona, '') AS ai_persona,
             COALESCE(level_bg_url, '') AS level_bg_url,
             COALESCE(level_watermark, 1) AS level_watermark,
-            COALESCE(level_accent, '') AS level_accent
+            COALESCE(level_accent, '') AS level_accent,
+            COALESCE(level_board_bg_url, '') AS level_board_bg_url
      FROM guild_bot_profile WHERE guild_id = ?`,
     [String(guildId)]
   );
@@ -208,6 +209,7 @@ async function loadTursoProfile(env, guildId) {
     level_bg_url: o.level_bg_url != null ? String(o.level_bg_url) : "",
     level_watermark: o.level_watermark === 0 || o.level_watermark === "0" || o.level_watermark === false ? 0 : 1,
     level_accent: o.level_accent != null ? String(o.level_accent) : "",
+    level_board_bg_url: o.level_board_bg_url != null ? String(o.level_board_bg_url) : "",
     updated_at: o.updated_at != null ? String(o.updated_at) : null,
     updated_by: o.updated_by != null ? String(o.updated_by) : null,
   };
@@ -222,8 +224,8 @@ async function saveTursoProfile(env, guildId, data, sessionId) {
     `INSERT INTO guild_bot_profile (
        guild_id, nick, bio, font_id, effect_id, colors_json,
        enabled, updated_at, updated_by,
-       ai_persona, level_bg_url, level_watermark, level_accent
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ai_persona, level_bg_url, level_watermark, level_accent, level_board_bg_url
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(guild_id) DO UPDATE SET
        nick = excluded.nick,
        bio = excluded.bio,
@@ -236,7 +238,8 @@ async function saveTursoProfile(env, guildId, data, sessionId) {
        ai_persona = excluded.ai_persona,
        level_bg_url = excluded.level_bg_url,
        level_watermark = excluded.level_watermark,
-       level_accent = excluded.level_accent`,
+       level_accent = excluded.level_accent,
+       level_board_bg_url = excluded.level_board_bg_url`,
     [
       String(guildId),
       data.nick || "",
@@ -251,6 +254,7 @@ async function saveTursoProfile(env, guildId, data, sessionId) {
       data.level_bg_url != null ? String(data.level_bg_url).slice(0, 500) : "",
       data.level_watermark === 0 || data.level_watermark === false ? 0 : 1,
       data.level_accent != null ? String(data.level_accent).slice(0, 7) : "",
+      data.level_board_bg_url != null ? String(data.level_board_bg_url).slice(0, 500) : "",
     ]
   );
   try {
@@ -290,6 +294,7 @@ export async function onRequestGet(context) {
       level_bg_url: "",
       level_watermark: 1,
       level_accent: "",
+      level_board_bg_url: "",
       fonts: PROFILE_FONTS,
       effects: PROFILE_EFFECTS,
       defaults: {
@@ -353,6 +358,7 @@ export async function onRequestGet(context) {
     let level_bg_url = "";
     let level_watermark = 1;
     let level_accent = "";
+    let level_board_bg_url = "";
     let source = "discord";
     let hasGuildNick = false;
 
@@ -398,6 +404,7 @@ export async function onRequestGet(context) {
             level_bg_url = stored.level_bg_url || "";
             level_watermark = stored.level_watermark === 0 ? 0 : 1;
             level_accent = stored.level_accent || "";
+            level_board_bg_url = stored.level_board_bg_url || "";
           }
         } catch (_) {
           source = "turso_error";
@@ -414,7 +421,7 @@ export async function onRequestGet(context) {
       paid = true;
     }
 
-    // Soft-on：已付費 + 已有自訂 nick/bio → 官網當開著
+    // Soft-on:已付費 + 已有自訂 nick/bio → 官網當開著
     if (paid && !enabled && guildId) {
       const nickCustom = hasGuildNick && name && name !== globalName;
       const bioCustom = !!(bio && bio.trim() && bio !== globalBio);
@@ -444,6 +451,7 @@ export async function onRequestGet(context) {
         level_bg_url,
         level_watermark,
         level_accent,
+        level_board_bg_url,
         fonts: PROFILE_FONTS,
         effects: PROFILE_EFFECTS,
         defaults: {
@@ -581,6 +589,19 @@ export async function onRequestPost(context) {
         { status: 400, headers: { "content-type": "application/json" } }
       );
     }
+    const level_board_bg_url =
+      body.level_board_bg_url != null
+        ? String(body.level_board_bg_url).trim().slice(0, 500)
+        : prev?.level_board_bg_url ?? "";
+    if (level_board_bg_url && !level_board_bg_url.startsWith("data:") && !isHttpUrl(level_board_bg_url)) {
+      return new Response(
+        JSON.stringify({
+          error: "board_bg_must_be_url",
+          message: "Leaderboard background must be an image URL.",
+        }),
+        { status: 400, headers: { "content-type": "application/json" } }
+      );
+    }
     const level_watermark =
       body.level_watermark === 0 || body.level_watermark === false
         ? 0
@@ -614,6 +635,7 @@ export async function onRequestPost(context) {
         colors: styleIn.colors,
         ai_persona,
         level_bg_url,
+        level_board_bg_url,
         level_watermark,
         level_accent,
       },
@@ -676,4 +698,4 @@ export async function onRequestPost(context) {
       { status: 500, headers: { "content-type": "application/json" } }
     );
   }
-                                                   }
+}

@@ -261,7 +261,8 @@ export async function ensureGuildBotProfileSchema(env) {
         ai_persona TEXT,
         level_bg_url TEXT DEFAULT '',
         level_watermark INTEGER DEFAULT 1,
-        level_accent TEXT DEFAULT ''
+        level_accent TEXT DEFAULT '',
+        level_board_bg_url TEXT DEFAULT ''
       )`,
     },
     {
@@ -292,6 +293,7 @@ export async function ensureGuildBotProfileSchema(env) {
     "ALTER TABLE guild_bot_profile ADD COLUMN level_bg_url TEXT DEFAULT ''",
     "ALTER TABLE guild_bot_profile ADD COLUMN level_watermark INTEGER DEFAULT 1",
     "ALTER TABLE guild_bot_profile ADD COLUMN level_accent TEXT DEFAULT ''",
+    "ALTER TABLE guild_bot_profile ADD COLUMN level_board_bg_url TEXT DEFAULT ''",
   ]) {
     try {
       await tursoExecute(env, col);

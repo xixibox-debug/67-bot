@@ -41,7 +41,7 @@ const FONT_CSS = {
 };
 const SWATCHES = [0xffffff, 0x000000, 0xed4245, 0xfee75c, 0x57f287, 0x5865f2, 0xeb459e, 0xf47b67, 0x00a8fc, 0x9b59b6];
 
-let state = { name: "", bio: "", avatar_url: "", banner_url: "", enabled: 0, font_id: 11, effect_id: 1, colors: [0xffffff], ai_persona: "", level_bg_url: "", level_watermark: 1, level_accent: "" };
+let state = { name: "", bio: "", avatar_url: "", banner_url: "", enabled: 0, font_id: 11, effect_id: 1, colors: [0xffffff], ai_persona: "", level_bg_url: "", level_board_bg_url: "", level_watermark: 1, level_accent: "" };
 let saved = { ...state };
 let defaults = { name: "67", bio: "", avatar_url: "", banner_url: "", font_id: 11, effect_id: 1, colors: [0xffffff] };
 let fonts = FALLBACK_FONTS.slice();
@@ -68,11 +68,13 @@ function isDirty() {
   return JSON.stringify({
     name: state.name, bio: state.bio, avatar_url: state.avatar_url, banner_url: state.banner_url,
     enabled: state.enabled, font_id: state.font_id, effect_id: state.effect_id, colors: state.colors,
-    ai_persona: state.ai_persona, level_bg_url: state.level_bg_url, level_watermark: state.level_watermark, level_accent: state.level_accent
+    ai_persona: state.ai_persona, level_bg_url: state.level_bg_url, level_board_bg_url: state.level_board_bg_url,
+    level_watermark: state.level_watermark, level_accent: state.level_accent
   }) !== JSON.stringify({
     name: saved.name, bio: saved.bio, avatar_url: saved.avatar_url, banner_url: saved.banner_url,
     enabled: saved.enabled, font_id: saved.font_id, effect_id: saved.effect_id, colors: saved.colors,
-    ai_persona: saved.ai_persona, level_bg_url: saved.level_bg_url, level_watermark: saved.level_watermark, level_accent: saved.level_accent
+    ai_persona: saved.ai_persona, level_bg_url: saved.level_bg_url, level_board_bg_url: saved.level_board_bg_url,
+    level_watermark: saved.level_watermark, level_accent: saved.level_accent
   });
 }
 function updateUnsaved() {
@@ -153,6 +155,8 @@ function renderPreview() {
   }
   const lbg = $("levelBgInput");
   if (lbg) lbg.value = state.level_bg_url || "";
+  const bbg = $("levelBoardBgInput");
+  if (bbg) bbg.value = state.level_board_bg_url || "";
   const wm = $("wmToggle");
   if (wm) wm.checked = !!state.level_watermark;
   const per = $("personaInput");
@@ -347,6 +351,7 @@ async function saveProfile() {
     colors: state.colors || [0xffffff],
     ai_persona: state.ai_persona || "",
     level_bg_url: state.level_bg_url || "",
+    level_board_bg_url: state.level_board_bg_url || "",
     level_watermark: state.level_watermark ? 1 : 0,
     level_accent: state.level_accent || "",
   };
@@ -417,6 +422,7 @@ async function refreshStatus() {
       colors: Array.isArray(data.colors) && data.colors.length ? data.colors : [0xffffff],
       ai_persona: data.ai_persona || "",
       level_bg_url: data.level_bg_url || "",
+      level_board_bg_url: data.level_board_bg_url || "",
       level_watermark: data.level_watermark === 0 ? 0 : 1,
       level_accent: data.level_accent || "",
     };
@@ -434,6 +440,10 @@ async function refreshStatus() {
     });
     $("levelBgInput")?.addEventListener("input", (e) => {
       state.level_bg_url = e.target.value.trim();
+      updateUnsaved();
+    });
+    $("levelBoardBgInput")?.addEventListener("input", (e) => {
+      state.level_board_bg_url = e.target.value.trim();
       updateUnsaved();
     });
     $("wmToggle")?.addEventListener("change", (e) => {
