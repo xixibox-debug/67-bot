@@ -9948,6 +9948,123 @@ async def unban_error(interaction: discord.Interaction, error: app_commands.AppC
     if isinstance(error, app_commands.errors.MissingPermissions): 
         await interaction.response.send_message("❌ Bro don't have the ban permission.", ephemeral=True)
 
+@bot.tree.command(
+    name="clear",
+    description=app_commands.locale_str(
+        "Bulk delete messages in this channel.",
+        **{
+            "zh-TW": "大量刪除這個頻道的訊息",
+            "zh-CN": "大量刪除這個頻道的訊息",
+        },
+    ),
+)
+@app_commands.describe(
+    amount=app_commands.locale_str(
+        "Number of messages to delete (1–100)",
+        **{
+            "zh-TW": "要刪除的訊息數量（1–100）",
+            "zh-CN": "要刪除的訊息數量（1–100）",
+        },
+    )
+)
+@app_commands.checks.has_permissions(manage_messages=True)
+@app_commands.guild_only()
+async def clear_cmd(
+    interaction: discord.Interaction,
+    amount: app_commands.Range[int, 1, 100],
+):
+    loc = str(getattr(interaction.locale, "value", interaction.locale) or "")
+    zh = loc.lower().startswith("zh")
+
+    def clear_view(kind: str, **kwargs) -> ui.LayoutView:
+        view = ui.LayoutView()
+        view.add_item(ui.TextDisplay(""))
+        if kind == "ok":
+            body = (
+                f"**<:delete_green:1573269162040623125> 刪除了`{kwargs['count']}` 條訊息.**"
+                if zh
+                else f"**<:delete_green:1573269162040623125> Delete `{kwargs['count']}` messages.**"
+            )
+            color = 0x00CB6A
+        elif kind == "perm":
+            body = (
+                "**<:no_red:1573271076811841667> 你沒有`管理訊息`的權限.**"
+                if zh
+                else "**<:no_red:1573271076811841667> You don't have `Manage messages` permission.**"
+            )
+            color = 0xF44F4F
+        else:
+            body = (
+                f"**<:error_red:1573271079210713159> 發生錯誤：**`{kwargs['error']}`"
+                if zh
+                else f"**<:error_red:1573271079210713159> An error occurred: **`{kwargs['error']}`"
+            )
+            color = 0xF44F4F
+        view.add_item(
+            ui.Container(
+                ui.TextDisplay(body),
+                accent_colour=color,
+            )
+        )
+        view.add_item(ui.TextDisplay(""))
+        return view
+
+    # Bot 頻道權限
+    me = interaction.guild.me
+    ch_perms = interaction.channel.permissions_for(me)
+    if not ch_perms.manage_messages or not ch_perms.read_message_history:
+        err = (
+            "機器人需要「管理訊息」與「讀取訊息歷史」"
+            if zh
+            else "Bot needs Manage Messages and Read Message History"
+        )
+        return await interaction.response.send_message(
+            view=clear_view("error", error=err),
+            ephemeral=True,
+        )
+
+    await interaction.response.defer(ephemeral=True)
+    try:
+        deleted = await interaction.channel.purge(
+            limit=amount,
+            reason=f"Clear by {interaction.user} ({interaction.user.id})",
+        )
+        await interaction.followup.send(
+            view=clear_view("ok", count=len(deleted)),
+            ephemeral=True,
+        )
+    except discord.Forbidden:
+        await interaction.followup.send(view=clear_view("perm"), ephemeral=True)
+    except Exception as e:
+        await interaction.followup.send(
+            view=clear_view("error", error=str(e)),
+            ephemeral=True,
+        )
+
+
+@clear_cmd.error
+async def clear_cmd_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    if isinstance(error, app_commands.errors.MissingPermissions):
+        loc = str(getattr(interaction.locale, "value", interaction.locale) or "")
+        zh = loc.lower().startswith("zh")
+        view = ui.LayoutView()
+        view.add_item(ui.TextDisplay(""))
+        view.add_item(
+            ui.Container(
+                ui.TextDisplay(
+                    "**<:no_red:1573271076811841667> 你沒有`管理訊息`的權限.**"
+                    if zh
+                    else "**<:no_red:1573271076811841667> You don't have `Manage messages` permission.**"
+                ),
+                accent_colour=0xF44F4F,
+            )
+        )
+        view.add_item(ui.TextDisplay(""))
+        if interaction.response.is_done():
+            await interaction.followup.send(view=view, ephemeral=True)
+        else:
+            await interaction.response.send_message(view=view, ephemeral=True)
+
 def _load_card_font(size: int, bold: bool = False, cjk: bool = False):
     """等級卡字體：主機 /home/container/fonts/ 優先，再找 repo 的 fonts/，失敗退回 AI 表字體再退預設。"""
     from PIL import ImageFont
