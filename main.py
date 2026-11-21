@@ -9977,7 +9977,14 @@ async def clear_cmd(
     zh = loc.lower().startswith("zh")
 
     def clear_card(kind: str, **kwargs) -> ui.LayoutView:
-        if kind == "ok":
+        if kind == "start":
+            body = (
+                f"**<:pending_blue:1573686316506284082> 開始刪除{kwargs['amount']}條訊息**"
+                if zh
+                else f"**<:pending_blue:1573686316506284082> Starting to delete {kwargs['amount']} messages**"
+            )
+            color = 0x16249E
+        elif kind == "ok":
             body = (
                 f"**<:delete_green:1573269162040623125> 看起來這`{kwargs['count']}`則訊息都成功被刪掉了：）**"
                 if zh
@@ -10055,14 +10062,9 @@ async def clear_cmd(
         )
         return await reply(clear_card("error", error=err))
 
-    # 權限 OK 後：立刻回覆（都不要句號）
-    start_text = (
-        f"開始刪除{amount}條訊息"
-        if zh
-        else f"Starting to delete {amount} messages"
-    )
+    # 權限 OK 後：立刻回覆卡片（都不要句號）
     await interaction.response.send_message(
-        start_text,
+        view=clear_card("start", amount=amount),
         ephemeral=True,
         allowed_mentions=SAFE_MENTIONS,
     )
