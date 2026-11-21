@@ -9979,9 +9979,9 @@ async def clear_cmd(
     def clear_card(kind: str, **kwargs) -> ui.LayoutView:
         if kind == "ok":
             body = (
-                f"**<:delete_green:1573269162040623125> 刪除了`{kwargs['count']}` 條訊息.**"
+                f"**<:delete_green:1573269162040623125> 刪除了`{kwargs['count']}` 條訊息**"
                 if zh
-                else f"**<:delete_green:1573269162040623125> Delete `{kwargs['count']}` messages.**"
+                else f"**<:delete_green:1573269162040623125> Delete `{kwargs['count']}` messages**"
             )
             color = 0x00CB6A
         elif kind == "perm":
@@ -10055,24 +10055,34 @@ async def clear_cmd(
         )
         return await reply(clear_card("error", error=err))
 
-    try:
-        if amount <= 20:
-            # 小量：不 defer，刪完一次回（體感最快，免進等待態）
-            count = await do_bulk_clear(interaction.channel, amount)
-            return await reply(clear_card("ok", count=count))
+    # 權限 OK 後：立刻回覆（都不要句號）
+    start_text = (
+        f"開始刪除{amount}條訊息"
+        if zh
+        else f"Starting to delete {amount} messages"
+    )
+    await interaction.response.send_message(
+        start_text,
+        ephemeral=True,
+        allowed_mentions=SAFE_MENTIONS,
+    )
 
-        # 大量：才 defer，刪完 followup 一次（不要進度卡、不要多次 edit）
-        await interaction.response.defer(ephemeral=True, thinking=False)
+    try:
         count = await do_bulk_clear(interaction.channel, amount)
-        await interaction.followup.send(
+        await interaction.edit_original_response(
+            content=None,
             view=clear_card("ok", count=count),
-            ephemeral=True,
-            allowed_mentions=SAFE_MENTIONS,
         )
     except discord.Forbidden:
-        await reply(clear_card("perm"))
+        await interaction.edit_original_response(
+            content=None,
+            view=clear_card("perm"),
+        )
     except Exception as e:
-        await reply(clear_card("error", error=str(e)))
+        await interaction.edit_original_response(
+            content=None,
+            view=clear_card("error", error=str(e)),
+        )
 
 
 @clear_cmd.error
