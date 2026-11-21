@@ -9979,9 +9979,9 @@ async def clear_cmd(
     def clear_card(kind: str, **kwargs) -> ui.LayoutView:
         if kind == "ok":
             body = (
-                f"看起來這`{kwargs['count']}`則訊息都成功被刪掉了：）"
+                f"**<:delete_green:1573269162040623125> 看起來這`{kwargs['count']}`則訊息都成功被刪掉了：）**"
                 if zh
-                else f"Seems all `{kwargs['count']}` are deleted successfully :)"
+                else f"**<:delete_green:1573269162040623125> Seems all `{kwargs['count']}` are deleted successfully :)**"
             )
             color = 0x00CB6A
         elif kind == "perm":
