@@ -9973,9 +9973,6 @@ async def clear_cmd(
     interaction: discord.Interaction,
     amount: app_commands.Range[int, 1, 100],
 ):
-    # 與 /eco 相同：不要「正在思考」
-    await interaction.response.defer(ephemeral=True, thinking=False)
-
     loc = str(getattr(interaction.locale, "value", interaction.locale) or "")
     zh = loc.lower().startswith("zh")
 
@@ -10016,6 +10013,38 @@ async def clear_cmd(
             )
         )
 
+    async def reply(view) -> None:
+        # 尚未 defer → 用原始回應；已 defer → 用 followup
+        if interaction.response.is_done():
+            await interaction.followup.send(
+                view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS
+            )
+        else:
+            await interaction.response.send_message(
+                view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS
+            )
+
+    async def do_bulk_clear(channel, limit: int) -> int:
+        """只 bulk 刪 14 天內訊息，絕不逐則刪舊訊息（會超慢）。"""
+        cutoff = discord.utils.utcnow() - datetime.timedelta(days=14)
+        to_delete = []
+        async for msg in channel.history(limit=limit):
+            if msg.created_at > cutoff:
+                to_delete.append(msg)
+        if not to_delete:
+            return 0
+        deleted = 0
+        for i in range(0, len(to_delete), 100):
+            chunk = to_delete[i : i + 100]
+            if len(chunk) == 1:
+                await chunk[0].delete()
+                deleted += 1
+            else:
+                await channel.delete_messages(chunk)
+                deleted += len(chunk)
+        return deleted
+
+    # Bot 頻道權限（此時尚未 defer，走原始回應）
     me = interaction.guild.me
     ch_perms = interaction.channel.permissions_for(me)
     if not ch_perms.manage_messages or not ch_perms.read_message_history:
@@ -10024,39 +10053,26 @@ async def clear_cmd(
             if zh
             else "Bot needs Manage Messages and Read Message History"
         )
-        return await interaction.followup.send(
-            view=clear_card("error", error=err),
+        return await reply(clear_card("error", error=err))
+
+    try:
+        if amount <= 20:
+            # 小量：不 defer，刪完一次回（體感最快，免進等待態）
+            count = await do_bulk_clear(interaction.channel, amount)
+            return await reply(clear_card("ok", count=count))
+
+        # 大量：才 defer，刪完 followup 一次（不要進度卡、不要多次 edit）
+        await interaction.response.defer(ephemeral=True, thinking=False)
+        count = await do_bulk_clear(interaction.channel, amount)
+        await interaction.followup.send(
+            view=clear_card("ok", count=count),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
         )
-
-    # 立刻給一筆「刪除中」，避免空白／像在思考；purge 完成後再 edit 成結果卡
-    progress = await interaction.followup.send(
-        view=eco_view(
-            ui.Container(
-                ui.TextDisplay(
-                    "**⏳ 刪除中…**" if zh else "**⏳ Deleting…**"
-                ),
-                accent_color=0x626FFF,
-            )
-        ),
-        ephemeral=True,
-        wait=True,
-        allowed_mentions=SAFE_MENTIONS,
-    )
-
-    try:
-        cutoff = discord.utils.utcnow() - datetime.timedelta(days=14)
-        deleted = await interaction.channel.purge(
-            limit=amount,
-            check=lambda m: m.created_at > cutoff,
-            reason=f"Clear by {interaction.user} ({interaction.user.id})",
-        )
-        await progress.edit(view=clear_card("ok", count=len(deleted)))
     except discord.Forbidden:
-        await progress.edit(view=clear_card("perm"))
+        await reply(clear_card("perm"))
     except Exception as e:
-        await progress.edit(view=clear_card("error", error=str(e)))
+        await reply(clear_card("error", error=str(e)))
 
 
 @clear_cmd.error
