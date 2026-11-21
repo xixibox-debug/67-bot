@@ -10024,22 +10024,47 @@ async def clear_cmd(
         )
 
     await interaction.response.defer(ephemeral=True)
+    responded = False
     try:
+        # 只 bulk 刪 14 天內的訊息，舊訊息逐則刪除會拖慢整體回應（Discord bulk delete 上限）
+        cutoff = discord.utils.utcnow() - datetime.timedelta(days=14)
         deleted = await interaction.channel.purge(
             limit=amount,
+            check=lambda m: m.created_at > cutoff,
             reason=f"Clear by {interaction.user} ({interaction.user.id})",
         )
-        await interaction.followup.send(
-            view=clear_view("ok", count=len(deleted)),
-            ephemeral=True,
-        )
+        # 用 edit_original_response 直接收掉 defer 的「正在思考…」狀態
+        await interaction.edit_original_response(view=clear_view("ok", count=len(deleted)))
+        responded = True
     except discord.Forbidden:
         await interaction.followup.send(view=clear_view("perm"), ephemeral=True)
+        responded = True
+    except asyncio.CancelledError:
+        # CancelledError 不是 Exception 的子類；被取消時也盡力回應，再往上拋
+        try:
+            await interaction.followup.send("⚠️ 指令被取消。", ephemeral=True)
+            responded = True
+        except Exception:
+            pass
+        raise
     except Exception as e:
-        await interaction.followup.send(
-            view=clear_view("error", error=str(e)),
-            ephemeral=True,
-        )
+        try:
+            await interaction.followup.send(
+                view=clear_view("error", error=str(e)),
+                ephemeral=True,
+            )
+            responded = True
+        except Exception:
+            pass
+    finally:
+        # 保底：無論如何都要給 deferred interaction 一個交代，避免永遠停在「正在思考…」
+        if not responded:
+            try:
+                await interaction.followup.send(
+                    "⚠️ 發生未知錯誤，但刪除已嘗試完成。", ephemeral=True
+                )
+            except Exception:
+                pass
 
 
 @clear_cmd.error
