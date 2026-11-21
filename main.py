@@ -4750,6 +4750,170 @@ def lookup_emojis_for_prompt(guild_id: str, user_text: str, limit: int = 6) -> s
         + "\n"
     )
 
+
+# ===== 67+AI server-emoji 知識庫（熱門 emoji 的 AI 圖文分析，供自由運用）=====
+EMOJI_AI_GUIDE_MAX = 50          # 每服最多分析前 50 個熱門 emoji
+EMOJI_AI_GUIDE_TTL = 7 * 86400   # 分析結果 7 天內不重做
+
+
+def _ensure_emoji_ai_guide_table():
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS emoji_ai_guide (
+            guild_id TEXT NOT NULL,
+            emoji_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            animated INTEGER DEFAULT 0,
+            rank INTEGER DEFAULT 0,
+            guide TEXT DEFAULT '',
+            updated_at INTEGER DEFAULT 0,
+            PRIMARY KEY (guild_id, emoji_id)
+        )"""
+    )
+    conn.commit()
+    conn.close()
+
+
+async def _count_emoji_usage(guild, max_channels: int = 5, per_channel: int = 100) -> dict:
+    """掃最近訊息，統計各自訂 emoji 出現次數（抓「最熱門」排序用）。"""
+    counts: dict[str, int] = {}
+    me = guild.me
+    chans = [
+        c for c in guild.text_channels
+        if c.permissions_for(me).read_message_history
+    ][:max_channels]
+    for ch in chans:
+        try:
+            async for m in ch.history(limit=per_channel):
+                for _name, eid in re.findall(r"<a?:(\w+):(\d+)>", m.content or ""):
+                    counts[eid] = counts.get(eid, 0) + 1
+        except Exception:
+            pass
+        await asyncio.sleep(0.2)
+    return counts
+
+
+async def _analyze_emoji_with_ai(name: str, animated: bool, image_bytes: bytes | None, mime: str) -> str:
+    """用現有 AI client 做圖像＋文字分析，回傳一句使用指南；失敗回空字串。"""
+    client = None
+    model = None
+    if os.getenv("GEMINI_API_KEY"):
+        client, model = gemini_client, "gemini-2.5-flash"
+    elif nvidia_client is not None:
+        client, model = nvidia_client, (os.getenv("NVIDIA_MODEL") or "mistralai/mistral-large-4-1t-a52b")
+    if client is None:
+        return ""
+    prompt = (
+        "You are analyzing a Discord custom emoji for a chat bot named 67.\n"
+        f"Emoji name: {name} (animated: {animated})\n"
+        "Look at the image AND read the name. Reply in ONE compact line, max 160 chars, format exactly:\n"
+        "visual: <what it looks like> | use when: <situation/tone> | avoid: <when not to use>\n"
+        "English only. No emoji in your reply."
+    )
+    try:
+        content = [{"type": "text", "text": prompt}]
+        if image_bytes:
+            b64 = base64.b64encode(image_bytes).decode()
+            content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+        resp = await asyncio.wait_for(
+            client.chat.completions.create(
+                model=model, messages=[{"role": "user", "content": content}],
+                max_tokens=200, temperature=0.3,
+            ),
+            timeout=45,
+        )
+        return (resp.choices[0].message.content or "").strip()[:400]
+    except Exception as e:
+        logger.warning(f"[emoji-ai] vision analysis failed name={name}: {e}")
+        # 退回純文字分析
+        try:
+            resp = await asyncio.wait_for(
+                client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": prompt + "\n(No image available — infer from the name only.)"}],
+                    max_tokens=200, temperature=0.3,
+                ),
+                timeout=30,
+            )
+            return (resp.choices[0].message.content or "").strip()[:400]
+        except Exception as e2:
+            logger.warning(f"[emoji-ai] text fallback failed name={name}: {e2}")
+            return ""
+
+
+async def refresh_emoji_ai_guide(guild, *, force: bool = False) -> int:
+    """分析本服最熱門前 50 個自訂 emoji，寫進 emoji_ai_guide。回傳更新筆數。"""
+    if guild is None:
+        return 0
+    _ensure_emoji_ai_guide_table()
+    gid = str(guild.id)
+    now = int(time.time())
+    try:
+        counts = await _count_emoji_usage(guild)
+    except Exception as e:
+        logger.warning(f"[emoji-ai] usage count failed guild={gid}: {e}")
+        counts = {}
+    emojis = sorted(guild.emojis, key=lambda e: -counts.get(str(e.id), 0))
+    top = emojis[:EMOJI_AI_GUIDE_MAX]
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute("SELECT emoji_id, updated_at FROM emoji_ai_guide WHERE guild_id = ?", (gid,))
+    existing = {str(r[0]): int(r[1] or 0) for r in cur.fetchall()}
+    updated = 0
+    for rank, e in enumerate(top):
+        eid = str(e.id)
+        if not force and now - existing.get(eid, 0) < EMOJI_AI_GUIDE_TTL:
+            continue
+        try:
+            data = await e.url.read()
+        except Exception:
+            data = None
+        mime = "image/gif" if e.animated else "image/png"
+        guide = await _analyze_emoji_with_ai(e.name, bool(e.animated), data, mime)
+        if not guide:
+            guide = f"custom emoji :{e.name}: (visual analysis unavailable; infer from name)"
+        cur.execute(
+            """INSERT INTO emoji_ai_guide
+                   (guild_id, emoji_id, name, animated, rank, guide, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(guild_id, emoji_id) DO UPDATE SET
+                   name=excluded.name, animated=excluded.animated,
+                   rank=excluded.rank, guide=excluded.guide, updated_at=excluded.updated_at""",
+            (gid, eid, e.name, 1 if e.animated else 0, rank, guide, now),
+        )
+        updated += 1
+        await asyncio.sleep(0.5)  # 避免打爆 AI API
+    conn.commit()
+    conn.close()
+    return updated
+
+
+def emoji_ai_guide_for_prompt(guild_id, limit: int = EMOJI_AI_GUIDE_MAX) -> str:
+    """從 emoji_ai_guide 組出 system prompt 一段：熱門 emoji + AI 分析，供 67+AI 自由運用。"""
+    _ensure_emoji_ai_guide_table()
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT name, emoji_id, animated, guide FROM emoji_ai_guide "
+        "WHERE guild_id = ? ORDER BY rank ASC LIMIT ?",
+        (str(guild_id), limit),
+    )
+    rows = cur.fetchall()
+    conn.close()
+    if not rows:
+        return ""
+    lines = [
+        f"<{'a' if anim else ''}:{name}:{eid}> — {guide}"
+        for name, eid, anim, guide in rows
+    ]
+    return (
+        "【Server custom emojis (AI-analyzed, hottest first) — you may FREELY use 0–2 per reply "
+        "when the tone fits; pick by the guide's 'use when'; never celebratory/meme when user is sad/crying】\n"
+        + "\n".join(lines)
+        + "\n"
+    )
+
 _FU_RE = re.compile(
     r"\s*\[\[fu:\s*(.+?)\]\]\s*$",
     re.I | re.S,
@@ -6909,6 +7073,7 @@ class SixSevenBot(commands.Bot):
             self.status_heartbeat.start()
         self.check_time_announcements.start()
         self.update_server_stats_task.start()
+        self.refresh_emoji_ai_guides_task.start()
         self.add_view(MusicControlView())  # 🎯 讓控制面板按鈕重啟後依然有效
         await self.tree.set_translator(EcoTranslator())
         await self.tree.sync()
@@ -7038,6 +7203,19 @@ class SixSevenBot(commands.Bot):
             conn.execute("UPDATE announcements SET last_sent_date = ? WHERE id = ?", (now_date, rid))
             conn.commit()
             conn.close()
+
+    @tasks.loop(hours=6)
+    async def refresh_emoji_ai_guides_task(self):
+        """每 6 小時背景重分析各服熱門前 50 個自訂 emoji（7 天內已分析過的跳過）。"""
+        await self.wait_until_ready()
+        for g in list(self.guilds):
+            try:
+                n = await refresh_emoji_ai_guide(g)
+                if n:
+                    logger.info(f"[emoji-ai] guild={g.id} analyzed={n}")
+            except Exception as e:
+                logger.warning(f"[emoji-ai] guild={g.id}: {e}")
+            await asyncio.sleep(1)
 
     @tasks.loop(minutes=5)
     async def update_server_stats_task(self):
@@ -12935,6 +13113,12 @@ async def on_ready():
                     logger.info(f"[emoji-cache] ready guild={g.id} updated={n}")
             except Exception as e:
                 logger.warning(f"[emoji-cache] ready {g.id}: {e}")
+            try:
+                n = await refresh_emoji_ai_guide(g)
+                if n:
+                    logger.info(f"[emoji-ai] ready guild={g.id} analyzed={n}")
+            except Exception as e:
+                logger.warning(f"[emoji-ai] ready {g.id}: {e}")
             await asyncio.sleep(0.3)  # 避免一次打爆
 
     asyncio.create_task(_warm_emoji_caches())
@@ -14487,11 +14671,19 @@ async def on_message(message: discord.Message):
                         )
                 emoji_guide = ""
                 if message.guild:
-                    emoji_guide = lookup_emojis_for_prompt(
-                        message.guild.id,
-                        clean_for_model or getattr(message, "content", "") or "",
-                        limit=6,
-                    )
+                    # 67+AI server-emoji 知識庫：熱門前 50 個 + AI 圖文分析，供自由運用
+                    emoji_guide = emoji_ai_guide_for_prompt(message.guild.id)
+                    if not emoji_guide:
+                        # 還沒分析過 → 背景補分析，本次退回關鍵字挑選
+                        emoji_guide = lookup_emojis_for_prompt(
+                            message.guild.id,
+                            clean_for_model or getattr(message, "content", "") or "",
+                            limit=6,
+                        )
+                        try:
+                            asyncio.create_task(refresh_emoji_ai_guide(message.guild))
+                        except Exception:
+                            pass
 
                 ai_messages = [
                     {
