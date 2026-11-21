@@ -6901,7 +6901,6 @@ class SixSevenBot(commands.Bot):
         super().__init__(command_prefix="!", intents=discord.Intents.all(), tree_cls=SixSevenTree)
         self.status_index = 0
         self.invites = {}
-        self.last_announced_minute = ""
 
     async def setup_hook(self):
         self.rotate_status.start()
@@ -6996,22 +6995,49 @@ class SixSevenBot(commands.Bot):
     async def check_time_announcements(self):
         await self.wait_until_ready()
         # Time Message 暫用 UTC（尚未接 per-guild 時區）
+        # 改為「每日每則最多成功一次 + 排程後 10 分鐘內可補發」，漏跑的那一分鐘不會整天漏掉
         tz = datetime.timezone(datetime.timedelta(hours=0))
-        now = datetime.datetime.now(tz).strftime("%H:%M")
-        if now == self.last_announced_minute:
-            return
+        now_dt = datetime.datetime.now(tz)
+        now_date = now_dt.strftime("%Y-%m-%d")
         conn = sqlite3.connect(DB_PATH)
         cursor = conn.cursor()
-        cursor.execute("SELECT channel_id, message FROM announcements WHERE time = ?", (now,))
+        cols = [r[1] for r in cursor.execute("PRAGMA table_info(announcements)").fetchall()]
+        if "last_sent_date" not in cols:
+            cursor.execute("ALTER TABLE announcements ADD COLUMN last_sent_date TEXT DEFAULT ''")
+            conn.commit()
+        cursor.execute("SELECT id, channel_id, message, time, last_sent_date FROM announcements")
         rows = cursor.fetchall()
         conn.close()
-        if rows:
-            self.last_announced_minute = now
-            for cid, msg in rows:
+        for rid, cid, msg, sched, last_sent in rows:
+            if last_sent == now_date:
+                continue  # 今日已成功發過
+            try:
+                hh, mm = str(sched).split(":")
+                scheduled = now_dt.replace(hour=int(hh), minute=int(mm), second=0, microsecond=0)
+            except Exception:
+                continue
+            # 只在排程時間到點、且排程後 10 分鐘內補發；逾時就放棄今天這則
+            if now_dt < scheduled or now_dt > scheduled + datetime.timedelta(minutes=10):
+                continue
+            try:
                 channel = self.get_channel(int(cid)) or await self.fetch_channel(int(cid))
-                if channel and is_feature_enabled(channel.guild.id, "timemsg"):
-                    sent = await channel.send(msg)
-                    _cache_bot_message(sent, msg, source="time_message")
+            except Exception as e:
+                logger.warning(f"[timemsg] fetch channel failed id={rid} channel={cid}: {e}")
+                continue
+            if not channel or not is_feature_enabled(channel.guild.id, "timemsg"):
+                continue
+            try:
+                sent = await channel.send(msg)
+            except Exception as e:
+                # 失敗不標記已發，下一輪（仍在寬限內）會重試
+                logger.warning(f"[timemsg] send failed id={rid} channel={cid}: {e}")
+                continue
+            _cache_bot_message(sent, msg, source="time_message")
+            # 只有 send 成功才寫入今日已發
+            conn = sqlite3.connect(DB_PATH)
+            conn.execute("UPDATE announcements SET last_sent_date = ? WHERE id = ?", (now_date, rid))
+            conn.commit()
+            conn.close()
 
     @tasks.loop(minutes=5)
     async def update_server_stats_task(self):
