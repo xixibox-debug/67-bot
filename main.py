@@ -9973,12 +9973,13 @@ async def clear_cmd(
     interaction: discord.Interaction,
     amount: app_commands.Range[int, 1, 100],
 ):
+    # 與 /eco 相同：不要「正在思考」
+    await interaction.response.defer(ephemeral=True, thinking=False)
+
     loc = str(getattr(interaction.locale, "value", interaction.locale) or "")
     zh = loc.lower().startswith("zh")
 
-    def clear_view(kind: str, **kwargs) -> ui.LayoutView:
-        view = ui.LayoutView()
-        view.add_item(ui.TextDisplay(""))
+    def clear_card(kind: str, **kwargs) -> ui.LayoutView:
         if kind == "ok":
             body = (
                 f"**<:delete_green:1573269162040623125> 刪除了`{kwargs['count']}` 條訊息.**"
@@ -9993,6 +9994,13 @@ async def clear_cmd(
                 else "**<:no_red:1573271076811841667> You don't have `Manage messages` permission.**"
             )
             color = 0xF44F4F
+        elif kind == "fallback":
+            body = (
+                f"**<:error_red:1573271079210713159> 發生錯誤：**`{kwargs.get('error', 'unknown')}`"
+                if zh
+                else f"**<:error_red:1573271079210713159> An error occurred: **`{kwargs.get('error', 'unknown')}`"
+            )
+            color = 0xF44F4F
         else:
             body = (
                 f"**<:error_red:1573271079210713159> 發生錯誤：**`{kwargs['error']}`"
@@ -10000,16 +10008,14 @@ async def clear_cmd(
                 else f"**<:error_red:1573271079210713159> An error occurred: **`{kwargs['error']}`"
             )
             color = 0xF44F4F
-        view.add_item(
+        # 與 eco / servercoin 同一套：不要 TextDisplay("")
+        return eco_view(
             ui.Container(
                 ui.TextDisplay(body),
-                accent_colour=color,
+                accent_color=color,
             )
         )
-        view.add_item(ui.TextDisplay(""))
-        return view
 
-    # Bot 頻道權限
     me = interaction.guild.me
     ch_perms = interaction.channel.permissions_for(me)
     if not ch_perms.manage_messages or not ch_perms.read_message_history:
@@ -10018,53 +10024,36 @@ async def clear_cmd(
             if zh
             else "Bot needs Manage Messages and Read Message History"
         )
-        return await interaction.response.send_message(
-            view=clear_view("error", error=err),
+        return await interaction.followup.send(
+            view=clear_card("error", error=err),
             ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
         )
 
-    await interaction.response.defer(ephemeral=True)
-    responded = False
     try:
-        # 只 bulk 刪 14 天內的訊息，舊訊息逐則刪除會拖慢整體回應（Discord bulk delete 上限）
         cutoff = discord.utils.utcnow() - datetime.timedelta(days=14)
         deleted = await interaction.channel.purge(
             limit=amount,
             check=lambda m: m.created_at > cutoff,
             reason=f"Clear by {interaction.user} ({interaction.user.id})",
         )
-        # 用 edit_original_response 直接收掉 defer 的「正在思考…」狀態
-        await interaction.edit_original_response(view=clear_view("ok", count=len(deleted)))
-        responded = True
+        await interaction.followup.send(
+            view=clear_card("ok", count=len(deleted)),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
     except discord.Forbidden:
-        await interaction.followup.send(view=clear_view("perm"), ephemeral=True)
-        responded = True
-    except asyncio.CancelledError:
-        # CancelledError 不是 Exception 的子類；被取消時也盡力回應，再往上拋
-        try:
-            await interaction.followup.send("⚠️ 指令被取消。", ephemeral=True)
-            responded = True
-        except Exception:
-            pass
-        raise
+        await interaction.followup.send(
+            view=clear_card("perm"),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
     except Exception as e:
-        try:
-            await interaction.followup.send(
-                view=clear_view("error", error=str(e)),
-                ephemeral=True,
-            )
-            responded = True
-        except Exception:
-            pass
-    finally:
-        # 保底：無論如何都要給 deferred interaction 一個交代，避免永遠停在「正在思考…」
-        if not responded:
-            try:
-                await interaction.followup.send(
-                    "⚠️ 發生未知錯誤，但刪除已嘗試完成。", ephemeral=True
-                )
-            except Exception:
-                pass
+        await interaction.followup.send(
+            view=clear_card("error", error=str(e)),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
 
 
 @clear_cmd.error
@@ -10072,23 +10061,25 @@ async def clear_cmd_error(interaction: discord.Interaction, error: app_commands.
     if isinstance(error, app_commands.errors.MissingPermissions):
         loc = str(getattr(interaction.locale, "value", interaction.locale) or "")
         zh = loc.lower().startswith("zh")
-        view = ui.LayoutView()
-        view.add_item(ui.TextDisplay(""))
-        view.add_item(
+        body = (
+            "**<:no_red:1573271076811841667> 你沒有`管理訊息`的權限.**"
+            if zh
+            else "**<:no_red:1573271076811841667> You don't have `Manage messages` permission.**"
+        )
+        view = eco_view(
             ui.Container(
-                ui.TextDisplay(
-                    "**<:no_red:1573271076811841667> 你沒有`管理訊息`的權限.**"
-                    if zh
-                    else "**<:no_red:1573271076811841667> You don't have `Manage messages` permission.**"
-                ),
-                accent_colour=0xF44F4F,
+                ui.TextDisplay(body),
+                accent_color=0xF44F4F,
             )
         )
-        view.add_item(ui.TextDisplay(""))
         if interaction.response.is_done():
-            await interaction.followup.send(view=view, ephemeral=True)
+            await interaction.followup.send(
+                view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS
+            )
         else:
-            await interaction.response.send_message(view=view, ephemeral=True)
+            await interaction.response.send_message(
+                view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS
+            )
 
 def _load_card_font(size: int, bold: bool = False, cjk: bool = False):
     """等級卡字體：主機 /home/container/fonts/ 優先，再找 repo 的 fonts/，失敗退回 AI 表字體再退預設。"""
