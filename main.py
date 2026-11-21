@@ -10030,6 +10030,21 @@ async def clear_cmd(
             allowed_mentions=SAFE_MENTIONS,
         )
 
+    # 立刻給一筆「刪除中」，避免空白／像在思考；purge 完成後再 edit 成結果卡
+    progress = await interaction.followup.send(
+        view=eco_view(
+            ui.Container(
+                ui.TextDisplay(
+                    "**⏳ 刪除中…**" if zh else "**⏳ Deleting…**"
+                ),
+                accent_color=0x626FFF,
+            )
+        ),
+        ephemeral=True,
+        wait=True,
+        allowed_mentions=SAFE_MENTIONS,
+    )
+
     try:
         cutoff = discord.utils.utcnow() - datetime.timedelta(days=14)
         deleted = await interaction.channel.purge(
@@ -10037,23 +10052,11 @@ async def clear_cmd(
             check=lambda m: m.created_at > cutoff,
             reason=f"Clear by {interaction.user} ({interaction.user.id})",
         )
-        await interaction.followup.send(
-            view=clear_card("ok", count=len(deleted)),
-            ephemeral=True,
-            allowed_mentions=SAFE_MENTIONS,
-        )
+        await progress.edit(view=clear_card("ok", count=len(deleted)))
     except discord.Forbidden:
-        await interaction.followup.send(
-            view=clear_card("perm"),
-            ephemeral=True,
-            allowed_mentions=SAFE_MENTIONS,
-        )
+        await progress.edit(view=clear_card("perm"))
     except Exception as e:
-        await interaction.followup.send(
-            view=clear_card("error", error=str(e)),
-            ephemeral=True,
-            allowed_mentions=SAFE_MENTIONS,
-        )
+        await progress.edit(view=clear_card("error", error=str(e)))
 
 
 @clear_cmd.error
