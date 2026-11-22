@@ -4025,6 +4025,12 @@ async def run_agent_completion(
 ai_cooldowns = {}
 ai_cooldowns = {}
 
+# 🎯 1458114486442524904 / 1572208919785246790：只有 _._ 的 Counting 頻道
+_DOTDOTDOT_GUILD_ID = "1458114486442524904"
+_DOTDOTDOT_CHANNEL_ID = "1572208919785246790"
+_dotdotdot_last_user: dict[str, int] = {}   # "guild:channel" -> 最後發送 _._ 的使用者 id
+_dotdotdot_timeout_until: dict[int, float] = {}  # 使用者 id -> 禁言結束的 monotonic 時間
+
 # =====================================================
 # ==================== OSLF ASC =======================
 # =====================================================
@@ -14198,6 +14204,81 @@ async def on_message(message: discord.Message):
                     return
         except Exception as abe:
             logger.warning(f"[auto-ban] on_message: {abe}")
+
+    # 🎯 _._ Counting：只在 1458114486442524904 / 1572208919785246790
+    if (
+        message.guild is not None
+        and str(message.guild.id) == _DOTDOTDOT_GUILD_ID
+        and str(message.channel.id) == _DOTDOTDOT_CHANNEL_ID
+        and isinstance(message.author, discord.Member)
+    ):
+        now = time.monotonic()
+        is_admin = message.author.guild_permissions.administrator
+        key = f"{message.guild.id}:{message.channel.id}"
+        content = (message.content or "").strip()
+
+        # 處於禁言期：任何訊息都刪除，管理員除外
+        if not is_admin and _dotdotdot_timeout_until.get(message.author.id, 0) > now:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return
+
+        if content == "._.":
+            if not is_admin and _dotdotdot_last_user.get(key) == message.author.id:
+                # 違規：自己連續發 _._ → 禁言 1 分鐘，並帶提及回覆紅色 Container
+                try:
+                    await message.author.timeout(
+                        datetime.timedelta(minutes=1),
+                        reason="._. 連續發送（Counting 頻道規則）",
+                    )
+                except discord.Forbidden:
+                    logger.error("[_._.] 無權限 timeout 使用者")
+                except discord.HTTPException as e:
+                    logger.error(f"[_._.] timeout 失敗: {e}")
+                _dotdotdot_timeout_until[message.author.id] = now + 60
+                # 違規後清除最後發送者，解禁後不算前面的連續
+                _dotdotdot_last_user.pop(key, None)
+
+                view = ui.LayoutView()
+                view.add_item(
+                    ui.Container(
+                        ui.TextDisplay(
+                            "**<:no_red:1573271076811841667> You can't `._.` more than once in a row.**"
+                        ),
+                        accent_color=0xF44F4F,
+                    ),
+                )
+                try:
+                    await message.reply(
+                        view=view,
+                        mention_author=True,
+                        allowed_mentions=discord.AllowedMentions(users=True),
+                    )
+                except Exception:
+                    pass
+                try:
+                    await message.delete()
+                except Exception:
+                    pass
+                return
+
+            # 正常發送 _._：記錄最後使用者，打勾
+            _dotdotdot_last_user[key] = message.author.id
+            try:
+                await message.add_reaction("✅")
+            except Exception:
+                pass
+            return
+
+        # 發送其他東西：非管理員直接刪除
+        if not is_admin:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return
 
     # 🔢 數數優先（在 AI / level 之前）
     if message.guild is not None:
