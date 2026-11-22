@@ -51,6 +51,35 @@ def db_connect() -> sqlite3.Connection:
         pass
     return conn
 
+
+def _db_fetchone(sql: str, params) -> tuple | None:
+    """短連線單次讀取；必須在 asyncio.to_thread 內呼叫，別在事件迴圈上跑。"""
+    conn = db_connect()
+    try:
+        cur = conn.cursor()
+        cur.execute(sql, params)
+        return cur.fetchone()
+    finally:
+        conn.close()
+
+
+def _db_write_locked_retry(sql: str, params, attempts: int = 5) -> None:
+    """短連線寫入；database locked 時在 thread 內短暫重試（time.sleep 在這裡是安全的）。"""
+    conn = db_connect()
+    try:
+        cur = conn.cursor()
+        for i in range(attempts):
+            try:
+                cur.execute(sql, params)
+                conn.commit()
+                return
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e).lower() or i == attempts - 1:
+                    raise
+                time.sleep(0.05 * (i + 1))
+    finally:
+        conn.close()
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("SixSevenBot")
 
@@ -14136,34 +14165,28 @@ async def on_message(message: discord.Message):
 
         if ref_id is not None:
             ref_id = str(ref_id)
-            conn = sqlite3.connect(DB_PATH)
-            cursor = conn.cursor()
-            cursor.execute(
+            row = await asyncio.to_thread(
+                _db_fetchone,
                 "SELECT id, guild_id, target_id, warner_id "
                 "FROM warns WHERE dm_message_id = ? AND target_id = ?",
                 (ref_id, str(message.author.id)),
             )
-            row = cursor.fetchone()
             if row:
                 warn_id, gid, target_id, warner_id = row
-                cursor.execute(
+                srow = await asyncio.to_thread(
+                    _db_fetchone,
                     "SELECT reply_allowed, reply_channel_id "
                     "FROM warn_settings WHERE guild_id = ?",
                     (gid,),
                 )
-                srow = cursor.fetchone()
-                conn.close()
 
                 if srow and int(srow[0] or 0) == 1 and srow[1]:
                     now = discord.utils.utcnow().isoformat()
-                    conn = sqlite3.connect(DB_PATH)
-                    cursor = conn.cursor()
-                    cursor.execute(
+                    await asyncio.to_thread(
+                        _db_write_locked_retry,
                         "UPDATE warns SET reply_text = ?, reply_at = ? WHERE id = ?",
                         (message.content or "", now, warn_id),
                     )
-                    conn.commit()
-                    conn.close()
 
                     channel = bot.get_channel(int(srow[1]))
                     if channel is None:
@@ -15174,9 +15197,8 @@ async def on_message(message: discord.Message):
     # 🔒 自動禁言已改用 Discord 原生 AutoMod 處理，訊息在送出前就會被擋下，
     # 不需要再自己掃描 message.content，這裡直接建立資料庫連線給後面的區塊用
     # =================================================================
-    conn = db_connect()
-    cursor = conn.cursor()
-
+    # （SQLite 改走 asyncio.to_thread + 短連線，見 _db_fetchone / _db_write_locked_retry；
+    #   舊的同步 conn/cursor 在事件迴圈上會卡死 heartbeat）
     gid = str(message.guild.id)
     uid = str(message.author.id)
 
@@ -15199,11 +15221,11 @@ async def on_message(message: discord.Message):
     # 📈 3. 經驗值更新、升等檢查、身分組與通知發放
     # =================================================================
     if is_feature_enabled(gid, "level"):
-        cursor.execute(
+        row = await asyncio.to_thread(
+            _db_fetchone,
             "SELECT xp, level, count_67 FROM levels WHERE guild_id = ? AND user_id = ?",
             (gid, uid),
         )
-        row = cursor.fetchone()
         xp, lvl, count_67 = row if row else (0, 1, 0)
 
         if occurrences > 0:
@@ -15226,28 +15248,21 @@ async def on_message(message: discord.Message):
             new_xp -= get_xp_needed(new_lvl, is_admin, admin_xp)
             new_lvl += 1
 
-        for _attempt in range(5):
-            try:
-                cursor.execute(
-                    "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)",
-                    (gid, uid, new_xp, new_lvl, count_67),
-                )
-                conn.commit()
-                break
-            except sqlite3.OperationalError as e:
-                if "locked" not in str(e).lower() or _attempt == 4:
-                    raise
-                time.sleep(0.05 * (_attempt + 1))
+        await asyncio.to_thread(
+            _db_write_locked_retry,
+            "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)",
+            (gid, uid, new_xp, new_lvl, count_67),
+        )
         schedule_progress_sync()
 
         if new_lvl > lvl:
             await check_level_roles(message.author, new_lvl, from_level=lvl)
 
-            cursor.execute(
+            lvl_row = await asyncio.to_thread(
+                _db_fetchone,
                 "SELECT channel_id, message, reply_mode FROM levelup WHERE guild_id = ?",
                 (gid,),
             )
-            lvl_row = cursor.fetchone()
             if lvl_row:
                 cid, msg_template, reply_mode = lvl_row
                 try:
@@ -15277,11 +15292,11 @@ async def on_message(message: discord.Message):
     # 🔥 4. Streaks 系統：連續發言天數統計（每個伺服器獨立）
     # =================================================================
     if is_feature_enabled(gid, "streaks"):
-        cursor.execute(
+        s_row = await asyncio.to_thread(
+            _db_fetchone,
             "SELECT messages_needed, notify_channel_id, notify_message FROM streaks_settings WHERE guild_id = ?",
             (gid,),
         )
-        s_row = cursor.fetchone()
         if s_row:
             s_msgneeded, s_channel_id, s_notify_tpl = s_row[0], s_row[1], s_row[2]
         else:
@@ -15292,8 +15307,11 @@ async def on_message(message: discord.Message):
         today_str = s_now.strftime("%Y-%m-%d")
         yesterday_str = (s_now - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
 
-        cursor.execute("SELECT current_streak, longest_streak, messages_today, last_message_date, last_streak_date FROM streaks_data WHERE guild_id = ? AND user_id = ?", (gid, uid))
-        d_row = cursor.fetchone()
+        d_row = await asyncio.to_thread(
+            _db_fetchone,
+            "SELECT current_streak, longest_streak, messages_today, last_message_date, last_streak_date FROM streaks_data WHERE guild_id = ? AND user_id = ?",
+            (gid, uid),
+        )
         cur_streak, longest_streak, msgs_today, last_msg_date, last_streak_date = d_row if d_row else (0, 0, 0, '', '')
 
         if last_msg_date != today_str:
@@ -15317,11 +15335,20 @@ async def on_message(message: discord.Message):
 
             week_start = get_week_start(s_now)
             weekday_idx = s_now.weekday()
-            cursor.execute("SELECT day_status FROM streaks_weekly WHERE guild_id = ? AND user_id = ? AND week_start = ?", (gid, uid, week_start))
-            wrow = cursor.fetchone()
-            status = list(wrow[0]) if wrow else list("0000000")
-            status[weekday_idx] = "1"
-            cursor.execute("INSERT OR REPLACE INTO streaks_weekly (guild_id, user_id, week_start, day_status) VALUES (?, ?, ?, ?)", (gid, uid, week_start, "".join(status)))
+
+            def _weekly_upsert():
+                wrow = _db_fetchone(
+                    "SELECT day_status FROM streaks_weekly WHERE guild_id = ? AND user_id = ? AND week_start = ?",
+                    (gid, uid, week_start),
+                )
+                status = list(wrow[0]) if wrow else list("0000000")
+                status[weekday_idx] = "1"
+                _db_write_locked_retry(
+                    "INSERT OR REPLACE INTO streaks_weekly (guild_id, user_id, week_start, day_status) VALUES (?, ?, ?, ?)",
+                    (gid, uid, week_start, "".join(status)),
+                )
+
+            await asyncio.to_thread(_weekly_upsert)
 
             if s_channel_id:
                 try:
@@ -15340,13 +15367,11 @@ async def on_message(message: discord.Message):
                 except Exception as e:
                     logger.error(f"[Streak 通知發送失敗]: {e}")
 
-        cursor.execute(
+        await asyncio.to_thread(
+            _db_write_locked_retry,
             "INSERT OR REPLACE INTO streaks_data (guild_id, user_id, current_streak, longest_streak, messages_today, last_message_date, last_streak_date) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (gid, uid, cur_streak, longest_streak, msgs_today, last_msg_date, last_streak_date)
+            (gid, uid, cur_streak, longest_streak, msgs_today, last_msg_date, last_streak_date),
         )
-        conn.commit()
-
-    conn.close()
 
 
 @bot.event
