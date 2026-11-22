@@ -3687,12 +3687,23 @@ AI_PROGRESS_LABEL = {
     "writing": "Writing",
 }
 
-def _ai_progress_view(phase: str, tool: str = "") -> ui.LayoutView:
-    """進度訊息的 Components V2 view：無配色 Container + 一行狀態文字。"""
+def _fmt_elapsed(sec: float) -> str:
+    """秒數 → 1m50s / 45s 格式。"""
+    s = max(0, int(sec))
+    m, s = divmod(s, 60)
+    return f"{m}m{s}s" if m else f"{s}s"
+
+def _ai_progress_view(phase: str, tool: str = "", elapsed: float | None = None) -> ui.LayoutView:
+    """進度訊息的 Components V2 view：無配色 Container + 一行粗體狀態文字。
+    Thinking / Writing 附上經過時間（如 ｜1m50s）。"""
     if phase == "tool":
-        txt = f"🔧 {tool or 'Tool'}…"
+        txt = f"**🔧 {tool or 'Tool'}…**"
     else:
-        txt = f"{AI_LOADING_EMOJI.get(phase, AI_LOADING_EMOJI['thinking'])} {AI_PROGRESS_LABEL.get(phase, 'Thinking')}"
+        emoji = AI_LOADING_EMOJI.get(phase, AI_LOADING_EMOJI["thinking"])
+        label = AI_PROGRESS_LABEL.get(phase, "Thinking")
+        txt = f"**{emoji} {label}**"
+        if phase in ("thinking", "writing") and elapsed is not None:
+            txt += f"｜{_fmt_elapsed(elapsed)}"
     view = ui.LayoutView(timeout=None)
     view.add_item(ui.Container(ui.TextDisplay(txt)))
     return view
@@ -14435,13 +14446,14 @@ async def on_message(message: discord.Message):
                         mention_author=False,
                         allowed_mentions=SAFE_MENTIONS,
                     )
-                    # 🎯 串流進度：每 3 秒依 ai_status 即時更新那一則
+                    # 🎯 串流進度：每 5 秒依 ai_status 即時更新那一則（Thinking/Writing 附經過時間）
                     while progress_msg is not None:
-                        await asyncio.sleep(3)
+                        await asyncio.sleep(5)
                         phase = ai_status.get("phase")
+                        el = time.monotonic() - ai_status.get("t0", time.monotonic())
                         try:
                             await progress_msg.edit(
-                                view=_ai_progress_view(phase, ai_status.get("tool") or "")
+                                view=_ai_progress_view(phase, ai_status.get("tool") or "", elapsed=el)
                             )
                         except Exception:
                             pass
