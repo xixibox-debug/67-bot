@@ -3675,6 +3675,28 @@ def _ai_pack_history(messages: list, total_limit: int = AI_HISTORY_MAX_TOTAL_CHA
     out.reverse()
     return out
 
+# 🎯 AI 進度指示：三種動畫狀態（無配色 Container 內顯示）
+AI_LOADING_EMOJI = {
+    "connecting": "<a:67_plus_ai_loading_3:1573969487135506542>",
+    "thinking": "<a:67_plus_ai_loading_2:1573968876671336469>",
+    "writing": "<a:67_plus_ai_loading_1:1573966502464323645>",
+}
+AI_PROGRESS_LABEL = {
+    "connecting": "Connecting to model",
+    "thinking": "Thinking",
+    "writing": "Writing",
+}
+
+def _ai_progress_view(phase: str, tool: str = "") -> ui.LayoutView:
+    """進度訊息的 Components V2 view：無配色 Container + 一行狀態文字。"""
+    if phase == "tool":
+        txt = f"🔧 {tool or 'Tool'}…"
+    else:
+        txt = f"{AI_LOADING_EMOJI.get(phase, AI_LOADING_EMOJI['thinking'])} {AI_PROGRESS_LABEL.get(phase, 'Thinking')}"
+    view = ui.LayoutView(timeout=None)
+    view.add_item(ui.Container(ui.TextDisplay(txt)))
+    return view
+
 async def _stream_once(
     client,
     kwargs: dict,
@@ -3692,10 +3714,16 @@ async def _stream_once(
     loop = asyncio.get_running_loop()
     start = loop.time()
 
+    if status_slot is not None:
+        status_slot["phase"] = "connecting"  # 🎯 每次呼叫（含失敗重試）一開始 → Connecting
+
     stream = await asyncio.wait_for(
         client.chat.completions.create(stream=True, **kwargs),
         timeout=min(25.0, first_token_timeout),
     )
+
+    if status_slot is not None:
+        status_slot["phase"] = "thinking"  # 🎯 後台回 HTTP 200、開流成功 → Thinking
 
     parts, tools = [], {}
     got_progress = False
@@ -3723,12 +3751,22 @@ async def _stream_once(
                 continue
             delta = chunk.choices[0].delta
 
+            # 🎯 第一個 token 到手（reasoning / 正文 / tool_calls 任一）→ Writing
+            if (
+                not got_progress
+                and status_slot is not None
+                and (
+                    getattr(delta, "reasoning_content", None)
+                    or getattr(delta, "content", None)
+                    or getattr(delta, "tool_calls", None)
+                )
+            ):
+                status_slot["phase"] = "writing"
+
             # 思考中 = 已在跑（不算進使用者可見正文）
             reasoning = getattr(delta, "reasoning_content", None)
             if reasoning:
                 got_progress = True
-                if status_slot is not None:
-                    status_slot["phase"] = "thinking"
                 logger.debug("[stream] reasoning chunk")
 
             text = getattr(delta, "content", None)
@@ -6411,7 +6449,7 @@ async def apply_auto_replies_to_message(message: discord.Message) -> None:
         text = _pick_auto_reply_text(rule["responses"])
         try:
             if rule["mode"] == "reply":
-                await message.reply(text, mention_author=False)
+                await message.reply(text, mention_author=True)  # Reply mode：帶提及的回覆
             else:
                 await message.channel.send(text)
         except (discord.HTTPException, discord.Forbidden):
@@ -14378,9 +14416,8 @@ async def on_message(message: discord.Message):
 
         progress_msg = None
         progress_task = None
-        AI_PROGRESS_AFTER_SEC = 2.8  # 少於這時間回完 → 不發進度
-        # 🎯 串流即時狀態：_stream_once 寫入，進度任務每 3 秒讀取更新「那一則」
-        ai_status = {"phase": "thinking", "t0": time.monotonic(), "chars": 0, "tool": ""}
+        # 🎯 串流即時狀態：_stream_once 寫入，進度訊息每 3 秒讀取更新「那一則」
+        ai_status = {"phase": "connecting", "t0": time.monotonic(), "chars": 0, "tool": ""}
 
         try:
             globals().setdefault("active_ai_tasks", {})[message.id] = (
@@ -14391,24 +14428,21 @@ async def on_message(message: discord.Message):
             async def _maybe_send_progress():
                 nonlocal progress_msg
                 try:
-                    await asyncio.sleep(AI_PROGRESS_AFTER_SEC)
+                    # 🎯 要開始呼叫模型時直接發一則：非提及回覆，無配色 Container 內顯示 Connecting
                     progress_msg = await message.reply(
-                        "🤔 Thinking…",
+                        view=_ai_progress_view(ai_status.get("phase") or "connecting",
+                                               ai_status.get("tool") or ""),
+                        mention_author=False,
                         allowed_mentions=SAFE_MENTIONS,
                     )
                     # 🎯 串流進度：每 3 秒依 ai_status 即時更新那一則
                     while progress_msg is not None:
                         await asyncio.sleep(3)
-                        el = int(time.monotonic() - ai_status.get("t0", time.monotonic()))
                         phase = ai_status.get("phase")
-                        if phase == "tool":
-                            txt = f"🔧 {ai_status.get('tool') or 'Tool'}… {el}s"
-                        elif phase == "writing":
-                            txt = f"✍️ Writing… {el}s"
-                        else:
-                            txt = f"🤔 Thinking… {el}s"
                         try:
-                            await progress_msg.edit(content=txt)
+                            await progress_msg.edit(
+                                view=_ai_progress_view(phase, ai_status.get("tool") or "")
+                            )
                         except Exception:
                             pass
                 except asyncio.CancelledError:
