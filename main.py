@@ -14226,18 +14226,19 @@ async def on_message(message: discord.Message):
             return
 
         if content == "._.":
-            if not is_admin and _dotdotdot_last_user.get(key) == message.author.id:
-                # 違規：自己連續發 _._ → 禁言 1 分鐘，並帶提及回覆紅色 Container
-                try:
-                    await message.author.timeout(
-                        datetime.timedelta(minutes=1),
-                        reason="._. 連續發送（Counting 頻道規則）",
-                    )
-                except discord.Forbidden:
-                    logger.error("[_._.] 無權限 timeout 使用者")
-                except discord.HTTPException as e:
-                    logger.error(f"[_._.] timeout 失敗: {e}")
-                _dotdotdot_timeout_until[message.author.id] = now + 60
+            if _dotdotdot_last_user.get(key) == message.author.id:
+                # 違規：自己連續發 _._ → 非管理員禁言 1 分鐘，並帶提及回覆紅色 Container + ❌
+                if not is_admin:
+                    try:
+                        await message.author.timeout(
+                            datetime.timedelta(minutes=1),
+                            reason="._. 連續發送（Counting 頻道規則）",
+                        )
+                    except discord.Forbidden:
+                        logger.error("[_._.] 無權限 timeout 使用者")
+                    except discord.HTTPException as e:
+                        logger.error(f"[_._.] timeout 失敗: {e}")
+                    _dotdotdot_timeout_until[message.author.id] = now + 60
                 # 違規後清除最後發送者，解禁後不算前面的連續
                 _dotdotdot_last_user.pop(key, None)
 
@@ -14259,7 +14260,7 @@ async def on_message(message: discord.Message):
                 except Exception:
                     pass
                 try:
-                    await message.delete()
+                    await message.add_reaction("❌")
                 except Exception:
                     pass
                 return
