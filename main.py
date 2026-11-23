@@ -4321,6 +4321,7 @@ def stop_voice_keepalive(guild_id: int):
 # 🎯 AFK 語音看門狗：voice_watch 登記的連線斷掉/被踢/被拖走時自動恢復
 _afk_reconnecting = set()  # 正在重連的 guild_id，防止重複觸發
 _afk_watchdog_task = None  # on_ready 會多次觸發，確保看門狗只有一個
+_dot_state = {}  # key: f"{guild_id}:{channel_id}" -> {"user": user_id, "violated": bool}，供 ._. 頻道專用規則
 
 def _afk_music_busy(gid_int: int) -> bool:
     """點歌功能正在用這個伺服器的語音（播放中/排隊中/要切回 afk）就不要干擾"""
@@ -14258,6 +14259,50 @@ async def on_message_delete(message):
 async def on_message(message: discord.Message):
     if message.author.bot:
         return
+    # 🎯 ._. 頻道專用規則（僅限 1458114486442524904 / 1572208919785246790）
+    if message.guild is not None and str(message.guild.id) == "1458114486442524904" and str(message.channel.id) == "1572208919785246790":
+        is_admin = isinstance(message.author, discord.Member) and message.author.guild_permissions.administrator
+        content = (message.content or "").strip()
+        key = f"{message.guild.id}:{message.channel.id}"
+        state = _dot_state.get(key)
+
+        if content == "._.":
+            violated = bool(state and state["user"] == str(message.author.id) and not state["violated"])
+            if violated:
+                try:
+                    await message.add_reaction("❌")
+                except Exception:
+                    pass
+                view = ui.LayoutView(timeout=None)
+                view.add_item(ui.Container(
+                    ui.TextDisplay("**<:no_red:1573271076811841667> You can't `._.` more than once in a row.**"),
+                    accent_colour=0xF44F4F,
+                ))
+                try:
+                    await message.reply(view=view, mention_author=True)
+                except Exception:
+                    pass
+                if not is_admin:
+                    try:
+                        await message.author.timeout(duration=datetime.timedelta(minutes=1), reason="._. 連續發送違規")
+                    except Exception:
+                        pass
+            else:
+                try:
+                    await message.add_reaction("✅")
+                except Exception:
+                    pass
+            _dot_state[key] = {"user": str(message.author.id), "violated": violated}
+            return True
+        else:
+            # 發送其他東西（非管理員）：按 ❌，不刪除
+            if not is_admin:
+                try:
+                    await message.add_reaction("❌")
+                except Exception:
+                    pass
+            return True
+
     # 🚫 Auto-ban：唯一 trap 頻道內非 MOD 立刻 ban（數數 / AI 之前）
     if message.guild is not None and isinstance(message.author, discord.Member):
         try:
