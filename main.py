@@ -3790,6 +3790,8 @@ async def _stream_once(
     loop = asyncio.get_running_loop()
     start = loop.time()
 
+    if status_slot is not None:
+        status_slot["phase"] = "connecting"
     stream = await asyncio.wait_for(
         client.chat.completions.create(stream=True, **kwargs),
         timeout=min(25.0, first_token_timeout),
@@ -3984,9 +3986,13 @@ async def run_agent_completion(
             except Exception as e:
                 status = getattr(e, "status_code", None)
                 if extra and status in (400, 422):
+                    if status_slot is not None:
+                        status_slot["phase"] = "connecting"
                     last_err = e
                     continue
                 if extra and isinstance(e, (TimeoutError, asyncio.TimeoutError)):
+                    if status_slot is not None:
+                        status_slot["phase"] = "connecting"
                     last_err = e
                     logger.warning(f"NV variant timeout, try next: {e}")
                     continue
@@ -6516,7 +6522,7 @@ async def apply_auto_replies_to_message(message: discord.Message) -> None:
         text = _pick_auto_reply_text(rule["responses"])
         try:
             if rule["mode"] == "reply":
-                await message.reply(text, mention_author=False)
+                await message.reply(text, mention_author=True)
             else:
                 await message.channel.send(text)
         except (discord.HTTPException, discord.Forbidden):
@@ -14586,8 +14592,8 @@ async def on_message(message: discord.Message):
         progress_msg = None
         progress_task = None
         AI_PROGRESS_AFTER_SEC = 2.8  # 少於這時間回完 → 不發進度
-        # 🎯 串流即時狀態：_stream_once 寫入，進度任務每 3 秒讀取更新「那一則」
-        ai_status = {"phase": "thinking", "t0": time.monotonic(), "chars": 0, "tool": ""}
+        # 🎯 串流即時狀態：_stream_once 寫入，進度任務每 5 秒讀取更新「那一則」
+        ai_status = {"phase": "connecting", "t0": time.monotonic(), "chars": 0, "tool": ""}
 
         try:
             globals().setdefault("active_ai_tasks", {})[message.id] = (
@@ -14599,23 +14605,43 @@ async def on_message(message: discord.Message):
                 nonlocal progress_msg
                 try:
                     await asyncio.sleep(AI_PROGRESS_AFTER_SEC)
+                    _EMOJI = {
+                        "connecting": "<a:67_plus_ai_loading_3:1573969487135506542>",
+                        "thinking": "<a:67_plus_ai_loading_2:1573968876671336469>",
+                        "writing": "<a:67_plus_ai_loading_1:1573966502464323645>",
+                    }
+                    _LABEL = {
+                        "connecting": "Connecting to model",
+                        "thinking": "Thinking",
+                        "writing": "Writing",
+                    }
+
+                    def _fmt(sec: int) -> str:
+                        m, s = divmod(int(sec), 60)
+                        return f"{m}m{s}s" if m else f"{s}s"
+
+                    def _build_view() -> ui.LayoutView:
+                        phase = ai_status.get("phase", "connecting")
+                        el = int(time.monotonic() - ai_status.get("t0", time.monotonic()))
+                        emoji = _EMOJI.get(phase, _EMOJI["connecting"])
+                        label = _LABEL.get(phase, "Thinking")
+                        view = ui.LayoutView(timeout=None)
+                        view.add_item(
+                            ui.Container(
+                                ui.TextDisplay(f"**{emoji} {label}｜{_fmt(el)}**"),
+                            )
+                        )
+                        return view
+
                     progress_msg = await message.reply(
-                        "🤔 Thinking…",
+                        view=_build_view(),
                         allowed_mentions=SAFE_MENTIONS,
                     )
-                    # 🎯 串流進度：每 3 秒依 ai_status 即時更新那一則
+                    # 🎯 串流進度：每 5 秒依 ai_status 即時更新「那一則」
                     while progress_msg is not None:
-                        await asyncio.sleep(3)
-                        el = int(time.monotonic() - ai_status.get("t0", time.monotonic()))
-                        phase = ai_status.get("phase")
-                        if phase == "tool":
-                            txt = f"🔧 {ai_status.get('tool') or 'Tool'}… {el}s"
-                        elif phase == "writing":
-                            txt = f"✍️ Writing… {el}s"
-                        else:
-                            txt = f"🤔 Thinking… {el}s"
+                        await asyncio.sleep(5)
                         try:
-                            await progress_msg.edit(content=txt)
+                            await progress_msg.edit(view=_build_view())
                         except Exception:
                             pass
                 except asyncio.CancelledError:
