@@ -6464,11 +6464,12 @@ async def apply_auto_replies_to_message(message: discord.Message) -> None:
             continue
         _autoreply_cooldown[key] = now
         text = _pick_auto_reply_text(rule["responses"])
+        _mentions = discord.AllowedMentions(users=True, roles=True, channels=True)
         try:
             if rule["mode"] == "reply":
-                await message.reply(text, mention_author=True)  # Reply mode：帶提及的回覆
+                await message.reply(text, mention_author=True, allowed_mentions=_mentions)  # Reply mode：帶提及的回覆，身份組/用戶/頻道直接顯示帶色提及
             else:
-                await message.channel.send(text)
+                await message.channel.send(text, allowed_mentions=_mentions)
         except (discord.HTTPException, discord.Forbidden):
             pass
 
@@ -7276,7 +7277,7 @@ class SixSevenBot(commands.Bot):
             if not channel or not is_feature_enabled(channel.guild.id, "timemsg"):
                 continue
             try:
-                sent = await channel.send(msg)
+                sent = await channel.send(msg, allowed_mentions=discord.AllowedMentions(users=True, roles=True, channels=True))  # 身份組/用戶/頻道直接顯示帶色提及
             except Exception as e:
                 # 失敗不標記已發，下一輪（仍在寬限內）會重試
                 logger.warning(f"[timemsg] send failed id={rid} channel={cid}: {e}")
