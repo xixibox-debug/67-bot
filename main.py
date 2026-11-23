@@ -15176,8 +15176,8 @@ async def on_message(message: discord.Message):
                     )
                     return
 
-                if used_provider == "groq" and len(ai_reply) > AI_REPLY_MAX_CHARS:
-                    ai_reply = ai_reply[: AI_REPLY_MAX_CHARS - 3] + "..."
+                if used_provider == "groq" and len(ai_reply) > 1600:
+                    ai_reply = ai_reply[:1597] + "..."
 
                 followup_labels = []
                 if ai_reply:
