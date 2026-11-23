@@ -388,8 +388,6 @@ def turso_ensure_schema():
             thread_id TEXT,
             date TEXT,
             user_id TEXT,
-            status TEXT,
-            message_id TEXT,
             PRIMARY KEY (guild_id, channel_id, thread_id, date, user_id)
         )""",
     ]
@@ -4729,7 +4727,7 @@ def init_db():
         "CREATE INDEX IF NOT EXISTS idx_emoji_guild_name ON guild_emoji_cache(guild_id, name)"
     )
 
-    # 🎯 每日關心 Kuanlee：記錄每天每個使用者是否已按過（好/不好）
+    # 🎯 每日關心 Kuanlee：只記錄今天是否已按過（不記錄好/不好）
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS kuanlee_checkin (
@@ -4738,8 +4736,6 @@ def init_db():
             thread_id TEXT,
             date TEXT,
             user_id TEXT,
-            status TEXT,
-            message_id TEXT,
             PRIMARY KEY (guild_id, channel_id, thread_id, date, user_id)
         )
         """
@@ -7294,13 +7290,13 @@ class KuanleeCheckinView(ui.View):
                 "✅ 你今天已經按過了，一天只能按一次。", ephemeral=True
             )
 
-        # 記錄
+        # 記錄：只記錄今天已按過，不記錄好/不好
         try:
             conn = sqlite3.connect(DB_PATH)
             cursor = conn.cursor()
             cursor.execute(
-                "INSERT OR REPLACE INTO kuanlee_checkin (guild_id, channel_id, thread_id, date, user_id, status, message_id) VALUES (?,?,?,?,?,?,?)",
-                (*key, status, str(interaction.message.id)),
+                "INSERT OR REPLACE INTO kuanlee_checkin (guild_id, channel_id, thread_id, date, user_id) VALUES (?,?,?,?,?)",
+                key,
             )
             conn.commit()
             conn.close()
@@ -7308,7 +7304,7 @@ class KuanleeCheckinView(ui.View):
             logger.warning(f"[kuanlee] insert failed: {e}")
             return await interaction.response.send_message("❌ 記錄失敗，請稍後再試。", ephemeral=True)
 
-        # 編輯原訊息：Container 改成對應狀態，按下的按鈕 disabled
+        # 編輯原訊息：Container 改成對應狀態，只留一個 disabled 按鈕（按過的那個）
         new_container = ui.Container(
             ui.TextDisplay(
                 "**每日關心 Kuanlee. 他很好。**"
@@ -7322,22 +7318,15 @@ class KuanleeCheckinView(ui.View):
             ),
             ui.TextDisplay("他很好" if status == "good" else "他不太好"),
         )
-        good_btn = ui.Button(
-            style=discord.ButtonStyle.success,
-            label="他很好",
-            custom_id="kuanlee:check:good",
-            disabled=(status == "good"),
-        )
-        bad_btn = ui.Button(
-            style=discord.ButtonStyle.danger,
-            label="他不太好",
-            custom_id="kuanlee:check:bad",
-            disabled=(status == "bad"),
+        only_btn = ui.Button(
+            style=discord.ButtonStyle.success if status == "good" else discord.ButtonStyle.danger,
+            label="他很好" if status == "good" else "他不太好",
+            custom_id=f"kuanlee:check:{status}",
+            disabled=True,
         )
         final_view = ui.LayoutView(timeout=None)
         final_view.add_item(new_container)
-        final_view.add_item(good_btn)
-        final_view.add_item(bad_btn)
+        final_view.add_item(only_btn)
 
         try:
             await interaction.response.edit_message(view=final_view)
