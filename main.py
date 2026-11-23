@@ -5563,7 +5563,10 @@ async def _plane_edit_status_line(message: discord.Message, line: str):
         and not ln.startswith("【Status: Completed】")
     ]
     lines.append(line)
-    await message.edit(content="\n".join(lines))
+    try:
+        await message.edit(content="\n".join(lines))
+    except discord.HTTPException:
+        pass  # thread archived 後無法編輯訊息，忽略
 
 
 class PlaneRCApproveView(ui.View):
@@ -5937,7 +5940,10 @@ class PlaneOrderView(ui.View):
             layout=self.layout,
             all_disabled=True,
         )
-        await interaction.message.edit(view=done_view)
+        try:
+            await interaction.message.edit(view=done_view)
+        except discord.HTTPException:
+            pass  # thread archived 後無法編輯訊息，忽略
         plane_order_upsert(
             self.thread_id,
             interaction.guild.id,
