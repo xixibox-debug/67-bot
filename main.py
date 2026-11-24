@@ -5392,7 +5392,7 @@ class AIFollowupButton(ui.Button):
             v, files = build_ai_reply_view_and_files(
                 body or ai_reply,
                 wm_text,
-                think_text=_fmt_thought_secs(_ts_fu),
+                think_text=_fmt_thought_secs(_ts_fu, link=from_msg.jump_url if from_msg else None),
             )
             kw = {"view": v, "allowed_mentions": SAFE_MENTIONS}
             if files:
@@ -15357,7 +15357,7 @@ async def on_message(message: discord.Message):
                         view, table_files = build_ai_reply_view_and_files(
                             ai_reply or "",
                             wm_text,
-                            think_text=_fmt_thought_secs(think_secs, link=message.jump_url),
+                            think_text=_fmt_thought_secs(think_secs),
                             followup_labels=followup_labels,
                             followup_owner_id=message.author.id,
                             followup_jump_url=message.jump_url,
