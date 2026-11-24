@@ -25,7 +25,7 @@ async function userCanManageGuild(accessToken, guildId) {
   return (perms & ADMIN) === ADMIN || (perms & MANAGE_GUILD) === MANAGE_GUILD;
 }
 
-/** GET /api/guild-resources?guild_id= → channels + roles + emojis (bot token) */
+/** GET /api/guild-resources?guild_id=&users=123,456 → channels + roles + emojis + resolved users (bot token) */
 export async function onRequestGet(context) {
   const { request, env } = context;
   const raw = getCookie(request, "session");
@@ -102,5 +102,24 @@ export async function onRequestGet(context) {
     } catch (_) {}
   }
 
-  return json({ ok: true, guild_id: guildId, channels, roles, emojis });
+  // Optional: resolve user mention IDs (?users=123,456) via GET /users/{id}
+  const usersParam = (new URL(request.url).searchParams.get("users") || "").trim();
+  let users = [];
+  if (usersParam) {
+    const ids = [...new Set(usersParam.split(",").map((s) => s.trim()).filter((s) => /^\d{5,25}$/.test(s)))].slice(0, 25);
+    users = await Promise.all(
+      ids.map(async (id) => {
+        try {
+          const uRes = await fetch(`https://discord.com/api/v10/users/${id}`, { headers });
+          if (!uRes.ok) return { id, name: null };
+          const u = await uRes.json();
+          return { id: String(u.id), name: u.global_name || u.username || null };
+        } catch (_) {
+          return { id, name: null };
+        }
+      })
+    );
+  }
+
+  return json({ ok: true, guild_id: guildId, channels, roles, emojis, users });
 }
