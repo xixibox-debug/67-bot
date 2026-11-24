@@ -14639,10 +14639,10 @@ async def on_message(message: discord.Message):
                         view=_build_view(),
                         allowed_mentions=SAFE_MENTIONS,
                     )
-                    # 🎯 串流進度：每秒重組那一則，時間從 t0 連續計算，
-                    # 狀態只在階段切換時變動，兩者互不干擾
+                    # 🎯 串流進度：每五秒更新一次那一則，時間從 t0 連續計算，
+                    # 所以顯示的都是 5s / 10s / 15s，不會出現 6s / 12s 這種非 5 倍數
                     while progress_msg is not None:
-                        await asyncio.sleep(1)
+                        await asyncio.sleep(5)
                         try:
                             await progress_msg.edit(view=_build_view())
                         except Exception:
