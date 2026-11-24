@@ -14628,7 +14628,7 @@ async def on_message(message: discord.Message):
                         view = ui.LayoutView(timeout=None)
                         view.add_item(
                             ui.Container(
-                                ui.TextDisplay(f"**{emoji} {label}｜{_fmt(el)}**"),
+                                ui.TextDisplay(f"**{emoji} {label}**｜{_fmt(el)}"),
                             )
                         )
                         return view
@@ -14637,9 +14637,10 @@ async def on_message(message: discord.Message):
                         view=_build_view(),
                         allowed_mentions=SAFE_MENTIONS,
                     )
-                    # 🎯 串流進度：每 5 秒依 ai_status 即時更新「那一則」
+                    # 🎯 串流進度：每秒重組那一則，時間從 t0 連續計算，
+                    # 狀態只在階段切換時變動，兩者互不干擾
                     while progress_msg is not None:
-                        await asyncio.sleep(5)
+                        await asyncio.sleep(1)
                         try:
                             await progress_msg.edit(view=_build_view())
                         except Exception:
