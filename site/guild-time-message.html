@@ -45,6 +45,10 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .item{display:flex;align-items:center;gap:10px;padding:12px;background:#12151a;border:1px solid #2f333c;border-radius:12px}
 .item-body{flex:1;min-width:0}
 .item-msg{font-weight:600;color:#fff;font-size:.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item-msg .mention{font-weight:700;border-radius:4px;padding:0 2px}
+.item-msg .mention-role{background:rgba(88,101,242,.28)}
+.item-msg .mention-user{background:rgba(87,171,246,.22);color:#9ecbff}
+.item-msg .mention-channel{background:rgba(120,122,130,.28);color:#c9ccd1}
 .item-meta{font-size:.8rem;color:var(--muted);margin-top:4px}
 .item-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
 .item-action{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;border:1px solid transparent;border-radius:10px;font:inherit;line-height:1;white-space:nowrap;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease}
@@ -163,7 +167,7 @@ const params=new URLSearchParams(location.search);
 const guildId=params.get("id")||"";
 const guildName=params.get("name")||"Server";
 const guildIcon=params.get("icon")||"";
-let items=[];let savedItems=[];let enabled=1;let savedEnabled=1;let channels=[];let editIndex=-1;let delIndex=-1;
+let items=[];let savedItems=[];let enabled=1;let savedEnabled=1;let channels=[];let roles=[];let userNames={};let editIndex=-1;let delIndex=-1;
 const TZ_OPTIONS=[{v:0,l:"UTC+0 (GMT)"},{v:8,l:"UTC+8 (Taiwan / China / HK / SG)"},{v:9,l:"UTC+9 (Japan / Korea)"},{v:7,l:"UTC+7 (Thailand / Vietnam)"},{v:1,l:"UTC+1 (CET)"},{v:-5,l:"UTC-5 (US Eastern)"},{v:-8,l:"UTC-8 (US Pacific)"}];
 function tzOffsetFromDevice(){try{const off=Math.round(-new Date().getTimezoneOffset()/60);return TZ_OPTIONS.some(o=>o.v===off)?off:0;}catch(e){return 0;}}
 function toUtc(hhmm,off){const m=String(hhmm||"").match(/^(\d{2}):(\d{2})$/);if(!m)return"";let h=Number(m[1])-Number(off);h=((h%24)+24)%24;return (h<10?"0":"")+h+":"+m[2];}
@@ -177,13 +181,40 @@ function updateBar(){document.getElementById("unsavedBar").classList.toggle("sho
 function paintEnabled(){document.getElementById("sysEnabled").checked=Number(enabled)!==0;document.getElementById("schedCard").classList.toggle("is-disabled",Number(enabled)===0);}
 function channelLabel(id){const c=channels.find(x=>String(x.id)===String(id));return c?("#"+c.name):("#"+id);}
 function truncate(s,n){s=String(s||"");return s.length>n?s.slice(0,n-1)+"…":s;}
+function escapeHtml(s){return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function roleById(id){return roles.find(x=>String(x.id)===String(id))||null;}
+function roleColorHex(c){const n=Number(c)||0;return n>0?("#"+n.toString(16).padStart(6,"0")):null;}
+const MENTION_RE=/<@&(\d+)>|<@!?(\d+)>|<#(\d+)>/g;
+function mentionLabel(m){
+  if(m[1]!=null){const r=roleById(m[1]);return {label:"@"+(r?r.name:m[1]),cls:"mention-role",color:roleColorHex(r&&r.color)};}
+  if(m[2]!=null){return {label:"@"+(userNames[String(m[2])]||m[2]),cls:"mention-user",color:null};}
+  const c=channels.find(x=>String(x.id)===String(m[3]));return {label:"#"+(c?c.name:m[3]),cls:"mention-channel",color:null};
+}
+function mentionPlain(s){MENTION_RE.lastIndex=0;return String(s||"").replace(MENTION_RE,(m,a,b,c)=>mentionLabel([m,a,b,c]).label);}
+function mentionHtml(s,maxLen){
+  s=String(s||"");maxLen=maxLen||64;let out="";let len=0;let last=0;let m;
+  MENTION_RE.lastIndex=0;
+  while((m=MENTION_RE.exec(s))){
+    const pre=s.slice(last,m.index);
+    if(len+pre.length>maxLen){out+=escapeHtml(pre.slice(0,Math.max(0,maxLen-len)))+"…";return out;}
+    out+=escapeHtml(pre);len+=pre.length;
+    const lab=mentionLabel(m);
+    if(len+lab.label.length>maxLen){out+="…";return out;}
+    out+='<span class="mention '+lab.cls+'"'+(lab.color?(' style="color:'+lab.color+'"'):"")+'>'+escapeHtml(lab.label)+'</span>';
+    len+=lab.label.length;last=m.index+m[0].length;
+  }
+  const rest=s.slice(last);
+  out+=len+rest.length>maxLen?escapeHtml(rest.slice(0,Math.max(0,maxLen-len)))+"…":escapeHtml(rest);
+  return out;
+}
+function collectUserIds(texts){const all=texts.join("\n");const ids=[...new Set((all.match(/<@!?(\d+)>/g)||[]).map(t=>t.replace(/<@!?|>/g,"")))];return ids.filter(id=>/^\d{5,25}$/.test(id));}
 function normalizeTime(t){t=String(t||"").trim();let m=t.match(/^(\d{1,2}):(\d{2})/);if(!m)return"";const h=Number(m[1]),min=Number(m[2]);if(h<0||h>23||min<0||min>59)return"";return (h<10?"0":"")+h+":"+(min<10?"0":"")+min;}
-function render(){const list=document.getElementById("list");list.innerHTML="";if(!items.length){list.innerHTML='<p class="empty">No schedules yet</p>';}else{items.forEach((r,i)=>{const div=document.createElement("div");div.className="item";div.innerHTML='<div class="item-body"><div class="item-msg"></div><div class="item-meta"></div></div><div class="item-actions"><button type="button" class="item-action item-edit" data-edit="'+i+'" aria-label="Edit schedule"><span class="material-symbols-outlined" aria-hidden="true">edit</span></button><button type="button" class="item-action item-del" data-del="'+i+'" aria-label="Delete schedule"><span class="material-symbols-outlined" aria-hidden="true">delete</span></button></div>';div.querySelector(".item-msg").textContent=truncate(r.message,28);const off=itemTz(r);const metaT=r.time?fromUtc(r.time,off):"??:??";div.querySelector(".item-meta").textContent=metaT+" "+(r.tz!=null&&r.tz!==""?tzShort(off):"UTC")+"  |  "+channelLabel(r.channel_id);list.appendChild(div);});}paintEnabled();updateBar();}
+function render(){const list=document.getElementById("list");list.innerHTML="";if(!items.length){list.innerHTML='<p class="empty">No schedules yet</p>';}else{items.forEach((r,i)=>{const div=document.createElement("div");div.className="item";div.innerHTML='<div class="item-body"><div class="item-msg"></div><div class="item-meta"></div></div><div class="item-actions"><button type="button" class="item-action item-edit" data-edit="'+i+'" aria-label="Edit schedule"><span class="material-symbols-outlined" aria-hidden="true">edit</span></button><button type="button" class="item-action item-del" data-del="'+i+'" aria-label="Delete schedule"><span class="material-symbols-outlined" aria-hidden="true">delete</span></button></div>';div.querySelector(".item-msg").innerHTML=mentionHtml(r.message,28);const off=itemTz(r);const metaT=r.time?fromUtc(r.time,off):"??:??";div.querySelector(".item-meta").textContent=metaT+" "+(r.tz!=null&&r.tz!==""?tzShort(off):"UTC")+"  |  "+channelLabel(r.channel_id);list.appendChild(div);});}paintEnabled();updateBar();}
 function openModal(rootId){const root=document.getElementById(rootId);root.classList.add("open");root.setAttribute("aria-hidden","false");document.body.classList.add("modal-open");}
 function closeModal(rootId){const root=document.getElementById(rootId);root.classList.remove("open");root.setAttribute("aria-hidden","true");if(!document.getElementById("editModal").classList.contains("open")&&!document.getElementById("delModal").classList.contains("open")){document.body.classList.remove("modal-open");}}
 function openEdit(index){editIndex=index;const isNew=index<0;document.getElementById("editTitle").textContent=isNew?"Add schedule":"Edit schedule";const r=isNew?{time:"",channel_id:"",message:""}:items[index];const off=isNew?tzOffsetFromDevice():itemTz(r);document.getElementById("f-time").value=r.time?fromUtc(r.time,off):"";document.getElementById("f-message").value=r.message||"";const tzSel=document.getElementById("f-tz");tzSel.value=String(off);if(!tzSel.value)tzSel.value="0";const sel=document.getElementById("f-channel");if(r.channel_id){let found=false;for(const o of sel.options){if(o.value===String(r.channel_id)){found=true;break;}}sel.value=found?String(r.channel_id):"";}else sel.value="";openModal("editModal");}
 function fillChannelSelect(){const sel=document.getElementById("f-channel");sel.innerHTML="";if(!channels.length){sel.innerHTML='<option value="">No text channels</option>';return;}sel.innerHTML='<option value="">Select channel…</option>';channels.forEach(c=>{const o=document.createElement("option");o.value=c.id;o.textContent="#"+c.name;sel.appendChild(o);});}
-document.getElementById("list").addEventListener("click",e=>{const ed=e.target.closest("[data-edit]");if(ed){openEdit(Number(ed.getAttribute("data-edit")));return;}const del=e.target.closest("[data-del]");if(del){delIndex=Number(del.getAttribute("data-del"));const r=items[delIndex];document.getElementById("delHint").textContent="Remove “"+truncate(r&&r.message,40)+"”? Unsaved until you press Save.";openModal("delModal");}});
+document.getElementById("list").addEventListener("click",e=>{const ed=e.target.closest("[data-edit]");if(ed){openEdit(Number(ed.getAttribute("data-edit")));return;}const del=e.target.closest("[data-del]");if(del){delIndex=Number(del.getAttribute("data-del"));const r=items[delIndex];document.getElementById("delHint").textContent="Remove “"+truncate(mentionPlain(r&&r.message),40)+"”? Unsaved until you press Save.";openModal("delModal");}});
 document.getElementById("btnAdd").onclick=()=>{if(!enabled){toast("Turn on Time message first",true);return;}openEdit(-1);};
 document.getElementById("editCancel").onclick=()=>closeModal("editModal");
 document.getElementById("editBackdrop").onclick=()=>closeModal("editModal");
@@ -194,7 +225,7 @@ document.getElementById("delConfirm").onclick=()=>{if(delIndex>=0){items.splice(
 document.getElementById("sysEnabled").addEventListener("change",function(){enabled=this.checked?1:0;paintEnabled();updateBar();});
 document.getElementById("btnReset").onclick=()=>{items=JSON.parse(JSON.stringify(savedItems));enabled=savedEnabled;render();};
 document.getElementById("btnSave").onclick=async()=>{if(!guildId){toast("Missing server id",true);return;}const btn=document.getElementById("btnSave");btn.disabled=true;try{const res=await fetch("/api/time-messages",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({guild_id:guildId,enabled,items})});const data=await res.json().catch(()=>({}));if(!res.ok)toast(data.message||data.error||"Save failed",true);else{items=Array.isArray(data.items)?data.items:items;if(data.enabled!=null)enabled=data.enabled?1:0;savedItems=JSON.parse(JSON.stringify(items));savedEnabled=enabled;render();toast("Saved");}}catch(e){toast("Network error",true);}btn.disabled=false;};
-(async function init(){let me={};try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Time message"}))||{};}catch(e){}if(!me.loggedIn){location.href="/api/me?go=login";return;}if(!guildId){document.getElementById("guildLabel").textContent="Missing server id";document.getElementById("loadingBox").innerHTML="<span>Missing server id</span>";return;}document.getElementById("guildLabel").textContent=guildName+" · loading";try{const [resTm,resCh]=await Promise.all([fetch("/api/time-messages?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"}),fetch("/api/guild-resources?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"})]);const dataTm=await resTm.json().catch(()=>({}));const dataCh=await resCh.json().catch(()=>({}));if(!resTm.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(dataTm.error||resTm.status)+")</span>";return;}channels=Array.isArray(dataCh.channels)?dataCh.channels:[];fillChannelSelect();items=Array.isArray(dataTm.items)?dataTm.items:[];enabled=dataTm.enabled===0||dataTm.enabled===false?0:1;savedItems=JSON.parse(JSON.stringify(items));savedEnabled=enabled;document.getElementById("sysSwitchWrap").hidden=false;document.getElementById("loadingBox").hidden=true;document.getElementById("mainContent").hidden=false;document.getElementById("guildLabel").textContent=guildName+" · loaded";render();}catch(e){document.getElementById("loadingBox").innerHTML="<span>Network error</span>";}})();
+(async function init(){let me={};try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Time message"}))||{};}catch(e){}if(!me.loggedIn){location.href="/api/me?go=login";return;}if(!guildId){document.getElementById("guildLabel").textContent="Missing server id";document.getElementById("loadingBox").innerHTML="<span>Missing server id</span>";return;}document.getElementById("guildLabel").textContent=guildName+" · loading";try{const resTm=await fetch("/api/time-messages?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});const dataTm=await resTm.json().catch(()=>({}));if(!resTm.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(dataTm.error||resTm.status)+")</span>";return;}items=Array.isArray(dataTm.items)?dataTm.items:[];const uids=collectUserIds(items.map(r=>String(r.message||"")));const uParam=uids.length?("&users="+encodeURIComponent(uids.join(","))):"";const resCh=await fetch("/api/guild-resources?guild_id="+encodeURIComponent(guildId)+uParam,{cache:"no-store",credentials:"include"});const dataCh=await resCh.json().catch(()=>({}));channels=Array.isArray(dataCh.channels)?dataCh.channels:[];roles=Array.isArray(dataCh.roles)?dataCh.roles:[];userNames={};(Array.isArray(dataCh.users)?dataCh.users:[]).forEach(u=>{if(u&&u.id&&u.name)userNames[String(u.id)]=u.name;});fillChannelSelect();enabled=dataTm.enabled===0||dataTm.enabled===false?0:1;savedItems=JSON.parse(JSON.stringify(items));savedEnabled=enabled;document.getElementById("sysSwitchWrap").hidden=false;document.getElementById("loadingBox").hidden=true;document.getElementById("mainContent").hidden=false;document.getElementById("guildLabel").textContent=guildName+" · loaded";render();}catch(e){document.getElementById("loadingBox").innerHTML="<span>Network error</span>";}})();
 </script>
 </body>
 </html>
