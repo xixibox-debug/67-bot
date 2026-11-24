@@ -14591,8 +14591,8 @@ async def on_message(message: discord.Message):
 
         progress_msg = None
         progress_task = None
-        AI_PROGRESS_AFTER_SEC = 2.8  # 少於這時間回完 → 不發進度
-        # 🎯 串流即時狀態：_stream_once 寫入，進度任務每 5 秒讀取更新「那一則」
+        AI_PROGRESS_AFTER_SEC = 0  # 發出去後馬上跳進度，不等待
+        # 🎯 串流即時狀態：_stream_once 寫入，進度任務每秒讀取更新「那一則」
         ai_status = {"phase": "connecting", "t0": time.monotonic(), "chars": 0, "tool": ""}
 
         try:
@@ -14622,15 +14622,17 @@ async def on_message(message: discord.Message):
 
                     def _build_view() -> ui.LayoutView:
                         phase = ai_status.get("phase", "connecting")
-                        el = int(time.monotonic() - ai_status.get("t0", time.monotonic()))
                         emoji = _EMOJI.get(phase, _EMOJI["connecting"])
                         label = _LABEL.get(phase, "Thinking")
                         view = ui.LayoutView(timeout=None)
-                        view.add_item(
-                            ui.Container(
-                                ui.TextDisplay(f"**{emoji} {label}**｜{_fmt(el)}"),
-                            )
-                        )
+                        if phase == "connecting":
+                            # Connecting 不帶秒數
+                            text = f"**{emoji} {label}**"
+                        else:
+                            # Thinking / Writing：時間從 t0 連續計算，每秒跳動
+                            el = int(time.monotonic() - ai_status.get("t0", time.monotonic()))
+                            text = f"**{emoji} {label}**｜{_fmt(el)}"
+                        view.add_item(ui.Container(ui.TextDisplay(text)))
                         return view
 
                     progress_msg = await message.reply(
