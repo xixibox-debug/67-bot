@@ -39,6 +39,10 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .item.is-off{opacity:.55}
 .item-body{flex:1;min-width:0}
 .item-msg{font-weight:600;color:#fff;font-size:.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item-msg .mention{font-weight:700;border-radius:4px;padding:0 2px}
+.item-msg .mention-role{background:rgba(88,101,242,.28)}
+.item-msg .mention-user{background:rgba(87,171,246,.22);color:#9ecbff}
+.item-msg .mention-channel{background:rgba(120,122,130,.28);color:#c9ccd1}
 .item-meta{font-size:.8rem;color:var(--muted);margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .mode-badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:.72rem;font-weight:600;line-height:1.6}
 .mode-reply{background:rgba(247,176,184,.14);color:#f4bdc3}
@@ -204,13 +208,40 @@ const params=new URLSearchParams(location.search);
 const guildId=params.get("id")||"";
 const guildName=params.get("name")||"Server";
 const guildIcon=params.get("icon")||"";
-let items=[];let savedItems=[];let builtinEnabled=1;let savedBuiltinEnabled=1;let price=0;let claimers=0;let balance=0;let payment=null;let paidUntil=0;let payments=[];let editIndex=-1;let draft=null;let polling=false;
+let items=[];let savedItems=[];let builtinEnabled=1;let savedBuiltinEnabled=1;let price=0;let claimers=0;let balance=0;let payment=null;let paidUntil=0;let payments=[];let editIndex=-1;let draft=null;let polling=false;let channels=[];let roles=[];let userNames={};
 const MAX_RESP=50;
 function toast(msg,err){const t=document.getElementById("toast");t.textContent=msg;t.classList.toggle("err",!!err);t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2600);}
 function snap(){return JSON.stringify(items);}
 function isDirty(){return snap()!==JSON.stringify(savedItems)||builtinEnabled!==savedBuiltinEnabled;}
 function updateBar(){document.getElementById("unsavedBar").classList.toggle("show",isDirty());}
 function truncate(s,n){s=String(s||"");return s.length>n?s.slice(0,n-1)+"…":s;}
+function escapeHtml(s){return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function roleById(id){return roles.find(x=>String(x.id)===String(id))||null;}
+function roleColorHex(c){const n=Number(c)||0;return n>0?("#"+n.toString(16).padStart(6,"0")):null;}
+const MENTION_RE=/<@&(\d+)>|<@!?(\d+)>|<#(\d+)>/g;
+function mentionLabel(m){
+  if(m[1]!=null){const r=roleById(m[1]);return {label:"@"+(r?r.name:m[1]),cls:"mention-role",color:roleColorHex(r&&r.color)};}
+  if(m[2]!=null){return {label:"@"+(userNames[String(m[2])]||m[2]),cls:"mention-user",color:null};}
+  const c=channels.find(x=>String(x.id)===String(m[3]));return {label:"#"+(c?c.name:m[3]),cls:"mention-channel",color:null};
+}
+function mentionPlain(s){MENTION_RE.lastIndex=0;return String(s||"").replace(MENTION_RE,(m,a,b,c)=>mentionLabel([m,a,b,c]).label);}
+function mentionHtml(s,maxLen){
+  s=String(s||"");maxLen=maxLen||64;let out="";let len=0;let last=0;let m;
+  MENTION_RE.lastIndex=0;
+  while((m=MENTION_RE.exec(s))){
+    const pre=s.slice(last,m.index);
+    if(len+pre.length>maxLen){out+=escapeHtml(pre.slice(0,Math.max(0,maxLen-len)))+"…";return out;}
+    out+=escapeHtml(pre);len+=pre.length;
+    const lab=mentionLabel(m);
+    if(len+lab.label.length>maxLen){out+="…";return out;}
+    out+='<span class="mention '+lab.cls+'"'+(lab.color?(' style="color:'+lab.color+'"'):"")+'>'+escapeHtml(lab.label)+'</span>';
+    len+=lab.label.length;last=m.index+m[0].length;
+  }
+  const rest=s.slice(last);
+  out+=len+rest.length>maxLen?escapeHtml(rest.slice(0,Math.max(0,maxLen-len)))+"…":escapeHtml(rest);
+  return out;
+}
+function collectUserIds(texts){const all=texts.join("\n");const ids=[...new Set((all.match(/<@!?(\d+)>/g)||[]).map(t=>t.replace(/<@!?|>/g,"")))];return ids.filter(id=>/^\d{5,25}$/.test(id));}
 function paymentPending(){return !!(payment&&payment.status==="pending"&&Date.now()-(payment.updated_at||0)<5*60*1000);}
 function fmtDate(ts){try{return new Date(Number(ts)*1000).toLocaleDateString();}catch(e){return"";}}
 function paidActive(){return paidUntil>0&&paidUntil*1000>Date.now();}
@@ -227,7 +258,7 @@ function render(){
   else items.forEach((r,i)=>{
     const div=document.createElement("div");div.className="item"+(r.enabled?"":" is-off");
     div.innerHTML='<div class="item-body"><div class="item-msg"></div><div class="item-meta"></div></div><div class="item-actions"><label class="sys-switch" title="Enable rule"><input type="checkbox" data-tog="'+i+'" '+(r.enabled?"checked":"")+"/><span class=\"track\"></span></label><button type=\"button\" class=\"item-action item-edit\" data-edit=\""+i+"\" aria-label=\"Edit rule\"><span class=\"material-symbols-outlined\" aria-hidden=\"true\">edit</span></button></div>";
-    div.querySelector(".item-msg").textContent=truncate(r.keyword,32);
+    div.querySelector(".item-msg").innerHTML=mentionHtml(r.keyword,32);
     const n=(r.responses||[]).length;
     div.querySelector(".item-meta").innerHTML='<span class="mode-badge '+(r.mode==="send"?"mode-send":"mode-reply")+'">'+(r.mode==="send"?"Send":"Reply")+"</span><span>"+n+" response"+(n>1?"s":"")+"</span>";
     list.appendChild(div);
@@ -346,7 +377,7 @@ document.getElementById("btnSave").onclick=async()=>{if(!guildId){toast("Missing
   if(!res.ok)toast(data.message||data.error||"Save failed",true);
   else{items=Array.isArray(data.rules)?data.rules:items;if(typeof data.enabled!=="undefined")builtinEnabled=data.enabled===0||data.enabled===false?0:1;savedItems=JSON.parse(JSON.stringify(items));savedBuiltinEnabled=builtinEnabled;render();toast("Saved — bot applies it in a few seconds");}
 }catch(e){toast("Network error",true);}btn.disabled=false;};
-(async function init(){let me={};try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Auto reply"}))||{};}catch(e){}if(!me.loggedIn){location.href="/api/me?go=login";return;}if(!guildId){document.getElementById("guildLabel").textContent="Missing server id";document.getElementById("loadingBox").innerHTML="<span>Missing server id</span>";return;}document.getElementById("guildLabel").textContent=guildName+" · loading";try{const res=await fetch("/api/auto-reply?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});const data=await res.json().catch(()=>({}));if(!res.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(data.error||res.status)+")</span>";return;}items=Array.isArray(data.rules)?data.rules:[];builtinEnabled=data.enabled===0||data.enabled===false?0:1;price=Number(data.price&&data.price.price)||0;claimers=Number(data.price&&data.price.claimers)||0;balance=Number(data.price&&data.price.balance)||0;payment=data.payment||null;paidUntil=Number(data.paid_until)||0;payments=Array.isArray(data.payments)?data.payments:[];savedItems=JSON.parse(JSON.stringify(items));savedBuiltinEnabled=builtinEnabled;document.getElementById("loadingBox").hidden=true;document.getElementById("mainContent").hidden=false;document.getElementById("guildLabel").textContent=guildName+" · loaded";render();}catch(e){document.getElementById("loadingBox").innerHTML="<span>Network error</span>";}})();
+(async function init(){let me={};try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Auto reply"}))||{};}catch(e){}if(!me.loggedIn){location.href="/api/me?go=login";return;}if(!guildId){document.getElementById("guildLabel").textContent="Missing server id";document.getElementById("loadingBox").innerHTML="<span>Missing server id</span>";return;}document.getElementById("guildLabel").textContent=guildName+" · loading";try{const res=await fetch("/api/auto-reply?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});const data=await res.json().catch(()=>({}));if(!res.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(data.error||res.status)+")</span>";return;}items=Array.isArray(data.rules)?data.rules:[];try{const texts=[];items.forEach(r=>{texts.push(String(r.keyword||""));(r.responses||[]).forEach(x=>texts.push(String(x.t||"")));});const uids=collectUserIds(texts);const uParam=uids.length?("&users="+encodeURIComponent(uids.join(","))):"";const resCh=await fetch("/api/guild-resources?guild_id="+encodeURIComponent(guildId)+uParam,{cache:"no-store",credentials:"include"});const dataCh=await resCh.json().catch(()=>({}));channels=Array.isArray(dataCh.channels)?dataCh.channels:[];roles=Array.isArray(dataCh.roles)?dataCh.roles:[];userNames={};(Array.isArray(dataCh.users)?dataCh.users:[]).forEach(u=>{if(u&&u.id&&u.name)userNames[String(u.id)]=u.name;});}catch(e){}builtinEnabled=data.enabled===0||data.enabled===false?0:1;price=Number(data.price&&data.price.price)||0;claimers=Number(data.price&&data.price.claimers)||0;balance=Number(data.price&&data.price.balance)||0;payment=data.payment||null;paidUntil=Number(data.paid_until)||0;payments=Array.isArray(data.payments)?data.payments:[];savedItems=JSON.parse(JSON.stringify(items));savedBuiltinEnabled=builtinEnabled;document.getElementById("loadingBox").hidden=true;document.getElementById("mainContent").hidden=false;document.getElementById("guildLabel").textContent=guildName+" · loaded";render();}catch(e){document.getElementById("loadingBox").innerHTML="<span>Network error</span>";}})();
 </script>
 </body>
 </html>
