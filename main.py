@@ -3823,18 +3823,28 @@ async def _stream_once(
                 continue
             delta = chunk.choices[0].delta
 
-            # 思考中 = 已在跑（不算進使用者可見正文）
             reasoning = getattr(delta, "reasoning_content", None)
-            if reasoning:
+            text = getattr(delta, "content", None)
+            tool_calls = getattr(delta, "tool_calls", None) or []
+
+            # First stream progress -> Thinking, start timing here
+            # Reconnect resets t0 on next Thinking
+            any_progress = bool(reasoning) or bool(text) or bool(tool_calls)
+            if any_progress and not got_progress:
                 got_progress = True
+                if status_slot is not None:
+                    status_slot["phase"] = "thinking"
+                    status_slot["t0"] = time.monotonic()
+
+            # reasoning = running (not visible text yet)
+            if reasoning:
                 if status_slot is not None:
                     status_slot["phase"] = "thinking"
                 logger.debug("[stream] reasoning chunk")
 
-            text = getattr(delta, "content", None)
             if text:
                 parts.append(text)
-                if "<think>" in text or "</think>" in text:
+                if "\u8fde\u7a81" in text or "\u8fde\u7a81" in text:
                     got_progress = True
                 if _has_visible_text("".join(parts)):
                     got_progress = True
@@ -3844,7 +3854,7 @@ async def _stream_once(
                         status_slot["phase"] = "writing"
                         status_slot["chars"] = len("".join(parts))
 
-            for tc in (getattr(delta, "tool_calls", None) or []):
+            for tc in tool_calls:
                 got_progress = True
                 if status_slot is not None:
                     status_slot["phase"] = "tool"
