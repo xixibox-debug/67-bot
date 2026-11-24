@@ -382,6 +382,14 @@ def turso_ensure_schema():
             set_by TEXT,
             updated_at TEXT
         )""",
+        """CREATE TABLE IF NOT EXISTS kuanlee_checkin (
+            guild_id TEXT,
+            channel_id TEXT,
+            thread_id TEXT,
+            date TEXT,
+            user_id TEXT,
+            PRIMARY KEY (guild_id, channel_id, thread_id, date, user_id)
+        )""",
     ]
     try:
         for s in stmts:
@@ -3773,6 +3781,39 @@ def _ai_pack_history(messages: list, total_limit: int = AI_HISTORY_MAX_TOTAL_CHA
     out.reverse()
     return out
 
+# 🎯 AI 進度指示：三種動畫狀態（無配色 Container 內顯示）
+AI_LOADING_EMOJI = {
+    "connecting": "<a:67_plus_ai_loading_3:1573969487135506542>",
+    "thinking": "<a:67_plus_ai_loading_2:1573968876671336469>",
+    "writing": "<a:67_plus_ai_loading_1:1573966502464323645>",
+}
+AI_PROGRESS_LABEL = {
+    "connecting": "Connecting to model",
+    "thinking": "Thinking",
+    "writing": "Writing",
+}
+
+def _fmt_elapsed(sec: float) -> str:
+    """秒數 → 1m50s / 45s 格式。"""
+    s = max(0, int(sec))
+    m, s = divmod(s, 60)
+    return f"{m}m{s}s" if m else f"{s}s"
+
+def _ai_progress_view(phase: str, tool: str = "", elapsed: float | None = None) -> ui.LayoutView:
+    """進度訊息的 Components V2 view：無配色 Container + 一行粗體狀態文字。
+    Thinking / Writing 附上經過時間（如 ｜1m50s）。"""
+    if phase == "tool":
+        txt = f"**🔧 {tool or 'Tool'}…**"
+    else:
+        emoji = AI_LOADING_EMOJI.get(phase, AI_LOADING_EMOJI["thinking"])
+        label = AI_PROGRESS_LABEL.get(phase, "Thinking")
+        txt = f"**{emoji} {label}**"
+        if phase in ("thinking", "writing") and elapsed is not None:
+            txt += f"｜{_fmt_elapsed(elapsed)}"
+    view = ui.LayoutView(timeout=None)
+    view.add_item(ui.Container(ui.TextDisplay(txt)))
+    return view
+
 async def _stream_once(
     client,
     kwargs: dict,
@@ -3791,11 +3832,15 @@ async def _stream_once(
     start = loop.time()
 
     if status_slot is not None:
-        status_slot["phase"] = "connecting"
+        status_slot["phase"] = "connecting"  # 🎯 每次呼叫（含失敗重試）一開始 → Connecting
+
     stream = await asyncio.wait_for(
         client.chat.completions.create(stream=True, **kwargs),
         timeout=min(25.0, first_token_timeout),
     )
+
+    if status_slot is not None:
+        status_slot["phase"] = "thinking"  # 🎯 後台回 HTTP 200、開流成功 → Thinking
 
     parts, tools = [], {}
     got_progress = False
@@ -3823,28 +3868,28 @@ async def _stream_once(
                 continue
             delta = chunk.choices[0].delta
 
+            # 🎯 第一個 token 到手（reasoning / 正文 / tool_calls 任一）→ Writing
+            if (
+                not got_progress
+                and status_slot is not None
+                and (
+                    getattr(delta, "reasoning_content", None)
+                    or getattr(delta, "content", None)
+                    or getattr(delta, "tool_calls", None)
+                )
+            ):
+                status_slot["phase"] = "writing"
+
+            # 思考中 = 已在跑（不算進使用者可見正文）
             reasoning = getattr(delta, "reasoning_content", None)
-            text = getattr(delta, "content", None)
-            tool_calls = getattr(delta, "tool_calls", None) or []
-
-            # First stream progress -> Thinking, start timing here
-            # Reconnect resets t0 on next Thinking
-            any_progress = bool(reasoning) or bool(text) or bool(tool_calls)
-            if any_progress and not got_progress:
-                got_progress = True
-                if status_slot is not None:
-                    status_slot["phase"] = "thinking"
-                    status_slot["t0"] = time.monotonic()
-
-            # reasoning = running (not visible text yet)
             if reasoning:
-                if status_slot is not None:
-                    status_slot["phase"] = "thinking"
+                got_progress = True
                 logger.debug("[stream] reasoning chunk")
 
+            text = getattr(delta, "content", None)
             if text:
                 parts.append(text)
-                if "\u8fde\u7a81" in text or "\u8fde\u7a81" in text:
+                if "<think>" in text or "</think>" in text:
                     got_progress = True
                 if _has_visible_text("".join(parts)):
                     got_progress = True
@@ -3854,7 +3899,7 @@ async def _stream_once(
                         status_slot["phase"] = "writing"
                         status_slot["chars"] = len("".join(parts))
 
-            for tc in tool_calls:
+            for tc in (getattr(delta, "tool_calls", None) or []):
                 got_progress = True
                 if status_slot is not None:
                     status_slot["phase"] = "tool"
@@ -3996,13 +4041,9 @@ async def run_agent_completion(
             except Exception as e:
                 status = getattr(e, "status_code", None)
                 if extra and status in (400, 422):
-                    if status_slot is not None:
-                        status_slot["phase"] = "connecting"
                     last_err = e
                     continue
                 if extra and isinstance(e, (TimeoutError, asyncio.TimeoutError)):
-                    if status_slot is not None:
-                        status_slot["phase"] = "connecting"
                     last_err = e
                     logger.warning(f"NV variant timeout, try next: {e}")
                     continue
@@ -4089,6 +4130,12 @@ async def run_agent_completion(
     return ai_reply_text, embeds, views, think_secs
 ai_cooldowns = {}
 ai_cooldowns = {}
+
+# 🎯 1458114486442524904 / 1572208919785246790：只有 _._ 的 Counting 頻道
+_DOTDOTDOT_GUILD_ID = "1458114486442524904"
+_DOTDOTDOT_CHANNEL_ID = "1572208919785246790"
+_dotdotdot_last_user: dict[str, int] = {}   # "guild:channel" -> 最後發送 _._ 的使用者 id
+_dotdotdot_timeout_until: dict[int, float] = {}  # 使用者 id -> 禁言結束的 monotonic 時間
 
 # =====================================================
 # ==================== OSLF ASC =======================
@@ -4337,7 +4384,6 @@ def stop_voice_keepalive(guild_id: int):
 # 🎯 AFK 語音看門狗：voice_watch 登記的連線斷掉/被踢/被拖走時自動恢復
 _afk_reconnecting = set()  # 正在重連的 guild_id，防止重複觸發
 _afk_watchdog_task = None  # on_ready 會多次觸發，確保看門狗只有一個
-_dot_state = {}  # key: f"{guild_id}:{channel_id}" -> {"user": user_id, "violated": bool}，供 ._. 頻道專用規則
 
 def _afk_music_busy(gid_int: int) -> bool:
     """點歌功能正在用這個伺服器的語音（播放中/排隊中/要切回 afk）就不要干擾"""
@@ -4777,6 +4823,20 @@ def init_db():
     )
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_emoji_guild_name ON guild_emoji_cache(guild_id, name)"
+    )
+
+    # 🎯 每日關心 Kuanlee：只記錄今天是否已按過（不記錄好/不好）
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS kuanlee_checkin (
+            guild_id TEXT,
+            channel_id TEXT,
+            thread_id TEXT,
+            date TEXT,
+            user_id TEXT,
+            PRIMARY KEY (guild_id, channel_id, thread_id, date, user_id)
+        )
+        """
     )
 
     
@@ -5402,7 +5462,7 @@ class AIFollowupButton(ui.Button):
             v, files = build_ai_reply_view_and_files(
                 body or ai_reply,
                 wm_text,
-                think_text=_fmt_thought_secs(_ts_fu, link=from_msg.jump_url if from_msg else None),
+                think_text=_fmt_thought_secs(_ts_fu),
             )
             kw = {"view": v, "allowed_mentions": SAFE_MENTIONS}
             if files:
@@ -5579,10 +5639,7 @@ async def _plane_edit_status_line(message: discord.Message, line: str):
         and not ln.startswith("【Status: Completed】")
     ]
     lines.append(line)
-    try:
-        await message.edit(content="\n".join(lines))
-    except discord.HTTPException:
-        pass  # thread archived 後無法編輯訊息，忽略
+    await message.edit(content="\n".join(lines))
 
 
 class PlaneRCApproveView(ui.View):
@@ -5956,10 +6013,7 @@ class PlaneOrderView(ui.View):
             layout=self.layout,
             all_disabled=True,
         )
-        try:
-            await interaction.message.edit(view=done_view)
-        except discord.HTTPException:
-            pass  # thread archived 後無法編輯訊息，忽略
+        await interaction.message.edit(view=done_view)
         plane_order_upsert(
             self.thread_id,
             interaction.guild.id,
@@ -6530,11 +6584,12 @@ async def apply_auto_replies_to_message(message: discord.Message) -> None:
             continue
         _autoreply_cooldown[key] = now
         text = _pick_auto_reply_text(rule["responses"])
+        _mentions = discord.AllowedMentions(users=True, roles=True, channels=True)
         try:
             if rule["mode"] == "reply":
-                await message.reply(text, mention_author=True)
+                await message.reply(text, mention_author=True, allowed_mentions=_mentions)  # Reply mode：帶提及的回覆，身份組/用戶/頻道直接顯示帶色提及
             else:
-                await message.channel.send(text)
+                await message.channel.send(text, allowed_mentions=_mentions)
         except (discord.HTTPException, discord.Forbidden):
             pass
 
@@ -7218,6 +7273,8 @@ class SixSevenBot(commands.Bot):
 
     async def setup_hook(self):
         self.rotate_status.start()
+        self.add_view(KuanleeCheckinView())  # 🎯 每日關心 Kuanlee 按鈕重啟後依然有效
+        self.check_kuanlee_daily.start()  # 🎯 每日關心 Kuanlee：+8 中午12點發送
         asyncio.create_task(asyncio.to_thread(pull_settings_from_turso))
         if hasattr(self, "status_heartbeat") and not self.status_heartbeat.is_running():
             self.status_heartbeat.start()
@@ -7240,17 +7297,16 @@ class SixSevenBot(commands.Bot):
                     "1",
                     "true",
                     "yes",
+                    "on",
                 )
-                if host and password:
-                    scheme = "https" if secure else "http"
-                    uri = f"{scheme}://{host}:{port}"
-                    await wavelink.Pool.connect(
-                        nodes=[wavelink.Node(uri=uri, password=password)],
-                        client=self,
-                    )
-                    logger.info(f"[Lavalink] connected → {uri}")
-                else:
-                    logger.warning("[Lavalink] skipped (LAVALINK_HOST / PASSWORD not set)")
+                await wavelink.NodePool.create_node(
+                    bot=self,
+                    host=host,
+                    port=int(port),
+                    password=password,
+                    secure=secure,
+                )
+                logger.info("[Lavalink] node connecting")
             except Exception as e:
                 logger.warning(f"[Lavalink] connect failed: {e}")
 
@@ -7263,12 +7319,118 @@ class SixSevenBot(commands.Bot):
                     self.turso_settings_pull.start()
                 if not self.turso_automute_fastpull.is_running():
                     self.turso_automute_fastpull.start()
-                # 啟動：先推本機備份 → Turso，再拉 Turso（Dashboard）→ 本機
                 asyncio.create_task(asyncio.to_thread(sync_settings_to_turso))
                 asyncio.create_task(asyncio.to_thread(pull_settings_from_turso))
             except Exception as e:
                 logger.warning(f"[Turso] setup skip: {e}")
 
+
+class KuanleeCheckinView(ui.View):
+    """每日關心 Kuanlee：他很好 / 他不太好，一天只能按一次，按完就 disabled。"""
+
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @ui.button(
+        label="他很好",
+        style=discord.ButtonStyle.success,
+        custom_id="kuanlee:check:good",
+        row=0,
+    )
+    async def good(self, interaction: discord.Interaction, button: ui.Button):
+        await self._handle(interaction, "good")
+
+    @ui.button(
+        label="他不太好",
+        style=discord.ButtonStyle.danger,
+        custom_id="kuanlee:check:bad",
+        row=0,
+    )
+    async def bad(self, interaction: discord.Interaction, button: ui.Button):
+        await self._handle(interaction, "bad")
+
+    async def _handle(self, interaction: discord.Interaction, status: str):
+        # 只在指定伺服器/頻道/討論串
+        if (
+            not interaction.guild
+            or str(interaction.guild.id) != "1503362331499958375"
+            or str(interaction.channel_id) != "1503393398734717149"
+            or not isinstance(interaction.channel, discord.Thread)
+            or str(interaction.channel.id) != "1555830778519359518"
+        ):
+            return await interaction.response.send_message(
+                "❌ 這個按鈕只能在指定的討論串使用。", ephemeral=True
+            )
+
+        # 今天的日期（+8 時區）
+        tz = datetime.timezone(datetime.timedelta(hours=8))
+        today = datetime.datetime.now(tz).strftime("%Y-%m-%d")
+        key = (
+            str(interaction.guild.id),
+            str(interaction.channel_id),
+            str(interaction.channel.id),
+            today,
+            str(interaction.user.id),
+        )
+
+        # 已按過 → 一天只能按一次
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT 1 FROM kuanlee_checkin WHERE guild_id=? AND channel_id=? AND thread_id=? AND date=? AND user_id=?",
+            key,
+        )
+        already = cursor.fetchone() is not None
+        conn.close()
+
+        if already:
+            return await interaction.response.send_message(
+                "✅ 你今天已經按過了，一天只能按一次。", ephemeral=True
+            )
+
+        # 記錄：只記錄今天已按過，不記錄好/不好
+        try:
+            conn = sqlite3.connect(DB_PATH)
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT OR REPLACE INTO kuanlee_checkin (guild_id, channel_id, thread_id, date, user_id) VALUES (?,?,?,?,?)",
+                key,
+            )
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            logger.warning(f"[kuanlee] insert failed: {e}")
+            return await interaction.response.send_message("❌ 記錄失敗，請稍後再試。", ephemeral=True)
+
+        # 編輯原訊息：Container 改成對應狀態，只留一個 disabled 按鈕（按過的那個）
+        new_container = ui.Container(
+            ui.TextDisplay(
+                "**每日關心 Kuanlee. 他很好。**"
+                if status == "good"
+                else "**每日關心 Kuanlee. 他不太好。**"
+            ),
+            ui.MediaGallery(
+                discord.MediaGalleryItem(
+                    "https://cdn.discordapp.com/attachments/1555830778519359518/1574296510320082944/1397605057566081116-1.png?ex=6b052161&is=6b03cfe1&hm=5966ff0070083b3a93ef3f9d3a95cf8bc2c8a9ec91ce4af1f4e3e0b091dd91f5&"
+                )
+            ),
+            ui.TextDisplay("他很好" if status == "good" else "他不太好"),
+        )
+        only_btn = ui.Button(
+            style=discord.ButtonStyle.success if status == "good" else discord.ButtonStyle.danger,
+            label="他很好" if status == "good" else "他不太好",
+            custom_id=f"kuanlee:check:{status}",
+            disabled=True,
+        )
+        final_view = ui.LayoutView(timeout=None)
+        final_view.add_item(new_container)
+        final_view.add_item(only_btn)
+
+        try:
+            await interaction.response.edit_message(view=final_view)
+        except Exception as e:
+            logger.warning(f"[kuanlee] edit message failed: {e}")
+            await interaction.response.send_message("✅ 已記錄你的回覆。", ephemeral=True)
     @tasks.loop(seconds=10)
     async def rotate_status(self):
         await self.wait_until_ready()
@@ -7342,7 +7504,7 @@ class SixSevenBot(commands.Bot):
             if not channel or not is_feature_enabled(channel.guild.id, "timemsg"):
                 continue
             try:
-                sent = await channel.send(msg)
+                sent = await channel.send(msg, allowed_mentions=discord.AllowedMentions(users=True, roles=True, channels=True))  # 身份組/用戶/頻道直接顯示帶色提及
             except Exception as e:
                 # 失敗不標記已發，下一輪（仍在寬限內）會重試
                 logger.warning(f"[timemsg] send failed id={rid} channel={cid}: {e}")
@@ -13246,6 +13408,75 @@ bot.tree.add_command(owner_group)
 # ⚡ 7. SYSTEM EVENTS
 # =================================================================
 
+_kuanlee_sent_date: str | None = None  # 記錄今天是否已發過每日關心訊息
+
+@tasks.loop(minutes=1)
+async def check_kuanlee_daily():
+    """+8 中午12點：在 1503362331499958375 / 1503393398734717149 / 1555830778519359518 發送每日關心 Kuanlee Container。"""
+    global _kuanlee_sent_date
+    await bot.wait_until_ready()
+    tz = datetime.timezone(datetime.timedelta(hours=8))
+    now = datetime.datetime.now(tz)
+    if now.hour != 12 or now.minute != 0:
+        return
+    today = now.strftime("%Y-%m-%d")
+    if _kuanlee_sent_date == today:
+        return  # 今天已經發過
+
+    guild = bot.get_guild(1503362331499958375)
+    if guild is None:
+        return
+    channel = guild.get_channel(1503393398734717149)
+    if channel is None:
+        try:
+            channel = await guild.fetch_channel(1503393398734717149)
+        except Exception:
+            return
+    if not isinstance(channel, discord.TextChannel):
+        return
+    thread = channel.get_thread(1555830778519359518)
+    if thread is None:
+        try:
+            thread = await channel.fetch_channel(1555830778519359518)
+        except Exception:
+            return
+    if not isinstance(thread, discord.Thread):
+        return
+
+    # 組 Timestamp（今天 +8 中午12點的 UNIX 時間戳，顯示為日期）
+    ts = int(now.timestamp())
+    view = ui.LayoutView()
+    view.add_item(
+        ui.Container(
+            ui.TextDisplay(f"**每天關心 Kuanlee. <t:{ts}:d>**"),
+            ui.MediaGallery(
+                discord.MediaGalleryItem(
+                    "https://cdn.discordapp.com/attachments/1555830778519359518/1574296510320082944/1397605057566081116-1.png?ex=6b052161&is=6b03cfe1&hm=5966ff0070083b3a93ef3f9d3a95cf8bc2c8a9ec91ce4af1f4e3e0b091dd91f5&"
+                )
+            ),
+            ui.TextDisplay("他還沒回"),
+        ),
+    )
+    good_btn = ui.Button(
+        style=discord.ButtonStyle.success,
+        label="他很好",
+        custom_id="kuanlee:check:good",
+    )
+    bad_btn = ui.Button(
+        style=discord.ButtonStyle.danger,
+        label="他不太好",
+        custom_id="kuanlee:check:bad",
+    )
+    view.add_item(good_btn)
+    view.add_item(bad_btn)
+    try:
+        await thread.send(view=view)
+        _kuanlee_sent_date = today
+        logger.info(f"[kuanlee] daily checkin sent at {today}")
+    except Exception as e:
+        logger.warning(f"[kuanlee] send failed: {e}")
+
+
 @tasks.loop(minutes=1)
 async def plane_rc_delivery_reminders():
     """UTC+8 12:00 — weekly on Monday, monthly on day 1."""
@@ -14281,50 +14512,6 @@ async def on_message_delete(message):
 async def on_message(message: discord.Message):
     if message.author.bot:
         return
-    # 🎯 ._. 頻道專用規則（僅限 1458114486442524904 / 1572208919785246790）
-    if message.guild is not None and str(message.guild.id) == "1458114486442524904" and str(message.channel.id) == "1572208919785246790":
-        is_admin = isinstance(message.author, discord.Member) and message.author.guild_permissions.administrator
-        content = (message.content or "").strip()
-        key = f"{message.guild.id}:{message.channel.id}"
-        state = _dot_state.get(key)
-
-        if content == "._.":
-            violated = bool(state and state["user"] == str(message.author.id) and not state["violated"])
-            if violated:
-                try:
-                    await message.add_reaction("❌")
-                except Exception:
-                    pass
-                view = ui.LayoutView(timeout=None)
-                view.add_item(ui.Container(
-                    ui.TextDisplay("**<:no_red:1573271076811841667> You can't `._.` more than once in a row.**"),
-                    accent_colour=0xF44F4F,
-                ))
-                try:
-                    await message.reply(view=view, mention_author=True)
-                except Exception:
-                    pass
-                if not is_admin:
-                    try:
-                        await message.author.timeout(duration=datetime.timedelta(minutes=1), reason="._. 連續發送違規")
-                    except Exception:
-                        pass
-            else:
-                try:
-                    await message.add_reaction("✅")
-                except Exception:
-                    pass
-            _dot_state[key] = {"user": str(message.author.id), "violated": violated}
-            return True
-        else:
-            # 發送其他東西（非管理員）：按 ❌，不刪除
-            if not is_admin:
-                try:
-                    await message.add_reaction("❌")
-                except Exception:
-                    pass
-            return True
-
     # 🚫 Auto-ban：唯一 trap 頻道內非 MOD 立刻 ban（數數 / AI 之前）
     if message.guild is not None and isinstance(message.author, discord.Member):
         try:
@@ -14372,6 +14559,82 @@ async def on_message(message: discord.Message):
                     return
         except Exception as abe:
             logger.warning(f"[auto-ban] on_message: {abe}")
+
+    # 🎯 _._ Counting：只在 1458114486442524904 / 1572208919785246790
+    if (
+        message.guild is not None
+        and str(message.guild.id) == _DOTDOTDOT_GUILD_ID
+        and str(message.channel.id) == _DOTDOTDOT_CHANNEL_ID
+        and isinstance(message.author, discord.Member)
+    ):
+        now = time.monotonic()
+        is_admin = message.author.guild_permissions.administrator
+        key = f"{message.guild.id}:{message.channel.id}"
+        content = (message.content or "").strip()
+
+        # 處於禁言期：任何訊息都刪除，管理員除外
+        if not is_admin and _dotdotdot_timeout_until.get(message.author.id, 0) > now:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return
+
+        if content == "._.":
+            if _dotdotdot_last_user.get(key) == message.author.id:
+                # 違規：自己連續發 _._ → 非管理員禁言 1 分鐘，並帶提及回覆紅色 Container + ❌
+                if not is_admin:
+                    try:
+                        await message.author.timeout(
+                            datetime.timedelta(minutes=1),
+                            reason="._. 連續發送（Counting 頻道規則）",
+                        )
+                    except discord.Forbidden:
+                        logger.error("[_._.] 無權限 timeout 使用者")
+                    except discord.HTTPException as e:
+                        logger.error(f"[_._.] timeout 失敗: {e}")
+                    _dotdotdot_timeout_until[message.author.id] = now + 60
+                # 違規後清除最後發送者，解禁後不算前面的連續
+                _dotdotdot_last_user.pop(key, None)
+
+                view = ui.LayoutView()
+                view.add_item(
+                    ui.Container(
+                        ui.TextDisplay(
+                            "**<:no_red:1573271076811841667> You can't `._.` more than once in a row.**"
+                        ),
+                        accent_color=0xF44F4F,
+                    ),
+                )
+                try:
+                    await message.reply(
+                        view=view,
+                        mention_author=True,
+                        allowed_mentions=discord.AllowedMentions(users=True),
+                    )
+                except Exception:
+                    pass
+                try:
+                    await message.add_reaction("❌")
+                except Exception:
+                    pass
+                return
+
+            # 正常發送 _._：記錄最後使用者，打勾
+            _dotdotdot_last_user[key] = message.author.id
+            try:
+                await message.add_reaction("✅")
+            except Exception:
+                pass
+            return
+
+        # 發送其他東西：非管理員直接刪除
+        if not is_admin:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return
 
     # 🔢 數數優先（在 AI / level 之前）
     if message.guild is not None:
@@ -14601,8 +14864,7 @@ async def on_message(message: discord.Message):
 
         progress_msg = None
         progress_task = None
-        AI_PROGRESS_AFTER_SEC = 0  # 發出去後馬上跳進度，不等待
-        # 🎯 串流即時狀態：_stream_once 寫入，進度任務每秒讀取更新「那一則」
+        # 🎯 串流即時狀態：_stream_once 寫入，進度訊息每 3 秒讀取更新「那一則」
         ai_status = {"phase": "connecting", "t0": time.monotonic(), "chars": 0, "tool": ""}
 
         try:
@@ -14614,47 +14876,22 @@ async def on_message(message: discord.Message):
             async def _maybe_send_progress():
                 nonlocal progress_msg
                 try:
-                    await asyncio.sleep(AI_PROGRESS_AFTER_SEC)
-                    _EMOJI = {
-                        "connecting": "<a:67_plus_ai_loading_3:1573969487135506542>",
-                        "thinking": "<a:67_plus_ai_loading_2:1573968876671336469>",
-                        "writing": "<a:67_plus_ai_loading_1:1573966502464323645>",
-                    }
-                    _LABEL = {
-                        "connecting": "Connecting to model",
-                        "thinking": "Thinking",
-                        "writing": "Writing",
-                    }
-
-                    def _fmt(sec: int) -> str:
-                        m, s = divmod(int(sec), 60)
-                        return f"{m}m{s}s" if m else f"{s}s"
-
-                    def _build_view() -> ui.LayoutView:
-                        phase = ai_status.get("phase", "connecting")
-                        emoji = _EMOJI.get(phase, _EMOJI["connecting"])
-                        label = _LABEL.get(phase, "Thinking")
-                        view = ui.LayoutView(timeout=None)
-                        if phase == "connecting":
-                            # Connecting 不帶秒數
-                            text = f"**{emoji} {label}**"
-                        else:
-                            # Thinking / Writing：時間從 t0 連續計算，每秒跳動
-                            el = int(time.monotonic() - ai_status.get("t0", time.monotonic()))
-                            text = f"**{emoji} {label}**｜{_fmt(el)}"
-                        view.add_item(ui.Container(ui.TextDisplay(text)))
-                        return view
-
+                    # 🎯 要開始呼叫模型時直接發一則：非提及回覆，無配色 Container 內顯示 Connecting
                     progress_msg = await message.reply(
-                        view=_build_view(),
+                        view=_ai_progress_view(ai_status.get("phase") or "connecting",
+                                               ai_status.get("tool") or ""),
+                        mention_author=False,
                         allowed_mentions=SAFE_MENTIONS,
                     )
-                    # 🎯 串流進度：每五秒更新一次那一則，時間從 t0 連續計算，
-                    # 所以顯示的都是 5s / 10s / 15s，不會出現 6s / 12s 這種非 5 倍數
+                    # 🎯 串流進度：每 5 秒依 ai_status 即時更新那一則（Thinking/Writing 附經過時間）
                     while progress_msg is not None:
                         await asyncio.sleep(5)
+                        phase = ai_status.get("phase")
+                        el = time.monotonic() - ai_status.get("t0", time.monotonic())
                         try:
-                            await progress_msg.edit(view=_build_view())
+                            await progress_msg.edit(
+                                view=_ai_progress_view(phase, ai_status.get("tool") or "", elapsed=el)
+                            )
                         except Exception:
                             pass
                 except asyncio.CancelledError:
@@ -15266,8 +15503,8 @@ async def on_message(message: discord.Message):
                     )
                     return
 
-                if used_provider == "groq" and len(ai_reply) > 1600:
-                    ai_reply = ai_reply[:1597] + "..."
+                if used_provider == "groq" and len(ai_reply) > AI_REPLY_MAX_CHARS:
+                    ai_reply = ai_reply[: AI_REPLY_MAX_CHARS - 3] + "..."
 
                 followup_labels = []
                 if ai_reply:
@@ -15369,7 +15606,7 @@ async def on_message(message: discord.Message):
                         view, table_files = build_ai_reply_view_and_files(
                             ai_reply or "",
                             wm_text,
-                            think_text=_fmt_thought_secs(think_secs),
+                            think_text=_fmt_thought_secs(think_secs, link=message.jump_url),
                             followup_labels=followup_labels,
                             followup_owner_id=message.author.id,
                             followup_jump_url=message.jump_url,
