@@ -1548,7 +1548,7 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
             "enabled, updated_at, updated_by, COALESCE(ai_persona, ''), "
             "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), "
-            "COALESCE(level_accent, ''), COALESCE(level_board_bg_url, '') "
+            "COALESCE(level_accent, ''), COALESCE(board_bg_url, '') "
             "FROM guild_bot_profile WHERE guild_id = ?",
             (gid,),
         )
@@ -1562,7 +1562,7 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
             INSERT INTO guild_bot_profile (
                 guild_id, nick, bio, font_id, effect_id, colors_json,
                 enabled, updated_at, updated_by, ai_persona,
-                level_bg_url, level_watermark, level_accent, level_board_bg_url
+                level_bg_url, level_watermark, level_accent, board_bg_url
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id) DO UPDATE SET
                 nick = excluded.nick,
@@ -1577,7 +1577,7 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
                 level_bg_url = excluded.level_bg_url,
                 level_watermark = excluded.level_watermark,
                 level_accent = excluded.level_accent,
-                level_board_bg_url = excluded.level_board_bg_url
+                board_bg_url = excluded.board_bg_url
             """,
             (
                 str(row[0]),
@@ -1622,7 +1622,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
             "enabled, updated_at, updated_by, COALESCE(ai_persona, ''), "
             "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), "
-            "COALESCE(level_accent, ''), COALESCE(level_board_bg_url, '') "
+            "COALESCE(level_accent, ''), COALESCE(board_bg_url, '') "
             "FROM guild_bot_profile"
         )
         remote = {}
@@ -1641,9 +1641,9 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     "ai_persona": (r["ai_persona"] if "ai_persona" in r.keys() else "")
                     or "",
                     "level_bg_url": (r["level_bg_url"] if "level_bg_url" in r.keys() else "") or "",
-                    "level_board_bg_url": ((r["level_board_bg_url"] if "level_board_bg_url" in r.keys() else "") or "")[:500],
                     "level_watermark": 0 if (r["level_watermark"] if "level_watermark" in r.keys() else 1) is not None and int(r["level_watermark"] if "level_watermark" in r.keys() else 1) == 0 else 1,
                     "level_accent": ((r["level_accent"] if "level_accent" in r.keys() else "") or "")[:7],
+                    "board_bg_url": (r["board_bg_url"] if "board_bg_url" in r.keys() else "") or "",
                 }
             else:
                 gid = str(r[0])
@@ -1658,13 +1658,13 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     "updated_by": (r[8] or "") if len(r) > 8 else "",
                     "ai_persona": ((r[9] or "") if len(r) > 9 else "")[:500],
                     "level_bg_url": ((r[10] or "") if len(r) > 10 else "")[:500],
-                    "level_board_bg_url": ((r[13] or "") if len(r) > 13 else "")[:500],
                     "level_watermark": 0 if len(r) > 11 and r[11] is not None and int(r[11]) == 0 else 1,
                     "level_accent": ((r[12] or "") if len(r) > 12 else "")[:7],
+                    "board_bg_url": ((r[13] or "") if len(r) > 13 else "")[:500],
                 }
             remote[gid]["ai_persona"] = (remote[gid].get("ai_persona") or "")[:500]
             remote[gid]["level_bg_url"] = (remote[gid].get("level_bg_url") or "")[:500]
-            remote[gid]["level_board_bg_url"] = (remote[gid].get("level_board_bg_url") or "")[:500]
+            remote[gid]["board_bg_url"] = (remote[gid].get("board_bg_url") or "")[:500]
             remote[gid]["level_accent"] = (remote[gid].get("level_accent") or "")[:7]
 
         conn = db_connect()
@@ -1673,7 +1673,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
             "enabled, updated_at, updated_by, COALESCE(ai_persona, ''), "
             "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), "
-            "COALESCE(level_accent, ''), COALESCE(level_board_bg_url, '') "
+            "COALESCE(level_accent, ''), COALESCE(board_bg_url, '') "
             "FROM guild_bot_profile"
         )
         local = {}
@@ -1689,9 +1689,9 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                 "updated_by": row[8] or "",
                 "ai_persona": (row[9] or "")[:500] if len(row) > 9 else "",
                 "level_bg_url": (row[10] or "")[:500] if len(row) > 10 else "",
-                "level_board_bg_url": (row[13] or "")[:500] if len(row) > 13 else "",
                 "level_watermark": 0 if len(row) > 11 and row[11] is not None and int(row[11]) == 0 else 1,
                 "level_accent": (row[12] or "")[:7] if len(row) > 12 else "",
+                "board_bg_url": (row[13] or "")[:500] if len(row) > 13 else "",
             }
 
         applied: list[str] = []
@@ -1706,7 +1706,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                 INSERT INTO guild_bot_profile (
                     guild_id, nick, bio, font_id, effect_id, colors_json,
                     enabled, updated_at, updated_by, ai_persona,
-                    level_bg_url, level_watermark, level_accent, level_board_bg_url
+                    level_bg_url, level_watermark, level_accent, board_bg_url
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(guild_id) DO UPDATE SET
                     nick = excluded.nick,
@@ -1721,7 +1721,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     level_bg_url = excluded.level_bg_url,
                     level_watermark = excluded.level_watermark,
                     level_accent = excluded.level_accent,
-                    level_board_bg_url = excluded.level_board_bg_url
+                    board_bg_url = excluded.board_bg_url
                 """,
                 (
                     gid,
@@ -1738,7 +1738,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     (rv.get("level_bg_url") or "")[:500],
                     int(rv.get("level_watermark") or 0) if int(rv.get("level_watermark") if rv.get("level_watermark") is not None else 1) == 0 else 1,
                     (rv.get("level_accent") or "")[:7],
-                    (rv.get("level_board_bg_url") or "")[:500],
+                    (rv.get("board_bg_url") or "")[:500],
                 ),
             )
             applied.append(gid)
@@ -1866,9 +1866,6 @@ def pull_settings_from_turso(only_tables=None) -> bool:
                             )
                 except Exception as te:
                     logger.warning(f"[Turso] pull_settings {table}: {te}")
-            # guild_bot_profile 走專用 pull（updated_at 比對版，不是上面的逐列同步）
-            if only_tables is None or "guild_bot_profile" in only_tables:
-                pull_guild_bot_profile_from_turso()
             conn.commit()
         finally:
             conn.close()
@@ -1941,22 +1938,20 @@ _automute_meta_primed = None
 _autoreact_meta_primed = None
 _autoreplyr_meta_primed = None
 _coinpay_meta_primed = None
-_guildprofile_meta_primed = None
 
-_FASTPULL_SCOPES = ("auto_mute", "auto_reaction", "auto_reply_rules", "coin_payments", "guild_bot_profile")
+_FASTPULL_SCOPES = ("auto_mute", "auto_reaction", "auto_reply_rules", "coin_payments")
 _FASTPULL_ONLY = {
     "auto_mute": ("mutes", "feature_toggles"),
     "auto_reaction": ("auto_reactions",),
     "auto_reply_rules": ("auto_replies", "feature_toggles", "paid_features"),
     "coin_payments": (),
-    "guild_bot_profile": ("guild_bot_profile",),
 }
 
 def check_dashboard_fast_changes() -> None:
     """官網儲存 Auto Mute / Auto Reaction / Auto Reply 規則時會 UPSERT sync_meta(scope=..., source="dashboard")。
     fast loop 每 TURSO_FASTPULL_SEC 秒看一眼這張小表，哪個 scope 的 updated_at 有變
     才拉對應的表，不用等 120 秒循環。"""
-    global _automute_meta_primed, _autoreact_meta_primed, _autoreplyr_meta_primed, _coinpay_meta_primed, _guildprofile_meta_primed
+    global _automute_meta_primed, _autoreact_meta_primed, _autoreplyr_meta_primed, _coinpay_meta_primed
     if not turso_enabled():
         return
     try:
@@ -1965,7 +1960,7 @@ def check_dashboard_fast_changes() -> None:
         pass
     rows = _turso_select_rows(
         "SELECT scope, guild_id, updated_at FROM sync_meta "
-        "WHERE scope IN ('auto_mute', 'auto_reaction', 'auto_reply_rules', 'coin_payments', 'guild_bot_profile') AND source = 'dashboard'"
+        "WHERE scope IN ('auto_mute', 'auto_reaction', 'auto_reply_rules', 'coin_payments') AND source = 'dashboard'"
     )
     if rows is None:
         return
@@ -1982,7 +1977,6 @@ def check_dashboard_fast_changes() -> None:
         "auto_reaction": _autoreact_meta_primed,
         "auto_reply_rules": _autoreplyr_meta_primed,
         "coin_payments": _coinpay_meta_primed,
-        "guild_bot_profile": _guildprofile_meta_primed,
     }
     for scope in _FASTPULL_SCOPES:
         cur = fresh[scope]
@@ -2014,7 +2008,6 @@ def check_dashboard_fast_changes() -> None:
     _autoreact_meta_primed = states["auto_reaction"]
     _autoreplyr_meta_primed = states["auto_reply_rules"]
     _coinpay_meta_primed = states["coin_payments"]
-    _guildprofile_meta_primed = states["guild_bot_profile"]
 
 
 # ---------- 內建 67 回覆關閉收費：Server Coin 每月集資制 ----------
@@ -4448,14 +4441,13 @@ def init_db():
     try:
         cursor.execute(
             "ALTER TABLE guild_bot_profile ADD COLUMN ai_persona TEXT DEFAULT ''"
-            "ALTER TABLE guild_bot_profile ADD COLUMN level_board_bg_url TEXT DEFAULT ''"
         )
     except Exception:
         pass
     ensure_column(cursor, "guild_bot_profile", "level_bg_url", "TEXT DEFAULT ''")
     ensure_column(cursor, "guild_bot_profile", "level_watermark", "INTEGER DEFAULT 1")
     ensure_column(cursor, "guild_bot_profile", "level_accent", "TEXT DEFAULT ''")
-    ensure_column(cursor, "guild_bot_profile", "level_board_bg_url", "TEXT DEFAULT ''")
+    ensure_column(cursor, "guild_bot_profile", "board_bg_url", "TEXT DEFAULT ''")
     ensure_column(cursor, "guild_bot_profile", "font_id", "INTEGER DEFAULT 11")
     ensure_column(cursor, "guild_bot_profile", "effect_id", "INTEGER DEFAULT 1")
     ensure_column(cursor, "guild_bot_profile", "colors_json", "TEXT DEFAULT '[]'")
@@ -5149,30 +5141,60 @@ def _accent_rgb(s: str, default: tuple):
     return ((v >> 16) & 255, (v >> 8) & 255, v & 255)
 
 def get_guild_level_card_settings(guild_id):
-    """→ (card_bg_url, watermark, accent, board_bg_url)；未付費或未開啟回 ('', 1, '', '')。"""
+    """Customize Profile 的等級卡設定 → (bg_url, watermark, accent)；未付費或未開啟回 ('', 1, '')。"""
     if not guild_id:
-        return "", 1, "", ""
+        return "", 1, ""
     if not is_paid_guild(guild_id, "67profile"):
-        return "", 1, "", ""
+        return "", 1, ""
     try:
         conn = sqlite3.connect(DB_PATH)
         cur = conn.cursor()
         cur.execute(
             "SELECT COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), enabled, "
-            "COALESCE(level_accent, ''), COALESCE(level_board_bg_url, '') "
+            "COALESCE(level_accent, '') "
             "FROM guild_bot_profile WHERE guild_id = ?",
             (str(guild_id),),
         )
         row = cur.fetchone()
         conn.close()
-        if not row or not int(row[2] or 0):
-            return "", 1, "", ""
+        if not row:
+            return "", 1, ""
+        if not int(row[2] or 0):
+            return "", 1, ""
         bg_url = (row[0] or "").strip()
         wm = 0 if int(row[1] if row[1] is not None else 1) == 0 else 1
-        board_url = (row[4] or "").strip() if len(row) > 4 else ""
-        return bg_url[:500], wm, _valid_hex_color(row[3]), board_url[:500]
+        return bg_url[:500], wm, _valid_hex_color(row[3])
     except Exception:
-        return "", 1, "", ""
+        return "", 1, ""
+
+
+def get_guild_board_settings(guild_id):
+    """大榜單卡（/leaderboard streaks、/leaderboard level）的背景設定 → (bg_url, watermark, accent)。
+    與小卡片（level_bg_url）分開，官網同步欄位為 board_bg_url。"""
+    if not guild_id:
+        return "", 1, ""
+    if not is_paid_guild(guild_id, "67profile"):
+        return "", 1, ""
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT COALESCE(board_bg_url, ''), COALESCE(level_watermark, 1), enabled, "
+            "COALESCE(level_accent, '') "
+            "FROM guild_bot_profile WHERE guild_id = ?",
+            (str(guild_id),),
+        )
+        row = cur.fetchone()
+        conn.close()
+        if not row:
+            return "", 1, ""
+        if not int(row[2] or 0):
+            return "", 1, ""
+        bg_url = (row[0] or "").strip()
+        wm = 0 if int(row[1] if row[1] is not None else 1) == 0 else 1
+        return bg_url[:500], wm, _valid_hex_color(row[3])
+    except Exception:
+        return "", 1, ""
 
 # 等級卡自訂背景快取：gid → (url, bytes)
 _LEVEL_BG_CACHE: dict = {}
@@ -5204,16 +5226,6 @@ async def _fetch_level_bg_bytes(url: str, gid: str):
     except Exception as e:
         logger.warning(f"[等級卡] 自訂背景下載失敗: {e}")
         return None
-
-def _cover_resize(img, w: int, h: int):
-    """等比放大＋置中裁切到剛好 w×h（不變形）。img 原圖，回傳新圖。"""
-    from PIL import Image
-    sw, sh = img.size
-    scale = max(w / sw, h / sh)
-    nw, nh = max(1, round(sw * scale)), max(1, round(sh * scale))
-    img = img.resize((nw, nh), Image.LANCZOS)
-    x, y = (nw - w) // 2, (nh - h) // 2
-    return img.crop((x, y, x + w, y + h))
 
 # ===== Plane Order UI =====
 
@@ -10000,9 +10012,9 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     # ── 第 1 層：BG 2800x1000 — Customize Profile 自訂 CDN 圖 → 主機/repo level_bg.png → 預設漸層 ──
     bg = None
     try:
-        _bg_url, _wm_on, _accent, _ = get_guild_level_card_settings(getattr(guild, "id", None))
+        _bg_url, _wm_on, _accent = get_guild_level_card_settings(getattr(guild, "id", None))
     except Exception:
-        _bg_url, _wm_on, _accent, _ = "", 1, "", ""
+        _bg_url, _wm_on, _accent = "", 1, ""
     SALMON = _accent_rgb(_accent, (242, 162, 162))  # 🎯 進度條粉填：Customize Profile 自訂色，沒設用預設（須在讀取設定之後）
     if _bg_url:
         _data = await _fetch_level_bg_bytes(_bg_url, str(getattr(guild, "id", "")))
@@ -10190,9 +10202,9 @@ async def render_streaks_card(target, guild, cur_streak, msgs_today, msgs_needed
     UW, UH = 2635, 755                      # Upper 尺寸，與 BG 同中心疊放
     ux, uy = (W - UW) // 2, (H - UH) // 2   # 82, 122
     try:
-        _bg_url, _wm_on, _accent, _ = get_guild_level_card_settings(getattr(guild, "id", None))
+        _bg_url, _wm_on, _accent = get_guild_level_card_settings(getattr(guild, "id", None))
     except Exception:
-        _bg_url, _wm_on, _accent, _ = "", 1, "", ""
+        _bg_url, _wm_on, _accent = "", 1, ""
     PINK = _accent_rgb(_accent, (242, 162, 162))   # 粉色跟隨 Customize Profile 的 level_accent，沒設用預設
     GRAY = (180, 186, 193)
     CARD = (0, 0, 0)
@@ -10218,13 +10230,12 @@ async def render_streaks_card(target, guild, cur_streak, msgs_today, msgs_needed
             except Exception as e:
                 logger.warning(f"[Streaks 卡] 自訂背景開啟失敗: {e}")
                 bg = None
-    if bg is None:   # ← 一定要加
-        for p in ("/home/container/level_bg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "level_bg.png")):
-            try:
-                bg = Image.open(p).convert("RGB").resize((W, H), Image.LANCZOS)
-                break
-            except Exception:
-                bg = None
+    for p in ("/home/container/level_bg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "level_bg.png")):
+        try:
+            bg = Image.open(p).convert("RGB").resize((W, H), Image.LANCZOS)
+            break
+        except Exception:
+            bg = None
     if bg is None:
         bg = _default_bg(W, H)
     if bg.mode != "RGBA":
@@ -10383,19 +10394,19 @@ async def render_streaks_card(target, guild, cur_streak, msgs_today, msgs_needed
     return discord.File(buf, filename="streaks.png")
 
 
-async def render_streaks_leaderboard_card(guild, rows, commander, commander_rank) -> discord.File:
-    """/leaderboard streaks 排行榜卡：四層合成（同 Streaks 個人卡）— BG → Upper → Content（標題/表格/footer）→ 67 浮水印。
-    rows = [(name, current_streak, longest_streak), ...] 最多 10 筆（已解析顯示名稱）。"""
+async def render_board_leaderboard_card(guild, rows, commander, commander_rank, title="Streaks Leaderboard", col1="Streaks", col2="Top") -> discord.File:
+    """大榜單卡（/leaderboard streaks、/leaderboard level）：四層合成 — BG → Upper → Content（標題/表格/footer）→ 67 浮水印。
+    rows = [(name, val1, val2), ...] 最多 10 筆（已解析顯示名稱）。畫布 1500×1800，BG 自動壓縮到此尺寸。"""
     from PIL import Image, ImageDraw
     import io as _io
 
-    W, H = 1500, 1846
+    W, H = 1500, 1800
     UW, UH = 1372, 1612
-    ux, uy = 65, 100
+    ux, uy = (W - UW) // 2, (H - UH) // 2   # 64, 94
     try:
-        _bg_url, _wm_on, _accent, _board_url = get_guild_level_card_settings(getattr(guild, "id", None))
+        _bg_url, _wm_on, _accent = get_guild_board_settings(getattr(guild, "id", None))
     except Exception:
-        _bg_url, _wm_on, _accent, _board_url = "", 1, "", ""
+        _bg_url, _wm_on, _accent = "", 1, ""
     PINK = _accent_rgb(_accent, (242, 162, 162))
     GRAY_LINE = (154, 163, 173)
     CARD = (51, 51, 51)
@@ -10414,21 +10425,16 @@ async def render_streaks_leaderboard_card(guild, rows, commander, commander_rank
                 px[xx, yy] = tuple(int(tl[i] + (br[i] - tl[i]) * t) for i in range(3))
         return small.resize((w, h), Image.BILINEAR)
 
-    # ── 第 1 層：BG 1500x1846 — 大榜單自訂圖(level_board_bg_url) → 小卡自訂圖(level_bg_url) → streaksboard_bg.png → 預設漸層 ──
+    # ── 第 1 層：BG 1500x1846 — 自訂 CDN 圖 → streaksboard_bg.png → 預設漸層 ──
     bg = None
-    for _u in (_board_url, _bg_url):
-        if not _u:
-            continue
-        _data = await _fetch_level_bg_bytes(_u, str(getattr(guild, "id", "")))
+    if _bg_url:
+        _data = await _fetch_level_bg_bytes(_bg_url, str(getattr(guild, "id", "")))
         if _data:
             try:
-                # 自動壓縮到此尺寸：等比放大＋置中裁 1500×1846（不變形）
-                bg = _cover_resize(Image.open(_io.BytesIO(_data)).convert("RGB"), W, H)
+                bg = Image.open(_io.BytesIO(_data)).convert("RGB").resize((W, H), Image.LANCZOS)
             except Exception as e:
                 logger.warning(f"[Streaks 排行榜] 自訂背景開啟失敗: {e}")
                 bg = None
-        if bg is not None:
-            break
     if bg is None:
         for p in ("/home/container/streaksboard_bg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "streaksboard_bg.png")):
             try:
@@ -10504,7 +10510,7 @@ async def render_streaks_leaderboard_card(guild, rows, commander, commander_rank
         return cx
 
     div_x0, div_x1 = 130, 1372
-    div1_y, div2_y, DIV_H = 372, 1560, 6
+    div1_y, div2_y, DIV_H = 363, 1521, 6
 
     # 標題組（Streaks Leaderboard + guild 名）：對 Upper 上緣與上分隔線等高置中
     guild_name = str(getattr(guild, "name", "") or "")[:32]
@@ -10513,9 +10519,9 @@ async def render_streaks_leaderboard_card(guild, rows, commander, commander_rank
     ga, gd = f_guild.getmetrics()
     c1 = (uy + div1_y + DIV_H / 2) / 2
     gh = ta + td + 14 + ga + gd
-    title_base = c1 - gh / 2 + ta
+    title_base = c1 - gh / 2 + ta + 10      # 大字往下 10px（使用者指定）
     guild_base = title_base + td + 14 + ga
-    d.text((130, title_base), "Streaks Leaderboard", font=f_title, fill=PINK, anchor="ls")
+    d.text((130, title_base), title, font=f_title, fill=PINK, anchor="ls")
     _draw_mixed(130, guild_base, guild_name, f_guild, WHITE)
 
     # 上下分隔線
@@ -10529,8 +10535,8 @@ async def render_streaks_leaderboard_card(guild, rows, commander, commander_rank
     group_h = (115 + 9 * 103) + rd_ + ha_
     head_base = c2 - group_h / 2 + ha_
     d.text((500, head_base), "User", font=f_head, fill=WHITE, anchor="ms")
-    d.text((950, head_base), "Streaks", font=f_head, fill=WHITE, anchor="ms")
-    d.text((1220, head_base), "Top", font=f_head, fill=WHITE, anchor="ms")
+    d.text((950, head_base), col1, font=f_head, fill=WHITE, anchor="ms")
+    d.text((1220, head_base), col2, font=f_head, fill=WHITE, anchor="ms")
 
     for i, (nm, cur, top) in enumerate(rows[:10]):
         row_base = head_base + 115 + 103 * i
@@ -10581,9 +10587,9 @@ async def render_streaks_leaderboard_card(guild, rows, commander, commander_rank
             except Exception:
                 wm = None
         if wm is None:
-            d.ellipse((1177, 1742, 1233, 1798), fill=(255, 255, 255), outline=(224, 49, 49), width=7)
+            d.ellipse((1177, 1696, 1233, 1752), fill=(255, 255, 255), outline=(224, 49, 49), width=7)
             f_wm = _load_card_font(30, bold=True)
-            d.text((1205, 1770), "67", font=f_wm, fill=(17, 17, 17), anchor="mm")
+            d.text((1205, 1724), "67", font=f_wm, fill=(17, 17, 17), anchor="mm")
         if wm is not None:
             if wm.size == (W, H):
                 img.alpha_composite(wm)
@@ -10679,10 +10685,23 @@ async def level(interaction: discord.Interaction, user: Optional[discord.Member]
     card = await render_level_card(
         target, interaction.guild, lvl, xp, xp_needed, level_rank, count_67, count_67_rank,
     )
-    embed = discord.Embed(color=0xF2A2A2)
-    embed.set_image(url="attachment://level.png")
-    view = LevelBoardView(target, interaction.guild)
-    await interaction.followup.send(file=card, embed=embed, view=view)
+    # Component V2：只發一張卡片圖 + 一顆不能按的提示按鈕（同 /streaks）
+    lview = ui.LayoutView()
+    lview.add_item(
+        ui.Container(
+            ui.MediaGallery(
+                discord.MediaGalleryItem(media="attachment://level.png", description="Level card")
+            ),
+            ui.ActionRow(
+                ui.Button(
+                    label=_t(interaction, "Use /leaderboard level", "改用 /leaderboard level"),
+                    style=discord.ButtonStyle.secondary,
+                    disabled=True,
+                )
+            ),
+        )
+    )
+    await interaction.followup.send(file=card, view=lview)
 
 from typing import Literal, Optional
 
@@ -15121,17 +15140,17 @@ async def streaks(interaction: discord.Interaction, user: Optional[discord.Membe
     # Component V2：只發一張卡片圖 + 一顆不能按的提示按鈕
     lview = ui.LayoutView()
     lview.add_item(
-        ui.MediaGallery(
-            discord.MediaGalleryItem(media="attachment://streaks.png", description="Streaks card")
-        )
-    )
-    lview.add_item(
-        ui.ActionRow(
-            ui.Button(
-                label=_t(interaction, "Leaderboard? Use /leaderboard streaks", "看榜單？ 改用 /leaderboard streaks"),
-                style=discord.ButtonStyle.secondary,
-                disabled=True,
-            )
+        ui.Container(
+            ui.MediaGallery(
+                discord.MediaGalleryItem(media="attachment://streaks.png", description="Streaks card")
+            ),
+            ui.ActionRow(
+                ui.Button(
+                    label=_t(interaction, "Use /streaks leaderboard", "改用 /streaks leaderboard"),
+                    style=discord.ButtonStyle.secondary,
+                    disabled=True,
+                )
+            ),
         )
     )
     await interaction.followup.send(file=card, view=lview)
@@ -15173,7 +15192,10 @@ async def leaderboard_streaks(interaction: discord.Interaction):
         nm = (getattr(u, "display_name", None) or u.name) if u is not None else f"User {uid}"
         resolved.append((nm, cur, top))
 
-    card = await render_streaks_leaderboard_card(interaction.guild, resolved, interaction.user, commander_rank)
+    card = await render_board_leaderboard_card(
+        interaction.guild, resolved, interaction.user, commander_rank,
+        title="Streaks Leaderboard", col1="Streaks", col2="Top",
+    )
     lview = ui.LayoutView()
     lview.add_item(
         ui.MediaGallery(
@@ -15181,6 +15203,101 @@ async def leaderboard_streaks(interaction: discord.Interaction):
         )
     )
     await interaction.followup.send(file=card, view=lview)
+
+
+class LevelLeaderboardView(ui.LayoutView):
+    """/leaderboard level：卡片圖 + 可按的 Level ⇄ 67 Rank 切換按鈕。"""
+
+    def __init__(self, guild: discord.Guild, mode: str = "level", commander=None):
+        super().__init__(timeout=None)
+        self.guild = guild
+        self.mode = mode
+        self.commander = commander
+        btn = ui.Button(style=discord.ButtonStyle.primary, label="Level ⇄ 67 Rank", custom_id="lb_level_toggle")
+        btn.callback = self.on_toggle
+        self.add_item(
+            ui.MediaGallery(
+                discord.MediaGalleryItem(media="attachment://levelboard.png", description="Level leaderboard")
+            )
+        )
+        self.add_item(ui.ActionRow(btn))
+
+    async def on_toggle(self, interaction: discord.Interaction):
+        # 先 defer：渲染 PNG 需要一點時間
+        await interaction.response.defer()
+        self.mode = "rank67" if self.mode == "level" else "level"
+        try:
+            card = await self.build_card()
+        except Exception as e:
+            logger.warning(f"[Level 排行榜] 切換失敗: {e}")
+            return
+        await interaction.edit_original_response(attachments=[card], view=self)
+
+    async def build_card(self) -> discord.File:
+        gid = str(self.guild.id)
+        conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+        # 兩種模式都固定用「等級前十」榜單，切換只換資料欄
+        cursor.execute("SELECT user_id, level, xp, count_67 FROM levels WHERE guild_id = ? ORDER BY level DESC, xp DESC LIMIT 10", (gid,))
+        top10 = cursor.fetchall()
+        cursor.execute("SELECT user_id, count_67 FROM levels WHERE guild_id = ? AND count_67 > 0 ORDER BY count_67 DESC", (gid,))
+        all67 = cursor.fetchall()
+        conn.close()
+        rank67 = {}
+        _r, _prev = 0, None
+        for i, (uid, c67) in enumerate(all67):
+            if c67 != _prev:
+                _r = i + 1
+                _prev = c67
+            rank67[str(uid)] = _r
+        default67 = len(all67) + 1
+
+        data = []
+        for uid, lvl, xp, c67 in top10:
+            u = bot.get_user(int(uid))
+            nm = (getattr(u, "display_name", None) or u.name) if u is not None else f"User {uid}"
+            if self.mode == "level":
+                data.append((nm, xp, lvl))
+            else:
+                data.append((nm, c67, rank67.get(str(uid), default67)))
+
+        # 指令者名次（footer）：level 模式=level rank、67 模式=67 rank（同個人卡 COUNT 邏輯）
+        cmd_rank = 0
+        if self.commander is not None:
+            conn2 = sqlite3.connect(DB_PATH); c2 = conn2.cursor()
+            c2.execute("SELECT level, xp, count_67 FROM levels WHERE guild_id = ? AND user_id = ?", (gid, str(self.commander.id)))
+            mrow = c2.fetchone()
+            if mrow:
+                mlvl, mxp, mc67 = mrow
+                c2.execute("SELECT COUNT(*) FROM levels WHERE guild_id = ? AND (level > ? OR (level = ? AND xp > ?))", (gid, mlvl, mlvl, mxp))
+                lr = c2.fetchone()[0] + 1
+                c2.execute("SELECT COUNT(*) FROM levels WHERE guild_id = ? AND count_67 > ?", (gid, mc67))
+                sr = c2.fetchone()[0] + 1
+                cmd_rank = lr if self.mode == "level" else sr
+            else:
+                c2.execute("SELECT COUNT(*) FROM levels WHERE guild_id = ?", (gid,))
+                cmd_rank = c2.fetchone()[0] + 1
+            conn2.close()
+
+        col1, col2 = ("XP", "Level") if self.mode == "level" else ("67 Times", "Rank")
+        return await render_board_leaderboard_card(
+            self.guild, data, self.commander, cmd_rank,
+            title="Level Leaderboard", col1=col1, col2=col2,
+        )
+
+
+@leaderboard_group.command(
+    name="level",
+    description=app_commands.locale_str(
+        "Check rank of this server",
+        **{"zh-TW": "查看本伺服器的等級排行榜", "zh-CN": "查看本伺服器的等級排行榜"},
+    ),
+)
+async def leaderboard_level(interaction: discord.Interaction):
+    await interaction.response.defer()
+    view = LevelLeaderboardView(interaction.guild, mode="level", commander=interaction.user)
+    card = await view.build_card()
+    await interaction.followup.send(file=card, view=view)
+
 
 def get_emoji_manage_guilds(user: discord.abc.User) -> list[discord.Guild]:
     """Bot 有在、使用者有在、且使用者有 Manage Expressions 的伺服器。"""
@@ -15458,59 +15575,6 @@ async def enlargesticker(interaction: discord.Interaction):
     except Exception as e:
         logger.error(f"[/enlargesticker error]: {e}")
         await interaction.followup.send(f"❌ Sry, something went wrong: {e}")
-
-# =================================================================
-# 🧹 /clear — Delete recent messages in this channel
-# =================================================================
-@bot.tree.command(name="clear", description="Delete recent messages in this channel / 刪除頻道最近的訊息")
-@app_commands.checks.has_permissions(manage_messages=True)
-@app_commands.guild_only()
-@app_commands.describe(
-    amount="How many messages to delete (1-100)",
-    language="Select language / 選擇語言",
-)
-@app_commands.allowed_installs(guilds=True, users=True)
-@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-async def clear(interaction: discord.Interaction, amount: app_commands.Range[int, 1, 100], language: Literal["English", "中文"] = "English"):
-    if not interaction.channel:
-        return await interaction.response.send_message("❌ Can't use this here.", ephemeral=True)
-
-    await interaction.response.defer(ephemeral=True, thinking=False)
-    try:
-        deleted = await interaction.channel.purge(limit=amount)
-        count = len(deleted)
-    except discord.Forbidden:
-        return await interaction.followup.send(
-            "❌ I need the **Manage Messages** permission in this channel.", ephemeral=True
-        )
-    except Exception as e:
-        logger.error(f"[/clear error]: {e}")
-        return await interaction.followup.send(f"❌ Sry, something went wrong: {e}", ephemeral=True)
-
-    if language == "中文":
-        view = ui.LayoutView()
-        view.add_item(
-            ui.Container(
-                ui.TextDisplay(f"**<:delete_green:1573269162040623125> 刪除了**`{count}` 條訊息."),
-                accent_colour=0x00CB6A,
-            ),
-        )
-    else:
-        view = ui.LayoutView()
-        view.add_item(
-            ui.Container(
-                ui.TextDisplay(f"**<:delete_green:1573269162040623125> Delete** `{count}` messages."),
-                accent_colour=0x00CB6A,
-            ),
-        )
-    await interaction.followup.send(view=view, ephemeral=True)
-
-
-@clear.error
-async def clear_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
-    if isinstance(error, app_commands.errors.MissingPermissions):
-        await interaction.response.send_message("❌ Bro don't have the permission to do that.", ephemeral=True)
-
 
 # =================================================================
 # 🔑 8. RUN BOT
