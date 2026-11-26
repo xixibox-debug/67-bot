@@ -10688,17 +10688,17 @@ async def level(interaction: discord.Interaction, user: Optional[discord.Member]
     # Component V2：只發一張卡片圖 + 一顆不能按的提示按鈕（同 /streaks）
     lview = ui.LayoutView()
     lview.add_item(
-        ui.Container(
-            ui.MediaGallery(
-                discord.MediaGalleryItem(media="attachment://level.png", description="Level card")
-            ),
-            ui.ActionRow(
-                ui.Button(
-                    label=_t(interaction, "Use /leaderboard level", "改用 /leaderboard level"),
-                    style=discord.ButtonStyle.secondary,
-                    disabled=True,
-                )
-            ),
+        ui.MediaGallery(
+            discord.MediaGalleryItem(media="attachment://level.png", description="Level card")
+        )
+    )
+    lview.add_item(
+        ui.ActionRow(
+            ui.Button(
+                label=_t(interaction, "Use /leaderboard level", "改用 /leaderboard level"),
+                style=discord.ButtonStyle.secondary,
+                disabled=True,
+            )
         )
     )
     await interaction.followup.send(file=card, view=lview)
@@ -15140,17 +15140,17 @@ async def streaks(interaction: discord.Interaction, user: Optional[discord.Membe
     # Component V2：只發一張卡片圖 + 一顆不能按的提示按鈕
     lview = ui.LayoutView()
     lview.add_item(
-        ui.Container(
-            ui.MediaGallery(
-                discord.MediaGalleryItem(media="attachment://streaks.png", description="Streaks card")
-            ),
-            ui.ActionRow(
-                ui.Button(
-                    label=_t(interaction, "Use /streaks leaderboard", "改用 /streaks leaderboard"),
-                    style=discord.ButtonStyle.secondary,
-                    disabled=True,
-                )
-            ),
+        ui.MediaGallery(
+            discord.MediaGalleryItem(media="attachment://streaks.png", description="Streaks card")
+        )
+    )
+    lview.add_item(
+        ui.ActionRow(
+            ui.Button(
+                label=_t(interaction, "Use /streaks leaderboard", "改用 /streaks leaderboard"),
+                style=discord.ButtonStyle.secondary,
+                disabled=True,
+            )
         )
     )
     await interaction.followup.send(file=card, view=lview)
@@ -15217,7 +15217,7 @@ class LevelLeaderboardView(ui.LayoutView):
         btn.callback = self.on_toggle
         self.add_item(
             ui.MediaGallery(
-                discord.MediaGalleryItem(media="attachment://levelboard.png", description="Level leaderboard")
+                discord.MediaGalleryItem(media="attachment://streaksboard.png", description="Level leaderboard")
             )
         )
         self.add_item(ui.ActionRow(btn))
