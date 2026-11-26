@@ -2694,7 +2694,7 @@ def _is_ai_system_noise(text: str) -> bool:
     )
 
 # ---------- AI 回覆：markdown 表 → 圖，同一則 Layout 穿插 ----------
-AI_REPLY_MAX_CHARS = 1800
+AI_REPLY_MAX_CHARS = 3600
 AI_HISTORY_MAX_TURNS = 10
 AI_HISTORY_MAX_CHARS_PER_MSG = 1500
 AI_HISTORY_MAX_TOTAL_CHARS = 8000
@@ -3647,6 +3647,40 @@ def _ai_pack_history(messages: list, total_limit: int = AI_HISTORY_MAX_TOTAL_CHA
     out.reverse()
     return out
 
+# 🎯 AI 進度指示：三種動畫狀態（無配色 Container 內顯示）
+AI_LOADING_EMOJI = {
+    "connecting": "<a:67_plus_ai_loading_3:1573969487135506542>",
+    "thinking": "<a:67_plus_ai_loading_2:1573968876671336469>",
+    "writing": "<a:67_plus_ai_loading_1:1573966502464323645>",
+}
+AI_PROGRESS_LABEL = {
+    "connecting": "Connecting to model",
+    "thinking": "Thinking",
+    "writing": "Writing",
+}
+
+def _fmt_elapsed(sec: float) -> str:
+    """秒數 → 1m50s / 45s 格式。"""
+    s = max(0, int(sec))
+    m, s = divmod(s, 60)
+    return f"{m}m{s}s" if m else f"{s}s"
+
+def _ai_progress_view(phase: str, tool: str = "", elapsed: float | None = None) -> ui.LayoutView:
+    """進度訊息的 Components V2 view：無配色 Container + 一行粗體狀態文字。
+    Thinking / Writing 附上經過時間（如 ｜1m50s）。"""
+    if phase == "tool":
+        txt = f"**🔧 {tool or 'Tool'}…**"
+    else:
+        emoji = AI_LOADING_EMOJI.get(phase, AI_LOADING_EMOJI["thinking"])
+        label = AI_PROGRESS_LABEL.get(phase, "Thinking")
+        txt = f"**{emoji} {label}**"
+        if phase in ("thinking", "writing") and elapsed is not None:
+            txt += f"｜{_fmt_elapsed(elapsed)}"
+    view = ui.LayoutView(timeout=None)
+    view.add_item(ui.Container(ui.TextDisplay(txt)))
+    return view
+
+
 async def _stream_once(
     client,
     kwargs: dict,
@@ -3952,6 +3986,12 @@ ai_cooldowns = {}
 # ==================== OSLF ASC =======================
 # =====================================================
 PLANE_GUILD_ID = 1458114486442524904
+
+# 🎯 1458114486442524904 / 1572208919785246790：只有 _._ 的 Counting 頻道
+_DOTDOTDOT_GUILD_ID = "1458114486442524904"
+_DOTDOTDOT_CHANNEL_ID = "1572208919785246790"
+_dotdotdot_last_user: dict[str, int] = {}   # "guild:channel" -> 最後發送 _._ 的使用者 id
+_dotdotdot_timeout_until: dict[int, float] = {}  # 使用者 id -> 禁言結束的 monotonic 時間
 PLANE_FORUM_ID = 1496743164713766952
 
 TAG_MAIN_A = 1496744588751274057          # 主標籤 A → 兩種文案分支
@@ -13968,6 +14008,82 @@ async def on_message(message: discord.Message):
         except Exception as abe:
             logger.warning(f"[auto-ban] on_message: {abe}")
 
+    # 🎯 _._ Counting：只在 1458114486442524904 / 1572208919785246790
+    if (
+        message.guild is not None
+        and str(message.guild.id) == _DOTDOTDOT_GUILD_ID
+        and str(message.channel.id) == _DOTDOTDOT_CHANNEL_ID
+        and isinstance(message.author, discord.Member)
+    ):
+        now = time.monotonic()
+        is_admin = message.author.guild_permissions.administrator
+        key = f"{message.guild.id}:{message.channel.id}"
+        content = (message.content or "").strip()
+
+        # 處於禁言期：任何訊息都刪除，管理員除外
+        if not is_admin and _dotdotdot_timeout_until.get(message.author.id, 0) > now:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return
+
+        if content == "._.":
+            if _dotdotdot_last_user.get(key) == message.author.id:
+                # 違規：自己連續發 _._ → 非管理員禁言 1 分鐘，並帶提及回覆紅色 Container + ❌
+                if not is_admin:
+                    try:
+                        await message.author.timeout(
+                            datetime.timedelta(minutes=1),
+                            reason="._. 連續發送（Counting 頻道規則）",
+                        )
+                    except discord.Forbidden:
+                        logger.error("[_._.] 無權限 timeout 使用者")
+                    except discord.HTTPException as e:
+                        logger.error(f"[_._.] timeout 失敗: {e}")
+                    _dotdotdot_timeout_until[message.author.id] = now + 60
+                # 違規後清除最後發送者，解禁後不算前面的連續
+                _dotdotdot_last_user.pop(key, None)
+
+                view = ui.LayoutView()
+                view.add_item(
+                    ui.Container(
+                        ui.TextDisplay(
+                            "**<:no_red:1573271076811841667> You can't `._.` more than once in a row.**"
+                        ),
+                        accent_color=0xF44F4F,
+                    ),
+                )
+                try:
+                    await message.reply(
+                        view=view,
+                        mention_author=True,
+                        allowed_mentions=discord.AllowedMentions(users=True),
+                    )
+                except Exception:
+                    pass
+                try:
+                    await message.add_reaction("❌")
+                except Exception:
+                    pass
+                return
+
+            # 正常發送 _._：記錄最後使用者，打勾
+            _dotdotdot_last_user[key] = message.author.id
+            try:
+                await message.add_reaction("✅")
+            except Exception:
+                pass
+            return
+
+        # 發送其他東西：非管理員直接刪除
+        if not is_admin:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return
+
     # 🔢 數數優先（在 AI / level 之前）
     if message.guild is not None:
         if await handle_counting_message(message):
@@ -14202,9 +14318,8 @@ async def on_message(message: discord.Message):
 
         progress_msg = None
         progress_task = None
-        AI_PROGRESS_AFTER_SEC = 2.8  # 少於這時間回完 → 不發進度
-        # 🎯 串流即時狀態：_stream_once 寫入，進度任務每 3 秒讀取更新「那一則」
-        ai_status = {"phase": "thinking", "t0": time.monotonic(), "chars": 0, "tool": ""}
+        # 🎯 串流即時狀態：_stream_once 寫入，進度任務每 5 秒讀取更新「那一則」
+        ai_status = {"phase": "connecting", "t0": time.monotonic(), "chars": 0, "tool": ""}
 
         try:
             globals().setdefault("active_ai_tasks", {})[message.id] = (
@@ -14215,31 +14330,28 @@ async def on_message(message: discord.Message):
             async def _maybe_send_progress():
                 nonlocal progress_msg
                 try:
-                    await asyncio.sleep(AI_PROGRESS_AFTER_SEC)
+                    # 🎯 要開始呼叫模型時直接發一則：非提及回覆，無配色 Container 內顯示 Connecting
                     progress_msg = await message.reply(
-                        "🤔 Thinking…",
+                        view=_ai_progress_view(ai_status.get("phase") or "connecting",
+                                               ai_status.get("tool") or ""),
+                        mention_author=False,
                         allowed_mentions=SAFE_MENTIONS,
                     )
-                    # 🎯 串流進度：每 3 秒依 ai_status 即時更新那一則
+                    # 🎯 串流進度：每 5 秒依 ai_status 即時更新那一則（Thinking/Writing 附經過時間）
                     while progress_msg is not None:
-                        await asyncio.sleep(3)
-                        el = int(time.monotonic() - ai_status.get("t0", time.monotonic()))
+                        await asyncio.sleep(5)
                         phase = ai_status.get("phase")
-                        if phase == "tool":
-                            txt = f"🔧 {ai_status.get('tool') or 'Tool'}… {el}s"
-                        elif phase == "writing":
-                            txt = f"✍️ Writing… {el}s"
-                        else:
-                            txt = f"🤔 Thinking… {el}s"
+                        el = time.monotonic() - ai_status.get("t0", time.monotonic())
                         try:
-                            await progress_msg.edit(content=txt)
+                            await progress_msg.edit(
+                                view=_ai_progress_view(phase, ai_status.get("tool") or "", elapsed=el)
+                            )
                         except Exception:
                             pass
                 except asyncio.CancelledError:
                     return
                 except Exception:
                     progress_msg = None
-
             progress_task = asyncio.create_task(_maybe_send_progress())
 
             async with message.channel.typing():
@@ -14836,8 +14948,8 @@ async def on_message(message: discord.Message):
                     )
                     return
 
-                if used_provider == "groq" and len(ai_reply) > 1900:
-                    ai_reply = ai_reply[:1897] + "..."
+                if used_provider == "groq" and len(ai_reply) > 3600:
+                    ai_reply = ai_reply[:3597] + "..."
 
                 followup_labels = []
                 if ai_reply:
