@@ -194,7 +194,7 @@ body.modal-open{overflow:hidden}
           <div class="avatar-hit" data-feature="avatar" title="Edit avatar">
             <img id="pvAvatar" src="/67-logo.png" alt="" />
             <span class="status-dot" id="statusDot" aria-hidden="true"></span>
-            <span class="edit-pen" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"/></svg></span>
+            <span class="edit-pen" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"/></svg></span>
             <div class="edit-hint">Edit</div>
           </div>
         </div>
@@ -216,11 +216,9 @@ body.modal-open{overflow:hidden}
     </div>
     <div class="feature-card">
       <div class="feature-title">Level card &amp; AI Persona</div>
-      <p class="feature-desc">Two separate backgrounds: small cards (/level + /streaks) auto-fit to 2800×1000, and the big /leaderboard board auto-compressed to 1500×1846. Paste an image URL for each. You can also turn the 67 watermark off, and set how the bot talks in this server.</p>
-      <label class="field-label-sm" for="levelBgInput">Small card background URL (/level + /streaks)</label>
+      <p class="feature-desc">Custom background for the /level card — paste an image URL, any size is auto-fit to 2800×1000. You can also turn the 67 watermark off, and set how the bot talks in this server.</p>
+      <label class="field-label-sm" for="levelBgInput">Level card background URL</label>
       <input type="url" id="levelBgInput" placeholder="https://cdn.discordapp.com/attachments/…" />
-      <label class="field-label-sm" for="levelBoardBgInput">Leaderboard background URL (/leaderboard board)</label>
-      <input type="url" id="levelBoardBgInput" placeholder="https://cdn.discordapp.com/attachments/…" />
       <div class="wm-row">
         <span class="field-label-sm">Show 67 watermark</span>
         <label class="sys-switch"><input type="checkbox" id="wmToggle" /><span class="track"></span></label>
@@ -230,6 +228,9 @@ body.modal-open{overflow:hidden}
         <input type="color" id="levelAccentInput" value="#ff9f9f" style="width:52px;height:36px;padding:2px;background:#1e1f22;border:1px solid #2a2d36;border-radius:8px;cursor:pointer" />
         <span class="feature-desc" style="margin:0">Pink used by the Level text and the progress bar. Leave #ff9f9f for the default.</span>
       </div>
+      <label class="field-label-sm" for="boardBgInput">Leaderboard background URL</label>
+      <input type="url" id="boardBgInput" placeholder="https://cdn.discordapp.com/attachments/…" />
+      <p class="feature-desc" style="margin:4px 0 10px">Background for the big /leaderboard cards (Streaks / Level). Any size is auto-fit to 1500×1800.</p>
       <label class="field-label-sm" for="personaInput">AI Persona</label>
       <textarea id="personaInput" maxlength="500" placeholder="How the bot should talk in this server (up to 500 characters)…"></textarea>
     </div>
