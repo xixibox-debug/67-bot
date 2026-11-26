@@ -353,6 +353,14 @@ def turso_ensure_schema():
             set_by TEXT,
             updated_at TEXT
         )""",
+        """CREATE TABLE IF NOT EXISTS kuanlee_checkin (
+            guild_id TEXT,
+            channel_id TEXT,
+            thread_id TEXT,
+            date TEXT,
+            user_id TEXT,
+            PRIMARY KEY (guild_id, channel_id, thread_id, date, user_id)
+        )""",
     ]
     try:
         for s in stmts:
@@ -4627,6 +4635,20 @@ def init_db():
         "CREATE INDEX IF NOT EXISTS idx_emoji_guild_name ON guild_emoji_cache(guild_id, name)"
     )
 
+    # 🎯 每日關心 Kuanlee：只記錄今天是否已按過（不記錄好/不好）
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS kuanlee_checkin (
+            guild_id TEXT,
+            channel_id TEXT,
+            thread_id TEXT,
+            date TEXT,
+            user_id TEXT,
+            PRIMARY KEY (guild_id, channel_id, thread_id, date, user_id)
+        )
+        """
+    )
+
     
     conn.close()
 
@@ -6908,6 +6930,113 @@ class SixSevenTree(app_commands.CommandTree):
         return False
 
 
+class KuanleeCheckinView(ui.View):
+    """每日關心 Kuanlee：他很好 / 他不太好，一天只能按一次，按完就 disabled。"""
+
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @ui.button(
+        label="他很好",
+        style=discord.ButtonStyle.success,
+        custom_id="kuanlee:check:good",
+        row=0,
+    )
+    async def good(self, interaction: discord.Interaction, button: ui.Button):
+        await self._handle(interaction, "good")
+
+    @ui.button(
+        label="他不太好",
+        style=discord.ButtonStyle.danger,
+        custom_id="kuanlee:check:bad",
+        row=0,
+    )
+    async def bad(self, interaction: discord.Interaction, button: ui.Button):
+        await self._handle(interaction, "bad")
+
+    async def _handle(self, interaction: discord.Interaction, status: str):
+        # 只在指定伺服器/頻道/討論串
+        if (
+            not interaction.guild
+            or str(interaction.guild.id) != "1503362331499958375"
+            or str(interaction.channel_id) != "1503393398734717149"
+            or not isinstance(interaction.channel, discord.Thread)
+            or str(interaction.channel.id) != "1555830778519359518"
+        ):
+            return await interaction.response.send_message(
+                "❌ 這個按鈕只能在指定的討論串使用。", ephemeral=True
+            )
+
+        # 今天的日期（+8 時區）
+        tz = datetime.timezone(datetime.timedelta(hours=8))
+        today = datetime.datetime.now(tz).strftime("%Y-%m-%d")
+        key = (
+            str(interaction.guild.id),
+            str(interaction.channel_id),
+            str(interaction.channel.id),
+            today,
+            str(interaction.user.id),
+        )
+
+        # 已按過 → 一天只能按一次
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT 1 FROM kuanlee_checkin WHERE guild_id=? AND channel_id=? AND thread_id=? AND date=? AND user_id=?",
+            key,
+        )
+        already = cursor.fetchone() is not None
+        conn.close()
+
+        if already:
+            return await interaction.response.send_message(
+                "✅ 你今天已經按過了，一天只能按一次。", ephemeral=True
+            )
+
+        # 記錄：只記錄今天已按過，不記錄好/不好
+        try:
+            conn = sqlite3.connect(DB_PATH)
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT OR REPLACE INTO kuanlee_checkin (guild_id, channel_id, thread_id, date, user_id) VALUES (?,?,?,?,?)",
+                key,
+            )
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            logger.warning(f"[kuanlee] insert failed: {e}")
+            return await interaction.response.send_message("❌ 記錄失敗，請稍後再試。", ephemeral=True)
+
+        # 編輯原訊息：Container 改成對應狀態，只留一個 disabled 按鈕（按過的那個）
+        new_container = ui.Container(
+            ui.TextDisplay(
+                "**每日關心 Kuanlee. 他很好。**"
+                if status == "good"
+                else "**每日關心 Kuanlee. 他不太好。**"
+            ),
+            ui.MediaGallery(
+                discord.MediaGalleryItem(
+                    "https://cdn.discordapp.com/attachments/1555830778519359518/1574296510320082944/1397605057566081116-1.png?ex=6b052161&is=6b03cfe1&hm=5966ff0070083b3a93ef3f9d3a95cf8bc2c8a9ec91ce4af1f4e3e0b091dd91f5&"
+                )
+            ),
+            ui.TextDisplay("他很好" if status == "good" else "他不太好"),
+        )
+        only_btn = ui.Button(
+            style=discord.ButtonStyle.success if status == "good" else discord.ButtonStyle.danger,
+            label="他很好" if status == "good" else "他不太好",
+            custom_id=f"kuanlee:check:{status}",
+            disabled=True,
+        )
+        final_view = ui.LayoutView(timeout=None)
+        final_view.add_item(new_container)
+        final_view.add_item(only_btn)
+
+        try:
+            await interaction.response.edit_message(view=final_view)
+        except Exception as e:
+            logger.warning(f"[kuanlee] edit message failed: {e}")
+
+
 class SixSevenBot(commands.Bot):
     def __init__(self):
         super().__init__(command_prefix="!", intents=discord.Intents.all(), tree_cls=SixSevenTree)
@@ -6917,6 +7046,7 @@ class SixSevenBot(commands.Bot):
 
     async def setup_hook(self):
         self.rotate_status.start()
+        self.add_view(KuanleeCheckinView())  # 🎯 每日關心 Kuanlee 按鈕重啟後依然有效
         asyncio.create_task(asyncio.to_thread(pull_settings_from_turso))
         if hasattr(self, "status_heartbeat") and not self.status_heartbeat.is_running():
             self.status_heartbeat.start()
@@ -12689,6 +12819,75 @@ bot.tree.add_command(owner_group)
 # ⚡ 7. SYSTEM EVENTS
 # =================================================================
 
+_kuanlee_sent_date: str | None = None  # 記錄今天是否已發過每日關心訊息
+
+@tasks.loop(minutes=1)
+async def check_kuanlee_daily():
+    """+8 中午12點：在 1503362331499958375 / 1503393398734717149 / 1555830778519359518 發送每日關心 Kuanlee Container。"""
+    global _kuanlee_sent_date
+    await bot.wait_until_ready()
+    tz = datetime.timezone(datetime.timedelta(hours=8))
+    now = datetime.datetime.now(tz)
+    if now.hour != 12 or now.minute != 0:
+        return
+    today = now.strftime("%Y-%m-%d")
+    if _kuanlee_sent_date == today:
+        return  # 今天已經發過
+
+    guild = bot.get_guild(1503362331499958375)
+    if guild is None:
+        return
+    channel = guild.get_channel(1503393398734717149)
+    if channel is None:
+        try:
+            channel = await guild.fetch_channel(1503393398734717149)
+        except Exception:
+            return
+    if not isinstance(channel, discord.TextChannel):
+        return
+    thread = channel.get_thread(1555830778519359518)
+    if thread is None:
+        try:
+            thread = await channel.fetch_channel(1555830778519359518)
+        except Exception:
+            return
+    if not isinstance(thread, discord.Thread):
+        return
+
+    # 組 Timestamp（今天 +8 中午12點的 UNIX 時間戳，顯示為日期）
+    ts = int(now.timestamp())
+    view = ui.LayoutView()
+    view.add_item(
+        ui.Container(
+            ui.TextDisplay(f"**每天關心 Kuanlee. <t:{ts}:d>**"),
+            ui.MediaGallery(
+                discord.MediaGalleryItem(
+                    "https://cdn.discordapp.com/attachments/1555830778519359518/1574296510320082944/1397605057566081116-1.png?ex=6b052161&is=6b03cfe1&hm=5966ff0070083b3a93ef3f9d3a95cf8bc2c8a9ec91ce4af1f4e3e0b091dd91f5&"
+                )
+            ),
+            ui.TextDisplay("他還沒回"),
+        ),
+    )
+    good_btn = ui.Button(
+        style=discord.ButtonStyle.success,
+        label="他很好",
+        custom_id="kuanlee:check:good",
+    )
+    bad_btn = ui.Button(
+        style=discord.ButtonStyle.danger,
+        label="他不太好",
+        custom_id="kuanlee:check:bad",
+    )
+    view.add_item(good_btn)
+    view.add_item(bad_btn)
+    try:
+        await thread.send(view=view)
+        _kuanlee_sent_date = today
+        logger.info(f"[kuanlee] daily checkin sent at {today}")
+    except Exception as e:
+        logger.warning(f"[kuanlee] send failed: {e}")
+
+
 @tasks.loop(minutes=1)
 async def plane_rc_delivery_reminders():
     """UTC+8 12:00 — weekly on Monday, monthly on day 1."""
@@ -12747,6 +12946,9 @@ async def on_ready():
 
     if not plane_rc_delivery_reminders.is_running():
         plane_rc_delivery_reminders.start()
+    # 🎯 每日關心 Kuanlee：+8 中午12點發送（module-level task，on_ready 可能多次觸發）
+    if not check_kuanlee_daily.is_running():
+        check_kuanlee_daily.start()
     # 🎯 AFK 語音看門狗：on_ready 可能多次觸發，確保只有一個在跑
     global _afk_watchdog_task
     try:
