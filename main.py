@@ -169,7 +169,7 @@ def turso_query(sql: str, args=None):
             now = time.monotonic()
             if now - _turso_err_last_log.get(key, 0) > 300:
                 _turso_err_last_log[key] = now
-                logger.warning(f"[Turso] execute KeyError {e!r} sql={sql[:80]!r}")
+                logger.debug(f"[Turso] execute KeyError {e!r} sql={sql[:80]!r}")
             return []
         except Exception as e:
             key = sql.strip()[:60]
