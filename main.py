@@ -184,14 +184,16 @@ def turso_execute(sql: str, args=None):
     """
     寫入 / DDL 專用。必須和 turso_query 同一把 _turso_io_lock，
     否則 progress/settings 併發會讓 libsql sync client 回傳沒有 result 的 JSON。
-    KeyError('result')（沒有 result 的回應）比照 turso_query 重試一次。
+    KeyError('result')（沒有 result 的回應）比照 turso_query 重試一次，
+    失敗 log 降為 debug 並回傳 None（寫入路徑不 raise 給 caller）。
     """
     client = _get_turso()
     if client is None:
         return None
     args = args if args is not None else []
     # 🎯 KeyError('result') 比照 turso_query：3 次重試 + 遞增退避，
-    #    失敗不 raise，避免寫入路徑被偶發 KeyError 拖垮 caller。
+    #    失敗不 raise、log 降 debug：ensure_schema 的 ALTER 多是幂等補欄位（已存在就略過），
+    #    不該在 WARNING 頻道刷屏。
     for attempt in range(3):
         try:
             with _turso_io_lock:
@@ -205,7 +207,7 @@ def turso_execute(sql: str, args=None):
             now = time.monotonic()
             if now - _turso_err_last_log.get(key, 0) > 300:
                 _turso_err_last_log[key] = now
-                logger.warning(f"[Turso] execute KeyError {e!r} sql={sql[:80]!r}")
+                logger.debug(f"[Turso] execute KeyError {e!r} sql={sql[:80]!r}")
             return None
 
 def _turso_select_rows(sql: str, args=None):
