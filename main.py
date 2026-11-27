@@ -353,14 +353,6 @@ def turso_ensure_schema():
             set_by TEXT,
             updated_at TEXT
         )""",
-        """CREATE TABLE IF NOT EXISTS kuanlee_checkin (
-            guild_id TEXT,
-            channel_id TEXT,
-            thread_id TEXT,
-            date TEXT,
-            user_id TEXT,
-            PRIMARY KEY (guild_id, channel_id, thread_id, date, user_id)
-        )""",
     ]
     try:
         for s in stmts:
@@ -2694,7 +2686,7 @@ def _is_ai_system_noise(text: str) -> bool:
     )
 
 # ---------- AI 回覆：markdown 表 → 圖，同一則 Layout 穿插 ----------
-AI_REPLY_MAX_CHARS = 3600
+AI_REPLY_MAX_CHARS = 1800
 AI_HISTORY_MAX_TURNS = 10
 AI_HISTORY_MAX_CHARS_PER_MSG = 1500
 AI_HISTORY_MAX_TOTAL_CHARS = 8000
@@ -3647,40 +3639,6 @@ def _ai_pack_history(messages: list, total_limit: int = AI_HISTORY_MAX_TOTAL_CHA
     out.reverse()
     return out
 
-# 🎯 AI 進度指示：三種動畫狀態（無配色 Container 內顯示）
-AI_LOADING_EMOJI = {
-    "connecting": "<a:67_plus_ai_loading_3:1573969487135506542>",
-    "thinking": "<a:67_plus_ai_loading_2:1573968876671336469>",
-    "writing": "<a:67_plus_ai_loading_1:1573966502464323645>",
-}
-AI_PROGRESS_LABEL = {
-    "connecting": "Connecting to model",
-    "thinking": "Thinking",
-    "writing": "Writing",
-}
-
-def _fmt_elapsed(sec: float) -> str:
-    """秒數 → 1m50s / 45s 格式。"""
-    s = max(0, int(sec))
-    m, s = divmod(s, 60)
-    return f"{m}m{s}s" if m else f"{s}s"
-
-def _ai_progress_view(phase: str, tool: str = "", elapsed: float | None = None) -> ui.LayoutView:
-    """進度訊息的 Components V2 view：無配色 Container + 一行粗體狀態文字。
-    Thinking / Writing 附上經過時間（如 ｜1m50s）。"""
-    if phase == "tool":
-        txt = f"**🔧 {tool or 'Tool'}…**"
-    else:
-        emoji = AI_LOADING_EMOJI.get(phase, AI_LOADING_EMOJI["thinking"])
-        label = AI_PROGRESS_LABEL.get(phase, "Thinking")
-        txt = f"**{emoji} {label}**"
-        if phase in ("thinking", "writing") and elapsed is not None:
-            txt += f"｜{_fmt_elapsed(elapsed)}"
-    view = ui.LayoutView(timeout=None)
-    view.add_item(ui.Container(ui.TextDisplay(txt)))
-    return view
-
-
 async def _stream_once(
     client,
     kwargs: dict,
@@ -3986,12 +3944,6 @@ ai_cooldowns = {}
 # ==================== OSLF ASC =======================
 # =====================================================
 PLANE_GUILD_ID = 1458114486442524904
-
-# 🎯 1458114486442524904 / 1572208919785246790：只有 _._ 的 Counting 頻道
-_DOTDOTDOT_GUILD_ID = "1458114486442524904"
-_DOTDOTDOT_CHANNEL_ID = "1572208919785246790"
-_dotdotdot_last_user: dict[str, int] = {}   # "guild:channel" -> 最後發送 _._ 的使用者 id
-_dotdotdot_timeout_until: dict[int, float] = {}  # 使用者 id -> 禁言結束的 monotonic 時間
 PLANE_FORUM_ID = 1496743164713766952
 
 TAG_MAIN_A = 1496744588751274057          # 主標籤 A → 兩種文案分支
@@ -4673,20 +4625,6 @@ def init_db():
     )
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_emoji_guild_name ON guild_emoji_cache(guild_id, name)"
-    )
-
-    # 🎯 每日關心 Kuanlee：只記錄今天是否已按過（不記錄好/不好）
-    cursor.execute(
-        """
-        CREATE TABLE IF NOT EXISTS kuanlee_checkin (
-            guild_id TEXT,
-            channel_id TEXT,
-            thread_id TEXT,
-            date TEXT,
-            user_id TEXT,
-            PRIMARY KEY (guild_id, channel_id, thread_id, date, user_id)
-        )
-        """
     )
 
     
@@ -6970,113 +6908,6 @@ class SixSevenTree(app_commands.CommandTree):
         return False
 
 
-class KuanleeCheckinView(ui.View):
-    """每日關心 Kuanlee：他很好 / 他不太好，一天只能按一次，按完就 disabled。"""
-
-    def __init__(self):
-        super().__init__(timeout=None)
-
-    @ui.button(
-        label="他很好",
-        style=discord.ButtonStyle.success,
-        custom_id="kuanlee:check:good",
-        row=0,
-    )
-    async def good(self, interaction: discord.Interaction, button: ui.Button):
-        await self._handle(interaction, "good")
-
-    @ui.button(
-        label="他不太好",
-        style=discord.ButtonStyle.danger,
-        custom_id="kuanlee:check:bad",
-        row=0,
-    )
-    async def bad(self, interaction: discord.Interaction, button: ui.Button):
-        await self._handle(interaction, "bad")
-
-    async def _handle(self, interaction: discord.Interaction, status: str):
-        # 只在指定伺服器/頻道/討論串
-        if (
-            not interaction.guild
-            or str(interaction.guild.id) != "1503362331499958375"
-            or str(interaction.channel_id) != "1503393398734717149"
-            or not isinstance(interaction.channel, discord.Thread)
-            or str(interaction.channel.id) != "1555830778519359518"
-        ):
-            return await interaction.response.send_message(
-                "❌ 這個按鈕只能在指定的討論串使用。", ephemeral=True
-            )
-
-        # 今天的日期（+8 時區）
-        tz = datetime.timezone(datetime.timedelta(hours=8))
-        today = datetime.datetime.now(tz).strftime("%Y-%m-%d")
-        key = (
-            str(interaction.guild.id),
-            str(interaction.channel_id),
-            str(interaction.channel.id),
-            today,
-            str(interaction.user.id),
-        )
-
-        # 已按過 → 一天只能按一次
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT 1 FROM kuanlee_checkin WHERE guild_id=? AND channel_id=? AND thread_id=? AND date=? AND user_id=?",
-            key,
-        )
-        already = cursor.fetchone() is not None
-        conn.close()
-
-        if already:
-            return await interaction.response.send_message(
-                "✅ 你今天已經按過了，一天只能按一次。", ephemeral=True
-            )
-
-        # 記錄：只記錄今天已按過，不記錄好/不好
-        try:
-            conn = sqlite3.connect(DB_PATH)
-            cursor = conn.cursor()
-            cursor.execute(
-                "INSERT OR REPLACE INTO kuanlee_checkin (guild_id, channel_id, thread_id, date, user_id) VALUES (?,?,?,?,?)",
-                key,
-            )
-            conn.commit()
-            conn.close()
-        except Exception as e:
-            logger.warning(f"[kuanlee] insert failed: {e}")
-            return await interaction.response.send_message("❌ 記錄失敗，請稍後再試。", ephemeral=True)
-
-        # 編輯原訊息：Container 改成對應狀態，只留一個 disabled 按鈕（按過的那個）
-        new_container = ui.Container(
-            ui.TextDisplay(
-                "**每日關心 Kuanlee. 他很好。**"
-                if status == "good"
-                else "**每日關心 Kuanlee. 他不太好。**"
-            ),
-            ui.MediaGallery(
-                discord.MediaGalleryItem(
-                    "https://cdn.discordapp.com/attachments/1555830778519359518/1574296510320082944/1397605057566081116-1.png?ex=6b052161&is=6b03cfe1&hm=5966ff0070083b3a93ef3f9d3a95cf8bc2c8a9ec91ce4af1f4e3e0b091dd91f5&"
-                )
-            ),
-            ui.TextDisplay("他很好" if status == "good" else "他不太好"),
-        )
-        only_btn = ui.Button(
-            style=discord.ButtonStyle.success if status == "good" else discord.ButtonStyle.danger,
-            label="他很好" if status == "good" else "他不太好",
-            custom_id=f"kuanlee:check:{status}",
-            disabled=True,
-        )
-        final_view = ui.LayoutView(timeout=None)
-        final_view.add_item(new_container)
-        final_view.add_item(only_btn)
-
-        try:
-            await interaction.response.edit_message(view=final_view)
-        except Exception as e:
-            logger.warning(f"[kuanlee] edit message failed: {e}")
-
-
 class SixSevenBot(commands.Bot):
     def __init__(self):
         super().__init__(command_prefix="!", intents=discord.Intents.all(), tree_cls=SixSevenTree)
@@ -7086,7 +6917,6 @@ class SixSevenBot(commands.Bot):
 
     async def setup_hook(self):
         self.rotate_status.start()
-        self.add_view(KuanleeCheckinView())  # 🎯 每日關心 Kuanlee 按鈕重啟後依然有效
         asyncio.create_task(asyncio.to_thread(pull_settings_from_turso))
         if hasattr(self, "status_heartbeat") and not self.status_heartbeat.is_running():
             self.status_heartbeat.start()
@@ -10564,7 +10394,7 @@ async def render_streaks_card(target, guild, cur_streak, msgs_today, msgs_needed
     return discord.File(buf, filename="streaks.png")
 
 
-async def render_board_leaderboard_card(guild, rows, commander, commander_rank, title="Streaks Leaderboard", col1="Streaks", col2="Top") -> discord.File:
+async def render_board_leaderboard_card(guild, rows, commander, commander_rank, title="Streaks Leaderboard", col1="Streaks", col2="Top", filename="streaksboard.png") -> discord.File:
     """大榜單卡（/leaderboard streaks、/leaderboard level）：四層合成 — BG → Upper → Content（標題/表格/footer）→ 67 浮水印。
     rows = [(name, val1, val2), ...] 最多 10 筆（已解析顯示名稱）。畫布 1500×1800，BG 自動壓縮到此尺寸。"""
     from PIL import Image, ImageDraw
@@ -10769,7 +10599,7 @@ async def render_board_leaderboard_card(guild, rows, commander, commander_rank, 
     buf = _io.BytesIO()
     img.save(buf, format="PNG")
     buf.seek(0)
-    return discord.File(buf, filename="streaksboard.png")
+    return discord.File(buf, filename=filename)
 
 
 # 🛠️ 修正點：完全遵循圖 6 藍圖重製的 /level 面板，無任何自創欄位或隱藏修改
@@ -10855,7 +10685,7 @@ async def level(interaction: discord.Interaction, user: Optional[discord.Member]
     card = await render_level_card(
         target, interaction.guild, lvl, xp, xp_needed, level_rank, count_67, count_67_rank,
     )
-    # Component V2：只發一張卡片圖 + 一顆不能按的提示按鈕（同 /streaks）
+    # Component V2：一張圖片 + 一顆不能按的提示按鈕（不加 Container，同 /streaks）
     lview = ui.LayoutView()
     lview.add_item(
         ui.MediaGallery(
@@ -10867,6 +10697,7 @@ async def level(interaction: discord.Interaction, user: Optional[discord.Member]
             ui.Button(
                 label=_t(interaction, "Use /leaderboard level", "改用 /leaderboard level"),
                 style=discord.ButtonStyle.secondary,
+                custom_id="hint_lb_level",
                 disabled=True,
             )
         )
@@ -12859,75 +12690,6 @@ bot.tree.add_command(owner_group)
 # ⚡ 7. SYSTEM EVENTS
 # =================================================================
 
-_kuanlee_sent_date: str | None = None  # 記錄今天是否已發過每日關心訊息
-
-@tasks.loop(minutes=1)
-async def check_kuanlee_daily():
-    """+8 中午12點：在 1503362331499958375 / 1503393398734717149 / 1555830778519359518 發送每日關心 Kuanlee Container。"""
-    global _kuanlee_sent_date
-    await bot.wait_until_ready()
-    tz = datetime.timezone(datetime.timedelta(hours=8))
-    now = datetime.datetime.now(tz)
-    if now.hour != 12 or now.minute != 0:
-        return
-    today = now.strftime("%Y-%m-%d")
-    if _kuanlee_sent_date == today:
-        return  # 今天已經發過
-
-    guild = bot.get_guild(1503362331499958375)
-    if guild is None:
-        return
-    channel = guild.get_channel(1503393398734717149)
-    if channel is None:
-        try:
-            channel = await guild.fetch_channel(1503393398734717149)
-        except Exception:
-            return
-    if not isinstance(channel, discord.TextChannel):
-        return
-    thread = channel.get_thread(1555830778519359518)
-    if thread is None:
-        try:
-            thread = await channel.fetch_channel(1555830778519359518)
-        except Exception:
-            return
-    if not isinstance(thread, discord.Thread):
-        return
-
-    # 組 Timestamp（今天 +8 中午12點的 UNIX 時間戳，顯示為日期）
-    ts = int(now.timestamp())
-    view = ui.LayoutView()
-    view.add_item(
-        ui.Container(
-            ui.TextDisplay(f"**每天關心 Kuanlee. <t:{ts}:d>**"),
-            ui.MediaGallery(
-                discord.MediaGalleryItem(
-                    "https://cdn.discordapp.com/attachments/1555830778519359518/1574296510320082944/1397605057566081116-1.png?ex=6b052161&is=6b03cfe1&hm=5966ff0070083b3a93ef3f9d3a95cf8bc2c8a9ec91ce4af1f4e3e0b091dd91f5&"
-                )
-            ),
-            ui.TextDisplay("他還沒回"),
-        ),
-    )
-    good_btn = ui.Button(
-        style=discord.ButtonStyle.success,
-        label="他很好",
-        custom_id="kuanlee:check:good",
-    )
-    bad_btn = ui.Button(
-        style=discord.ButtonStyle.danger,
-        label="他不太好",
-        custom_id="kuanlee:check:bad",
-    )
-    view.add_item(good_btn)
-    view.add_item(bad_btn)
-    try:
-        await thread.send(view=view)
-        _kuanlee_sent_date = today
-        logger.info(f"[kuanlee] daily checkin sent at {today}")
-    except Exception as e:
-        logger.warning(f"[kuanlee] send failed: {e}")
-
-
 @tasks.loop(minutes=1)
 async def plane_rc_delivery_reminders():
     """UTC+8 12:00 — weekly on Monday, monthly on day 1."""
@@ -12986,9 +12748,6 @@ async def on_ready():
 
     if not plane_rc_delivery_reminders.is_running():
         plane_rc_delivery_reminders.start()
-    # 🎯 每日關心 Kuanlee：+8 中午12點發送（module-level task，on_ready 可能多次觸發）
-    if not check_kuanlee_daily.is_running():
-        check_kuanlee_daily.start()
     # 🎯 AFK 語音看門狗：on_ready 可能多次觸發，確保只有一個在跑
     global _afk_watchdog_task
     try:
@@ -14008,82 +13767,6 @@ async def on_message(message: discord.Message):
         except Exception as abe:
             logger.warning(f"[auto-ban] on_message: {abe}")
 
-    # 🎯 _._ Counting：只在 1458114486442524904 / 1572208919785246790
-    if (
-        message.guild is not None
-        and str(message.guild.id) == _DOTDOTDOT_GUILD_ID
-        and str(message.channel.id) == _DOTDOTDOT_CHANNEL_ID
-        and isinstance(message.author, discord.Member)
-    ):
-        now = time.monotonic()
-        is_admin = message.author.guild_permissions.administrator
-        key = f"{message.guild.id}:{message.channel.id}"
-        content = (message.content or "").strip()
-
-        # 處於禁言期：任何訊息都刪除，管理員除外
-        if not is_admin and _dotdotdot_timeout_until.get(message.author.id, 0) > now:
-            try:
-                await message.delete()
-            except Exception:
-                pass
-            return
-
-        if content == "._.":
-            if _dotdotdot_last_user.get(key) == message.author.id:
-                # 違規：自己連續發 _._ → 非管理員禁言 1 分鐘，並帶提及回覆紅色 Container + ❌
-                if not is_admin:
-                    try:
-                        await message.author.timeout(
-                            datetime.timedelta(minutes=1),
-                            reason="._. 連續發送（Counting 頻道規則）",
-                        )
-                    except discord.Forbidden:
-                        logger.error("[_._.] 無權限 timeout 使用者")
-                    except discord.HTTPException as e:
-                        logger.error(f"[_._.] timeout 失敗: {e}")
-                    _dotdotdot_timeout_until[message.author.id] = now + 60
-                # 違規後清除最後發送者，解禁後不算前面的連續
-                _dotdotdot_last_user.pop(key, None)
-
-                view = ui.LayoutView()
-                view.add_item(
-                    ui.Container(
-                        ui.TextDisplay(
-                            "**<:no_red:1573271076811841667> You can't `._.` more than once in a row.**"
-                        ),
-                        accent_color=0xF44F4F,
-                    ),
-                )
-                try:
-                    await message.reply(
-                        view=view,
-                        mention_author=True,
-                        allowed_mentions=discord.AllowedMentions(users=True),
-                    )
-                except Exception:
-                    pass
-                try:
-                    await message.add_reaction("❌")
-                except Exception:
-                    pass
-                return
-
-            # 正常發送 _._：記錄最後使用者，打勾
-            _dotdotdot_last_user[key] = message.author.id
-            try:
-                await message.add_reaction("✅")
-            except Exception:
-                pass
-            return
-
-        # 發送其他東西：非管理員直接刪除
-        if not is_admin:
-            try:
-                await message.delete()
-            except Exception:
-                pass
-            return
-
     # 🔢 數數優先（在 AI / level 之前）
     if message.guild is not None:
         if await handle_counting_message(message):
@@ -14318,8 +14001,9 @@ async def on_message(message: discord.Message):
 
         progress_msg = None
         progress_task = None
-        # 🎯 串流即時狀態：_stream_once 寫入，進度任務每 5 秒讀取更新「那一則」
-        ai_status = {"phase": "connecting", "t0": time.monotonic(), "chars": 0, "tool": ""}
+        AI_PROGRESS_AFTER_SEC = 2.8  # 少於這時間回完 → 不發進度
+        # 🎯 串流即時狀態：_stream_once 寫入，進度任務每 3 秒讀取更新「那一則」
+        ai_status = {"phase": "thinking", "t0": time.monotonic(), "chars": 0, "tool": ""}
 
         try:
             globals().setdefault("active_ai_tasks", {})[message.id] = (
@@ -14330,28 +14014,31 @@ async def on_message(message: discord.Message):
             async def _maybe_send_progress():
                 nonlocal progress_msg
                 try:
-                    # 🎯 要開始呼叫模型時直接發一則：非提及回覆，無配色 Container 內顯示 Connecting
+                    await asyncio.sleep(AI_PROGRESS_AFTER_SEC)
                     progress_msg = await message.reply(
-                        view=_ai_progress_view(ai_status.get("phase") or "connecting",
-                                               ai_status.get("tool") or ""),
-                        mention_author=False,
+                        "🤔 Thinking…",
                         allowed_mentions=SAFE_MENTIONS,
                     )
-                    # 🎯 串流進度：每 5 秒依 ai_status 即時更新那一則（Thinking/Writing 附經過時間）
+                    # 🎯 串流進度：每 3 秒依 ai_status 即時更新那一則
                     while progress_msg is not None:
-                        await asyncio.sleep(5)
+                        await asyncio.sleep(3)
+                        el = int(time.monotonic() - ai_status.get("t0", time.monotonic()))
                         phase = ai_status.get("phase")
-                        el = time.monotonic() - ai_status.get("t0", time.monotonic())
+                        if phase == "tool":
+                            txt = f"🔧 {ai_status.get('tool') or 'Tool'}… {el}s"
+                        elif phase == "writing":
+                            txt = f"✍️ Writing… {el}s"
+                        else:
+                            txt = f"🤔 Thinking… {el}s"
                         try:
-                            await progress_msg.edit(
-                                view=_ai_progress_view(phase, ai_status.get("tool") or "", elapsed=el)
-                            )
+                            await progress_msg.edit(content=txt)
                         except Exception:
                             pass
                 except asyncio.CancelledError:
                     return
                 except Exception:
                     progress_msg = None
+
             progress_task = asyncio.create_task(_maybe_send_progress())
 
             async with message.channel.typing():
@@ -14948,8 +14635,8 @@ async def on_message(message: discord.Message):
                     )
                     return
 
-                if used_provider == "groq" and len(ai_reply) > 3600:
-                    ai_reply = ai_reply[:3597] + "..."
+                if used_provider == "groq" and len(ai_reply) > 1900:
+                    ai_reply = ai_reply[:1897] + "..."
 
                 followup_labels = []
                 if ai_reply:
@@ -15451,7 +15138,7 @@ async def streaks(interaction: discord.Interaction, user: Optional[discord.Membe
     # 先 defer：渲染含頭貼的卡片圖可能超過 3 秒 interaction 時限（同 /level）
     await interaction.response.defer()
     _embed, card = await view.build_personal_card()
-    # Component V2：只發一張卡片圖 + 一顆不能按的提示按鈕
+    # Component V2：一張圖片 + 一顆不能按的提示按鈕（不加 Container）
     lview = ui.LayoutView()
     lview.add_item(
         ui.MediaGallery(
@@ -15461,8 +15148,9 @@ async def streaks(interaction: discord.Interaction, user: Optional[discord.Membe
     lview.add_item(
         ui.ActionRow(
             ui.Button(
-                label=_t(interaction, "Use /streaks leaderboard", "改用 /streaks leaderboard"),
+                label=_t(interaction, "Use /leaderboard streaks", "改用 /leaderboard streaks"),
                 style=discord.ButtonStyle.secondary,
+                custom_id="hint_lb_streaks",
                 disabled=True,
             )
         )
@@ -15531,7 +15219,7 @@ class LevelLeaderboardView(ui.LayoutView):
         btn.callback = self.on_toggle
         self.add_item(
             ui.MediaGallery(
-                discord.MediaGalleryItem(media="attachment://streaksboard.png", description="Level leaderboard")
+                discord.MediaGalleryItem(media="attachment://levelboard.png", description="Level leaderboard")
             )
         )
         self.add_item(ui.ActionRow(btn))
@@ -15595,7 +15283,7 @@ class LevelLeaderboardView(ui.LayoutView):
         col1, col2 = ("XP", "Level") if self.mode == "level" else ("67 Times", "Rank")
         return await render_board_leaderboard_card(
             self.guild, data, self.commander, cmd_rank,
-            title="Level Leaderboard", col1=col1, col2=col2,
+            title="Level Leaderboard", col1=col1, col2=col2, filename="levelboard.png",
         )
 
 
