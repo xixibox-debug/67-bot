@@ -2940,8 +2940,10 @@ def build_ai_reply_view_and_files(
                 first = False
                 if not piece:
                     continue
-                for i in range(0, len(piece), 1800):
-                    view.add_item(ui.TextDisplay(piece[i : i + 1800]))
+                # 🎯 自動分段：每個 TextDisplay 最多 4000 字（Discord 元件上限），
+                #    長回覆不會因為分段過小而被切
+                for i in range(0, len(piece), 4000):
+                    view.add_item(ui.TextDisplay(piece[i : i + 4000]))
 
         elif seg["type"] == "table" and table_i < max_tables:
             try:
@@ -3719,6 +3721,7 @@ async def _stream_once(
 
     parts, tools = [], {}
     got_progress = False
+    last_finish = None  # 🎯 串流結束原因：length = 被 max_tokens 截斷
     first_visible_at = None  # 🎯 第一個可見正文出現的秒數 = 思考時長
     it = stream.__aiter__()
     try:
@@ -3742,6 +3745,9 @@ async def _stream_once(
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta
+            _fr = getattr(chunk.choices[0], "finish_reason", None)
+            if _fr:
+                last_finish = _fr
 
             # 思考中 = 已在跑（不算進使用者可見正文）
             reasoning = getattr(delta, "reasoning_content", None)
@@ -3792,6 +3798,8 @@ async def _stream_once(
     # 去掉常見思考包（若正文被包進 content）
     content = re.sub(r"<think>[\s\S]*?</think>", "", content, flags=re.I)
     content = re.sub(r"<thinking>[\s\S]*?</thinking>", "", content, flags=re.I).strip()
+    if last_finish == "length":
+        logger.warning(f"[stream] 回覆被 max_tokens 截斷（visible ~{len(content)} chars）")
 
     calls = []
     for i, k in enumerate(sorted(tools)):
@@ -13606,7 +13614,7 @@ async def gemini_native_search_reply(
         "system_instruction": {"parts": [{"text": system or "You are 67+AI in Discord."}]},
         "contents": [{"role": "user", "parts": parts}],
         "tools": [{"google_search": {}}],
-        "generationConfig": {"temperature": 0.6, "maxOutputTokens": 800},
+        "generationConfig": {"temperature": 0.6, "maxOutputTokens": 4000},
     }
     try:
         async with aiohttp.ClientSession() as session:
@@ -15051,7 +15059,9 @@ async def on_message(message: discord.Message):
                                 message.guild,
                                 message.author,
                                 use_tools,
-                                max_tokens=2000,
+                                # Gemini 3 thinking token 計入 maxOutputTokens：2000 會被硬切，
+                                # 放寬到 8000 讓長回覆不再結尾被截斷
+                                max_tokens=8000,
                                 # 串流：第一個 chunk 最多等 45s（原非串流整體預算）
                                 first_token_timeout=45,
                                 # 不要再傳 enable_google_search；相容端點無效
