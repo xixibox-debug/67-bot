@@ -2356,7 +2356,8 @@ if os.getenv("NVIDIA_API_KEY"):
 
 
 # ---------- AI 安全與提及 ----------
-SAFE_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False)
+# 🎯 replied_user=False：bot 的回覆一律不帶提及（67+AI 進度等都不 ping 人）
+SAFE_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=False)
 
 class MentionResolver:
     """進模型前：把 Discord 提及轉成可讀文字，避免模型瞎猜"""
@@ -3709,6 +3710,11 @@ async def _stream_once(
         timeout=min(25.0, first_token_timeout),
     )
 
+    # 🎯 HTTP 200、串流已開 → 切到 Thinking（計時從這一刻開始；重連/換模型就重來）
+    if status_slot is not None and status_slot.get("phase") != "thinking":
+        status_slot["phase"] = "thinking"
+        status_slot["t0"] = time.monotonic()
+
     parts, tools = [], {}
     got_progress = False
     first_visible_at = None  # 🎯 第一個可見正文出現的秒數 = 思考時長
@@ -3881,10 +3887,17 @@ async def run_agent_completion(
                 if is_nv_family:
                     return await _stream_once(client, kw2, first_token_timeout, status_slot=status_slot)
                 _t0 = time.monotonic()
+                # 🎯 開始呼叫模型 → Thinking（計時從這一刻開始；換模型重來）
+                if status_slot is not None and status_slot.get("phase") != "thinking":
+                    status_slot["phase"] = "thinking"
+                    status_slot["t0"] = time.monotonic()
                 resp = await asyncio.wait_for(
                     client.chat.completions.create(**kw2), timeout=45
                 )
                 _think = time.monotonic() - _t0
+                # 🎯 回覆抵達（first token）→ Writing
+                if status_slot is not None:
+                    status_slot["phase"] = "writing"
                 msg = resp.choices[0].message
                 calls = [
                     {
