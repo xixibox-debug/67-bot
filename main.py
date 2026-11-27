@@ -7206,18 +7206,26 @@ class SixSevenBot(commands.Bot):
         now = datetime.datetime.now(tz).strftime("%H:%M")
         if now == self.last_announced_minute:
             return
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute("SELECT channel_id, message FROM announcements WHERE time = ?", (now,))
-        rows = cursor.fetchall()
-        conn.close()
+        # 🎯 走 db_connect（busy_timeout/WAL）+ try：locked 時跳過這一分鐘，不炸 loop
+        try:
+            conn = db_connect()
+            cursor = conn.cursor()
+            cursor.execute("SELECT channel_id, message FROM announcements WHERE time = ?", (now,))
+            rows = cursor.fetchall()
+            conn.close()
+        except Exception as e:
+            logger.warning(f"[TimeMsg] 讀取 announcements 失敗: {e}")
+            return
         if rows:
             self.last_announced_minute = now
             for cid, msg in rows:
-                channel = self.get_channel(int(cid)) or await self.fetch_channel(int(cid))
-                if channel and is_feature_enabled(channel.guild.id, "timemsg"):
-                    sent = await channel.send(msg)
-                    _cache_bot_message(sent, msg, source="time_message")
+                try:
+                    channel = self.get_channel(int(cid)) or await self.fetch_channel(int(cid))
+                    if channel and is_feature_enabled(channel.guild.id, "timemsg"):
+                        sent = await channel.send(msg)
+                        _cache_bot_message(sent, msg, source="time_message")
+                except Exception as e:
+                    logger.warning(f"[TimeMsg] 發送失敗 channel={cid}: {e}")
 
     @tasks.loop(minutes=5)
     async def update_server_stats_task(self):
@@ -14528,7 +14536,9 @@ async def on_message(message: discord.Message):
                         allowed_mentions=SAFE_MENTIONS,
                     )
                     # 🎯 串流進度：每 5 秒依 ai_status 即時更新那一則（Thinking/Writing 附經過時間）
-                    while progress_msg is not None:
+                    # 🎯 硬上限 15 分鐘：模型鬼打牆時秒數不會一直加（finally 仍會清掉這一則）
+                    _progress_deadline = time.monotonic() + 900
+                    while progress_msg is not None and time.monotonic() < _progress_deadline:
                         await asyncio.sleep(5)
                         phase = ai_status.get("phase")
                         el = time.monotonic() - ai_status.get("t0", time.monotonic())
@@ -15380,7 +15390,8 @@ async def on_message(message: discord.Message):
             except sqlite3.OperationalError as e:
                 if "locked" not in str(e).lower() or _attempt == 4:
                     raise
-                time.sleep(0.05 * (_attempt + 1))
+                # 🎯 async 路徑：不阻塞事件迴圈（heartbeat 不會被拖住）
+                await asyncio.sleep(0.05 * (_attempt + 1))
         schedule_progress_sync()
 
         if new_lvl > lvl:
