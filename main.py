@@ -190,17 +190,23 @@ def turso_execute(sql: str, args=None):
     if client is None:
         return None
     args = args if args is not None else []
-    # 🎯 KeyError('result') 比照 turso_query：3 次重試 + 遞增退避
+    # 🎯 KeyError('result') 比照 turso_query：3 次重試 + 遞增退避，
+    #    失敗不 raise，避免寫入路徑被偶發 KeyError 拖垮 caller。
     for attempt in range(3):
         try:
             with _turso_io_lock:
                 rr = client.execute(sql, args)
             return rr
-        except KeyError:
+        except KeyError as e:
             if attempt < 2:
                 time.sleep(0.15 + 0.35 * attempt)
                 continue
-            raise
+            key = sql.strip()[:60]
+            now = time.monotonic()
+            if now - _turso_err_last_log.get(key, 0) > 300:
+                _turso_err_last_log[key] = now
+                logger.warning(f"[Turso] execute KeyError {e!r} sql={sql[:80]!r}")
+            return None
 
 def _turso_select_rows(sql: str, args=None):
     """
@@ -10564,7 +10570,7 @@ async def render_streaks_card(target, guild, cur_streak, msgs_today, msgs_needed
     return discord.File(buf, filename="streaks.png")
 
 
-async def render_board_leaderboard_card(guild, rows, commander, commander_rank, title="Streaks Leaderboard", col1="Streaks", col2="Top", filename="streaksboard.png") -> discord.File:
+async def render_board_leaderboard_card(guild, rows, commander, commander_rank, title="Streaks Leaderboard", col1="Streaks", col2="Top") -> discord.File:
     """大榜單卡（/leaderboard streaks、/leaderboard level）：四層合成 — BG → Upper → Content（標題/表格/footer）→ 67 浮水印。
     rows = [(name, val1, val2), ...] 最多 10 筆（已解析顯示名稱）。畫布 1500×1800，BG 自動壓縮到此尺寸。"""
     from PIL import Image, ImageDraw
@@ -10769,7 +10775,7 @@ async def render_board_leaderboard_card(guild, rows, commander, commander_rank, 
     buf = _io.BytesIO()
     img.save(buf, format="PNG")
     buf.seek(0)
-    return discord.File(buf, filename=filename)
+    return discord.File(buf, filename="streaksboard.png")
 
 
 # 🛠️ 修正點：完全遵循圖 6 藍圖重製的 /level 面板，無任何自創欄位或隱藏修改
@@ -10855,7 +10861,7 @@ async def level(interaction: discord.Interaction, user: Optional[discord.Member]
     card = await render_level_card(
         target, interaction.guild, lvl, xp, xp_needed, level_rank, count_67, count_67_rank,
     )
-    # Component V2：一張圖片 + 一顆不能按的提示按鈕（不加 Container，同 /streaks）
+    # Component V2：只發一張卡片圖 + 一顆不能按的提示按鈕（同 /streaks）
     lview = ui.LayoutView()
     lview.add_item(
         ui.MediaGallery(
@@ -10867,7 +10873,6 @@ async def level(interaction: discord.Interaction, user: Optional[discord.Member]
             ui.Button(
                 label=_t(interaction, "Use /leaderboard level", "改用 /leaderboard level"),
                 style=discord.ButtonStyle.secondary,
-                custom_id="hint_lb_level",
                 disabled=True,
             )
         )
@@ -15452,7 +15457,7 @@ async def streaks(interaction: discord.Interaction, user: Optional[discord.Membe
     # 先 defer：渲染含頭貼的卡片圖可能超過 3 秒 interaction 時限（同 /level）
     await interaction.response.defer()
     _embed, card = await view.build_personal_card()
-    # Component V2：一張圖片 + 一顆不能按的提示按鈕（不加 Container）
+    # Component V2：只發一張卡片圖 + 一顆不能按的提示按鈕
     lview = ui.LayoutView()
     lview.add_item(
         ui.MediaGallery(
@@ -15462,9 +15467,8 @@ async def streaks(interaction: discord.Interaction, user: Optional[discord.Membe
     lview.add_item(
         ui.ActionRow(
             ui.Button(
-                label=_t(interaction, "Use /leaderboard streaks", "改用 /leaderboard streaks"),
+                label=_t(interaction, "Use /streaks leaderboard", "改用 /streaks leaderboard"),
                 style=discord.ButtonStyle.secondary,
-                custom_id="hint_lb_streaks",
                 disabled=True,
             )
         )
@@ -15533,7 +15537,7 @@ class LevelLeaderboardView(ui.LayoutView):
         btn.callback = self.on_toggle
         self.add_item(
             ui.MediaGallery(
-                discord.MediaGalleryItem(media="attachment://levelboard.png", description="Level leaderboard")
+                discord.MediaGalleryItem(media="attachment://streaksboard.png", description="Level leaderboard")
             )
         )
         self.add_item(ui.ActionRow(btn))
@@ -15597,7 +15601,7 @@ class LevelLeaderboardView(ui.LayoutView):
         col1, col2 = ("XP", "Level") if self.mode == "level" else ("67 Times", "Rank")
         return await render_board_leaderboard_card(
             self.guild, data, self.commander, cmd_rank,
-            title="Level Leaderboard", col1=col1, col2=col2, filename="levelboard.png",
+            title="Level Leaderboard", col1=col1, col2=col2,
         )
 
 
