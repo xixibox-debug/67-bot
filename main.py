@@ -3830,7 +3830,8 @@ async def run_agent_completion(
 ):
     """
     回傳 (ai_reply_text, embeds_list, views_list, think_secs)
-    NVIDIA 系模型走串流，first_token_timeout 秒內沒出正文/工具呼叫就丟 TimeoutError。
+    NVIDIA 系與 Gemini（OpenAI 相容端點，支援 stream=True）走串流，
+    first_token_timeout 秒內沒出正文/工具呼叫就丟 TimeoutError。
     channel：供 ask_user 發送確認問題（訊息頻道）。
     status_slot：串流即時狀態 dict（phase/tool/chars），供進度訊息輪詢顯示。
     """
@@ -3849,6 +3850,8 @@ async def run_agent_completion(
 
     m = (model or "").lower()
     is_nv_family = any(k in m for k in _NV_FAMILY_KEYS)
+    # 🎯 Gemini 走 Google OpenAI 相容端點，官方支援 stream=True（底層 streamGenerateContent）
+    use_stream = is_nv_family or m.startswith("gemini")
 
     # 關閉思考的參數：被模型拒絕（400/422）就依序降級重試
     variants = [{}]
@@ -3884,7 +3887,7 @@ async def run_agent_completion(
                 merged.update(extra)
                 kw2["extra_body"] = merged
             try:
-                if is_nv_family:
+                if use_stream:
                     return await _stream_once(client, kw2, first_token_timeout, status_slot=status_slot)
                 _t0 = time.monotonic()
                 # 🎯 開始呼叫模型 → Thinking（計時從這一刻開始；換模型重來）
@@ -15037,6 +15040,8 @@ async def on_message(message: discord.Message):
                                 message.author,
                                 use_tools,
                                 max_tokens=2000,
+                                # 串流：第一個 chunk 最多等 45s（原非串流整體預算）
+                                first_token_timeout=45,
                                 # 不要再傳 enable_google_search；相容端點無效
                                 channel=message.channel,
                                 status_slot=ai_status,
