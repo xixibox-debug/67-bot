@@ -3857,6 +3857,7 @@ async def run_agent_completion(
     first_token_timeout: float = 20.0,
     channel=None,
     status_slot: dict | None = None,
+    reasoning_effort: str | None = None,
 ):
     """
     回傳 (ai_reply_text, embeds_list, views_list, think_secs)
@@ -3864,6 +3865,8 @@ async def run_agent_completion(
     first_token_timeout 秒內沒出正文/工具呼叫就丟 TimeoutError。
     channel：供 ask_user 發送確認問題（訊息頻道）。
     status_slot：串流即時狀態 dict（phase/tool/chars），供進度訊息輪詢顯示。
+    reasoning_effort：'low'/'high' 等——給確定要吃思考的模型（例：Gemini Flash-Lite）开到最高；
+                     模型不接受就照 fallback 降級。
     """
     if max_tokens is None:
         max_tokens = 2000
@@ -3885,7 +3888,13 @@ async def run_agent_completion(
 
     # 關閉思考的參數：被模型拒絕（400/422）就依序降級重試
     variants = [{}]
-    if is_nv_family:
+    if reasoning_effort:
+        # 🎯 指定思考強度（Flash-Lite 開最高）：先用它，被拒絕就退回無 extra
+        variants = [
+            {"reasoning_effort": reasoning_effort},
+            {},
+        ]
+    elif is_nv_family:
         # m 已是 (model or "").lower()
         if "mistral-large-4" in m:
             # 官方最低用 low，不要 none；拒絕就退回無 extra
@@ -15352,6 +15361,8 @@ async def on_message(message: discord.Message):
                                 max_tokens=8000,
                                 # 串流：第一個 chunk 最多等 60s（Gemini 開流偏慢）
                                 first_token_timeout=60,
+                                # 🎯 Flash-Lite：reasoning 開到最高（模型不接受就自動降級）
+                                reasoning_effort="high" if "-lite" in model_name.lower() else None,
                                 # 不要再傳 enable_google_search；相容端點無效
                                 channel=message.channel,
                                 status_slot=ai_status,
