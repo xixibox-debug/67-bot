@@ -2365,8 +2365,8 @@ if os.getenv("NVIDIA_API_KEY"):
 
 
 # ---------- AI 安全與提及 ----------
-# 🎯 replied_user=False：bot 的回覆一律不帶提及（67+AI 進度等都不 ping 人）
-SAFE_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=False)
+# 🎯 正式回覆帶提及（replied_user 預設 True）；只有 67+AI 進度那則另外帶 mention_author=False
+SAFE_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False)
 
 class MentionResolver:
     """進模型前：把 Discord 提及轉成可讀文字，避免模型瞎猜"""
