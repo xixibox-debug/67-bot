@@ -11242,6 +11242,12 @@ class LevelBoardView(ui.View):
         **{"zh-TW": "查看某人的等級", "zh-CN": "查看某人的等級"},
     ),
 )
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "The user to view",
+        **{"zh-TW": "要被看的使用者", "zh-CN": "要被看的使用者"},
+    )
+)
 async def level(interaction: discord.Interaction, user: Optional[discord.Member] = None):
     target = user or interaction.user
     gid = str(interaction.guild_id)
@@ -15867,6 +15873,12 @@ class StreaksBoardView(ui.View):
         "Check someone's current streaks",
         **{"zh-TW": "查看某人的連擊天數", "zh-CN": "查看某人的連擊天數"},
     ),
+)
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "The user to view",
+        **{"zh-TW": "要被看的使用者", "zh-CN": "要被看的使用者"},
+    )
 )
 async def streaks(interaction: discord.Interaction, user: Optional[discord.Member] = None):
     target = user or interaction.user
