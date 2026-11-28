@@ -369,6 +369,12 @@ def turso_ensure_schema():
             user_id TEXT,
             PRIMARY KEY (guild_id, channel_id, thread_id, date, user_id)
         )""",
+        """CREATE TABLE IF NOT EXISTS announcements_sent (
+            ann_id INTEGER,
+            date TEXT,
+            message_id TEXT DEFAULT '',
+            PRIMARY KEY (ann_id, date)
+        )""",
     ]
     try:
         for s in stmts:
@@ -381,6 +387,7 @@ def turso_ensure_schema():
             "ALTER TABLE auto_reactions ADD COLUMN position INTEGER DEFAULT 0",
             "ALTER TABLE paid_features ADD COLUMN expires_at INTEGER DEFAULT 0",
             "ALTER TABLE coin_prices ADD COLUMN balance INTEGER DEFAULT 0",
+            "ALTER TABLE announcements ADD COLUMN tz INTEGER DEFAULT 0",
         ):
             try:
                 turso_execute(_alter)
@@ -4379,6 +4386,14 @@ def init_db():
     ensure_column(cursor, "levelup", "reply_mode", "INTEGER DEFAULT 0")  # 🎯 0=發到頻道, 1=在該訊息下回覆
     ensure_column(cursor, "levelup", "admin_xp_per_level", "INTEGER DEFAULT 500")  # 🎯 管理員優待：每等固定要多少 XP
     cursor.execute("CREATE TABLE IF NOT EXISTS announcements (id INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT, message TEXT, channel_id TEXT)")
+    # 🎯 官網每條排程存 UTC time + tz 偏移（tz 只用於顯示/來回同步不被丟）
+    ensure_column(cursor, "announcements", "tz", "INTEGER DEFAULT 0")
+    # 🎯 每日已發標記：補發判斷用（ann_id + date）
+    cursor.execute(
+        "CREATE TABLE IF NOT EXISTS announcements_sent ("
+        "ann_id INTEGER, date TEXT, message_id TEXT DEFAULT '', "
+        "PRIMARY KEY (ann_id, date))"
+    )
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS levels (
             guild_id TEXT,
@@ -6147,10 +6162,15 @@ def apply_dashboard_sync(sync: dict):
                 t = str(it.get("time") or "").strip()[:5]
                 cid = str(it.get("channel_id") or "").strip()
                 msg = str(it.get("message") or "").strip()
+                try:
+                    tz = int(float(it.get("tz") or 0))
+                except Exception:
+                    tz = 0
                 if t and cid and msg:
+                    # time 官網已轉 UTC；tz 一併存，Turso 來回不被丟
                     cur.execute(
-                        "INSERT INTO announcements (time, message, channel_id) VALUES (?, ?, ?)",
-                        (t, msg, cid),
+                        "INSERT INTO announcements (time, message, channel_id, tz) VALUES (?, ?, ?, ?)",
+                        (t, msg, cid, tz),
                     )
         conn.commit()
         conn.close()
@@ -7206,19 +7226,131 @@ class SixSevenBot(commands.Bot):
         except Exception as e:
             logger.warning(f"[status heartbeat] {e}")
             
+    @staticmethod
+    def _tm_mark_sent(ann_id: int, date_str: str, message_id=None) -> None:
+        """每日已發標記（ann_id + date）。補發與即時路徑都寫這張表。"""
+        try:
+            conn = db_connect()
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT OR REPLACE INTO announcements_sent (ann_id, date, message_id) VALUES (?, ?, ?)",
+                (int(ann_id), date_str, str(message_id) if message_id else ""),
+            )
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            logger.warning(f"[TimeMsg] 標記已發失敗 ann={ann_id}: {e}")
+
+    async def _tm_deleted_in_audit(self, guild, channel, due_utc, window_sec: int = 1800) -> bool:
+        """audit log：這個頻道裡 bot 的訊息在排程時間前後被刪過 → 視為已經發過（不補發）。
+        需要 View Audit Log 權限；沒有就回 False（只靠每日已發標記判斷）。"""
+        try:
+            me = guild.me
+            if me is None or not me.guild_permissions.view_audit_log:
+                return False
+            lo = due_utc - datetime.timedelta(seconds=window_sec)
+            hi = due_utc + datetime.timedelta(seconds=window_sec)
+            async for entry in guild.audit_logs(
+                limit=200, action=discord.AuditLogAction.message_delete
+            ):
+                if entry.created_at < lo:
+                    break  # 由新到舊：早於視窗就可以停
+                if entry.created_at > hi:
+                    continue
+                if entry.target_id != bot.user.id:
+                    continue  # 只關心「我們（bot）的訊息被刪」
+                ch = None
+                try:
+                    ch = (getattr(entry, "extra", None) or {}).get("channel")
+                except Exception:
+                    ch = None
+                ch_id = getattr(ch, "id", None)
+                if ch_id is None and isinstance(ch, dict):
+                    ch_id = ch.get("id")
+                if ch_id is None or int(ch_id) == channel.id:
+                    return True
+        except Exception as e:
+            logger.debug(f"[TimeMsg] audit log 檢查略過: {e}")
+        return False
+
+    async def _backfill_time_messages(self):
+        """補發：今天已到點、沒發過（audit log 也沒被刪）的排程。開機後第一次 tick 就會跑。"""
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        today = now_utc.strftime("%Y-%m-%d")
+        now_hm = now_utc.strftime("%H:%M")
+        try:
+            conn = db_connect()
+            cur = conn.cursor()
+            cur.execute("SELECT id, time, message, channel_id, tz FROM announcements")
+            rows = cur.fetchall()
+            conn.close()
+        except Exception as e:
+            logger.warning(f"[TimeMsg] 補發讀取失敗: {e}")
+            return
+        for ann_id, t, msg, cid, _tz in rows:
+            t = (t or "").strip()
+            if not t or t == now_hm:
+                continue  # 這一分鐘交給即時路徑
+            try:
+                due_utc = datetime.datetime.strptime(
+                    f"{today} {t}", "%Y-%m-%d %H:%M"
+                ).replace(tzinfo=datetime.timezone.utc)
+            except Exception:
+                continue
+            if due_utc > now_utc:
+                continue  # 還沒到點
+            conn = db_connect()
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT 1 FROM announcements_sent WHERE ann_id = ? AND date = ?",
+                (int(ann_id), today),
+            )
+            already = cur.fetchone() is not None
+            conn.close()
+            if already:
+                continue  # 今天已發過
+            try:
+                channel = self.get_channel(int(cid)) or await self.fetch_channel(int(cid))
+            except Exception:
+                continue
+            if channel is None:
+                continue
+            guild = getattr(channel, "guild", None)
+            if guild is None:
+                continue
+            # audit log：被刪過 = 發過了 → 只標記，不補發
+            if await self._tm_deleted_in_audit(guild, channel, due_utc):
+                self._tm_mark_sent(ann_id, today)
+                logger.info(f"[TimeMsg] ann {ann_id} 曾被刪（audit log），標記已發不補發")
+                continue
+            try:
+                if is_feature_enabled(guild.id, "timemsg"):
+                    sent = await channel.send(msg)
+                    self._tm_mark_sent(ann_id, today, sent.id)
+                    _cache_bot_message(sent, msg, source="time_message")
+                    logger.info(f"[TimeMsg] 補發 ann {ann_id} → <#{cid}>")
+            except Exception as e:
+                logger.warning(f"[TimeMsg] 補發失敗 ann={ann_id}: {e}")
+
     @tasks.loop(seconds=60)
     async def check_time_announcements(self):
         await self.wait_until_ready()
-        # Time Message 暫用 UTC（尚未接 per-guild 時區）
+        # 補發先跑：今天已到點但沒發的排程（每 tick 都檢查，成本只有幾次小查詢）
+        await self._backfill_time_messages()
+        # Time Message：官網/bot 都存 UTC，所以比對 UTC 時鐘即為每條排程自己的時區
         tz = datetime.timezone(datetime.timedelta(hours=0))
-        now = datetime.datetime.now(tz).strftime("%H:%M")
+        _now_dt = datetime.datetime.now(tz)
+        today = _now_dt.strftime("%Y-%m-%d")
+        now = _now_dt.strftime("%H:%M")
         if now == self.last_announced_minute:
             return
         # 🎯 走 db_connect（busy_timeout/WAL）+ try：locked 時跳過這一分鐘，不炸 loop
         try:
             conn = db_connect()
             cursor = conn.cursor()
-            cursor.execute("SELECT channel_id, message FROM announcements WHERE time = ?", (now,))
+            cursor.execute(
+                "SELECT id, channel_id, message FROM announcements WHERE time = ?", (now,)
+            )
             rows = cursor.fetchall()
             conn.close()
         except Exception as e:
@@ -7226,12 +7358,13 @@ class SixSevenBot(commands.Bot):
             return
         if rows:
             self.last_announced_minute = now
-            for cid, msg in rows:
+            for ann_id, cid, msg in rows:
                 try:
                     channel = self.get_channel(int(cid)) or await self.fetch_channel(int(cid))
                     if channel and is_feature_enabled(channel.guild.id, "timemsg"):
                         sent = await channel.send(msg)
                         _cache_bot_message(sent, msg, source="time_message")
+                        self._tm_mark_sent(ann_id, today, sent.id)
                 except Exception as e:
                     logger.warning(f"[TimeMsg] 發送失敗 channel={cid}: {e}")
 
@@ -8045,6 +8178,23 @@ TIME_MESSAGE_TIMEZONES = [
 ]
 
 
+def _utc_hhmm_to_local(hhmm: str, offset_hours: int) -> str | None:
+    """UTC HH:MM → 該時區的本地 HH:MM（編輯排程時顯示用）。"""
+    try:
+        parts = (hhmm or "").strip().split(":")
+        if len(parts) != 2:
+            return None
+        h, m = int(parts[0]), int(parts[1])
+        if not (0 <= h <= 23 and 0 <= m <= 59):
+            return None
+        utc_dt = datetime.datetime(2000, 1, 1, h, m, tzinfo=datetime.timezone.utc)
+        return utc_dt.astimezone(
+            datetime.timezone(datetime.timedelta(hours=offset_hours))
+        ).strftime("%H:%M")
+    except Exception:
+        return None
+
+
 def _local_hhmm_to_utc(hhmm: str, offset_hours: int) -> str | None:
     try:
         parts = hhmm.strip().split(":")
@@ -8172,16 +8322,16 @@ class AnnouncementModal(ui.Modal, title="Add Time Message"):
         cursor = conn.cursor()
         if self.edit_id is not None:
             cursor.execute(
-                "UPDATE announcements SET time = ?, message = ?, channel_id = ? WHERE id = ?",
-                (utc_time, text, str(channel_id), self.edit_id),
+                "UPDATE announcements SET time = ?, message = ?, channel_id = ?, tz = ? WHERE id = ?",
+                (utc_time, text, str(channel_id), offset, self.edit_id),
             )
             done_msg = (
                 f"✏️ Updated **{raw_time}** ({tz_label}) = **{utc_time} UTC** → <#{channel_id}>"
             )
         else:
             cursor.execute(
-                "INSERT INTO announcements (time, message, channel_id) VALUES (?, ?, ?)",
-                (utc_time, text, str(channel_id)),
+                "INSERT INTO announcements (time, message, channel_id, tz) VALUES (?, ?, ?, ?)",
+                (utc_time, text, str(channel_id), offset),
             )
             done_msg = (
                 f"⏰ Scheduled **{raw_time}** ({tz_label}) = **{utc_time} UTC** → <#{channel_id}>"
@@ -8211,7 +8361,7 @@ class TimeMessageActionView(ui.View):
         conn = sqlite3.connect(DB_PATH)
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT time, message, channel_id FROM announcements WHERE id = ?",
+            "SELECT time, message, channel_id, tz FROM announcements WHERE id = ?",
             (self.row_id,),
         )
         row = cursor.fetchone()
@@ -8220,14 +8370,14 @@ class TimeMessageActionView(ui.View):
             return await interaction.response.send_message(
                 "❌ This schedule no longer exists.", ephemeral=True
             )
-        t_time, msg, cid = row
+        t_time, msg, cid, tz_offset = row
         await interaction.response.send_modal(
             AnnouncementModal(
                 self.parent,
                 edit_id=self.row_id,
                 channel_id=int(cid),
-                tz_offset=0,  # stored as UTC; user can change timezone on edit
-                hhmm=t_time or "",
+                tz_offset=int(tz_offset or 0),  # time 存 UTC，tz 只是偏移標記
+                hhmm=_utc_hhmm_to_local(t_time or "", int(tz_offset or 0)) or t_time or "",
                 content=msg or "",
             )
         )
@@ -8337,7 +8487,7 @@ class TimeMessageConfigView(ui.View):
         else:
             conn = sqlite3.connect(DB_PATH)
             cursor = conn.cursor()
-            cursor.execute("SELECT time, message, channel_id FROM announcements")
+            cursor.execute("SELECT time, message, channel_id, tz FROM announcements")
             all_rows = cursor.fetchall()
             conn.close()
             lines = []
