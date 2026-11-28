@@ -3949,10 +3949,8 @@ async def run_agent_completion(
                 if extra and status in (400, 422):
                     last_err = e
                     continue
-                if extra and isinstance(e, (TimeoutError, asyncio.TimeoutError)):
-                    last_err = e
-                    logger.warning(f"NV variant timeout, try next: {e}")
-                    continue
+                # 🎯 逾時就是逾時：不再耗一個 variant 的重試，直接拋出去換下一台模型
+                #    （NIM 系列照原本順序 mistral→minimax→nemotron 往下掉，不跳陣營）
                 raise
         raise last_err
 
@@ -15245,7 +15243,8 @@ async def on_message(message: discord.Message):
                     nvidia_models = [m for m in nvidia_models if not (m in seen or seen.add(m))]
 
                     # 大型推理模型較慢；輕量維持短逾時
-                    nv_deadline = time.monotonic() + 90
+                    # 🎯 總預算放到 180：讓每台模型都照順序輪到（不再被預算用完直接進下一防線）
+                    nv_deadline = time.monotonic() + 180
                     for model_name in nvidia_models:
                         if (
                             _is_cn_sensitive_model(model_name)
@@ -15283,9 +15282,9 @@ async def on_message(message: discord.Message):
                                 logger.info(f"✨ NVIDIA ({model_name}) 成功")
                                 used_provider = "nvidia"
                                 break
-                        except asyncio.TimeoutError:
+                        except (TimeoutError, asyncio.TimeoutError):
                             logger.warning(
-                                f"⏱️ NVIDIA ({model_name}) 逾時（{per_model_timeout}s），換下一個"
+                                f"⏱️ NVIDIA ({model_name}) 逾時（{per_model_timeout}s），照順序換下一個"
                             )
                         except Exception as nv_err:
                             logger.warning(f"⚠️ NVIDIA ({model_name}) 失敗: {nv_err!r}")
