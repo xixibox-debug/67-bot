@@ -10563,10 +10563,10 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
     CARD = (51, 51, 51)
 
     def _default_bg(w: int, h: int):
-        """預設背景：暗紅 → 近黑 對角漸層（對應 Default BG.png，低解析繪製再放大求平滑）。"""
+        """預設背景：暗紅對角漸層（對應 level_bg.png，低解析繪製再放大求平滑）。"""
         small = Image.new("RGB", (64, 32))
         px = small.load()
-        tl, br = (46, 8, 9), (3, 1, 2)
+        tl, br = (66, 26, 26), (26, 26, 26)  # 與新預設背景圖同色（左上 → 右下）
         for yy in range(32):
             for xx in range(64):
                 t = (xx / 63 + yy / 31) / 2
@@ -10772,10 +10772,10 @@ async def render_streaks_card(target, guild, cur_streak, msgs_today, msgs_needed
     CARD = (0, 0, 0)
 
     def _default_bg(w: int, h: int):
-        """預設背景：暗紅 → 近黑 對角漸層（同 /level，低解析繪製再放大求平滑）。"""
+        """預設背景：暗紅對角漸層（同 /level，低解析繪製再放大求平滑）。"""
         small = Image.new("RGB", (64, 32))
         px = small.load()
-        tl, br = (46, 8, 9), (3, 1, 2)
+        tl, br = (66, 26, 26), (26, 26, 26)  # 與新預設背景圖同色（左上 → 右下）
         for yy in range(32):
             for xx in range(64):
                 t = (xx / 63 + yy / 31) / 2
@@ -10977,10 +10977,10 @@ async def render_board_leaderboard_card(guild, rows, commander, commander_rank, 
     WHITE = (255, 255, 255)
 
     def _default_bg(w: int, h: int):
-        """預設背景：暗紅 → 近黑 對角漸層（同其他卡）。"""
+        """預設背景：暗紅對角漸層（對應 streaksboard_bg.png）。"""
         small = Image.new("RGB", (64, 32))
         px = small.load()
-        tl, br = (46, 8, 9), (3, 1, 2)
+        tl, br = (66, 26, 26), (26, 26, 26)  # 與新預設背景圖同色（左上 → 右下）
         for yy in range(32):
             for xx in range(64):
                 t = (xx / 63 + yy / 31) / 2
