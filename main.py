@@ -129,6 +129,9 @@ TURSO_SETTINGS_TABLES = (
 # （例：mutes 本地第 4 欄 delete_message，Turso 端對應的是 auto_mute_rule_meta side table）
 _TURSO_SETTINGS_SYNC_COLS = {
     "mutes": ("guild_id", "banned_word", "duration_str"),
+    # 主機舊 DB 可能殘留 Turso 沒有的欄位（例：last_sent_date）→ 整表 SELECT 失敗被跳過，
+    # 只同步兩邊都有的欄位，Time Message 同步才不會整張壞掉
+    "announcements": ("id", "time", "message", "channel_id", "tz"),
 }
 
 # 高頻進度表（定時同步）
@@ -3718,10 +3721,14 @@ async def _stream_once(
     loop = asyncio.get_running_loop()
     start = loop.time()
 
-    stream = await asyncio.wait_for(
-        client.chat.completions.create(stream=True, **kwargs),
-        timeout=min(25.0, first_token_timeout),
-    )
+    _open_timeout = min(40.0, first_token_timeout)
+    try:
+        stream = await asyncio.wait_for(
+            client.chat.completions.create(stream=True, **kwargs),
+            timeout=_open_timeout,
+        )
+    except (TimeoutError, asyncio.TimeoutError):
+        raise TimeoutError(f"開流逾時（{_open_timeout:.0f}s 沒連上模型）")
 
     # 🎯 HTTP 200、串流已開 → 切到 Thinking（計時從這一刻開始；重連/換模型就重來）
     if status_slot is not None and status_slot.get("phase") != "thinking":
@@ -3750,6 +3757,10 @@ async def _stream_once(
                 chunk = await asyncio.wait_for(it.__anext__(), timeout=limit)
             except StopAsyncIteration:
                 break
+            except (TimeoutError, asyncio.TimeoutError):
+                raise TimeoutError(
+                    f"串流無回應逾時（{limit:.0f}s 沒收到新片段）"
+                )
 
             if not chunk.choices:
                 continue
@@ -3913,9 +3924,12 @@ async def run_agent_completion(
                 if status_slot is not None and status_slot.get("phase") != "thinking":
                     status_slot["phase"] = "thinking"
                     status_slot["t0"] = time.monotonic()
-                resp = await asyncio.wait_for(
-                    client.chat.completions.create(**kw2), timeout=45
-                )
+                try:
+                    resp = await asyncio.wait_for(
+                        client.chat.completions.create(**kw2), timeout=45
+                    )
+                except (TimeoutError, asyncio.TimeoutError):
+                    raise TimeoutError("非串流請求逾時（45s 沒回應）")
                 _think = time.monotonic() - _t0
                 # 🎯 回覆抵達（first token）→ Writing
                 if status_slot is not None:
@@ -15274,15 +15288,16 @@ async def on_message(message: discord.Message):
                                 f"⏱️ NVIDIA ({model_name}) 逾時（{per_model_timeout}s），換下一個"
                             )
                         except Exception as nv_err:
-                            logger.warning(f"⚠️ NVIDIA ({model_name}) 失敗: {nv_err}")
+                            logger.warning(f"⚠️ NVIDIA ({model_name}) 失敗: {nv_err!r}")
 
                 # ───【Gemini】───
                 if os.getenv("GEMINI_API_KEY") and not ai_reply:
+                    # 🎯 順序：快且確認可用的先試（2.5-flash 實測最穩），新的 3.x 放後面；
+                    #    gemini-3-flash 已 404（模型不存在）→ 移除，不要每次卡一次 404
                     gemini_models = [
+                        "gemini-2.5-flash",
                         "gemini-3.8-flash",
                         "gemini-3.6-flash",
-                        "gemini-3-flash",
-                        "gemini-2.5-flash",
                         "gemini-3.5-flash-lite",
                         "gemini-3.1-flash-lite",
                     ]
@@ -15336,8 +15351,8 @@ async def on_message(message: discord.Message):
                                 # Gemini 3 thinking token 計入 maxOutputTokens：2000 會被硬切，
                                 # 放寬到 8000 讓長回覆不再結尾被截斷
                                 max_tokens=8000,
-                                # 串流：第一個 chunk 最多等 45s（原非串流整體預算）
-                                first_token_timeout=45,
+                                # 串流：第一個 chunk 最多等 60s（Gemini 開流偏慢）
+                                first_token_timeout=60,
                                 # 不要再傳 enable_google_search；相容端點無效
                                 channel=message.channel,
                                 status_slot=ai_status,
@@ -15358,7 +15373,7 @@ async def on_message(message: discord.Message):
                                 break
                         except Exception as gemini_err:
                             logger.warning(
-                                f"⚠️ Gemini ({model_name}) 失敗: {gemini_err}"
+                                f"⚠️ Gemini ({model_name}) 失敗: {gemini_err!r}"
                             )
 
                 # ───【Agent 失敗 → NVIDIA 輕量】───
@@ -15403,7 +15418,7 @@ async def on_message(message: discord.Message):
                         except asyncio.TimeoutError:
                             logger.warning(f"⏱️ NVIDIA fallback ({model_name}) 逾時，換下一個")
                         except Exception as nv_err:
-                            logger.warning(f"⚠️ NVIDIA fallback 失敗: {nv_err}")
+                            logger.warning(f"⚠️ NVIDIA fallback 失敗: {nv_err!r}")
 
                 # ───【Groq】───
                 if not ai_reply:
