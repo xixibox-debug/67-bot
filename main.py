@@ -388,6 +388,8 @@ def turso_ensure_schema():
             "ALTER TABLE paid_features ADD COLUMN expires_at INTEGER DEFAULT 0",
             "ALTER TABLE coin_prices ADD COLUMN balance INTEGER DEFAULT 0",
             "ALTER TABLE announcements ADD COLUMN tz INTEGER DEFAULT 0",
+            # 🎯 官網（site/functions/_lib/turso.js）用的欄名，保持一致才能收到後台的大榜單背景
+            "ALTER TABLE guild_bot_profile ADD COLUMN level_board_bg_url TEXT DEFAULT ''",
         ):
             try:
                 turso_execute(_alter)
@@ -1571,7 +1573,7 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
             "enabled, updated_at, updated_by, COALESCE(ai_persona, ''), "
             "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), "
-            "COALESCE(level_accent, ''), COALESCE(board_bg_url, '') "
+            "COALESCE(level_accent, ''), COALESCE(level_board_bg_url, '') "
             "FROM guild_bot_profile WHERE guild_id = ?",
             (gid,),
         )
@@ -1585,7 +1587,7 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
             INSERT INTO guild_bot_profile (
                 guild_id, nick, bio, font_id, effect_id, colors_json,
                 enabled, updated_at, updated_by, ai_persona,
-                level_bg_url, level_watermark, level_accent, board_bg_url
+                level_bg_url, level_watermark, level_accent, level_board_bg_url
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id) DO UPDATE SET
                 nick = excluded.nick,
@@ -1600,7 +1602,7 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
                 level_bg_url = excluded.level_bg_url,
                 level_watermark = excluded.level_watermark,
                 level_accent = excluded.level_accent,
-                board_bg_url = excluded.board_bg_url
+                level_board_bg_url = excluded.level_board_bg_url
             """,
             (
                 str(row[0]),
@@ -1645,7 +1647,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
             "enabled, updated_at, updated_by, COALESCE(ai_persona, ''), "
             "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), "
-            "COALESCE(level_accent, ''), COALESCE(board_bg_url, '') "
+            "COALESCE(level_accent, ''), COALESCE(level_board_bg_url, '') "
             "FROM guild_bot_profile"
         )
         remote = {}
@@ -1666,7 +1668,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     "level_bg_url": (r["level_bg_url"] if "level_bg_url" in r.keys() else "") or "",
                     "level_watermark": 0 if (r["level_watermark"] if "level_watermark" in r.keys() else 1) is not None and int(r["level_watermark"] if "level_watermark" in r.keys() else 1) == 0 else 1,
                     "level_accent": ((r["level_accent"] if "level_accent" in r.keys() else "") or "")[:7],
-                    "board_bg_url": (r["board_bg_url"] if "board_bg_url" in r.keys() else "") or "",
+                    "level_board_bg_url": (r["level_board_bg_url"] if "level_board_bg_url" in r.keys() else "") or "",
                 }
             else:
                 gid = str(r[0])
@@ -1683,11 +1685,11 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     "level_bg_url": ((r[10] or "") if len(r) > 10 else "")[:500],
                     "level_watermark": 0 if len(r) > 11 and r[11] is not None and int(r[11]) == 0 else 1,
                     "level_accent": ((r[12] or "") if len(r) > 12 else "")[:7],
-                    "board_bg_url": ((r[13] or "") if len(r) > 13 else "")[:500],
+                    "level_board_bg_url": ((r[13] or "") if len(r) > 13 else "")[:500],
                 }
             remote[gid]["ai_persona"] = (remote[gid].get("ai_persona") or "")[:500]
             remote[gid]["level_bg_url"] = (remote[gid].get("level_bg_url") or "")[:500]
-            remote[gid]["board_bg_url"] = (remote[gid].get("board_bg_url") or "")[:500]
+            remote[gid]["level_board_bg_url"] = (remote[gid].get("level_board_bg_url") or "")[:500]
             remote[gid]["level_accent"] = (remote[gid].get("level_accent") or "")[:7]
 
         conn = db_connect()
@@ -1696,7 +1698,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
             "enabled, updated_at, updated_by, COALESCE(ai_persona, ''), "
             "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), "
-            "COALESCE(level_accent, ''), COALESCE(board_bg_url, '') "
+            "COALESCE(level_accent, ''), COALESCE(level_board_bg_url, '') "
             "FROM guild_bot_profile"
         )
         local = {}
@@ -1714,7 +1716,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                 "level_bg_url": (row[10] or "")[:500] if len(row) > 10 else "",
                 "level_watermark": 0 if len(row) > 11 and row[11] is not None and int(row[11]) == 0 else 1,
                 "level_accent": (row[12] or "")[:7] if len(row) > 12 else "",
-                "board_bg_url": (row[13] or "")[:500] if len(row) > 13 else "",
+                "level_board_bg_url": (row[13] or "")[:500] if len(row) > 13 else "",
             }
 
         applied: list[str] = []
@@ -1729,7 +1731,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                 INSERT INTO guild_bot_profile (
                     guild_id, nick, bio, font_id, effect_id, colors_json,
                     enabled, updated_at, updated_by, ai_persona,
-                    level_bg_url, level_watermark, level_accent, board_bg_url
+                    level_bg_url, level_watermark, level_accent, level_board_bg_url
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(guild_id) DO UPDATE SET
                     nick = excluded.nick,
@@ -1744,7 +1746,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     level_bg_url = excluded.level_bg_url,
                     level_watermark = excluded.level_watermark,
                     level_accent = excluded.level_accent,
-                    board_bg_url = excluded.board_bg_url
+                    level_board_bg_url = excluded.level_board_bg_url
                 """,
                 (
                     gid,
@@ -1761,7 +1763,7 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     (rv.get("level_bg_url") or "")[:500],
                     int(rv.get("level_watermark") or 0) if int(rv.get("level_watermark") if rv.get("level_watermark") is not None else 1) == 0 else 1,
                     (rv.get("level_accent") or "")[:7],
-                    (rv.get("board_bg_url") or "")[:500],
+                    (rv.get("level_board_bg_url") or "")[:500],
                 ),
             )
             applied.append(gid)
@@ -4545,7 +4547,7 @@ def init_db():
     ensure_column(cursor, "guild_bot_profile", "level_bg_url", "TEXT DEFAULT ''")
     ensure_column(cursor, "guild_bot_profile", "level_watermark", "INTEGER DEFAULT 1")
     ensure_column(cursor, "guild_bot_profile", "level_accent", "TEXT DEFAULT ''")
-    ensure_column(cursor, "guild_bot_profile", "board_bg_url", "TEXT DEFAULT ''")
+    ensure_column(cursor, "guild_bot_profile", "level_board_bg_url", "TEXT DEFAULT ''")
     ensure_column(cursor, "guild_bot_profile", "font_id", "INTEGER DEFAULT 11")
     ensure_column(cursor, "guild_bot_profile", "effect_id", "INTEGER DEFAULT 1")
     ensure_column(cursor, "guild_bot_profile", "colors_json", "TEXT DEFAULT '[]'")
@@ -5282,7 +5284,7 @@ def get_guild_level_card_settings(guild_id):
 
 def get_guild_board_settings(guild_id):
     """大榜單卡（/leaderboard streaks、/leaderboard level）的背景設定 → (bg_url, watermark, accent)。
-    與小卡片（level_bg_url）分開，官網同步欄位為 board_bg_url。"""
+    與小卡片（level_bg_url）分開，官網同步欄位為 level_board_bg_url。"""
     if not guild_id:
         return "", 1, ""
     if not is_paid_guild(guild_id, "67profile"):
@@ -5291,7 +5293,7 @@ def get_guild_board_settings(guild_id):
         conn = sqlite3.connect(DB_PATH)
         cur = conn.cursor()
         cur.execute(
-            "SELECT COALESCE(board_bg_url, ''), COALESCE(level_watermark, 1), enabled, "
+            "SELECT COALESCE(level_board_bg_url, ''), COALESCE(level_watermark, 1), enabled, "
             "COALESCE(level_accent, '') "
             "FROM guild_bot_profile WHERE guild_id = ?",
             (str(guild_id),),
@@ -15070,7 +15072,6 @@ async def on_message(message: discord.Message):
                             + f"{web_search_instruction}\n\n"
                             + f"【Runtime context】\n{runtime_ctx}\n"
                             + f"{clues_block}\n\n"
-                            + f"{identity}\n\n"
                             + f"{identity}\n\n"
                             + (guild_persona if guild_persona else "")
                             + (f"{emoji_guide}\n" if emoji_guide else "")
