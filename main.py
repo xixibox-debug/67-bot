@@ -4026,11 +4026,14 @@ ai_cooldowns = {}
 # =====================================================
 PLANE_GUILD_ID = 1458114486442524904
 
-# 🎯 1458114486442524904 / 1572208919785246790：只有 _._ 的 Counting 頻道
-_DOTDOTDOT_GUILD_ID = "1458114486442524904"
-_DOTDOTDOT_CHANNEL_ID = "1572208919785246790"
+# 🎯 _._ Counting 頻道（同一功能可有多組； key = (guild_id, channel_id)）
+_DOTDOTDOT_CHANNELS = {
+    ("1458114486442524904", "1572208919785246790"),
+    ("1543150212246151220", "1576054399573172295"),
+}
 _dotdotdot_last_user: dict[str, int] = {}   # "guild:channel" -> 最後發送 _._ 的使用者 id
-_dotdotdot_timeout_until: dict[int, float] = {}  # 使用者 id -> 禁言結束的 monotonic 時間
+# "guild:channel:uid" -> 禁言結束的 monotonic 時間（每個頻道各自獨立）
+_dotdotdot_timeout_until: dict[str, float] = {}
 PLANE_FORUM_ID = 1496743164713766952
 
 TAG_MAIN_A = 1496744588751274057          # 主標籤 A → 兩種文案分支
@@ -14382,20 +14385,20 @@ async def on_message(message: discord.Message):
         except Exception as abe:
             logger.warning(f"[auto-ban] on_message: {abe}")
 
-    # 🎯 _._ Counting：只在 1458114486442524904 / 1572208919785246790
+    # 🎯 _._ Counting：只在 _DOTDOTDOT_CHANNELS 裡的頻道
     if (
         message.guild is not None
-        and str(message.guild.id) == _DOTDOTDOT_GUILD_ID
-        and str(message.channel.id) == _DOTDOTDOT_CHANNEL_ID
+        and (str(message.guild.id), str(message.channel.id)) in _DOTDOTDOT_CHANNELS
         and isinstance(message.author, discord.Member)
     ):
         now = time.monotonic()
+        tkey = f"{message.guild.id}:{message.channel.id}:{message.author.id}"
         is_admin = message.author.guild_permissions.administrator
         key = f"{message.guild.id}:{message.channel.id}"
         content = (message.content or "").strip()
 
         # 處於禁言期：任何訊息都刪除，管理員除外
-        if not is_admin and _dotdotdot_timeout_until.get(message.author.id, 0) > now:
+        if not is_admin and _dotdotdot_timeout_until.get(tkey, 0) > now:
             try:
                 await message.delete()
             except Exception:
@@ -14415,7 +14418,7 @@ async def on_message(message: discord.Message):
                         logger.error("[_._.] 無權限 timeout 使用者")
                     except discord.HTTPException as e:
                         logger.error(f"[_._.] timeout 失敗: {e}")
-                    _dotdotdot_timeout_until[message.author.id] = now + 60
+                    _dotdotdot_timeout_until[tkey] = now + 60
                 # 違規後清除最後發送者，解禁後不算前面的連續
                 _dotdotdot_last_user.pop(key, None)
 
