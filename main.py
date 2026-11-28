@@ -7273,6 +7273,19 @@ class SixSevenBot(commands.Bot):
             logger.debug(f"[TimeMsg] audit log 檢查略過: {e}")
         return False
 
+    @staticmethod
+    async def _tm_already_in_channel(channel, msg: str, due_utc) -> bool:
+        """補發前翻頻道歷史：今天這個時段 bot 已經發過同樣內容 → 當作已發。
+        涵蓋『發了但標記沒寫到（crash）』與功能上線前已發的時段。"""
+        try:
+            after_dt = due_utc - datetime.timedelta(minutes=5)
+            async for m in channel.history(limit=100, after=after_dt):
+                if m.author.id == bot.user.id and (m.content or "") == (msg or ""):
+                    return True
+        except Exception as e:
+            logger.debug(f"[TimeMsg] 歷史檢查略過: {e}")
+        return False
+
     async def _backfill_time_messages(self):
         """補發：今天已到點、沒發過（audit log 也沒被刪）的排程。開機後第一次 tick 就會跑。"""
         now_utc = datetime.datetime.now(datetime.timezone.utc)
@@ -7317,6 +7330,11 @@ class SixSevenBot(commands.Bot):
                 continue
             guild = getattr(channel, "guild", None)
             if guild is None:
+                continue
+            # 頻道歷史：今天這個時段已經發過同樣內容 → 只標記，不補發
+            if await self._tm_already_in_channel(channel, msg, due_utc):
+                self._tm_mark_sent(ann_id, today)
+                logger.info(f"[TimeMsg] ann {ann_id} 頻道已有同樣訊息，標記已發不補發")
                 continue
             # audit log：被刪過 = 發過了 → 只標記，不補發
             if await self._tm_deleted_in_audit(guild, channel, due_utc):
