@@ -11235,7 +11235,13 @@ class LevelBoardView(ui.View):
         await interaction.response.edit_message(attachments=[], embed=embed, view=self)
 
 
-@bot.tree.command(name="level", description="Check current activity stats and 67 counts")
+@bot.tree.command(
+    name="level",
+    description=app_commands.locale_str(
+        "Check current activity stats and 67 counts",
+        **{"zh-TW": "查看某人的等級", "zh-CN": "查看某人的等級"},
+    ),
+)
 async def level(interaction: discord.Interaction, user: Optional[discord.Member] = None):
     target = user or interaction.user
     gid = str(interaction.guild_id)
