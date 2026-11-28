@@ -5241,6 +5241,22 @@ def get_guild_ai_persona(guild_id) -> str:
     except Exception:
         return ""
 
+def _streak_alive_dates(guild_id) -> tuple[str, str]:
+    """依該服時區回傳 (今天, 昨天)：連擊是否還活著的判定基準（與官網 Day reset timezone 同步）。"""
+    tz = get_guild_streak_tz(guild_id)
+    now = datetime.datetime.now(tz)
+    today = now.strftime("%Y-%m-%d")
+    yesterday = (now - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+    return today, yesterday
+
+
+def _streak_alive(cur: int, last_streak_date, today: str, yesterday: str) -> bool:
+    """current_streak > 0 且 last_streak_date 是今天或昨天 → 還活著；否則已斷（顯示 0）。"""
+    if not cur or int(cur) <= 0:
+        return False
+    return (last_streak_date or "") in (today, yesterday)
+
+
 def _valid_hex_color(s: str) -> str:
     """'#rrggbb' / 'rrggbb' → 正規化 '#rrggbb'；不合法回 ''。"""
     m = re.fullmatch(r"#?([0-9a-fA-F]{6})", (s or "").strip())
@@ -7165,6 +7181,7 @@ class SixSevenBot(commands.Bot):
         if hasattr(self, "status_heartbeat") and not self.status_heartbeat.is_running():
             self.status_heartbeat.start()
         self.check_time_announcements.start()
+        self.streaks_daily_reset.start()  # 🔥 依各服時區的天重置：斷掉的連擊歸零（不等發言）
         self.update_server_stats_task.start()
         self.add_view(MusicControlView())  # 🎯 讓控制面板按鈕重啟後依然有效
         await self.tree.set_translator(EcoTranslator())
@@ -7371,6 +7388,47 @@ class SixSevenBot(commands.Bot):
                     logger.info(f"[TimeMsg] 補發 ann {ann_id} → <#{cid}>")
             except Exception as e:
                 logger.warning(f"[TimeMsg] 補發失敗 ann={ann_id}: {e}")
+
+    @tasks.loop(minutes=1)
+    async def streaks_daily_reset(self):
+        """🔥 依各服時區的天重置：current_streak > 0 但最後達標日不在今天/昨天 → 連擊已斷，
+        歸零、收回身分組、還原暱稱（不再等使用者下次發言才處理）。"""
+        await self.wait_until_ready()
+        for guild in list(self.guilds):
+            try:
+                if not is_feature_enabled(guild.id, "streaks"):
+                    continue
+                gid = str(guild.id)
+                today, yesterday = _streak_alive_dates(gid)
+                conn = db_connect()
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT user_id, current_streak FROM streaks_data "
+                    "WHERE guild_id = ? AND current_streak > 0 "
+                    "AND (last_streak_date IS NULL OR last_streak_date NOT IN (?, ?))",
+                    (gid, today, yesterday),
+                )
+                broken = cur.fetchall()
+                for uid, _cs in broken:
+                    cur.execute(
+                        "UPDATE streaks_data SET current_streak = 0 WHERE guild_id = ? AND user_id = ?",
+                        (gid, str(uid)),
+                    )
+                conn.commit()
+                conn.close()
+                for uid, cs in broken:
+                    try:
+                        member = guild.get_member(int(uid))
+                        if member is None:
+                            continue
+                        await revoke_streak_roles(member, cs)
+                        await revert_streak_nickname(member)
+                    except Exception as e:
+                        logger.warning(f"[Streaks 重置] 收回身分組/暱稱失敗 {uid}: {e}")
+                if broken:
+                    logger.info(f"[Streaks 重置] guild={gid} 斷擊歸零 {len(broken)} 人")
+            except Exception as e:
+                logger.warning(f"[Streaks 重置] guild={getattr(guild, 'id', '?')}: {e}")
 
     @tasks.loop(seconds=60)
     async def check_time_announcements(self):
@@ -15764,7 +15822,7 @@ class StreaksBoardView(ui.View):
         gid = str(self.guild.id)
         uid = str(self.target.id)
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-        cursor.execute("SELECT current_streak, longest_streak, messages_today, last_message_date FROM streaks_data WHERE guild_id = ? AND user_id = ?", (gid, uid))
+        cursor.execute("SELECT current_streak, longest_streak, messages_today, last_message_date, last_streak_date FROM streaks_data WHERE guild_id = ? AND user_id = ?", (gid, uid))
         row = cursor.fetchone()
 
         cursor.execute("SELECT messages_needed FROM streaks_settings WHERE guild_id = ?", (gid,))
@@ -15781,9 +15839,12 @@ class StreaksBoardView(ui.View):
         day_status = wrow[0] if wrow else "0000000"
         conn.close()
 
+        _today, _yesterday = _streak_alive_dates(gid)
         if row:
-            cur_streak, longest, msgs_today, last_msg_date = row
+            cur_streak, longest, msgs_today, last_msg_date, last_streak_date = row
             today_count = msgs_today if last_msg_date == today_str else 0
+            if not _streak_alive(cur_streak, last_streak_date, _today, _yesterday):
+                cur_streak = 0  # 已斷 → 顯示 0
         else:
             cur_streak, longest, today_count = 0, 0, 0
 
@@ -15807,7 +15868,7 @@ class StreaksBoardView(ui.View):
         gid = str(self.guild.id)
         uid = str(self.target.id)
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-        cursor.execute("SELECT current_streak, longest_streak, messages_today, last_message_date FROM streaks_data WHERE guild_id = ? AND user_id = ?", (gid, uid))
+        cursor.execute("SELECT current_streak, longest_streak, messages_today, last_message_date, last_streak_date FROM streaks_data WHERE guild_id = ? AND user_id = ?", (gid, uid))
         row = cursor.fetchone()
 
         cursor.execute("SELECT messages_needed FROM streaks_settings WHERE guild_id = ?", (gid,))
@@ -15823,13 +15884,19 @@ class StreaksBoardView(ui.View):
         wrow = cursor.fetchone()
         day_status = wrow[0] if wrow else "0000000"
 
+        _today, _yesterday = _streak_alive_dates(gid)
         if row:
-            cur_streak, longest, msgs_today, last_msg_date = row
+            cur_streak, longest, msgs_today, last_msg_date, last_streak_date = row
             today_count = msgs_today if last_msg_date == today_str else 0
+            if not _streak_alive(cur_streak, last_streak_date, _today, _yesterday):
+                cur_streak = 0  # 已斷 → 顯示 0
         else:
             cur_streak, longest, today_count = 0, 0, 0
 
-        cursor.execute("SELECT COUNT(*) FROM streaks_data WHERE guild_id = ? AND current_streak > ?", (gid, cur_streak))
+        cursor.execute(
+            "SELECT COUNT(*) FROM streaks_data WHERE guild_id = ? AND current_streak > ? AND last_streak_date IN (?, ?)",
+            (gid, cur_streak, _today, _yesterday),
+        )
         streak_rank = cursor.fetchone()[0] + 1
         conn.close()
 
@@ -15840,8 +15907,12 @@ class StreaksBoardView(ui.View):
 
     def build_leaderboard_embed(self) -> discord.Embed:
         gid = str(self.guild.id)
+        _today, _yesterday = _streak_alive_dates(gid)
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-        cursor.execute("SELECT user_id, current_streak, longest_streak FROM streaks_data WHERE guild_id = ? ORDER BY current_streak DESC LIMIT 10", (gid,))
+        cursor.execute(
+            "SELECT user_id, current_streak, longest_streak FROM streaks_data WHERE guild_id = ? AND last_streak_date IN (?, ?) ORDER BY current_streak DESC LIMIT 10",
+            (gid, _today, _yesterday),
+        )
         rows = cursor.fetchall(); conn.close()
 
         desc = ""
@@ -16029,12 +16100,22 @@ async def leaderboard_streaks(interaction: discord.Interaction):
     gid = str(interaction.guild_id)
     await interaction.response.defer()
     conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute("SELECT user_id, current_streak, longest_streak FROM streaks_data WHERE guild_id = ? ORDER BY current_streak DESC LIMIT 10", (gid,))
+    _today, _yesterday = _streak_alive_dates(gid)
+    # 只列還活著的連擊（斷掉的人直接消失，不再留在榜上）
+    cursor.execute(
+        "SELECT user_id, current_streak, longest_streak FROM streaks_data WHERE guild_id = ? AND last_streak_date IN (?, ?) ORDER BY current_streak DESC LIMIT 10",
+        (gid, _today, _yesterday),
+    )
     rows = cursor.fetchall()
-    cursor.execute("SELECT current_streak FROM streaks_data WHERE guild_id = ? AND user_id = ?", (gid, str(interaction.user.id)))
+    cursor.execute("SELECT current_streak, last_streak_date FROM streaks_data WHERE guild_id = ? AND user_id = ?", (gid, str(interaction.user.id)))
     my_row = cursor.fetchone()
-    my_streak = my_row[0] if my_row else 0
-    cursor.execute("SELECT COUNT(*) FROM streaks_data WHERE guild_id = ? AND current_streak > ?", (gid, my_streak))
+    my_streak = 0
+    if my_row and _streak_alive(my_row[0], my_row[1], _today, _yesterday):
+        my_streak = my_row[0]
+    cursor.execute(
+        "SELECT COUNT(*) FROM streaks_data WHERE guild_id = ? AND current_streak > ? AND last_streak_date IN (?, ?)",
+        (gid, my_streak, _today, _yesterday),
+    )
     commander_rank = cursor.fetchone()[0] + 1
     conn.close()
 
