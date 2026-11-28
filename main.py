@@ -5311,6 +5311,23 @@ def get_guild_board_settings(guild_id):
 # 等級卡自訂背景快取：gid → (url, bytes)
 _LEVEL_BG_CACHE: dict = {}
 
+def _open_bg_rgb(path: str, size: tuple | None = None):
+    """開背景圖 → RGB。全透明或壞圖回 None：
+    透明圖 convert("RGB") 會變純黑（TGON 的 streaksboard_bg 就出過這事），寧可跳過用預設漸層。"""
+    try:
+        from PIL import Image
+        im = Image.open(path)
+        if im.mode in ("RGBA", "LA", "PA"):
+            if im.split()[-1].getextrema()[1] == 0:  # 完全透明
+                return None
+        im = im.convert("RGB")
+        if size:
+            im = im.resize(size, Image.LANCZOS)
+        return im
+    except Exception:
+        return None
+
+
 async def _fetch_level_bg_bytes(url: str, gid: str):
     """下載自訂等級卡背景（CDN 連結），帶記憶體快取；失敗回 None。"""
     if not url:
@@ -10573,11 +10590,9 @@ async def render_level_card(target, guild, lvl, xp, xp_needed, level_rank, count
                 bg = None
     if bg is None:
         for p in ("/home/container/level_bg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "level_bg.png")):
-            try:
-                bg = Image.open(p).convert("RGB").resize((W, H), Image.LANCZOS)
+            bg = _open_bg_rgb(p, (W, H))
+            if bg is not None:
                 break
-            except Exception:
-                bg = None
     if bg is None:
         bg = _default_bg(W, H)
     if bg.mode != "RGBA":
@@ -10777,12 +10792,12 @@ async def render_streaks_card(target, guild, cur_streak, msgs_today, msgs_needed
             except Exception as e:
                 logger.warning(f"[Streaks 卡] 自訂背景開啟失敗: {e}")
                 bg = None
-    for p in ("/home/container/level_bg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "level_bg.png")):
-        try:
-            bg = Image.open(p).convert("RGB").resize((W, H), Image.LANCZOS)
-            break
-        except Exception:
-            bg = None
+    # 🎯 少了 if bg is None 保護會把自訂 CDN 背景蓋掉；一併修正
+    if bg is None:
+        for p in ("/home/container/level_bg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "level_bg.png")):
+            bg = _open_bg_rgb(p, (W, H))
+            if bg is not None:
+                break
     if bg is None:
         bg = _default_bg(W, H)
     if bg.mode != "RGBA":
@@ -10984,11 +10999,9 @@ async def render_board_leaderboard_card(guild, rows, commander, commander_rank, 
                 bg = None
     if bg is None:
         for p in ("/home/container/streaksboard_bg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "streaksboard_bg.png")):
-            try:
-                bg = Image.open(p).convert("RGB").resize((W, H), Image.LANCZOS)
+            bg = _open_bg_rgb(p, (W, H))
+            if bg is not None:
                 break
-            except Exception:
-                bg = None
     if bg is None:
         bg = _default_bg(W, H)
     if bg.mode != "RGBA":
@@ -15864,45 +15877,6 @@ leaderboard_group = app_commands.Group(
 bot.tree.add_command(leaderboard_group)
 
 
-@leaderboard_group.command(
-    name="streaks",
-    description=app_commands.locale_str(
-        "Check rank of this server",
-        **{"zh-TW": "查看本伺服器的連擊天數排行榜", "zh-CN": "查看本伺服器的連擊天數排行榜"},
-    ),
-)
-async def leaderboard_streaks(interaction: discord.Interaction):
-    gid = str(interaction.guild_id)
-    await interaction.response.defer()
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute("SELECT user_id, current_streak, longest_streak FROM streaks_data WHERE guild_id = ? ORDER BY current_streak DESC LIMIT 10", (gid,))
-    rows = cursor.fetchall()
-    cursor.execute("SELECT current_streak FROM streaks_data WHERE guild_id = ? AND user_id = ?", (gid, str(interaction.user.id)))
-    my_row = cursor.fetchone()
-    my_streak = my_row[0] if my_row else 0
-    cursor.execute("SELECT COUNT(*) FROM streaks_data WHERE guild_id = ? AND current_streak > ?", (gid, my_streak))
-    commander_rank = cursor.fetchone()[0] + 1
-    conn.close()
-
-    resolved = []
-    for uid, cur, top in rows:
-        u = bot.get_user(int(uid))
-        nm = (getattr(u, "display_name", None) or u.name) if u is not None else f"User {uid}"
-        resolved.append((nm, cur, top))
-
-    card = await render_board_leaderboard_card(
-        interaction.guild, resolved, interaction.user, commander_rank,
-        title="Streaks Leaderboard", col1="Streaks", col2="Top",
-    )
-    lview = ui.LayoutView()
-    lview.add_item(
-        ui.MediaGallery(
-            discord.MediaGalleryItem(media="attachment://streaksboard.png", description="Streaks leaderboard")
-        )
-    )
-    await interaction.followup.send(file=card, view=lview)
-
-
 class LevelLeaderboardView(ui.LayoutView):
     """/leaderboard level：卡片圖 + 可按的 Level ⇄ 67 Rank 切換按鈕。"""
 
@@ -15995,6 +15969,46 @@ async def leaderboard_level(interaction: discord.Interaction):
     view = LevelLeaderboardView(interaction.guild, mode="level", commander=interaction.user)
     card = await view.build_card()
     await interaction.followup.send(file=card, view=view)
+
+
+@leaderboard_group.command(
+    name="streaks",
+    description=app_commands.locale_str(
+        "Check rank of this server",
+        **{"zh-TW": "查看本伺服器的連擊天數排行榜", "zh-CN": "查看本伺服器的連擊天數排行榜"},
+    ),
+)
+async def leaderboard_streaks(interaction: discord.Interaction):
+    gid = str(interaction.guild_id)
+    await interaction.response.defer()
+    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+    cursor.execute("SELECT user_id, current_streak, longest_streak FROM streaks_data WHERE guild_id = ? ORDER BY current_streak DESC LIMIT 10", (gid,))
+    rows = cursor.fetchall()
+    cursor.execute("SELECT current_streak FROM streaks_data WHERE guild_id = ? AND user_id = ?", (gid, str(interaction.user.id)))
+    my_row = cursor.fetchone()
+    my_streak = my_row[0] if my_row else 0
+    cursor.execute("SELECT COUNT(*) FROM streaks_data WHERE guild_id = ? AND current_streak > ?", (gid, my_streak))
+    commander_rank = cursor.fetchone()[0] + 1
+    conn.close()
+
+    resolved = []
+    for uid, cur, top in rows:
+        u = bot.get_user(int(uid))
+        nm = (getattr(u, "display_name", None) or u.name) if u is not None else f"User {uid}"
+        resolved.append((nm, cur, top))
+
+    card = await render_board_leaderboard_card(
+        interaction.guild, resolved, interaction.user, commander_rank,
+        title="Streaks Leaderboard", col1="Streaks", col2="Top",
+    )
+    lview = ui.LayoutView()
+    lview.add_item(
+        ui.MediaGallery(
+            discord.MediaGalleryItem(media="attachment://streaksboard.png", description="Streaks leaderboard")
+        )
+    )
+    await interaction.followup.send(file=card, view=lview)
+
 
 
 def get_emoji_manage_guilds(user: discord.abc.User) -> list[discord.Guild]:
