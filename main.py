@@ -10989,23 +10989,31 @@ async def render_board_leaderboard_card(guild, rows, commander, commander_rank, 
                 px[xx, yy] = tuple(int(tl[i] + (br[i] - tl[i]) * t) for i in range(3))
         return small.resize((w, h), Image.BILINEAR)
 
-    # ── 第 1 層：BG 1500x1846 — 自訂 CDN 圖 → streaksboard_bg.png → 預設漸層 ──
+    # ── 第 1 層：BG 1500x1800 — 自訂 CDN 圖 → streaksboard_bg.png → 預設漸層 ──
     bg = None
+    _bg_src = "default"
     if _bg_url:
         _data = await _fetch_level_bg_bytes(_bg_url, str(getattr(guild, "id", "")))
         if _data:
             try:
                 bg = Image.open(_io.BytesIO(_data)).convert("RGB").resize((W, H), Image.LANCZOS)
+                _bg_src = "custom-url"
             except Exception as e:
-                logger.warning(f"[Streaks 排行榜] 自訂背景開啟失敗: {e}")
+                logger.warning(f"[榜單卡] 自訂背景開啟失敗: {e}")
                 bg = None
     if bg is None:
         for p in ("/home/container/streaksboard_bg.png", os.path.join(os.path.dirname(os.path.abspath(__file__)), "streaksboard_bg.png")):
-            bg = _open_bg_rgb(p, (W, H))
-            if bg is not None:
+            _b = _open_bg_rgb(p, (W, H))
+            if _b is not None:
+                bg = _b
+                _bg_src = "local-file"
                 break
     if bg is None:
         bg = _default_bg(W, H)
+    logger.info(
+        f"[榜單卡] {title}: BG 來源={_bg_src}"
+        + (f" url={_bg_url[:70]}" if _bg_url else "（未設定 → 用預設/本機圖）")
+    )
     if bg.mode != "RGBA":
         bg = bg.convert("RGBA")
     img = bg
@@ -11097,8 +11105,12 @@ async def render_board_leaderboard_card(guild, rows, commander, commander_rank, 
     group_h = (115 + 9 * 103) + rd_ + ha_
     head_base = c2 - group_h / 2 + ha_
     d.text((500, head_base), "User", font=f_head, fill=WHITE, anchor="ms")
-    d.text((950, head_base), col1, font=f_head, fill=WHITE, anchor="ms")
-    d.text((1220, head_base), col2, font=f_head, fill=WHITE, anchor="ms")
+    if col2:
+        d.text((950, head_base), col1, font=f_head, fill=WHITE, anchor="ms")
+        d.text((1220, head_base), col2, font=f_head, fill=WHITE, anchor="ms")
+    else:
+        # 單欄模式：只有一筆資料欄，置中（67 Times）
+        d.text((1085, head_base), col1, font=f_head, fill=WHITE, anchor="ms")
 
     for i, (nm, cur, top) in enumerate(rows[:10]):
         row_base = head_base + 115 + 103 * i
@@ -11110,8 +11122,11 @@ async def render_board_leaderboard_card(guild, rows, commander, commander_rank, 
             nm_size -= 1
             f_name = _load_card_font(nm_size, cjk=bool(_CJK_RE.search(nm)))
         _draw_mixed(265, row_base, nm, f_name, WHITE)
-        d.text((950, row_base), str(cur), font=f_row, fill=WHITE, anchor="ms")
-        d.text((1220, row_base), str(top), font=f_row, fill=WHITE, anchor="ms")
+        if col2:
+            d.text((950, row_base), str(cur), font=f_row, fill=WHITE, anchor="ms")
+            d.text((1220, row_base), str(top), font=f_row, fill=WHITE, anchor="ms")
+        else:
+            d.text((1085, row_base), str(cur), font=f_row, fill=WHITE, anchor="ms")
 
     # footer：對下分隔線與 Upper 下緣等高置中；@name's rank is {rank}.（rank 粗體）
     cmd_name = str(getattr(commander, "display_name", "") or getattr(commander, "name", "") or "")[:32]
@@ -13121,7 +13136,7 @@ owner_group = app_commands.Group(
     name="owner",
     description=app_commands.locale_str(
         "[Owner Only] Bot owner commands",
-        **{"zh-TW": "[擁有者限定] 機器人擁有者指令", "zh-CN": "[拥有者限定] 机器人拥有者指令"},
+        **{"zh-TW": "[擁有者限定] 機器人擁有者指令", "zh-CN": "[擁有者限定] 機器人擁有者指令"},
     ),
 )
 
@@ -13135,11 +13150,11 @@ owner_group = app_commands.Group(
 @app_commands.describe(
     guild_id=app_commands.locale_str(
         "Guild ID (empty = this server)",
-        **{"zh-TW": "伺服器 ID（空 = 本伺服器）", "zh-CN": "服务器 ID（空 = 本服务器）"},
+        **{"zh-TW": "伺服器 ID（空 = 本伺服器）", "zh-CN": "伺服器 ID（空 = 本伺服器）"},
     ),
     amount=app_commands.locale_str(
         "Amount (negative to deduct)",
-        **{"zh-TW": "數量（負數 = 扣除）", "zh-CN": "数量（负数 = 扣除）"},
+        **{"zh-TW": "數量（負數 = 扣除）", "zh-CN": "數量（負數 = 扣除）"},
     ),
 )
 @app_commands.allowed_installs(guilds=True, users=True)
@@ -13186,17 +13201,17 @@ async def owner_addservercoin(
     name="setservercoin",
     description=app_commands.locale_str(
         "[Owner Only] Set a guild's total Server Coin (or unlimited)",
-        **{"zh-TW": "設定某服的 Server Coin", "zh-CN": "设定某服的 Server Coin"},
+        **{"zh-TW": "設定某服的 Server Coin", "zh-CN": "設定某服的 Server Coin"},
     ),
 )
 @app_commands.describe(
     guild_id=app_commands.locale_str(
         "Guild ID (empty = this server)",
-        **{"zh-TW": "伺服器 ID（空 = 本伺服器）", "zh-CN": "服务器 ID（空 = 本服务器）"},
+        **{"zh-TW": "伺服器 ID（空 = 本伺服器）", "zh-CN": "伺服器 ID（空 = 本伺服器）"},
     ),
     amount=app_commands.locale_str(
         "New total, or unlimited",
-        **{"zh-TW": "新總量，或填 unlimited", "zh-CN": "新总量，或填 unlimited"},
+        **{"zh-TW": "新總量，或填 unlimited", "zh-CN": "新總量，或填 unlimited"},
     ),
 )
 @app_commands.allowed_installs(guilds=True, users=True)
@@ -15932,14 +15947,19 @@ class LevelLeaderboardView(ui.LayoutView):
             rank67[str(uid)] = _r
         default67 = len(all67) + 1
 
-        data = []
-        for uid, lvl, xp, c67 in top10:
-            u = bot.get_user(int(uid))
-            nm = (getattr(u, "display_name", None) or u.name) if u is not None else f"User {uid}"
-            if self.mode == "level":
+        if self.mode == "rank67":
+            # 67 Rank：直接用 67 次數排序（count_67 DESC），只顯示 User + 67 Times 一欄
+            data = []
+            for uid, c67 in all67[:10]:
+                u = bot.get_user(int(uid))
+                nm = (getattr(u, "display_name", None) or u.name) if u is not None else f"User {uid}"
+                data.append((nm, c67, ""))
+        else:
+            data = []
+            for uid, lvl, xp, c67 in top10:
+                u = bot.get_user(int(uid))
+                nm = (getattr(u, "display_name", None) or u.name) if u is not None else f"User {uid}"
                 data.append((nm, xp, lvl))
-            else:
-                data.append((nm, c67, rank67.get(str(uid), default67)))
 
         # 指令者名次（footer）：level 模式=level rank、67 模式=67 rank（同個人卡 COUNT 邏輯）
         cmd_rank = 0
@@ -15959,7 +15979,7 @@ class LevelLeaderboardView(ui.LayoutView):
                 cmd_rank = c2.fetchone()[0] + 1
             conn2.close()
 
-        col1, col2 = ("XP", "Level") if self.mode == "level" else ("67 Times", "Rank")
+        col1, col2 = ("XP", "Level") if self.mode == "level" else ("67 Times", "")
         return await render_board_leaderboard_card(
             self.guild, data, self.commander, cmd_rank,
             title="Level Leaderboard", col1=col1, col2=col2,
