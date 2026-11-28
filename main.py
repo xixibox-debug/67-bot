@@ -11257,7 +11257,11 @@ async def level(interaction: discord.Interaction, user: Optional[discord.Member]
     lview.add_item(
         ui.ActionRow(
             ui.Button(
-                label=_t(interaction, "Use /leaderboard level", "改用 /leaderboard level"),
+                label=_t(
+                    interaction,
+                    "Leaderboard? Use /leaderboard level instead",
+                    "看榜單？改用 /leaderboard level",
+                ),
                 style=discord.ButtonStyle.secondary,
                 disabled=True,
             )
@@ -15859,7 +15863,11 @@ async def streaks(interaction: discord.Interaction, user: Optional[discord.Membe
     lview.add_item(
         ui.ActionRow(
             ui.Button(
-                label=_t(interaction, "Use /streaks leaderboard", "改用 /streaks leaderboard"),
+                label=_t(
+                    interaction,
+                    "Leaderboard? Use /leaderboard streaks instead",
+                    "看榜單？改用 /leaderboard streaks",
+                ),
                 style=discord.ButtonStyle.secondary,
                 disabled=True,
             )
