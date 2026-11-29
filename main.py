@@ -3715,7 +3715,9 @@ async def _stream_once(
     串流請求。
     - 開流：最多 min(25, first_token_timeout)
     - 任一進度（reasoning_content / <think> / 可見正文 / tool_calls）後：
-      總長 total_timeout（預設 90s = 1.5 分），片段間隔最多 20s
+      改為「閒置」判斷——只要持續有片段進來（穩定輸出 token）就不會被
+      Timeout 切掉；只有連續 45s 收不到任何片段（串流停擺）才丟 TimeoutError。
+      total_timeout 不再用來砍還在穩定輸出的串流。
     回傳 (content, calls, assistant_msg, think_secs)。
     """
     loop = asyncio.get_running_loop()
@@ -3737,6 +3739,7 @@ async def _stream_once(
 
     parts, tools = [], {}
     got_progress = False
+    last_chunk_at = loop.time()  # 🎯 上一次收到片段的時間（閒置逾時用）
     last_finish = None  # 🎯 串流結束原因：length = 被 max_tokens 截斷
     first_visible_at = None  # 🎯 第一個可見正文出現的秒數 = 思考時長
     it = stream.__aiter__()
@@ -3746,12 +3749,15 @@ async def _stream_once(
             if not got_progress:
                 limit = first_token_timeout - elapsed
             else:
-                limit = min(45.0, total_timeout - elapsed)
+                # 🎯 有進度後只看「距上一片段多久沒新東西」：
+                # 穩定輸出 token 的串流不會被總時長砍掉，只在停擺 45s 時逾時
+                idle = loop.time() - last_chunk_at
+                limit = 45.0 - idle
             if limit <= 0:
                 raise TimeoutError(
                     f"no progress within {first_token_timeout:.0f}s"
                     if not got_progress
-                    else "stream stalled or total_timeout"
+                    else "stream stalled (45s 無新片段)"
                 )
             try:
                 chunk = await asyncio.wait_for(it.__anext__(), timeout=limit)
@@ -3761,6 +3767,7 @@ async def _stream_once(
                 raise TimeoutError(
                     f"串流無回應逾時（{limit:.0f}s 沒收到新片段）"
                 )
+            last_chunk_at = loop.time()  # 🎯 任何片段（含 keep-alive）都算串流還活著
 
             if not chunk.choices:
                 continue
