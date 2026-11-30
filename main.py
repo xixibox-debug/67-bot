@@ -7604,7 +7604,7 @@ COMMAND_I18N = {
     "The member to rob": {"zh-TW": "要被偷的對象"},
     "The member to check (leave empty for yourself)": {"zh-TW": "要查看的對象（留空看自己）"},
     "AFK": {"zh-TW": "掛機"},
-    "Let the bot afk in the selected voice channel.": {"zh-TW": "讓機器人在指定的語音頻道掛機"},
+    "Let the bot AFKing in the channel (and increase Voice Hours)": {"zh-TW": "讓機器人在語音頻道掛機（還可以刷語音時數）"},
     "Choose the target channel, blank means cancelled.": {"zh-TW": "選擇要掛機的頻道，空白就取消掛機"},
 }
 
@@ -12322,13 +12322,61 @@ async def ecobalance(interaction: discord.Interaction, user: Optional[discord.Me
 afk_group = app_commands.Group(name="afk", description="AFK")
 bot.tree.add_command(afk_group)
 
-@afk_group.command(name="voice", description="Let the bot afk in the selected voice channel.")
+# 🎯 /afk voice 回覆卡片（Components V2）：依使用者語系顯示英/中，結尾不加句號，不發私訊
+_AFK_EMOJI_START = "<:no_sound_blue:1574304639590076526>"
+_AFK_EMOJI_CANCEL = "<:leave_blue:1574304891898433556>"
+_AFK_EMOJI_ERROR = "<:error_red:1573271079210713159>"
+_AFK_EMOJI_NOPERM = "<:no_red:1573271076811841667>"
+
+def _afk_is_zh(interaction: discord.Interaction) -> bool:
+    loc = str(getattr(interaction.locale, "value", interaction.locale) or "")
+    return loc.startswith("zh")
+
+def _afk_t(interaction: discord.Interaction, en: str, zh: str) -> str:
+    return zh if _afk_is_zh(interaction) else en
+
+def _afk_view(kind: str, interaction: discord.Interaction, *, channel: Optional[discord.VoiceChannel] = None, reason: str = "") -> ui.LayoutView:
+    zh = _afk_is_zh(interaction)
+    if kind == "start":
+        accent = 0x16249E
+        text = (f"**{_AFK_EMOJI_START} 開始在 {channel.mention} 中掛機**" if zh
+                else f"**{_AFK_EMOJI_START} Start AFKing in {channel.mention}**")
+    elif kind == "cancel":
+        accent = 0x16249E
+        text = f"**{_AFK_EMOJI_CANCEL} 已取消掛機**" if zh else f"**{_AFK_EMOJI_CANCEL} Cancel AFKing**"
+    elif kind == "noperm":
+        accent = 0xF44F4F
+        text = (f"**{_AFK_EMOJI_NOPERM} 你沒有`管理頻道`的權限**" if zh
+                else f"**{_AFK_EMOJI_NOPERM} You don't have `Manage channel` permission**")
+    else:  # error
+        accent = 0xF44F4F
+        text = (f"**{_AFK_EMOJI_ERROR} 發生錯誤：`{reason}`**" if zh
+                else f"**{_AFK_EMOJI_ERROR} An error occurred: `{reason}`**")
+    view = ui.LayoutView(timeout=None)
+    view.add_item(ui.Container(ui.TextDisplay(text), accent_colour=accent))
+    return view
+
+@afk_group.command(name="voice", description="Let the bot AFKing in the channel (and increase Voice Hours)")
 @app_commands.describe(channel="Choose the target channel, blank means cancelled.")
-@app_commands.checks.has_permissions(administrator=True)
 async def afkvoice(interaction: discord.Interaction, channel: Optional[discord.VoiceChannel] = None):
     await interaction.response.defer()  # 🎯 先延長回應期限到 15 分鐘，避免語音握手超過 3 秒導致沒反應
     gid = str(interaction.guild_id)
     conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+
+    # 🎯 權限檢查：要有「那個語音頻道」的 Manage channel 才能開始/取消；取消時檢查目前掛機的頻道
+    check_target = channel
+    if check_target is None:
+        row = cursor.execute("SELECT channel_id FROM voice_watch WHERE guild_id = ?", (gid,)).fetchone()
+        if row and interaction.guild:
+            check_target = interaction.guild.get_channel(int(row[0]))
+    if isinstance(check_target, discord.VoiceChannel):
+        has_manage = check_target.permissions_for(interaction.user).manage_channels
+    else:
+        # 沒指定頻道也查不到現行掛機頻道時，退回檢查全伺服器的 Manage channel
+        has_manage = interaction.user.guild_permissions.manage_channels
+    if not has_manage:
+        conn.close()
+        return await interaction.followup.send(view=_afk_view("noperm", interaction))
 
     if channel is None:
         vc = discord.utils.get(bot.voice_clients, guild=interaction.guild)
@@ -12336,20 +12384,28 @@ async def afkvoice(interaction: discord.Interaction, channel: Optional[discord.V
         stop_voice_keepalive(interaction.guild_id)  # 🎯 取消時順便停掉保活任務
         cursor.execute("DELETE FROM voice_watch WHERE guild_id = ?", (gid,))
         conn.commit(); conn.close()
-        return await interaction.followup.send("✅ Cancelled afking.", ephemeral=True)
+        return await interaction.followup.send(view=_afk_view("cancel", interaction))
 
     # 🎯 先明確檢查 bot 對這個頻道有沒有 Connect 權限，權限不夠直接給明確訊息，不用等連線失敗才知道
     perms = channel.permissions_for(interaction.guild.me)
     if not perms.connect:
         conn.close()
-        return await interaction.followup.send(f"❌ I don't have **Connect** permission in {channel.mention}. Please check the channel's permission overwrites for my role.", ephemeral=True)
+        return await interaction.followup.send(view=_afk_view("error", interaction, reason=_afk_t(
+            interaction,
+            f"I don't have Connect permission in {channel.mention}",
+            f"我沒有 {channel.mention} 的`連線`權限",
+        )))
 
     existing_vc = discord.utils.get(bot.voice_clients, guild=interaction.guild)
     active_count = len([vc for vc in bot.voice_clients if vc.is_connected()])
 
     if not existing_vc and active_count >= MAX_VOICE_WATCH:
         conn.close()
-        return await interaction.followup.send(f"❌ Maximum number of channels available for AFK ({MAX_VOICE_WATCH} channels), use `/afk voice` to cancel some channels and try again later", ephemeral=True)
+        return await interaction.followup.send(view=_afk_view("error", interaction, reason=_afk_t(
+            interaction,
+            f"Maximum AFK channels reached ({MAX_VOICE_WATCH}), use `/afk voice` to cancel one and try again",
+            f"已達掛機頻道上限（{MAX_VOICE_WATCH}），先用 `/afk voice` 取消一個再試",
+        )))
 
     try:
         if existing_vc:
@@ -12363,19 +12419,23 @@ async def afkvoice(interaction: discord.Interaction, channel: Optional[discord.V
             try: await stuck_vc.disconnect(force=True)
             except: pass
         logger.error(f"[/afkvoice] 連線逾時：guild={interaction.guild_id}, channel={channel.id}")
-        return await interaction.followup.send("❌ Voice connect timed out (20s). Cleared the stuck connection, please try again. If this keeps happening, screenshot this and send it to the developer.", ephemeral=True)
+        return await interaction.followup.send(view=_afk_view("error", interaction, reason=_afk_t(
+            interaction,
+            "Voice connect timed out (20s), cleared the stuck connection, please try again",
+            "語音連線逾時（20 秒），已清除卡住的連線，請再試一次",
+        )))
     except discord.Forbidden as e:
         conn.close()
         logger.error(f"[/afkvoice] Forbidden: {e}")
-        return await interaction.followup.send(f"❌ Missing permission to join/speak in this channel: {e}", ephemeral=True)
+        return await interaction.followup.send(view=_afk_view("error", interaction, reason=str(e)))
     except discord.ClientException as e:
         conn.close()
         logger.error(f"[/afkvoice] ClientException: {e}")
-        return await interaction.followup.send(f"❌ Voice client error: {e}", ephemeral=True)
+        return await interaction.followup.send(view=_afk_view("error", interaction, reason=str(e)))
     except Exception as e:
         conn.close()
         logger.error(f"[/afkvoice] 未預期錯誤: {type(e).__name__}: {e}")
-        return await interaction.followup.send(f"❌ Unexpected error: {type(e).__name__}: {e}", ephemeral=True)
+        return await interaction.followup.send(view=_afk_view("error", interaction, reason=f"{type(e).__name__}: {e}"))
 
     cursor.execute("INSERT OR REPLACE INTO voice_watch (guild_id, channel_id) VALUES (?, ?)", (gid, str(channel.id)))
     conn.commit(); conn.close()
@@ -12390,18 +12450,16 @@ async def afkvoice(interaction: discord.Interaction, channel: Optional[discord.V
         if not member.bot:
             voice_sessions[(gid, str(member.id))] = now
 
-    embed = discord.Embed(
-        title="🔇 AFK",
-        color=0x2ecc71,
-        description=f"Now afking in {channel.mention}."
-    )
-    embed.set_footer(text=f"{interaction.guild.name}｜67")
-    await interaction.followup.send(embed=embed)
+    await interaction.followup.send(view=_afk_view("start", interaction, channel=channel))
 
 @afkvoice.error
 async def afkvoice_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
     if isinstance(error, app_commands.errors.MissingPermissions):
-        await interaction.response.send_message("❌ Bro don't have the permission to do that.", ephemeral=True)
+        view = _afk_view("noperm", interaction)
+        if interaction.response.is_done():
+            await interaction.followup.send(view=view)
+        else:
+            await interaction.response.send_message(view=view)
 
 # 🎯 音檔路徑：跟 main.py 放在同一層目錄，檔名自己換成你實際上傳的檔名
 NGGYU_FILE = "nggyu.mp3"
