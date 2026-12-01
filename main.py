@@ -10484,11 +10484,10 @@ async def ban(interaction: discord.Interaction, user: str, time: Optional[str] =
             await send_goodbye_message(target, interaction.guild)
         commander = interaction.user
         reason_txt = _t(interaction, "None", "無") if str(reason).strip() in ("", "None", "none") else str(reason)
-        time_txt = time_txt if ban_delta else _t(interaction, "Permanent", "永久")
-        body = (
-            f"{_t(interaction, 'Reason', '原因')}: {reason_txt}\n"
-            f"{_t(interaction, 'Time', '時長')}: {time_txt}"
-        )
+        # 🎯 沒設時長就不排 Time 那一行（不要留「永久」佔位）；有設才顯示時長
+        body = f"{_t(interaction, 'Reason', '原因')}: {reason_txt}"
+        if ban_delta:
+            body += f"\n{_t(interaction, 'Time', '時長')}: {time_txt}"
         view = ui.LayoutView()
         view.add_item(
             ui.Container(
