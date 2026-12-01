@@ -5302,6 +5302,18 @@ def _valid_hex_color(s: str) -> str:
     m = re.fullmatch(r"#?([0-9a-fA-F]{6})", (s or "").strip())
     return f"#{m.group(1).lower()}" if m else ""
 
+async def accent_colour_from_avatar(user: discord.abc.User, default: int = 0x54a7dd) -> int:
+    """頭像縮成 1×1 取色；失敗則 default（與 welcome 相同邏輯）。"""
+    try:
+        from PIL import Image
+        import io
+        avatar_bytes = await user.display_avatar.with_format("png").read()
+        img = Image.open(io.BytesIO(avatar_bytes)).resize((1, 1))
+        rgb = img.getpixel((0, 0))
+        return (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
+    except Exception:
+        return default
+
 def _accent_rgb(s: str, default: tuple):
     """accent 色字串 → RGB tuple；空/不合法回 default。"""
     m = re.fullmatch(r"#?([0-9a-fA-F]{6})", (s or "").strip())
@@ -16647,6 +16659,163 @@ async def enlargesticker(interaction: discord.Interaction):
     except Exception as e:
         logger.error(f"[/enlargesticker error]: {e}")
         await interaction.followup.send(f"❌ Sry, something went wrong: {e}")
+
+# =================================================================
+# /avatar — 查看全域／伺服器頭像（Container + 切換 + 下載）
+# =================================================================
+
+def _avatar_urls(member: discord.Member) -> tuple[str, str | None]:
+    """(main_url, server_url|None)。main = 全域頭像（無自訂則預設頭像）。"""
+    main = (member.avatar or member.display_avatar).url
+    server = member.guild_avatar.url if member.guild_avatar else None
+    return main, server
+
+
+def _avatar_can_switch(main_url: str, server_url: str | None) -> bool:
+    return bool(server_url) and server_url != main_url
+
+
+class AvatarView(ui.LayoutView):
+    """mode: 'main' | 'server'"""
+
+    def __init__(
+        self,
+        member: discord.Member,
+        *,
+        mode: str,
+        zh: bool,
+        accent: int,
+        main_url: str,
+        server_url: str | None,
+    ):
+        super().__init__(timeout=300)
+        self.member = member
+        self.mode = mode
+        self.zh = zh
+        self.main_url = main_url
+        self.server_url = server_url
+
+        show_url = server_url if (mode == "server" and server_url) else main_url
+        can_switch = _avatar_can_switch(main_url, server_url)
+
+        if zh:
+            title = f"**{member.mention}'s 頭像**"
+            uid_line = f"-# 用戶 ID: `{member.id}`"
+            switch_label = "主要 & 單伺服器"
+            dl_label = "下載"
+        else:
+            title = f"**{member.mention}'s avatar **"
+            uid_line = f"-# User ID: `{member.id}`"
+            switch_label = "Main & Server"
+            dl_label = "Download"
+
+        switch_btn = ui.Button(
+            style=discord.ButtonStyle.secondary,
+            label=switch_label,
+            emoji=discord.PartialEmoji(name="switch", id=1549251939961937980),
+            disabled=not can_switch,
+        )
+        switch_btn.callback = self._on_switch
+
+        dl_btn = ui.Button(
+            style=discord.ButtonStyle.link,
+            label=dl_label,
+            url=show_url,  # CDN；點擊即開圖
+        )
+
+        self.add_item(
+            ui.Container(
+                ui.TextDisplay(title),
+                ui.TextDisplay(uid_line),
+                ui.Separator(),
+                ui.MediaGallery(discord.MediaGalleryItem(media=show_url)),
+                ui.Separator(spacing=discord.SeparatorSpacing.large),
+                ui.ActionRow(switch_btn, dl_btn),
+                accent_colour=accent,
+            )
+        )
+
+    async def _on_switch(self, interaction: discord.Interaction):
+        if not _avatar_can_switch(self.main_url, self.server_url):
+            return await interaction.response.defer()
+        new_mode = "server" if self.mode == "main" else "main"
+        show_user = self.member  # 取色用目前要顯示的那張
+        # 對「切換後要顯示的 asset」取色
+        try:
+            from PIL import Image
+            import io
+            if new_mode == "server" and self.member.guild_avatar:
+                asset = self.member.guild_avatar
+            else:
+                asset = self.member.avatar or self.member.display_avatar
+            b = await asset.with_format("png").read()
+            img = Image.open(io.BytesIO(b)).resize((1, 1))
+            rgb = img.getpixel((0, 0))
+            accent = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
+        except Exception:
+            accent = 0x54a7dd
+        view = AvatarView(
+            self.member,
+            mode=new_mode,
+            zh=self.zh,
+            accent=accent,
+            main_url=self.main_url,
+            server_url=self.server_url,
+        )
+        await interaction.response.edit_message(view=view)
+
+
+@bot.tree.command(
+    name="avatar",
+    description=app_commands.locale_str(
+        "View someone's avatar",
+        **{
+            "zh-TW": "查看某人的頭像",
+            "zh-CN": "查看某人的頭像",
+        },
+    ),
+)
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "The user to view",
+        **{"zh-TW": "要被看的使用者", "zh-CN": "要被看的使用者"},
+    )
+)
+@app_commands.guild_only()
+async def avatar_cmd(
+    interaction: discord.Interaction,
+    user: discord.Member | None = None,
+):
+    member = user or interaction.user
+    if not isinstance(member, discord.Member):
+        # 理論上 guild_only + Member 不會到這；防一下
+        member = interaction.guild.get_member(member.id) or member  # type: ignore
+
+    loc = str(getattr(interaction.locale, "value", interaction.locale) or "")
+    zh = loc.lower().startswith("zh")
+
+    main_url, server_url = _avatar_urls(member)
+    # 預設顯示 main；accent 跟 welcome 一樣對 display／當前圖取色
+    try:
+        from PIL import Image
+        import io
+        asset = member.avatar or member.display_avatar
+        b = await asset.with_format("png").read()
+        img = Image.open(io.BytesIO(b)).resize((1, 1))
+        rgb = img.getpixel((0, 0))
+        accent = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
+    except Exception:
+        accent = 0x54a7dd
+
+    view = AvatarView(
+        member,
+        mode="main",
+        zh=zh,
+        accent=accent,
+        main_url=main_url,
+        server_url=server_url,
+    )
+    await interaction.response.send_message(view=view)
 
 # =================================================================
 # 🔑 8. RUN BOT
