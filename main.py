@@ -4525,6 +4525,17 @@ def init_db():
         )
     """)
     # 🎯 新增：語音時數追蹤功能
+    # 🎯 臨時停權（Dyno duration 邏輯）：到期自動解禁
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS temp_bans (
+            guild_id TEXT,
+            user_id TEXT,
+            unban_at REAL,
+            reason TEXT,
+            PRIMARY KEY (guild_id, user_id)
+        )
+    """
+    )
     cursor.execute("CREATE TABLE IF NOT EXISTS voice_watch (guild_id TEXT PRIMARY KEY, channel_id TEXT)")
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS voice_time (
@@ -6850,6 +6861,29 @@ async def send_text_announce(
     else:
         await target.send(text)
 
+def parse_ban_duration(duration_str):
+    """Dyno 那套 duration：5m/3h/1d/2w → timedelta；空白、0、none、permanent → None（永久停權）。"""
+    if not duration_str:
+        return None, None
+    cleaned = str(duration_str).strip().lower()
+    if cleaned in ("0", "none", "off", "permanent", "perm", "永久"):
+        return None, None
+    match = re.match(r"^(\d+)\s*([smhdw])$", cleaned)
+    if not match:
+        return None, "Invalid duration! Use 5m, 3h, 1d, 2w, or 0 / none / permanent for a permanent ban."
+    amount, unit = int(match.group(1)), match.group(2)
+    if unit == 's': delta = datetime.timedelta(seconds=amount)
+    elif unit == 'm': delta = datetime.timedelta(minutes=amount)
+    elif unit == 'h': delta = datetime.timedelta(hours=amount)
+    elif unit == 'd': delta = datetime.timedelta(days=amount)
+    else: delta = datetime.timedelta(weeks=amount)
+    if delta > datetime.timedelta(days=365):
+        return None, "Max ban duration is 365 days."
+    if delta.total_seconds() <= 0:
+        return None, None
+    return delta, None
+
+
 def parse_mute_duration(duration_str: str):
     cleaned = duration_str.strip().lower()
     if cleaned in ("0", "none", "off"):
@@ -7211,6 +7245,7 @@ class SixSevenBot(commands.Bot):
             self.status_heartbeat.start()
         self.check_time_announcements.start()
         self.streaks_daily_reset.start()  # 🔥 依各服時區的天重置：斷掉的連擊歸零（不等發言）
+        self.temp_ban_release.start()  # ⏳ 臨時停權到期自動解禁（Dyno duration 邏輯）
         self.update_server_stats_task.start()
 #         self.add_view(MusicControlView())  # 🎯 讓控制面板按鈕重啟後依然有效
         await self.tree.set_translator(EcoTranslator())
@@ -7458,6 +7493,41 @@ class SixSevenBot(commands.Bot):
                     logger.info(f"[Streaks 重置] guild={gid} 斷擊歸零 {len(broken)} 人")
             except Exception as e:
                 logger.warning(f"[Streaks 重置] guild={getattr(guild, 'id', '?')}: {e}")
+
+    @tasks.loop(minutes=1)
+    async def temp_ban_release(self):
+        """Dyno duration 邏輯：到期的臨時停權自動解禁；手動解禁過的（查無此人）就清掉登記。"""
+        await self.wait_until_ready()
+        try:
+            conn = db_connect(); cur = conn.cursor()
+            now = datetime.datetime.now().timestamp()
+            cur.execute("SELECT guild_id, user_id FROM temp_bans WHERE unban_at <= ?", (now,))
+            rows = cur.fetchall(); conn.close()
+        except Exception as e:
+            logger.error(f"[臨時停權] 讀取到期清單失敗: {e}")
+            return
+        for gid, uid in rows:
+            guild = self.get_guild(int(gid))
+            if guild is None:
+                continue  # 伺服器不在（被踢/不存在），下輪再試
+            try:
+                await guild.unban(discord.Object(id=int(uid)), reason="Temporary ban expired (67)")
+                ok = True
+            except discord.NotFound:
+                ok = True   # 已经被手动解禁了，登记可以清掉
+            except discord.Forbidden:
+                logger.warning(f"[臨時停權] 沒有解禁權限 guild={gid} user={uid}")
+                continue    # 沒有權限就保留登記，下輪再試
+            except Exception as e:
+                logger.error(f"[臨時停權] 解禁失敗 guild={gid} user={uid}: {e}")
+                continue
+            if ok:
+                try:
+                    conn = db_connect(); cur = conn.cursor()
+                    cur.execute("DELETE FROM temp_bans WHERE guild_id = ? AND user_id = ?", (str(gid), str(uid)))
+                    conn.commit(); conn.close()
+                except Exception as e:
+                    logger.error(f"[臨時停權] 清除登記失敗: {e}")
 
     @tasks.loop(seconds=60)
     async def check_time_announcements(self):
@@ -10366,8 +10436,11 @@ async def kick_error(interaction: discord.Interaction, error: app_commands.AppCo
 
 @bot.tree.command(name="ban", description="Ban a member from the server")
 @app_commands.describe(user="Choose a user or enter the user's ID（that means u can ban a user that's not in the server）")
+@app_commands.describe(time="How long to ban the user for. Ex: 5m, 3h, 1d, 2w. Empty = permanent ban.")
+@app_commands.describe(reason="Reason for the ban")
+@app_commands.describe(preserve_messages="Keep the user's messages instead of deleting recent history")
 @app_commands.checks.has_permissions(ban_members=True)
-async def ban(interaction: discord.Interaction, user: str, reason: Optional[str] = "None"):
+async def ban(interaction: discord.Interaction, user: str, time: Optional[str] = None, reason: Optional[str] = "None", preserve_messages: bool = False):
     target, is_member = await resolve_ban_target(interaction, user)
     if target is None:
         return await interaction.response.send_message("❌ Invalid user. Tag a user or enter the correct user ID (It's a long numbers, for example 1145141919810....)", ephemeral=True)
@@ -10377,8 +10450,14 @@ async def ban(interaction: discord.Interaction, user: str, reason: Optional[str]
     if target.id == bot.user.id: 
         return await interaction.response.send_message("❌ Are u kidding? Call me to ban myself?", ephemeral=True)
 
-    # 🎯 停權前先留一份安全參照：對方被停權後 target 可能已不在群內，回覆卡片改用 safe.mention
+    # 🎯 停權前先留一份安全參照：對方被停權後 target 可能已不在群內，卡片標題改用 safe 的名稱（不提通、不 ping）
     safe = target
+    safe_label = getattr(safe, "display_name", None) or safe.name
+    # 🎯 Dyno 那套 duration：有填時長＝臨時停權（到期自動解禁）；空白/0/none/permanent＝永久停權
+    ban_delta, ban_err = parse_ban_duration(time)
+    if ban_err:
+        return await interaction.response.send_message(f"❌ {ban_err}", ephemeral=True)
+    time_txt = (time or "").strip()
     # 🎯 前置身分組階級檢查：只有對方還在群內時才有身分組可比較
     if is_member:
         bot_member = interaction.guild.me
@@ -10386,14 +10465,26 @@ async def ban(interaction: discord.Interaction, user: str, reason: Optional[str]
             return await interaction.response.send_message(f"❌ Bro don't do that. I don't wnat to be fired.", ephemeral=True)
 
     try:
-        await interaction.guild.ban(target, reason=reason)
+        # 🎯 Dyno 邏輯：預設刪除對方最近 24 小時的訊息，preserve_messages=True 則保留
+        delete_secs = 0 if preserve_messages else 86400
+        await interaction.guild.ban(target, reason=reason, delete_message_seconds=delete_secs)
+        if ban_delta:
+            try:
+                conn = sqlite3.connect(DB_PATH); cur = conn.cursor()
+                cur.execute(
+                    "INSERT OR REPLACE INTO temp_bans (guild_id, user_id, unban_at, reason) VALUES (?, ?, ?, ?)",
+                    (str(interaction.guild_id), str(safe.id),
+                     datetime.datetime.now().timestamp() + ban_delta.total_seconds(), str(reason))
+                )
+                conn.commit(); conn.close()
+            except Exception as e:
+                logger.error(f"[/ban] 臨時停權登記失敗: {e}")
         if is_member:
             # 🎯 主動發送，不等 Gateway 事件；is_member 才發是因為本來就不在群內的人沒有「離開」可言
             await send_goodbye_message(target, interaction.guild)
         commander = interaction.user
         reason_txt = _t(interaction, "None", "無") if str(reason).strip() in ("", "None", "none") else str(reason)
-        # 🎯 Time 先留預設值「永久 / Permanent」，等 Time 輸入的功能確認後再接到指令參數
-        time_txt = _t(interaction, "None", "無")
+        time_txt = time_txt if ban_delta else _t(interaction, "Permanent", "永久")
         body = (
             f"{_t(interaction, 'Reason', '原因')}: {reason_txt}\n"
             f"{_t(interaction, 'Time', '時長')}: {time_txt}"
@@ -10404,8 +10495,8 @@ async def ban(interaction: discord.Interaction, user: str, reason: Optional[str]
                 ui.Section(
                     ui.TextDisplay(_t(
                         interaction,
-                        f"**{safe.mention} has been banned**",
-                        f"**{safe.mention} 已被停權**",
+                        f"**{safe_label} has been banned**",
+                        f"**{safe_label} 已被停權**",
                     )),
                     ui.TextDisplay(body),
                     accessory=ui.Thumbnail(
@@ -10445,6 +10536,14 @@ async def unban(interaction: discord.Interaction, user_id: str, reason: Optional
 
     try:
         await interaction.guild.unban(target, reason=reason)
+        # 🎯 手動解禁就把臨時停權的登記清掉，避免到期又自動解一次
+        try:
+            conn = sqlite3.connect(DB_PATH); cur = conn.cursor()
+            cur.execute("DELETE FROM temp_bans WHERE guild_id = ? AND user_id = ?",
+                        (str(interaction.guild_id), str(target.id)))
+            conn.commit(); conn.close()
+        except Exception:
+            pass
         view = ui.LayoutView()
         view.add_item(
             ui.Container(
