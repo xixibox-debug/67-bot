@@ -16778,44 +16778,107 @@ class AvatarView(ui.LayoutView):
 @app_commands.describe(
     user=app_commands.locale_str(
         "The user to view",
-        **{"zh-TW": "要被看的使用者", "zh-CN": "要被看的使用者"},
+        **{"zh-TW": "要查看的使用者", "zh-CN": "要查看的使用者"},
     )
 )
 @app_commands.guild_only()
 async def avatar_cmd(
     interaction: discord.Interaction,
-    user: discord.Member | None = None,
+    user: discord.User | None = None,
 ):
-    member = user or interaction.user
-    if not isinstance(member, discord.Member):
-        # 理論上 guild_only + Member 不會到這；防一下
-        member = interaction.guild.get_member(member.id) or member  # type: ignore
-
     loc = str(getattr(interaction.locale, "value", interaction.locale) or "")
     zh = loc.lower().startswith("zh")
 
-    main_url, server_url = _avatar_urls(member)
-    # 預設顯示 main；accent 跟 welcome 一樣對 display／當前圖取色
-    try:
-        from PIL import Image
-        import io
-        asset = member.avatar or member.display_avatar
-        b = await asset.with_format("png").read()
-        img = Image.open(io.BytesIO(b)).resize((1, 1))
-        rgb = img.getpixel((0, 0))
-        accent = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
-    except Exception:
-        accent = 0x54a7dd
+    def err_view(kind: str, **kwargs) -> ui.LayoutView:
+        v = ui.LayoutView()
+        if kind == "not_found":
+            uid = kwargs.get("uid", "?")
+            body = (
+                f"**<:no_red:1573271076811841667> 找不到此用戶：`{uid}`**"
+                if zh
+                else f"**<:no_red:1573271076811841667> Can't find this user: `{uid}`**"
+            )
+        else:
+            err = kwargs.get("error", "unknown")
+            body = (
+                f"**<:error_red:1573271079210713159> 發生錯誤：`{err}`**"
+                if zh
+                else f"**<:error_red:1573271079210713159> An error occurred: `{err}`**"
+            )
+        v.add_item(ui.Container(ui.TextDisplay(body), accent_colour=0xF44F4F))
+        return v
 
-    view = AvatarView(
-        member,
-        mode="main",
-        zh=zh,
-        accent=accent,
-        main_url=main_url,
-        server_url=server_url,
-    )
-    await interaction.response.send_message(view=view)
+    try:
+        target = user or interaction.user
+        member: discord.Member | None = None
+        if interaction.guild:
+            member = interaction.guild.get_member(target.id)
+            if member is None:
+                try:
+                    member = await interaction.guild.fetch_member(target.id)
+                except discord.NotFound:
+                    member = None
+                except discord.HTTPException:
+                    member = None
+
+        # 在服：完整 main/server；不在服：只顯示全域頭像（當 Member 不可用）
+        if member is None:
+            # 仍可顯示全域頭像（User），不硬當「找不到」
+            # 若你堅持「必須在伺服器內才算找到」，改成下面 not_found 並 return
+            main_url = (target.avatar or target.display_avatar).url
+            server_url = None
+            accent = await accent_colour_from_avatar(target)
+            # AvatarView 目前註解是 Member——見第 3 點放寬型別
+            view = AvatarView(
+                target,  # type: ignore[arg-type]
+                mode="main",
+                zh=zh,
+                accent=accent,
+                main_url=main_url,
+                server_url=server_url,
+            )
+            return await interaction.response.send_message(view=view)
+
+        main_url, server_url = _avatar_urls(member)
+        accent = await accent_colour_from_avatar(member)
+        view = AvatarView(
+            member,
+            mode="main",
+            zh=zh,
+            accent=accent,
+            main_url=main_url,
+            server_url=server_url,
+        )
+        await interaction.response.send_message(view=view)
+    except Exception as e:
+        logger.error(f"[/avatar error]: {e}")
+        await interaction.response.send_message(view=err_view("sys", error=e), ephemeral=True)
+
+@avatar_cmd.error
+async def avatar_cmd_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    loc = str(getattr(interaction.locale, "value", interaction.locale) or "")
+    zh = loc.lower().startswith("zh")
+    v = ui.LayoutView()
+    if isinstance(error, (app_commands.TransformerError, app_commands.CommandInvokeError)):
+        # 盡量取出使用者填的值
+        raw = getattr(error, "value", None) or getattr(getattr(error, "original", None), "args", ["?"])
+        uid = raw if not isinstance(raw, (list, tuple)) else (raw[0] if raw else "?")
+        body = (
+            f"**<:no_red:1573271076811841667> 找不到此用戶`{uid}`**"
+            if zh
+            else f"**<:no_red:1573271076811841667> Can't find this user: `{uid}`**"
+        )
+    else:
+        body = (
+            f"**<:error_red:1573271079210713159> 發生錯誤`{error}`**"
+            if zh
+            else f"**<:error_red:1573271079210713159> An error occurred: `{error}`**"
+        )
+    v.add_item(ui.Container(ui.TextDisplay(body), accent_colour=0xF44F4F))
+    if interaction.response.is_done():
+        await interaction.followup.send(view=v, ephemeral=True)
+    else:
+        await interaction.response.send_message(view=v, ephemeral=True)
 
 # =================================================================
 # 🔑 8. RUN BOT
