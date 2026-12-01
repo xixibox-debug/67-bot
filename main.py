@@ -4310,8 +4310,9 @@ _afk_watchdog_task = None  # on_ready 會多次觸發，確保看門狗只有一
 
 def _afk_music_busy(gid_int: int) -> bool:
     """點歌功能正在用這個伺服器的語音（播放中/排隊中/要切回 afk）就不要干擾"""
-    st = music_states.get(gid_int)
-    return bool(st and (st.was_afk_channel or st.current or st.queue))
+#     st = music_states.get(gid_int)
+#     return bool(st and (st.was_afk_channel or st.current or st.queue))
+    return False  # 🎯 點歌系統整段註解掉（還沒修好）：暫時永遠不佔用語音；修好後把上面兩行放回來
 
 async def _afk_reconnect(guild_id: int, delay: float = 0):
     """把機器人帶回 voice_watch 登記的頻道（帶延遲與防重入）"""
@@ -7211,35 +7212,35 @@ class SixSevenBot(commands.Bot):
         self.check_time_announcements.start()
         self.streaks_daily_reset.start()  # 🔥 依各服時區的天重置：斷掉的連擊歸零（不等發言）
         self.update_server_stats_task.start()
-        self.add_view(MusicControlView())  # 🎯 讓控制面板按鈕重啟後依然有效
+#         self.add_view(MusicControlView())  # 🎯 讓控制面板按鈕重啟後依然有效
         await self.tree.set_translator(EcoTranslator())
         await self.tree.sync()
 
         # ===== Lavalink（公開節點 / 自架）=====
-        if not WAVELINK_OK or wavelink is None:
-            logger.warning("[Lavalink] skipped (wavelink not installed / incompatible)")
-        else:
-            try:
-                host = (os.getenv("LAVALINK_HOST") or "").strip()
-                port = (os.getenv("LAVALINK_PORT") or "443").strip()
-                password = (os.getenv("LAVALINK_PASSWORD") or "").strip()
-                secure = (os.getenv("LAVALINK_SECURE") or "true").strip().lower() in (
-                    "1",
-                    "true",
-                    "yes",
-                )
-                if host and password:
-                    scheme = "https" if secure else "http"
-                    uri = f"{scheme}://{host}:{port}"
-                    await wavelink.Pool.connect(
-                        nodes=[wavelink.Node(uri=uri, password=password)],
-                        client=self,
-                    )
-                    logger.info(f"[Lavalink] connected → {uri}")
-                else:
-                    logger.warning("[Lavalink] skipped (LAVALINK_HOST / PASSWORD not set)")
-            except Exception as e:
-                logger.warning(f"[Lavalink] connect failed: {e}")
+#         if not WAVELINK_OK or wavelink is None:
+#             logger.warning("[Lavalink] skipped (wavelink not installed / incompatible)")
+#         else:
+#             try:
+#                 host = (os.getenv("LAVALINK_HOST") or "").strip()
+#                 port = (os.getenv("LAVALINK_PORT") or "443").strip()
+#                 password = (os.getenv("LAVALINK_PASSWORD") or "").strip()
+#                 secure = (os.getenv("LAVALINK_SECURE") or "true").strip().lower() in (
+#                     "1",
+#                     "true",
+#                     "yes",
+#                 )
+#                 if host and password:
+#                     scheme = "https" if secure else "http"
+#                     uri = f"{scheme}://{host}:{port}"
+#                     await wavelink.Pool.connect(
+#                         nodes=[wavelink.Node(uri=uri, password=password)],
+#                         client=self,
+#                     )
+#                     logger.info(f"[Lavalink] connected → {uri}")
+#                 else:
+#                     logger.warning("[Lavalink] skipped (LAVALINK_HOST / PASSWORD not set)")
+#             except Exception as e:
+#                 logger.warning(f"[Lavalink] connect failed: {e}")
 
         if turso_enabled():
             try:
@@ -7604,6 +7605,7 @@ COMMAND_I18N = {
     "The member to rob": {"zh-TW": "要被偷的對象"},
     "The member to check (leave empty for yourself)": {"zh-TW": "要查看的對象（留空看自己）"},
     "AFK": {"zh-TW": "掛機"},
+    "Ban a member from the server": {"zh-TW": "將某人停權"},
     "Let the bot AFKing in the channel (and increase Voice Hours)": {"zh-TW": "讓機器人在語音頻道掛機（還可以刷語音時數）"},
     "Choose the target channel, blank means cancelled.": {"zh-TW": "選擇要掛機的頻道，空白就取消掛機"},
 }
@@ -10362,7 +10364,7 @@ async def kick(interaction: discord.Interaction, user: discord.Member, reason: O
 async def kick_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
     if isinstance(error, app_commands.errors.MissingPermissions): await interaction.response.send_message("❌ Bro don't have the kick permission. ", ephemeral=True)
 
-@bot.tree.command(name="ban", description="Ban a member from server")
+@bot.tree.command(name="ban", description="Ban a member from the server")
 @app_commands.describe(user="Choose a user or enter the user's ID（that means u can ban a user that's not in the server）")
 @app_commands.checks.has_permissions(ban_members=True)
 async def ban(interaction: discord.Interaction, user: str, reason: Optional[str] = "None"):
@@ -10375,6 +10377,8 @@ async def ban(interaction: discord.Interaction, user: str, reason: Optional[str]
     if target.id == bot.user.id: 
         return await interaction.response.send_message("❌ Are u kidding? Call me to ban myself?", ephemeral=True)
 
+    # 🎯 停權前先留一份安全參照：對方被停權後 target 可能已不在群內，回覆卡片改用 safe.mention
+    safe = target
     # 🎯 前置身分組階級檢查：只有對方還在群內時才有身分組可比較
     if is_member:
         bot_member = interaction.guild.me
@@ -10390,7 +10394,7 @@ async def ban(interaction: discord.Interaction, user: str, reason: Optional[str]
         view.add_item(
             ui.Container(
                 ui.Section(
-                    ui.TextDisplay(f"**{target.mention} has been banned.**"),
+                    ui.TextDisplay(f"**{safe.mention} has been banned.**"),
                     ui.TextDisplay(f"Reason: {reason}\nCommander: {interaction.user.mention}"),
                     accessory=ui.Thumbnail(
                         "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893658173510/warn_yellow.png"
@@ -12462,300 +12466,300 @@ async def afkvoice_error(interaction: discord.Interaction, error: app_commands.A
             await interaction.response.send_message(view=view)
 
 # 🎯 音檔路徑：跟 main.py 放在同一層目錄，檔名自己換成你實際上傳的檔名
-NGGYU_FILE = "nggyu.mp3"
+# NGGYU_FILE = "nggyu.mp3"
 
-@bot.tree.command(name="nggyu", description="Play Never Gonna Give You Up once in a voice channel")
-@app_commands.describe(channel="Voice channel to rickroll")
-@app_commands.checks.has_permissions(administrator=True)
-async def nggyu(interaction: discord.Interaction, channel: discord.VoiceChannel):
-    await interaction.response.defer()
+# @bot.tree.command(name="nggyu", description="Play Never Gonna Give You Up once in a voice channel")
+# @app_commands.describe(channel="Voice channel to rickroll")
+# @app_commands.checks.has_permissions(administrator=True)
+# async def nggyu(interaction: discord.Interaction, channel: discord.VoiceChannel):
+#     await interaction.response.defer()
 
-    if not os.path.exists(NGGYU_FILE):
-        return await interaction.followup.send(f"❌ 找不到音檔：`{NGGYU_FILE}`，請確認檔案有跟 main.py 放在同一層目錄。", ephemeral=True)
+#     if not os.path.exists(NGGYU_FILE):
+#         return await interaction.followup.send(f"❌ 找不到音檔：`{NGGYU_FILE}`，請確認檔案有跟 main.py 放在同一層目錄。", ephemeral=True)
 
-    perms = channel.permissions_for(interaction.guild.me)
-    if not perms.connect or not perms.speak:
-        return await interaction.followup.send(f"❌ I don't have Connect/Speak permission in {channel.mention}.", ephemeral=True)
+#     perms = channel.permissions_for(interaction.guild.me)
+#     if not perms.connect or not perms.speak:
+#         return await interaction.followup.send(f"❌ I don't have Connect/Speak permission in {channel.mention}.", ephemeral=True)
 
-    existing_vc = discord.utils.get(bot.voice_clients, guild=interaction.guild)
-    original_channel = None  # 🎯 如果 bot 原本就用 /afkvoice 掛在別的頻道，播完要切回去
+#     existing_vc = discord.utils.get(bot.voice_clients, guild=interaction.guild)
+#     original_channel = None  # 🎯 如果 bot 原本就用 /afkvoice 掛在別的頻道，播完要切回去
 
-    try:
-        if existing_vc:
-            if existing_vc.channel.id != channel.id:
-                original_channel = existing_vc.channel
-                stop_voice_keepalive(interaction.guild_id)
-                await asyncio.wait_for(existing_vc.move_to(channel), timeout=15)
-            vc = existing_vc
-        else:
-            active_count = len([v for v in bot.voice_clients if v.is_connected()])
-            if active_count >= MAX_VOICE_WATCH:
-                return await interaction.followup.send(f"❌ 目前已達語音連線上限（{MAX_VOICE_WATCH} 個），請稍後再試。", ephemeral=True)
-            vc = await asyncio.wait_for(channel.connect(self_deaf=True, timeout=15), timeout=20)
-    except Exception as e:
-        return await interaction.followup.send(f"❌ Failed to join voice channel: {type(e).__name__}: {e}", ephemeral=True)
+#     try:
+#         if existing_vc:
+#             if existing_vc.channel.id != channel.id:
+#                 original_channel = existing_vc.channel
+#                 stop_voice_keepalive(interaction.guild_id)
+#                 await asyncio.wait_for(existing_vc.move_to(channel), timeout=15)
+#             vc = existing_vc
+#         else:
+#             active_count = len([v for v in bot.voice_clients if v.is_connected()])
+#             if active_count >= MAX_VOICE_WATCH:
+#                 return await interaction.followup.send(f"❌ 目前已達語音連線上限（{MAX_VOICE_WATCH} 個），請稍後再試。", ephemeral=True)
+#             vc = await asyncio.wait_for(channel.connect(self_deaf=True, timeout=15), timeout=20)
+#     except Exception as e:
+#         return await interaction.followup.send(f"❌ Failed to join voice channel: {type(e).__name__}: {e}", ephemeral=True)
 
-    if vc.is_playing():
-        vc.stop()
+#     if vc.is_playing():
+#         vc.stop()
 
-    finished = asyncio.Event()
+#     finished = asyncio.Event()
 
-    def _after_play(error):
-        if error:
-            logger.error(f"[/nggyu 播放錯誤]: {error}")
-        bot.loop.call_soon_threadsafe(finished.set)
+#     def _after_play(error):
+#         if error:
+#             logger.error(f"[/nggyu 播放錯誤]: {error}")
+#         bot.loop.call_soon_threadsafe(finished.set)
 
-    try:
-        vc.play(discord.FFmpegPCMAudio(NGGYU_FILE), after=_after_play)
-    except Exception as e:
-        return await interaction.followup.send(f"❌ Failed to play audio: {type(e).__name__}: {e}", ephemeral=True)
+#     try:
+#         vc.play(discord.FFmpegPCMAudio(NGGYU_FILE), after=_after_play)
+#     except Exception as e:
+#         return await interaction.followup.send(f"❌ Failed to play audio: {type(e).__name__}: {e}", ephemeral=True)
 
-    await interaction.followup.send(f"📀 Never gonna give you up~ playing in {channel.mention}")
-    await finished.wait()
+#     await interaction.followup.send(f"📀 Never gonna give you up~ playing in {channel.mention}")
+#     await finished.wait()
 
     # 🎯 播完：如果原本是 /afkvoice 常駐狀態，切回原頻道恢復保活；不然就離開
-    if original_channel:
-        try:
-            await asyncio.wait_for(vc.move_to(original_channel), timeout=15)
-            await start_voice_keepalive(interaction.guild_id, vc)
-        except Exception as e:
-            logger.error(f"[/nggyu 切回原頻道失敗]: {e}")
-    elif not existing_vc:
-        await vc.disconnect(force=True)
+#     if original_channel:
+#         try:
+#             await asyncio.wait_for(vc.move_to(original_channel), timeout=15)
+#             await start_voice_keepalive(interaction.guild_id, vc)
+#         except Exception as e:
+#             logger.error(f"[/nggyu 切回原頻道失敗]: {e}")
+#     elif not existing_vc:
+#         await vc.disconnect(force=True)
 
 
-@nggyu.error
-async def nggyu_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
-    if isinstance(error, app_commands.errors.MissingPermissions):
-        await interaction.response.send_message("❌ Bro don't have the permission to do that.", ephemeral=True)
+# @nggyu.error
+# async def nggyu_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+#     if isinstance(error, app_commands.errors.MissingPermissions):
+#         await interaction.response.send_message("❌ Bro don't have the permission to do that.", ephemeral=True)
 
 # =================================================================
 # 🎵 點歌系統
 # =================================================================
-try:
-    import yt_dlp
-    YTDLP_OK = True
-except Exception as e:
-    yt_dlp = None  # type: ignore
-    YTDLP_OK = False
-    logger.warning(f"[optional] yt-dlp unavailable: {e}")
+# try:
+#     import yt_dlp
+#     YTDLP_OK = True
+# except Exception as e:
+#     yt_dlp = None  # type: ignore
+#     YTDLP_OK = False
+#     logger.warning(f"[optional] yt-dlp unavailable: {e}")
     
-def _build_ytdlp_opts() -> dict:
-    """每次呼叫時才檢查 cookies.txt 存不存在，不用改了 cookies 就要重啟 bot"""
-    opts = {
-        "format": "bestaudio/best",
-        "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
-        "default_search": "ytsearch1",
-        "source_address": "0.0.0.0",
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["android", "ios"],
-                "formats": ["missing_pot"],
-            }
-        },
-    }
-    if os.path.exists("cookies.txt"):
-        opts["cookiefile"] = "cookies.txt"
-    return opts
+# def _build_ytdlp_opts() -> dict:
+#     """每次呼叫時才檢查 cookies.txt 存不存在，不用改了 cookies 就要重啟 bot"""
+#     opts = {
+#         "format": "bestaudio/best",
+#         "noplaylist": True,
+#         "quiet": True,
+#         "no_warnings": True,
+#         "default_search": "ytsearch1",
+#         "source_address": "0.0.0.0",
+#         "extractor_args": {
+#             "youtube": {
+#                 "player_client": ["android", "ios"],
+#                 "formats": ["missing_pot"],
+#             }
+#         },
+#     }
+#     if os.path.exists("cookies.txt"):
+#         opts["cookiefile"] = "cookies.txt"
+#     return opts
 
-FFMPEG_OPTS = {
-    "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
-    "options": "-vn",
-}
-
-
-def _ytdlp_extract(query: str) -> dict:
-    if not YTDLP_OK or yt_dlp is None:
-        raise RuntimeError("yt-dlp is not available on this host")
-    with yt_dlp.YoutubeDL(_build_ytdlp_opts()) as ydl:
-        info = ydl.extract_info(query, download=False)
-        if "entries" in info:
-            info = info["entries"][0]
-        return {
-            "title": info.get("title", "Unknown"),
-            "url": info.get("url"),
-            "webpage_url": info.get("webpage_url"),
-            "duration": info.get("duration", 0),
-            "thumbnail": info.get("thumbnail"),
-        }
+# FFMPEG_OPTS = {
+#     "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
+#     "options": "-vn",
+# }
 
 
-async def ytdlp_extract(query: str) -> dict:
+# def _ytdlp_extract(query: str) -> dict:
+#     if not YTDLP_OK or yt_dlp is None:
+#         raise RuntimeError("yt-dlp is not available on this host")
+#     with yt_dlp.YoutubeDL(_build_ytdlp_opts()) as ydl:
+#         info = ydl.extract_info(query, download=False)
+#         if "entries" in info:
+#             info = info["entries"][0]
+#         return {
+#             "title": info.get("title", "Unknown"),
+#             "url": info.get("url"),
+#             "webpage_url": info.get("webpage_url"),
+#             "duration": info.get("duration", 0),
+#             "thumbnail": info.get("thumbnail"),
+#         }
+
+
+# async def ytdlp_extract(query: str) -> dict:
     # 🎯 yt-dlp 的 extract_info 是阻塞式的，丟到另一個執行緒跑，避免卡住整個 bot 的事件迴圈
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _ytdlp_extract, query)
+#     loop = asyncio.get_event_loop()
+#     return await loop.run_in_executor(None, _ytdlp_extract, query)
 
 
-class GuildMusicState:
-    def __init__(self, guild_id: int):
-        self.guild_id = guild_id
-        self.queue = []
-        self.current = None
-        self.voice_client = None
-        self.panel_message = None
-        self.panel_channel_id = None
-        self.is_paused = False
-        self.was_afk_channel = None  # 🎯 播放前如果 /afkvoice 正掛在別的頻道，記住它，播完切回去
+# class GuildMusicState:
+#     def __init__(self, guild_id: int):
+#         self.guild_id = guild_id
+#         self.queue = []
+#         self.current = None
+#         self.voice_client = None
+#         self.panel_message = None
+#         self.panel_channel_id = None
+#         self.is_paused = False
+#         self.was_afk_channel = None  # 🎯 播放前如果 /afkvoice 正掛在別的頻道，記住它，播完切回去
 
 
-music_states = {}  # guild_id -> GuildMusicState
+# music_states = {}  # guild_id -> GuildMusicState
 
-def get_music_state(guild_id: int) -> GuildMusicState:
-    if guild_id not in music_states:
-        music_states[guild_id] = GuildMusicState(guild_id)
-    return music_states[guild_id]
-
-
-class MusicControlView(ui.View):
-    def __init__(self):
-        super().__init__(timeout=None)
-
-    @ui.button(label="⏯️ Pause/Resume", style=discord.ButtonStyle.primary, custom_id="music:pauseresume")
-    async def pause_resume(self, interaction: discord.Interaction, button: ui.Button):
-        try:
-            state = music_states.get(interaction.guild_id)
-            if not state or not state.voice_client:
-                return await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
-            if state.voice_client.is_playing():
-                state.voice_client.pause()
-                state.is_paused = True
-            elif state.voice_client.is_paused():
-                state.voice_client.resume()
-                state.is_paused = False
-            await interaction.response.defer()
-            await update_music_panel(interaction.guild_id)
-        except discord.NotFound:
-            pass
-
-    @ui.button(label="⏭️ Skip", style=discord.ButtonStyle.secondary, custom_id="music:skip")
-    async def skip(self, interaction: discord.Interaction, button: ui.Button):
-        try:
-            state = music_states.get(interaction.guild_id)
-            if not state or not state.voice_client:
-                return await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
-            state.voice_client.stop()  # 觸發 after callback，自動播下一首
-            await interaction.response.send_message("⏭️ Skipped.", ephemeral=True)
-        except discord.NotFound:
-            pass
-
-    @ui.button(label="⏹️ Stop", style=discord.ButtonStyle.danger, custom_id="music:stop")
-    async def stop_button(self, interaction: discord.Interaction, button: ui.Button):
-        try:
-            await interaction.response.defer()
-            await stop_music(interaction.guild_id)
-        except discord.NotFound:
-            pass
-
-    @ui.button(label="📃 Queue", style=discord.ButtonStyle.secondary, custom_id="music:queue")
-    async def show_queue(self, interaction: discord.Interaction, button: ui.Button):
-        try:
-            state = music_states.get(interaction.guild_id)
-            if not state or not state.queue:
-                return await interaction.response.send_message("📃 Queue is empty.", ephemeral=True)
-            lines = [f"{i + 1}. {s['title']}" for i, s in enumerate(state.queue[:10])]
-            await interaction.response.send_message("**Up Next:**\n" + "\n".join(lines), ephemeral=True)
-        except discord.NotFound:
-            pass
+# def get_music_state(guild_id: int) -> GuildMusicState:
+#     if guild_id not in music_states:
+#         music_states[guild_id] = GuildMusicState(guild_id)
+#     return music_states[guild_id]
 
 
-async def update_music_panel(guild_id: int, ended: bool = False):
-    state = music_states.get(guild_id)
-    if not state or not state.panel_channel_id:
-        return
-    channel = bot.get_channel(int(state.panel_channel_id))
-    if not channel:
-        return
+# class MusicControlView(ui.View):
+#     def __init__(self):
+#         super().__init__(timeout=None)
 
-    if ended or not state.current:
-        embed = discord.Embed(title="📻 Music Panel", description="Queue ended.", color=0x2b2d31)
-    else:
-        song = state.current
-        status = "⏸️ Paused" if state.is_paused else "▶️ Playing"
-        embed = discord.Embed(title="📻 Now Playing", color=0x1db954, description=f"**[{song['title']}]({song['webpage_url']})**\n{status}")
-        if song.get("thumbnail"):
-            embed.set_thumbnail(url=song["thumbnail"])
-        if state.queue:
-            upnext = "\n".join(f"{i + 1}. {s['title']}" for i, s in enumerate(state.queue[:5]))
-            embed.add_field(name="Up Next", value=upnext, inline=False)
+#     @ui.button(label="⏯️ Pause/Resume", style=discord.ButtonStyle.primary, custom_id="music:pauseresume")
+#     async def pause_resume(self, interaction: discord.Interaction, button: ui.Button):
+#         try:
+#             state = music_states.get(interaction.guild_id)
+#             if not state or not state.voice_client:
+#                 return await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
+#             if state.voice_client.is_playing():
+#                 state.voice_client.pause()
+#                 state.is_paused = True
+#             elif state.voice_client.is_paused():
+#                 state.voice_client.resume()
+#                 state.is_paused = False
+#             await interaction.response.defer()
+#             await update_music_panel(interaction.guild_id)
+#         except discord.NotFound:
+#             pass
 
-    view = MusicControlView()
-    try:
-        if state.panel_message:
-            await state.panel_message.edit(embed=embed, view=view)
-        else:
-            state.panel_message = await channel.send(embed=embed, view=view)
-    except discord.NotFound:
-        state.panel_message = await channel.send(embed=embed, view=view)
-    except Exception as e:
-        logger.error(f"[點歌面板更新失敗]: {e}")
+#     @ui.button(label="⏭️ Skip", style=discord.ButtonStyle.secondary, custom_id="music:skip")
+#     async def skip(self, interaction: discord.Interaction, button: ui.Button):
+#         try:
+#             state = music_states.get(interaction.guild_id)
+#             if not state or not state.voice_client:
+#                 return await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
+#             state.voice_client.stop()  # 觸發 after callback，自動播下一首
+#             await interaction.response.send_message("⏭️ Skipped.", ephemeral=True)
+#         except discord.NotFound:
+#             pass
 
+#     @ui.button(label="⏹️ Stop", style=discord.ButtonStyle.danger, custom_id="music:stop")
+#     async def stop_button(self, interaction: discord.Interaction, button: ui.Button):
+#         try:
+#             await interaction.response.defer()
+#             await stop_music(interaction.guild_id)
+#         except discord.NotFound:
+#             pass
 
-async def play_next(guild_id: int):
-    state = music_states.get(guild_id)
-    if not state:
-        return
-
-    if not state.queue:
-        state.current = None
-        await update_music_panel(guild_id, ended=True)
-        if state.voice_client:
-            if state.was_afk_channel:
-                try:
-                    await asyncio.wait_for(state.voice_client.move_to(state.was_afk_channel), timeout=15)
-                    await start_voice_keepalive(guild_id, state.voice_client)
-                except Exception as e:
-                    logger.error(f"[點歌] 切回 afk 頻道失敗: {e}")
-                    await state.voice_client.disconnect(force=True)
-                    state.voice_client = None
-            else:
-                await state.voice_client.disconnect(force=True)
-                state.voice_client = None
-        state.was_afk_channel = None
-        return
-
-    song = state.queue.pop(0)
-    state.current = song
-    state.is_paused = False
-
-    def _after(error):
-        if error:
-            logger.error(f"[點歌播放錯誤]: {error}")
-        asyncio.run_coroutine_threadsafe(play_next(guild_id), bot.loop)
-
-    try:
-        source = discord.FFmpegPCMAudio(song["url"], **FFMPEG_OPTS)
-        state.voice_client.play(source, after=_after)
-    except Exception as e:
-        logger.error(f"[點歌播放失敗]: {e}")
-        await play_next(guild_id)
-        return
-
-    await update_music_panel(guild_id)
+#     @ui.button(label="📃 Queue", style=discord.ButtonStyle.secondary, custom_id="music:queue")
+#     async def show_queue(self, interaction: discord.Interaction, button: ui.Button):
+#         try:
+#             state = music_states.get(interaction.guild_id)
+#             if not state or not state.queue:
+#                 return await interaction.response.send_message("📃 Queue is empty.", ephemeral=True)
+#             lines = [f"{i + 1}. {s['title']}" for i, s in enumerate(state.queue[:10])]
+#             await interaction.response.send_message("**Up Next:**\n" + "\n".join(lines), ephemeral=True)
+#         except discord.NotFound:
+#             pass
 
 
-async def stop_music(guild_id: int):
-    state = music_states.get(guild_id)
-    if not state:
-        return
-    state.queue.clear()
-    if state.voice_client and (state.voice_client.is_playing() or state.voice_client.is_paused()):
-        state.voice_client.stop()  # 佇列已空，觸發 after -> play_next 會自動處理離開/切回 afk 頻道
-    else:
-        state.current = None
-        if state.voice_client:
-            if state.was_afk_channel:
-                try:
-                    await asyncio.wait_for(state.voice_client.move_to(state.was_afk_channel), timeout=15)
-                    await start_voice_keepalive(guild_id, state.voice_client)
-                except Exception as e:
-                    logger.error(f"[點歌] stop 後切回 afk 頻道失敗: {e}")
-            else:
-                await state.voice_client.disconnect(force=True)
-            state.voice_client = None
-        state.was_afk_channel = None
-        await update_music_panel(guild_id, ended=True)
+# async def update_music_panel(guild_id: int, ended: bool = False):
+#     state = music_states.get(guild_id)
+#     if not state or not state.panel_channel_id:
+#         return
+#     channel = bot.get_channel(int(state.panel_channel_id))
+#     if not channel:
+#         return
+
+#     if ended or not state.current:
+#         embed = discord.Embed(title="📻 Music Panel", description="Queue ended.", color=0x2b2d31)
+#     else:
+#         song = state.current
+#         status = "⏸️ Paused" if state.is_paused else "▶️ Playing"
+#         embed = discord.Embed(title="📻 Now Playing", color=0x1db954, description=f"**[{song['title']}]({song['webpage_url']})**\n{status}")
+#         if song.get("thumbnail"):
+#             embed.set_thumbnail(url=song["thumbnail"])
+#         if state.queue:
+#             upnext = "\n".join(f"{i + 1}. {s['title']}" for i, s in enumerate(state.queue[:5]))
+#             embed.add_field(name="Up Next", value=upnext, inline=False)
+
+#     view = MusicControlView()
+#     try:
+#         if state.panel_message:
+#             await state.panel_message.edit(embed=embed, view=view)
+#         else:
+#             state.panel_message = await channel.send(embed=embed, view=view)
+#     except discord.NotFound:
+#         state.panel_message = await channel.send(embed=embed, view=view)
+#     except Exception as e:
+#         logger.error(f"[點歌面板更新失敗]: {e}")
+
+
+# async def play_next(guild_id: int):
+#     state = music_states.get(guild_id)
+#     if not state:
+#         return
+
+#     if not state.queue:
+#         state.current = None
+#         await update_music_panel(guild_id, ended=True)
+#         if state.voice_client:
+#             if state.was_afk_channel:
+#                 try:
+#                     await asyncio.wait_for(state.voice_client.move_to(state.was_afk_channel), timeout=15)
+#                     await start_voice_keepalive(guild_id, state.voice_client)
+#                 except Exception as e:
+#                     logger.error(f"[點歌] 切回 afk 頻道失敗: {e}")
+#                     await state.voice_client.disconnect(force=True)
+#                     state.voice_client = None
+#             else:
+#                 await state.voice_client.disconnect(force=True)
+#                 state.voice_client = None
+#         state.was_afk_channel = None
+#         return
+
+#     song = state.queue.pop(0)
+#     state.current = song
+#     state.is_paused = False
+
+#     def _after(error):
+#         if error:
+#             logger.error(f"[點歌播放錯誤]: {error}")
+#         asyncio.run_coroutine_threadsafe(play_next(guild_id), bot.loop)
+
+#     try:
+#         source = discord.FFmpegPCMAudio(song["url"], **FFMPEG_OPTS)
+#         state.voice_client.play(source, after=_after)
+#     except Exception as e:
+#         logger.error(f"[點歌播放失敗]: {e}")
+#         await play_next(guild_id)
+#         return
+
+#     await update_music_panel(guild_id)
+
+
+# async def stop_music(guild_id: int):
+#     state = music_states.get(guild_id)
+#     if not state:
+#         return
+#     state.queue.clear()
+#     if state.voice_client and (state.voice_client.is_playing() or state.voice_client.is_paused()):
+#         state.voice_client.stop()  # 佇列已空，觸發 after -> play_next 會自動處理離開/切回 afk 頻道
+#     else:
+#         state.current = None
+#         if state.voice_client:
+#             if state.was_afk_channel:
+#                 try:
+#                     await asyncio.wait_for(state.voice_client.move_to(state.was_afk_channel), timeout=15)
+#                     await start_voice_keepalive(guild_id, state.voice_client)
+#                 except Exception as e:
+#                     logger.error(f"[點歌] stop 後切回 afk 頻道失敗: {e}")
+#             else:
+#                 await state.voice_client.disconnect(force=True)
+#             state.voice_client = None
+#         state.was_afk_channel = None
+#         await update_music_panel(guild_id, ended=True)
 
 
 # ---------- Slash 指令 ----------
@@ -12794,115 +12798,115 @@ def get_guild_streak_tz(guild_id: str) -> datetime.timezone:
         offset = 14
     return datetime.timezone(datetime.timedelta(hours=offset))
 
-@bot.tree.command(name="play", description="Play a song from YouTube in a voice channel")
-@app_commands.describe(query="Song name or YouTube link", channel="Voice channel (defaults to your current voice channel)")
-async def play(interaction: discord.Interaction, query: str, channel: Optional[discord.VoiceChannel] = None):
-    await interaction.response.defer()
+# @bot.tree.command(name="play", description="Play a song from YouTube in a voice channel")
+# @app_commands.describe(query="Song name or YouTube link", channel="Voice channel (defaults to your current voice channel)")
+# async def play(interaction: discord.Interaction, query: str, channel: Optional[discord.VoiceChannel] = None):
+#     await interaction.response.defer()
 
-    if not YTDLP_OK or yt_dlp is None:
-        return await interaction.followup.send(
-            "❌ Music extract (yt-dlp) is unavailable on this host.",
-            ephemeral=True,
-        )
+#     if not YTDLP_OK or yt_dlp is None:
+#         return await interaction.followup.send(
+#             "❌ Music extract (yt-dlp) is unavailable on this host.",
+#             ephemeral=True,
+#         )
 
-    target_channel = channel or (interaction.user.voice.channel if interaction.user.voice else None)
-    if not target_channel:
-        return await interaction.followup.send("❌ You're not in a voice channel, and no channel was specified.", ephemeral=True)
+#     target_channel = channel or (interaction.user.voice.channel if interaction.user.voice else None)
+#     if not target_channel:
+#         return await interaction.followup.send("❌ You're not in a voice channel, and no channel was specified.", ephemeral=True)
 
-    perms = target_channel.permissions_for(interaction.guild.me)
-    if not perms.connect or not perms.speak:
-        return await interaction.followup.send(f"❌ I don't have Connect/Speak permission in {target_channel.mention}.", ephemeral=True)
+#     perms = target_channel.permissions_for(interaction.guild.me)
+#     if not perms.connect or not perms.speak:
+#         return await interaction.followup.send(f"❌ I don't have Connect/Speak permission in {target_channel.mention}.", ephemeral=True)
 
-    try:
-        song_info = await ytdlp_extract(query)
-    except Exception as e:
-        return await interaction.followup.send(f"❌ Couldn't find that song: {type(e).__name__}: {e}", ephemeral=True)
+#     try:
+#         song_info = await ytdlp_extract(query)
+#     except Exception as e:
+#         return await interaction.followup.send(f"❌ Couldn't find that song: {type(e).__name__}: {e}", ephemeral=True)
 
-    state = get_music_state(interaction.guild_id)
-    state.panel_channel_id = str(target_channel.id)  # 🎯 控制面板發在語音頻道自己的文字聊天室
+#     state = get_music_state(interaction.guild_id)
+#     state.panel_channel_id = str(target_channel.id)  # 🎯 控制面板發在語音頻道自己的文字聊天室
 
-    existing_vc = discord.utils.get(bot.voice_clients, guild=interaction.guild)
+#     existing_vc = discord.utils.get(bot.voice_clients, guild=interaction.guild)
 
-    if existing_vc:
-        if existing_vc.channel.id != target_channel.id:
-            conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-            cursor.execute("SELECT channel_id FROM voice_watch WHERE guild_id = ?", (str(interaction.guild_id),))
-            watch_row = cursor.fetchone(); conn.close()
-            if watch_row and int(watch_row[0]) == existing_vc.channel.id:
-                state.was_afk_channel = existing_vc.channel  # 🎯 記住原本 /afkvoice 掛的頻道
-            stop_voice_keepalive(interaction.guild_id)
-            try:
-                await asyncio.wait_for(existing_vc.move_to(target_channel), timeout=15)
-            except Exception as e:
-                return await interaction.followup.send(f"❌ Failed to move to voice channel: {e}", ephemeral=True)
-        state.voice_client = existing_vc
-    else:
-        active_count = len([v for v in bot.voice_clients if v.is_connected()])
-        if active_count >= MAX_VOICE_WATCH:
-            return await interaction.followup.send(f"❌ 目前已達語音連線上限（{MAX_VOICE_WATCH} 個），請稍後再試。", ephemeral=True)
-        try:
-            state.voice_client = await asyncio.wait_for(target_channel.connect(timeout=15), timeout=20)
-        except Exception as e:
-            return await interaction.followup.send(f"❌ Failed to join voice channel: {type(e).__name__}: {e}", ephemeral=True)
+#     if existing_vc:
+#         if existing_vc.channel.id != target_channel.id:
+#             conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+#             cursor.execute("SELECT channel_id FROM voice_watch WHERE guild_id = ?", (str(interaction.guild_id),))
+#             watch_row = cursor.fetchone(); conn.close()
+#             if watch_row and int(watch_row[0]) == existing_vc.channel.id:
+#                 state.was_afk_channel = existing_vc.channel  # 🎯 記住原本 /afkvoice 掛的頻道
+#             stop_voice_keepalive(interaction.guild_id)
+#             try:
+#                 await asyncio.wait_for(existing_vc.move_to(target_channel), timeout=15)
+#             except Exception as e:
+#                 return await interaction.followup.send(f"❌ Failed to move to voice channel: {e}", ephemeral=True)
+#         state.voice_client = existing_vc
+#     else:
+#         active_count = len([v for v in bot.voice_clients if v.is_connected()])
+#         if active_count >= MAX_VOICE_WATCH:
+#             return await interaction.followup.send(f"❌ 目前已達語音連線上限（{MAX_VOICE_WATCH} 個），請稍後再試。", ephemeral=True)
+#         try:
+#             state.voice_client = await asyncio.wait_for(target_channel.connect(timeout=15), timeout=20)
+#         except Exception as e:
+#             return await interaction.followup.send(f"❌ Failed to join voice channel: {type(e).__name__}: {e}", ephemeral=True)
 
-    state.queue.append(song_info)
-    await interaction.followup.send(f"✅ Added **{song_info['title']}** to the queue.")
+#     state.queue.append(song_info)
+#     await interaction.followup.send(f"✅ Added **{song_info['title']}** to the queue.")
 
-    if not state.voice_client.is_playing() and not state.voice_client.is_paused():
-        await play_next(interaction.guild_id)
-    else:
-        await update_music_panel(interaction.guild_id)
-
-
-@bot.tree.command(name="skip", description="Skip the current song")
-async def skip_cmd(interaction: discord.Interaction):
-    state = music_states.get(interaction.guild_id)
-    if not state or not state.voice_client or not (state.voice_client.is_playing() or state.voice_client.is_paused()):
-        return await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
-    state.voice_client.stop()
-    await interaction.response.send_message("⏭️ Skipped.")
+#     if not state.voice_client.is_playing() and not state.voice_client.is_paused():
+#         await play_next(interaction.guild_id)
+#     else:
+#         await update_music_panel(interaction.guild_id)
 
 
-@bot.tree.command(name="pause", description="Pause the current song")
-async def pause_cmd(interaction: discord.Interaction):
-    state = music_states.get(interaction.guild_id)
-    if not state or not state.voice_client or not state.voice_client.is_playing():
-        return await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
-    state.voice_client.pause()
-    state.is_paused = True
-    await update_music_panel(interaction.guild_id)
-    await interaction.response.send_message("⏸️ Paused.", ephemeral=True)
+# @bot.tree.command(name="skip", description="Skip the current song")
+# async def skip_cmd(interaction: discord.Interaction):
+#     state = music_states.get(interaction.guild_id)
+#     if not state or not state.voice_client or not (state.voice_client.is_playing() or state.voice_client.is_paused()):
+#         return await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
+#     state.voice_client.stop()
+#     await interaction.response.send_message("⏭️ Skipped.")
 
 
-@bot.tree.command(name="resume", description="Resume the current song")
-async def resume_cmd(interaction: discord.Interaction):
-    state = music_states.get(interaction.guild_id)
-    if not state or not state.voice_client or not state.voice_client.is_paused():
-        return await interaction.response.send_message("❌ Nothing is paused.", ephemeral=True)
-    state.voice_client.resume()
-    state.is_paused = False
-    await update_music_panel(interaction.guild_id)
-    await interaction.response.send_message("▶️ Resumed.", ephemeral=True)
+# @bot.tree.command(name="pause", description="Pause the current song")
+# async def pause_cmd(interaction: discord.Interaction):
+#     state = music_states.get(interaction.guild_id)
+#     if not state or not state.voice_client or not state.voice_client.is_playing():
+#         return await interaction.response.send_message("❌ Nothing is playing.", ephemeral=True)
+#     state.voice_client.pause()
+#     state.is_paused = True
+#     await update_music_panel(interaction.guild_id)
+#     await interaction.response.send_message("⏸️ Paused.", ephemeral=True)
 
 
-@bot.tree.command(name="stop", description="Stop playback and clear the queue")
-async def stop_cmd(interaction: discord.Interaction):
-    await interaction.response.defer()
-    await stop_music(interaction.guild_id)
-    await interaction.followup.send("⏹️ Stopped and cleared the queue.")
+# @bot.tree.command(name="resume", description="Resume the current song")
+# async def resume_cmd(interaction: discord.Interaction):
+#     state = music_states.get(interaction.guild_id)
+#     if not state or not state.voice_client or not state.voice_client.is_paused():
+#         return await interaction.response.send_message("❌ Nothing is paused.", ephemeral=True)
+#     state.voice_client.resume()
+#     state.is_paused = False
+#     await update_music_panel(interaction.guild_id)
+#     await interaction.response.send_message("▶️ Resumed.", ephemeral=True)
 
 
-@bot.tree.command(name="queue", description="Show the current song queue")
-async def queue_cmd(interaction: discord.Interaction):
-    state = music_states.get(interaction.guild_id)
-    if not state or (not state.current and not state.queue):
-        return await interaction.response.send_message("📃 Queue is empty.", ephemeral=True)
-    desc = ""
-    if state.current:
-        desc += f"**Now Playing:** {state.current['title']}\n\n"
-    desc += "\n".join(f"{i + 1}. {s['title']}" for i, s in enumerate(state.queue)) if state.queue else "*(no songs queued)*"
-    embed = discord.Embed(title="📃 Queue", description=desc, color=0x2b2d31)
-    await interaction.response.send_message(embed=embed, ephemeral=True)
+# @bot.tree.command(name="stop", description="Stop playback and clear the queue")
+# async def stop_cmd(interaction: discord.Interaction):
+#     await interaction.response.defer()
+#     await stop_music(interaction.guild_id)
+#     await interaction.followup.send("⏹️ Stopped and cleared the queue.")
+
+
+# @bot.tree.command(name="queue", description="Show the current song queue")
+# async def queue_cmd(interaction: discord.Interaction):
+#     state = music_states.get(interaction.guild_id)
+#     if not state or (not state.current and not state.queue):
+#         return await interaction.response.send_message("📃 Queue is empty.", ephemeral=True)
+#     desc = ""
+#     if state.current:
+#         desc += f"**Now Playing:** {state.current['title']}\n\n"
+#     desc += "\n".join(f"{i + 1}. {s['title']}" for i, s in enumerate(state.queue)) if state.queue else "*(no songs queued)*"
+#     embed = discord.Embed(title="📃 Queue", description=desc, color=0x2b2d31)
+#     await interaction.response.send_message(embed=embed, ephemeral=True)
 
 @bot.tree.command(name="addrole", description="Manually add a role to a user")
 @app_commands.checks.has_permissions(administrator=True)
