@@ -10543,15 +10543,34 @@ async def unban(interaction: discord.Interaction, user_id: str, reason: Optional
             conn.commit(); conn.close()
         except Exception:
             pass
+        # 🎯 與 /ban 同一套卡片：安全參照用名稱（不提通不 ping）、中英雙語、Commander 移到帶小頭像的區塊；顏色與圖片不動
+        safe = target
+        safe_label = getattr(safe, "display_name", None) or safe.name
+        commander = interaction.user
+        reason_txt = _t(interaction, "None", "無") if str(reason).strip() in ("", "None", "none") else str(reason)
+        body = f"{_t(interaction, 'Reason', '原因')}: {reason_txt}"
         view = ui.LayoutView()
         view.add_item(
             ui.Container(
                 ui.Section(
-                    ui.TextDisplay(f"**{target.mention} has been unbanned.**"),
-                    ui.TextDisplay(f"Reason: {reason}\nCommander: {interaction.user.mention}"),
+                    ui.TextDisplay(_t(
+                        interaction,
+                        f"**{safe_label} has been unbanned**",
+                        f"**{safe_label} 已被解停權**",
+                    )),
+                    ui.TextDisplay(body),
                     accessory=ui.Thumbnail(
                         "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893985198190/unmute_green_1.png"
                     ),
+                ),
+                ui.Separator(spacing=discord.SeparatorSpacing.large),
+                ui.Section(
+                    ui.TextDisplay(_t(
+                        interaction,
+                        f"Command By {commander.name}",
+                        f"指令由 {commander.name}",
+                    )),
+                    accessory=ui.Thumbnail(commander.display_avatar.url),
                 ),
                 accent_colour=0x00CB6A,
             ),
