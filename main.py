@@ -16762,7 +16762,7 @@ class AvatarView(ui.LayoutView):
             main_url=self.main_url,
             server_url=self.server_url,
         )
-        await interaction.response.edit_message(view=view)
+        await interaction.response.edit_message(view=view, allowed_mentions=SAFE_MENTIONS)
 
 
 @bot.tree.command(
@@ -16837,8 +16837,8 @@ async def avatar_cmd(
                 main_url=main_url,
                 server_url=server_url,
             )
-            return await interaction.response.send_message(view=view)
-
+            return await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
+            
         main_url, server_url = _avatar_urls(member)
         accent = await accent_colour_from_avatar(member)
         view = AvatarView(
@@ -16849,10 +16849,12 @@ async def avatar_cmd(
             main_url=main_url,
             server_url=server_url,
         )
-        await interaction.response.send_message(view=view)
+        await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
     except Exception as e:
         logger.error(f"[/avatar error]: {e}")
-        await interaction.response.send_message(view=err_view("sys", error=e), ephemeral=True)
+        await interaction.response.send_message(
+            view=err_view("sys", error=e), ephemeral=True, allowed_mentions=SAFE_MENTIONS
+        )
 
 @avatar_cmd.error
 async def avatar_cmd_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
@@ -16876,9 +16878,9 @@ async def avatar_cmd_error(interaction: discord.Interaction, error: app_commands
         )
     v.add_item(ui.Container(ui.TextDisplay(body), accent_colour=0xF44F4F))
     if interaction.response.is_done():
-        await interaction.followup.send(view=v, ephemeral=True)
+        await interaction.followup.send(view=v, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
     else:
-        await interaction.response.send_message(view=v, ephemeral=True)
+        await interaction.response.send_message(view=v, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
 
 # =================================================================
 # 🔑 8. RUN BOT
