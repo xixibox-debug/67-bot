@@ -10390,15 +10390,36 @@ async def ban(interaction: discord.Interaction, user: str, reason: Optional[str]
         if is_member:
             # 🎯 主動發送，不等 Gateway 事件；is_member 才發是因為本來就不在群內的人沒有「離開」可言
             await send_goodbye_message(target, interaction.guild)
+        commander = interaction.user
+        reason_txt = _t(interaction, "None", "無") if str(reason).strip() in ("", "None", "none") else str(reason)
+        # 🎯 Time 先留預設值「永久 / Permanent」，等 Time 輸入的功能確認後再接到指令參數
+        time_txt = _t(interaction, "None", "無")
+        body = (
+            f"{_t(interaction, 'Reason', '原因')}: {reason_txt}\n"
+            f"{_t(interaction, 'Time', '時長')}: {time_txt}"
+        )
         view = ui.LayoutView()
         view.add_item(
             ui.Container(
                 ui.Section(
-                    ui.TextDisplay(f"**{safe.mention} has been banned.**"),
-                    ui.TextDisplay(f"Reason: {reason}\nCommander: {interaction.user.mention}"),
+                    ui.TextDisplay(_t(
+                        interaction,
+                        f"**{safe.mention} has been banned**",
+                        f"**{safe.mention} 已被停權**",
+                    )),
+                    ui.TextDisplay(body),
                     accessory=ui.Thumbnail(
                         "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893658173510/warn_yellow.png"
                     ),
+                ),
+                ui.Separator(spacing=discord.SeparatorSpacing.large),
+                ui.Section(
+                    ui.TextDisplay(_t(
+                        interaction,
+                        f"Command By {commander.name}",
+                        f"指令由 {commander.name}",
+                    )),
+                    accessory=ui.Thumbnail(commander.display_avatar.url),
                 ),
                 accent_colour=0xCBB100,
             ),
