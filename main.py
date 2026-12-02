@@ -10353,39 +10353,143 @@ async def resolve_ban_target(interaction: discord.Interaction, user_input: str):
         return None, None
         
 # 🛠️ 修正點：對應圖 2 之 Mute 嵌入卡片（綠色邊框 + 變數渲染）
+def _is_zh_locale(interaction: discord.Interaction) -> bool:
+    loc = str(getattr(interaction.locale, "value", interaction.locale) or "")
+    return loc.lower().startswith("zh")
+
+def _mute_reason_display(reason: Optional[str], zh: bool) -> str:
+    r = (reason or "").strip()
+    if not r or r.lower() == "none":
+        return "無" if zh else "None"
+    return r
+
+def _mod_err_view(zh: bool, kind: str, error: str | None = None) -> ui.LayoutView:
+    """kind: user_perm | bot_perm | sys"""
+    view = ui.LayoutView()
+    if kind == "user_perm":
+        body = (
+            "<:no_red:1573271076811841667> **你沒有`禁言成員`的權限**"
+            if zh
+            else "<:no_red:1573271076811841667> **You Don't have `Mute member` permission**"
+        )
+    elif kind == "bot_perm":
+        body = (
+            "<:no_red:1573271076811841667> **去叫管理員給我`禁言成員`的權限**"
+            if zh
+            else "<:no_red:1573271076811841667> **Call the moderator to give me `Mute member` permission**"
+        )
+    else:
+        err = error or "unknown"
+        body = (
+            f"<:error_red:1573271079210713159> **發生錯誤：`{err}`**"
+            if zh
+            else f"<:error_red:1573271079210713159> **An error occurred: `{err}`**"
+        )
+    view.add_item(ui.Container(ui.TextDisplay(body), accent_colour=0xF44F4F))
+    return view
+
+MUTE_THUMB = "https://cdn.discordapp.com/attachments/1522938944042565716/1553428662131494962/mute.png"
+UNMUTE_THUMB = "https://cdn.discordapp.com/attachments/1522938944042565716/1553428661862924298/unmute_green.png"
+
 @bot.tree.command(name="mute", description="Timeout a server member")
 @app_commands.checks.has_permissions(moderate_members=True)
-async def mute(interaction: discord.Interaction, user: discord.Member, time: str, reason: Optional[str] = "None"):
+async def mute(
+    interaction: discord.Interaction,
+    user: discord.Member,
+    time: str,
+    reason: Optional[str] = "None",
+):
+    zh = _is_zh_locale(interaction)
     delta, err = parse_mute_duration(time)
-    if err: return await interaction.response.send_message(err, ephemeral=True)
-    if user.id == interaction.guild.owner_id: return await interaction.response.send_message("❌ Bro don't do that. I don't wnat to be fired.", ephemeral=True)
-    if user.id == bot.user.id: return await interaction.response.send_message("❌ Are u kidding? Call me to mute myself?", ephemeral=True)
+    if err:
+        return await interaction.response.send_message(
+            view=_mod_err_view(zh, "sys", error=err),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
+    if user.id == interaction.guild.owner_id:
+        return await interaction.response.send_message(
+            view=_mod_err_view(zh, "sys", error="Cannot mute the server owner"),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
+    if user.id == bot.user.id:
+        return await interaction.response.send_message(
+            view=_mod_err_view(zh, "sys", error="Cannot mute myself"),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
 
-    # 🎯 前置身分組階級檢查：對方比機器人高就直接跳 error，不要打去給 Discord 拒絕
     bot_member = interaction.guild.me
     if user.top_role >= bot_member.top_role:
-        return await interaction.response.send_message(f"❌ I can't mute **{user.display_name}**, their role is higher than or equal to mine.", ephemeral=True)
+        return await interaction.response.send_message(
+            view=_mod_err_view(zh, "bot_perm"),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
 
+    reason_show = _mute_reason_display(reason, zh)
     try:
         await user.timeout(delta, reason=reason)
         view = ui.LayoutView()
-        view.add_item(
-            ui.Container(
-                ui.Section(
-                    ui.TextDisplay(f"**{user.mention} has been muted.**"),
-                    ui.TextDisplay(f"Time: {time}\nReason: {reason}\nCommander: {interaction.user.mention}"),
-                    accessory=ui.Thumbnail("https://cdn.discordapp.com/attachments/1522938944042565716/1553428662131494962/mute.png"),
+        if zh:
+            view.add_item(
+                ui.Container(
+                    ui.Section(
+                        ui.TextDisplay(f"**{user.name} 已被禁言**\n-# {user.mention}"),
+                        ui.TextDisplay(f"時間: {time}\n原因: {reason_show}"),
+                        accessory=ui.Thumbnail(MUTE_THUMB),
+                    ),
+                    ui.Separator(),
+                    ui.TextDisplay(
+                        f"-# <:command_grey:1577625673160327178> 指令由 {interaction.user.mention}"
+                    ),
+                    accent_colour=0xCBB100,
                 ),
-                accent_colour=0xCBB100,
-            ),
-        )
-        await interaction.response.send_message(view=view)
+            )
+        else:
+            view.add_item(
+                ui.Container(
+                    ui.Section(
+                        ui.TextDisplay(f"**{user.name} has been muted**\n-# {user.mention}"),
+                        ui.TextDisplay(f"Time: {time}\nReason: {reason_show}"),
+                        accessory=ui.Thumbnail(MUTE_THUMB),
+                    ),
+                    ui.Separator(),
+                    ui.TextDisplay(
+                        f"-# <:command_grey:1577625673160327178> Command by {interaction.user.mention}"
+                    ),
+                    accent_colour=0xCBB100,
+                ),
+            )
+        await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
     except discord.Forbidden:
-        await interaction.response.send_message("❌ Call any moderator to give me a higher privileges.", ephemeral=True)
+        await interaction.response.send_message(
+            view=_mod_err_view(zh, "bot_perm"),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
     except Exception as e:
-        await interaction.response.send_message(f"❌ Sorry, something ({e}) went wrong. Try again later.", ephemeral=True)
+        await interaction.response.send_message(
+            view=_mod_err_view(zh, "sys", error=str(e)),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
 
-# 🛠️ 修正點：對應圖 2 之 Unmute 嵌入卡片（綠色邊框 + 變數渲染）
+
+@mute.error
+async def mute_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    zh = _is_zh_locale(interaction)
+    if isinstance(error, app_commands.MissingPermissions):
+        view = _mod_err_view(zh, "user_perm")
+    else:
+        view = _mod_err_view(zh, "sys", error=str(error))
+    if interaction.response.is_done():
+        await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    else:
+        await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+
+
 @bot.tree.command(name="unmute", description="Remove timeout from a member")
 @app_commands.checks.has_permissions(moderate_members=True)
 async def unmute(
@@ -10393,21 +10497,69 @@ async def unmute(
     user: discord.Member,
     reason: Optional[str] = "None",
 ):
-    await user.timeout(None)
-    view = ui.LayoutView()
-    view.add_item(
-        ui.Container(
-            ui.Section(
-                ui.TextDisplay(f"**{user.mention} has been unmuted.**"),
-                ui.TextDisplay(f"Reason: {reason}\nCommander: {interaction.user.mention}"),
-                accessory=ui.Thumbnail(
-                    "https://cdn.discordapp.com/attachments/1522938944042565716/1553428661862924298/unmute_green.png"
+    zh = _is_zh_locale(interaction)
+    reason_show = _mute_reason_display(reason, zh)
+    try:
+        await user.timeout(None, reason=reason)
+        view = ui.LayoutView()
+        if zh:
+            view.add_item(
+                ui.Container(
+                    ui.Section(
+                        ui.TextDisplay(
+                            f"**{user.name} 已被解除禁言**\n-# {user.mention}\n原因: {reason_show}"
+                        ),
+                        accessory=ui.Thumbnail(UNMUTE_THUMB),
+                    ),
+                    ui.Separator(),
+                    ui.TextDisplay(
+                        f"-# <:command_grey:1577625673160327178> 指令由 {interaction.user.mention}"
+                    ),
+                    accent_colour=0x00CB6A,
                 ),
-            ),
-            accent_colour=0x00CB6A,
-        ),
-    )
-    await interaction.response.send_message(view=view)
+            )
+        else:
+            view.add_item(
+                ui.Container(
+                    ui.Section(
+                        ui.TextDisplay(
+                            f"**{user.name} has been unmuted**\n-# {user.mention}\nReason: {reason_show}"
+                        ),
+                        accessory=ui.Thumbnail(UNMUTE_THUMB),
+                    ),
+                    ui.Separator(),
+                    ui.TextDisplay(
+                        f"-# <:command_grey:1577625673160327178> Command by {interaction.user.mention}"
+                    ),
+                    accent_colour=0x00CB6A,
+                ),
+            )
+        await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
+    except discord.Forbidden:
+        await interaction.response.send_message(
+            view=_mod_err_view(zh, "bot_perm"),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
+    except Exception as e:
+        await interaction.response.send_message(
+            view=_mod_err_view(zh, "sys", error=str(e)),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
+
+
+@unmute.error
+async def unmute_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    zh = _is_zh_locale(interaction)
+    if isinstance(error, app_commands.MissingPermissions):
+        view = _mod_err_view(zh, "user_perm")
+    else:
+        view = _mod_err_view(zh, "sys", error=str(error))
+    if interaction.response.is_done():
+        await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    else:
+        await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
 
 @bot.tree.command(name="kick", description="Kick a member from server")
 @app_commands.checks.has_permissions(kick_members=True)
