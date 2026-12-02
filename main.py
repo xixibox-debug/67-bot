@@ -10370,13 +10370,13 @@ def _mod_err_view(zh: bool, kind: str, error: str | None = None) -> ui.LayoutVie
         body = (
             "<:no_red:1573271076811841667> **你沒有`禁言成員`的權限**"
             if zh
-            else "<:no_red:1573271076811841667> **You Don't have `Mute member` permission**"
+            else "<:no_red:1573271076811841667> **You Don't have `Time out members` permission**"
         )
     elif kind == "bot_perm":
         body = (
             "<:no_red:1573271076811841667> **去叫管理員給我`禁言成員`的權限**"
             if zh
-            else "<:no_red:1573271076811841667> **Call the moderator to give me `Mute member` permission**"
+            else "<:no_red:1573271076811841667> **Call the moderator to give me `Time out members` permission**"
         )
     else:
         err = error or "unknown"
