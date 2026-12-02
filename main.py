@@ -10469,7 +10469,7 @@ async def mute(
                 ui.Container(
                     ui.Section(
                         ui.TextDisplay(f"**{user.name} 已被禁言**\n-# {user.mention}"),
-                        ui.TextDisplay(f"時間: {time}\n原因: {reason_show}"),
+                        ui.TextDisplay(f"時間：{time}\n原因：{reason_show}"),
                         accessory=ui.Thumbnail(MUTE_THUMB),
                     ),
                     ui.Separator(),
@@ -10564,7 +10564,7 @@ async def unmute(
                 ui.Container(
                     ui.Section(
                         ui.TextDisplay(
-                            f"**{user.name} 已被解除禁言**\n-# {user.mention}\n原因: {reason_show}"
+                            f"**{user.name} 已被解除禁言**\n-# {user.mention}\n原因：{reason_show}"
                         ),
                         accessory=ui.Thumbnail(UNMUTE_THUMB),
                     ),
