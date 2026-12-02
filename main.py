@@ -10391,7 +10391,39 @@ def _mod_err_view(zh: bool, kind: str, error: str | None = None) -> ui.LayoutVie
 MUTE_THUMB = "https://cdn.discordapp.com/attachments/1522938944042565716/1553428662131494962/mute.png"
 UNMUTE_THUMB = "https://cdn.discordapp.com/attachments/1522938944042565716/1553428661862924298/unmute_green.png"
 
-@bot.tree.command(name="mute", description="Timeout a server member")
+@bot.tree.command(
+    name="mute",
+    description=app_commands.locale_str(
+        "Timeout a member",
+        **{
+            "zh-TW": "將某人禁言",
+            "zh-CN": "將某人禁言",
+        },
+    ),
+)
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "The member to mute",
+        **{
+            "zh-TW": "要被禁言的成員",
+            "zh-CN": "要被禁言的成員",
+        },
+    ),
+    time=app_commands.locale_str(
+        "Duration (e.g. 10m, 1h, 1d)",
+        **{
+            "zh-TW": "時長（例如 10m、1h、1d）",
+            "zh-CN": "時長（例如 10m、1h、1d）",
+        },
+    ),
+    reason=app_commands.locale_str(
+        "Reason",
+        **{
+            "zh-TW": "原因",
+            "zh-CN": "原因",
+        },
+    ),
+)
 @app_commands.checks.has_permissions(moderate_members=True)
 async def mute(
     interaction: discord.Interaction,
@@ -10490,7 +10522,32 @@ async def mute_error(interaction: discord.Interaction, error: app_commands.AppCo
         await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
 
 
-@bot.tree.command(name="unmute", description="Remove timeout from a member")
+@bot.tree.command(
+    name="unmute",
+    description=app_commands.locale_str(
+        "Remove the timeout of the member",
+        **{
+            "zh-TW": "取消某人的禁言",
+            "zh-CN": "取消某人的禁言",
+        },
+    ),
+)
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "The member to unmute",
+        **{
+            "zh-TW": "要取消禁言的成員",
+            "zh-CN": "要取消禁言的成員",
+        },
+    ),
+    reason=app_commands.locale_str(
+        "Reason",
+        **{
+            "zh-TW": "原因",
+            "zh-CN": "原因",
+        },
+    ),
+)
 @app_commands.checks.has_permissions(moderate_members=True)
 async def unmute(
     interaction: discord.Interaction,
