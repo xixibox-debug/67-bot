@@ -10655,159 +10655,315 @@ async def kick(interaction: discord.Interaction, user: discord.Member, reason: O
 async def kick_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
     if isinstance(error, app_commands.errors.MissingPermissions): await interaction.response.send_message("❌ Bro don't have the kick permission. ", ephemeral=True)
 
-@bot.tree.command(name="ban", description="Ban a member from the server")
-@app_commands.describe(user="Choose a user or enter the user's ID（that means u can ban a user that's not in the server）")
-@app_commands.describe(time="How long to ban the user for. Ex: 5m, 3h, 1d, 2w. Empty = permanent ban.")
-@app_commands.describe(reason="Reason for the ban")
-@app_commands.describe(preserve_messages="Keep the user's messages instead of deleting recent history")
+BAN_THUMB = "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893658173510/warn_yellow.png"
+UNBAN_THUMB = "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893985198190/unmute_green_1.png"
+
+@bot.tree.command(
+    name="ban",
+    description=app_commands.locale_str(
+        "Ban a member",
+        **{"zh-TW": "停權某人", "zh-CN": "停權某人"},
+    ),
+)
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "Member or user ID (can ban users not in the server)",
+        **{
+            "zh-TW": "成員或用戶 ID（可不在伺服器內）",
+            "zh-CN": "成員或用戶 ID（可不在伺服器內）",
+        },
+    ),
+    time=app_commands.locale_str(
+        "Duration e.g. 5m, 1d; empty = permanent",
+        **{
+            "zh-TW": "時長例如 5m、1d；空白＝永久",
+            "zh-CN": "時長例如 5m、1d；空白＝永久",
+        },
+    ),
+    reason=app_commands.locale_str(
+        "Reason",
+        **{"zh-TW": "原因", "zh-CN": "原因"},
+    ),
+    preserve_messages=app_commands.locale_str(
+        "Keep recent messages",
+        **{"zh-TW": "保留近期訊息", "zh-CN": "保留近期訊息"},
+    ),
+)
 @app_commands.checks.has_permissions(ban_members=True)
-async def ban(interaction: discord.Interaction, user: str, time: Optional[str] = None, reason: Optional[str] = "None", preserve_messages: bool = False):
+async def ban(
+    interaction: discord.Interaction,
+    user: str,
+    time: Optional[str] = None,
+    reason: Optional[str] = "None",
+    preserve_messages: bool = False,
+):
+    zh = _is_zh_locale(interaction)
     target, is_member = await resolve_ban_target(interaction, user)
     if target is None:
-        return await interaction.response.send_message("❌ Invalid user. Tag a user or enter the correct user ID (It's a long numbers, for example 1145141919810....)", ephemeral=True)
+        return await interaction.response.send_message(
+            view=_mod_err_view(
+                zh,
+                "sys",
+                error="Invalid user. Tag a user or enter a correct user ID."
+                if not zh
+                else "無效的使用者。請標記使用者或輸入正確的用戶 ID。",
+            ),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
 
-    if target.id == interaction.guild.owner_id: 
-        return await interaction.response.send_message("❌ Bro don't do that. I don't wnat to be fired.", ephemeral=True)
-    if target.id == bot.user.id: 
-        return await interaction.response.send_message("❌ Are u kidding? Call me to ban myself?", ephemeral=True)
+    if target.id == interaction.guild.owner_id:
+        return await interaction.response.send_message(
+            view=_mod_err_view(zh, "sys", error="Cannot ban the server owner"),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
+    if target.id == bot.user.id:
+        return await interaction.response.send_message(
+            view=_mod_err_view(zh, "sys", error="Cannot ban myself"),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
 
-    # 🎯 停權前先留一份安全參照：對方被停權後 target 可能已不在群內，卡片標題改用 safe 的名稱（不提通、不 ping）
+    # 停權後可能不在群內，先留參照
     safe = target
-    safe_label = getattr(safe, "display_name", None) or safe.name
-    # 🎯 Dyno 那套 duration：有填時長＝臨時停權（到期自動解禁）；空白/0/none/permanent＝永久停權
     ban_delta, ban_err = parse_ban_duration(time)
     if ban_err:
-        return await interaction.response.send_message(f"❌ {ban_err}", ephemeral=True)
+        return await interaction.response.send_message(
+            view=_mod_err_view(zh, "sys", error=ban_err),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
     time_txt = (time or "").strip()
-    # 🎯 前置身分組階級檢查：只有對方還在群內時才有身分組可比較
+
     if is_member:
         bot_member = interaction.guild.me
         if target.top_role >= bot_member.top_role:
-            return await interaction.response.send_message(f"❌ Bro don't do that. I don't wnat to be fired.", ephemeral=True)
+            return await interaction.response.send_message(
+                view=_mod_err_view(zh, "ban_bot_perm"),
+                ephemeral=True,
+                allowed_mentions=SAFE_MENTIONS,
+            )
 
     try:
-        # 🎯 Dyno 邏輯：預設刪除對方最近 24 小時的訊息，preserve_messages=True 則保留
         delete_secs = 0 if preserve_messages else 86400
         await interaction.guild.ban(target, reason=reason, delete_message_seconds=delete_secs)
         if ban_delta:
             try:
-                conn = sqlite3.connect(DB_PATH); cur = conn.cursor()
+                conn = sqlite3.connect(DB_PATH)
+                cur = conn.cursor()
                 cur.execute(
                     "INSERT OR REPLACE INTO temp_bans (guild_id, user_id, unban_at, reason) VALUES (?, ?, ?, ?)",
-                    (str(interaction.guild_id), str(safe.id),
-                     datetime.datetime.now().timestamp() + ban_delta.total_seconds(), str(reason))
+                    (
+                        str(interaction.guild_id),
+                        str(safe.id),
+                        datetime.datetime.now().timestamp() + ban_delta.total_seconds(),
+                        str(reason),
+                    ),
                 )
-                conn.commit(); conn.close()
+                conn.commit()
+                conn.close()
             except Exception as e:
                 logger.error(f"[/ban] 臨時停權登記失敗: {e}")
         if is_member:
-            # 🎯 主動發送，不等 Gateway 事件；is_member 才發是因為本來就不在群內的人沒有「離開」可言
             await send_goodbye_message(target, interaction.guild)
+
         commander = interaction.user
-        reason_txt = _t(interaction, "None", "無") if str(reason).strip() in ("", "None", "none") else str(reason)
-        # 🎯 沒設時長就不排 Time 那一行（不要留「永久」佔位）；有設才顯示時長
-        body = f"{_t(interaction, 'Reason', '原因')}: {reason_txt}"
-        if ban_delta:
-            body += f"\n{_t(interaction, 'Time', '時長')}: {time_txt}"
+        reason_show = _mute_reason_display(reason, zh)
+        uname = safe.name
+        um = f"<@{safe.id}>"
+
         view = ui.LayoutView()
-        view.add_item(
-            ui.Container(
-                ui.Section(
-                    ui.TextDisplay(_t(
-                        interaction,
-                        f"**{safe_label} has been banned**",
-                        f"**{safe_label} 已被停權**",
-                    )),
-                    ui.TextDisplay(body),
-                    accessory=ui.Thumbnail(
-                        "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893658173510/warn_yellow.png"
+        if zh:
+            detail = f"原因：{reason_show}"
+            if ban_delta:  # 只有臨時停權才顯示時間
+                detail += f"\n時間：{time_txt}"
+            view.add_item(
+                ui.Container(
+                    ui.Section(
+                        ui.TextDisplay(f"**{uname} 已被停權**\n-# {um}"),
+                        ui.TextDisplay(detail),
+                        accessory=ui.Thumbnail(BAN_THUMB),
                     ),
+                    ui.Separator(),
+                    ui.TextDisplay(
+                        f"-# <:command_grey:1577625673160327178> 指令由 {commander.mention}"
+                    ),
+                    accent_colour=0xCBB100,
                 ),
-                ui.Separator(spacing=discord.SeparatorSpacing.large),
-                ui.Section(
-                    ui.TextDisplay(_t(
-                        interaction,
-                        f"Command By {commander.name}",
-                        f"指令由 {commander.name}",
-                    )),
-                    accessory=ui.Thumbnail(commander.display_avatar.url),
+            )
+        else:
+            body = f"**{uname} has been banned**\n-# {um}\nReason: {reason_show}"
+            if ban_delta:  # 只有臨時停權才顯示 Duration
+                body += f"\nDuration: {time_txt}"
+            view.add_item(
+                ui.Container(
+                    ui.Section(
+                        ui.TextDisplay(body),
+                        accessory=ui.Thumbnail(BAN_THUMB),
+                    ),
+                    ui.Separator(),
+                    ui.TextDisplay(
+                        f"-# <:command_grey:1577625673160327178> Command by {commander.mention}"
+                    ),
+                    accent_colour=0xCBB100,
                 ),
-                accent_colour=0xCBB100,
-            ),
-        )
-        await interaction.response.send_message(view=view)
+            )
+        await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
     except discord.Forbidden:
-        await interaction.response.send_message("❌ Call any moderator to give me a higher privileges.", ephemeral=True)
+        await interaction.response.send_message(
+            view=_mod_err_view(zh, "ban_bot_perm"),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
     except Exception as e:
-        await interaction.response.send_message(f"❌ Sorry, something ({e}) went wrong. Try again later.", ephemeral=True)
+        await interaction.response.send_message(
+            view=_mod_err_view(zh, "sys", error=str(e)),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
+
 
 @ban.error
 async def ban_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
-    if isinstance(error, app_commands.errors.MissingPermissions): 
-        await interaction.response.send_message("❌ Bro don't have the ban permission.", ephemeral=True)
+    zh = _is_zh_locale(interaction)
+    view = (
+        _mod_err_view(zh, "ban_user_perm")
+        if isinstance(error, app_commands.MissingPermissions)
+        else _mod_err_view(zh, "sys", error=str(error))
+    )
+    if interaction.response.is_done():
+        await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    else:
+        await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
 
-@bot.tree.command(name="unban", description="Unban a user from server")
+
+@bot.tree.command(
+    name="unban",
+    description=app_commands.locale_str(
+        "Unban a user",
+        **{"zh-TW": "解除某人的停權", "zh-CN": "解除某人的停權"},
+    ),
+)
+@app_commands.describe(
+    user_id=app_commands.locale_str(
+        "User ID to unban",
+        **{"zh-TW": "要解除停權的用戶 ID", "zh-CN": "要解除停權的用戶 ID"},
+    ),
+    reason=app_commands.locale_str(
+        "Reason",
+        **{"zh-TW": "原因", "zh-CN": "原因"},
+    ),
+)
 @app_commands.checks.has_permissions(ban_members=True)
-async def unban(interaction: discord.Interaction, user_id: str, reason: Optional[str] = "None"):
+async def unban(
+    interaction: discord.Interaction,
+    user_id: str,
+    reason: Optional[str] = "None",
+):
+    zh = _is_zh_locale(interaction)
     try:
         target = await bot.fetch_user(int(user_id))
     except (ValueError, discord.NotFound):
-        return await interaction.response.send_message("❌ Invalid user ID.", ephemeral=True)
+        return await interaction.response.send_message(
+            view=_mod_err_view(
+                zh,
+                "sys",
+                error="Invalid user ID" if not zh else "無效的用戶 ID",
+            ),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
 
     try:
         await interaction.guild.unban(target, reason=reason)
-        # 🎯 手動解禁就把臨時停權的登記清掉，避免到期又自動解一次
         try:
-            conn = sqlite3.connect(DB_PATH); cur = conn.cursor()
-            cur.execute("DELETE FROM temp_bans WHERE guild_id = ? AND user_id = ?",
-                        (str(interaction.guild_id), str(target.id)))
-            conn.commit(); conn.close()
+            conn = sqlite3.connect(DB_PATH)
+            cur = conn.cursor()
+            cur.execute(
+                "DELETE FROM temp_bans WHERE guild_id = ? AND user_id = ?",
+                (str(interaction.guild_id), str(target.id)),
+            )
+            conn.commit()
+            conn.close()
         except Exception:
             pass
-        # 🎯 與 /ban 同一套卡片：安全參照用名稱（不提通不 ping）、中英雙語、Commander 移到帶小頭像的區塊；顏色與圖片不動
-        safe = target
-        safe_label = getattr(safe, "display_name", None) or safe.name
+
         commander = interaction.user
-        reason_txt = _t(interaction, "None", "無") if str(reason).strip() in ("", "None", "none") else str(reason)
-        body = f"{_t(interaction, 'Reason', '原因')}: {reason_txt}"
+        reason_show = _mute_reason_display(reason, zh)
+        uname = target.name
+        um = f"<@{target.id}>"
+
         view = ui.LayoutView()
-        view.add_item(
-            ui.Container(
-                ui.Section(
-                    ui.TextDisplay(_t(
-                        interaction,
-                        f"**{safe_label} has been unbanned**",
-                        f"**{safe_label} 已被解停權**",
-                    )),
-                    ui.TextDisplay(body),
-                    accessory=ui.Thumbnail(
-                        "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893985198190/unmute_green_1.png"
+        if zh:
+            view.add_item(
+                ui.Container(
+                    ui.Section(
+                        ui.TextDisplay(
+                            f"**{uname} 已被解除停權**\n-# {um}\n原因：{reason_show}"
+                        ),
+                        accessory=ui.Thumbnail(UNBAN_THUMB),
                     ),
+                    ui.Separator(),
+                    ui.TextDisplay(
+                        f"-# <:command_grey:1577625673160327178> 指令由 {commander.mention}"
+                    ),
+                    accent_colour=0x00CB6A,
                 ),
-                ui.Separator(spacing=discord.SeparatorSpacing.large),
-                ui.Section(
-                    ui.TextDisplay(_t(
-                        interaction,
-                        f"Command By {commander.name}",
-                        f"指令由 {commander.name}",
-                    )),
-                    accessory=ui.Thumbnail(commander.display_avatar.url),
+            )
+        else:
+            view.add_item(
+                ui.Container(
+                    ui.Section(
+                        ui.TextDisplay(
+                            f"**{uname} has been unbanned**\n-# {um}\nReason: {reason_show}"
+                        ),
+                        accessory=ui.Thumbnail(UNBAN_THUMB),
+                    ),
+                    ui.Separator(),
+                    ui.TextDisplay(
+                        f"-# <:command_grey:1577625673160327178> Command by {commander.mention}"
+                    ),
+                    accent_colour=0x00CB6A,
                 ),
-                accent_colour=0x00CB6A,
-            ),
-        )
-        await interaction.response.send_message(view=view)
+            )
+        await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
     except discord.NotFound:
-        await interaction.response.send_message("❌ This user isn't banned.", ephemeral=True)
+        await interaction.response.send_message(
+            view=_mod_err_view(
+                zh,
+                "sys",
+                error="This user isn't banned" if not zh else "此用戶未被停權",
+            ),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
     except discord.Forbidden:
-        await interaction.response.send_message("❌ Call any moderator to give me a higher privileges.", ephemeral=True)
+        await interaction.response.send_message(
+            view=_mod_err_view(zh, "ban_bot_perm"),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
     except Exception as e:
-        await interaction.response.send_message(f"❌ Sorry, something ({e}) went wrong. Try again later.", ephemeral=True)
+        await interaction.response.send_message(
+            view=_mod_err_view(zh, "sys", error=str(e)),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
+
 
 @unban.error
 async def unban_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
-    if isinstance(error, app_commands.errors.MissingPermissions): 
-        await interaction.response.send_message("❌ Bro don't have the ban permission.", ephemeral=True)
+    zh = _is_zh_locale(interaction)
+    view = (
+        _mod_err_view(zh, "ban_user_perm")
+        if isinstance(error, app_commands.MissingPermissions)
+        else _mod_err_view(zh, "sys", error=str(error))
+    )
+    if interaction.response.is_done():
+        await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    else:
+        await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
 
 @bot.tree.command(
     name="clear",
