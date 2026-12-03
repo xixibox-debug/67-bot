@@ -10725,7 +10725,6 @@ async def ban(
             allowed_mentions=SAFE_MENTIONS,
         )
 
-    # 停權後可能不在群內，先留參照
     safe = target
     ban_delta, ban_err = parse_ban_duration(time)
     if ban_err:
@@ -10776,35 +10775,36 @@ async def ban(
         view = ui.LayoutView()
         if zh:
             detail = f"原因：{reason_show}"
-            if ban_delta:  # 只有臨時停權才顯示時間
+            if ban_delta:
                 detail += f"\n時間：{time_txt}"
             view.add_item(
                 ui.Container(
                     ui.Section(
-                        ui.TextDisplay(f"**{uname} 已被停權**\n-# {um}"),
+                        ui.TextDisplay(f"**{um} 已被停權**\n-# {uname}"),
                         ui.TextDisplay(detail),
                         accessory=ui.Thumbnail(BAN_THUMB),
                     ),
                     ui.Separator(),
                     ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> 指令由 {commander.mention}"
+                        f"-# <:command_grey:1577625673160327178> 指令由 **{commander.name}**"
                     ),
                     accent_colour=0xCBB100,
                 ),
             )
         else:
-            body = f"**{uname} has been banned**\n-# {um}\nReason: {reason_show}"
-            if ban_delta:  # 只有臨時停權才顯示 Duration
-                body += f"\nDuration: {time_txt}"
+            detail = f"Reason: {reason_show}"
+            if ban_delta:
+                detail += f"\nDuration: {time_txt}"
             view.add_item(
                 ui.Container(
                     ui.Section(
-                        ui.TextDisplay(body),
+                        ui.TextDisplay(f"**{um} has been banned**\n-# {uname}"),
+                        ui.TextDisplay(detail),
                         accessory=ui.Thumbnail(BAN_THUMB),
                     ),
                     ui.Separator(),
                     ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> Command by {commander.mention}"
+                        f"-# <:command_grey:1577625673160327178> Command by **{commander.name}**"
                     ),
                     accent_colour=0xCBB100,
                 ),
@@ -10899,14 +10899,13 @@ async def unban(
             view.add_item(
                 ui.Container(
                     ui.Section(
-                        ui.TextDisplay(
-                            f"**{uname} 已被解除停權**\n-# {um}\n原因：{reason_show}"
-                        ),
+                        ui.TextDisplay(f"**{um} 已被解除停權**\n-# {uname}"),
+                        ui.TextDisplay(f"原因：{reason_show}"),
                         accessory=ui.Thumbnail(UNBAN_THUMB),
                     ),
                     ui.Separator(),
                     ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> 指令由 {commander.mention}"
+                        f"-# <:command_grey:1577625673160327178> 指令由 **{commander.name}**"
                     ),
                     accent_colour=0x00CB6A,
                 ),
@@ -10915,14 +10914,13 @@ async def unban(
             view.add_item(
                 ui.Container(
                     ui.Section(
-                        ui.TextDisplay(
-                            f"**{uname} has been unbanned**\n-# {um}\nReason: {reason_show}"
-                        ),
+                        ui.TextDisplay(f"**{um} has been unbanned**\n-# {uname}"),
+                        ui.TextDisplay(f"Reason: {reason_show}"),
                         accessory=ui.Thumbnail(UNBAN_THUMB),
                     ),
                     ui.Separator(),
                     ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> Command by {commander.mention}"
+                        f"-# <:command_grey:1577625673160327178> Command by **{commander.name}**"
                     ),
                     accent_colour=0x00CB6A,
                 ),
@@ -10950,6 +10948,20 @@ async def unban(
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
         )
+
+
+@unban.error
+async def unban_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    zh = _is_zh_locale(interaction)
+    view = (
+        _mod_err_view(zh, "ban_user_perm")
+        if isinstance(error, app_commands.MissingPermissions)
+        else _mod_err_view(zh, "sys", error=str(error))
+    )
+    if interaction.response.is_done():
+        await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    else:
+        await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
 
 
 @unban.error
