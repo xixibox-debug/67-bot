@@ -17207,12 +17207,18 @@ class AvatarView(ui.LayoutView):
         can_switch = _avatar_can_switch(main_url, server_url)
 
         if zh:
-            title = f"**{member.mention}'s 頭像**"
+            if mode == "server":
+                title = f"**{member.mention}的伺服器頭像**"
+            else:
+                title = f"**{member.mention}的主要頭像**"
             uid_line = f"-# 用戶 ID: `{member.id}`"
             switch_label = "主要 & 單伺服器"
             dl_label = "下載"
         else:
-            title = f"**{member.mention}'s avatar **"
+            if mode == "server":
+                title = f"**{member.mention}'s server avatar**"
+            else:
+                title = f"**{member.mention}'s main avatar**"
             uid_line = f"-# User ID: `{member.id}`"
             switch_label = "Main & Server"
             dl_label = "Download"
