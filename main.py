@@ -10385,6 +10385,30 @@ def _mod_err_view(zh: bool, kind: str, error: str | None = None) -> ui.LayoutVie
             if zh
             else f"<:error_red:1573271079210713159> **An error occurred: `{err}`**"
         )
+        elif kind == "kick_user_perm":
+        body = (
+            "<:no_red:1573271076811841667> **你沒有`踢出、審核與拒絕成員`的權限**"
+            if zh
+            else "<:no_red:1573271076811841667> **You Don't have `Kick, Approve Reject Members` permission**"
+        )
+    elif kind == "kick_bot_perm":
+        body = (
+            "<:no_red:1573271076811841667> **去叫管理員給我`踢出、審核與拒絕成員`的權限**"
+            if zh
+            else "<:no_red:1573271076811841667> **Call the moderator to give me `Kick, Approve Reject Members` permission**"
+        )
+    elif kind == "kick_owner":
+        body = (
+            "<:no_red:1573271076811841667> **別那樣搞，我不想被開除**"
+            if zh
+            else "<:no_red:1573271076811841667> **Don't do that. I don't want be fired**"
+        )
+    elif kind == "kick_self":
+        body = (
+            "<:no_red:1573271076811841667> **你有病嗎？把我自己踢掉？**"
+            if zh
+            else "<:no_red:1573271076811841667> **Call me to kick myself? NO way**"
+        )
     view.add_item(ui.Container(ui.TextDisplay(body), accent_colour=0xF44F4F))
     return view
 
@@ -10616,42 +10640,117 @@ async def unmute_error(interaction: discord.Interaction, error: app_commands.App
     else:
         await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
         
-@bot.tree.command(name="kick", description="Kick a member from server")
-@app_commands.checks.has_permissions(kick_members=True)
-async def kick(interaction: discord.Interaction, user: discord.Member, reason: Optional[str] = "None"):
-    if user.id == interaction.guild.owner_id: return await interaction.response.send_message("❌ Bro don't do that. I don't wnat to be fired.", ephemeral=True)
-    if user.id == bot.user.id: return await interaction.response.send_message("❌ Are u kidding? Call me to kick myself?", ephemeral=True)
+KICK_THUMB = "https://cdn.discordapp.com/attachments/1522938944042565716/1553433649607614464/warn_yellow_1.png"
 
-    # 🎯 前置身分組階級檢查：對方比機器人高就直接跳 error
+@bot.tree.command(
+    name="kick",
+    description=app_commands.locale_str(
+        "Kick a member",
+        **{"zh-TW": "踢出某人", "zh-CN": "踢出某人"},
+    ),
+)
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "The member to kick",
+        **{"zh-TW": "要踢出的成員", "zh-CN": "要踢出的成員"},
+    ),
+    reason=app_commands.locale_str(
+        "Reason",
+        **{"zh-TW": "原因", "zh-CN": "原因"},
+    ),
+)
+@app_commands.checks.has_permissions(kick_members=True)
+async def kick(
+    interaction: discord.Interaction,
+    user: discord.Member,
+    reason: Optional[str] = "None",
+):
+    zh = _is_zh_locale(interaction)
+
+    if user.id == interaction.guild.owner_id:
+        return await interaction.response.send_message(
+            view=_mod_err_view(zh, "kick_owner"),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
+    if user.id == bot.user.id:
+        return await interaction.response.send_message(
+            view=_mod_err_view(zh, "kick_self"),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
+
     bot_member = interaction.guild.me
     if user.top_role >= bot_member.top_role:
-        return await interaction.response.send_message(f"❌ Bro don't do that. I don't wnat to be fired.", ephemeral=True)
+        return await interaction.response.send_message(
+            view=_mod_err_view(zh, "kick_bot_perm"),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
 
+    reason_show = _mute_reason_display(reason, zh)
     try:
         await user.kick(reason=reason)
-        await send_goodbye_message(user, interaction.guild)  # 🎯 主動發送，不等 Gateway 事件（可能因快取問題漏掉）
+        await send_goodbye_message(user, interaction.guild)
+
         view = ui.LayoutView()
-        view.add_item(
-            ui.Container(
-                ui.Section(
-                    ui.TextDisplay(f"**{user.mention} has been kicked.**"),
-                    ui.TextDisplay(f"Reason: {reason}\nCommander: {interaction.user.mention}"),
-                    accessory=ui.Thumbnail(
-                        "https://cdn.discordapp.com/attachments/1522938944042565716/1553433649607614464/warn_yellow_1.png"
+        if zh:
+            view.add_item(
+                ui.Container(
+                    ui.Section(
+                        ui.TextDisplay(f"**{user.mention} 已被踢出**\n-# {user.name}"),
+                        ui.TextDisplay(f"原因：{reason_show}"),
+                        accessory=ui.Thumbnail(KICK_THUMB),
                     ),
+                    ui.Separator(),
+                    ui.TextDisplay(
+                        f"-# <:command_grey:1577625673160327178> 指令由 **{interaction.user.name}**"
+                    ),
+                    accent_colour=0xCBB100,
                 ),
-                accent_colour=0xCBB100,
-            ),
-        )
-        await interaction.response.send_message(view=view)
+            )
+        else:
+            view.add_item(
+                ui.Container(
+                    ui.Section(
+                        ui.TextDisplay(f"**{user.mention} has been kicked**\n-# {user.name}"),
+                        ui.TextDisplay(f"Reason: {reason_show}"),
+                        accessory=ui.Thumbnail(KICK_THUMB),
+                    ),
+                    ui.Separator(),
+                    ui.TextDisplay(
+                        f"-# <:command_grey:1577625673160327178> Command by **{interaction.user.name}**"
+                    ),
+                    accent_colour=0xCBB100,
+                ),
+            )
+        await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
     except discord.Forbidden:
-        await interaction.response.send_message("❌ Call any moderator to give me a higher privileges.", ephemeral=True)
+        await interaction.response.send_message(
+            view=_mod_err_view(zh, "kick_bot_perm"),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
     except Exception as e:
-        await interaction.response.send_message(f"❌ Sorry, something went wrong. Try again later.", ephemeral=True)
+        await interaction.response.send_message(
+            view=_mod_err_view(zh, "sys", error=str(e)),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
+
 
 @kick.error
 async def kick_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
-    if isinstance(error, app_commands.errors.MissingPermissions): await interaction.response.send_message("❌ Bro don't have the kick permission. ", ephemeral=True)
+    zh = _is_zh_locale(interaction)
+    view = (
+        _mod_err_view(zh, "kick_user_perm")
+        if isinstance(error, app_commands.MissingPermissions)
+        else _mod_err_view(zh, "sys", error=str(error))
+    )
+    if interaction.response.is_done():
+        await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    else:
+        await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
 
 BAN_THUMB = "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893658173510/warn_yellow.png"
 UNBAN_THUMB = "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893985198190/unmute_green_1.png"
