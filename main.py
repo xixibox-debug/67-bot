@@ -10364,36 +10364,41 @@ def _mute_reason_display(reason: Optional[str], zh: bool) -> str:
     return r
 
 def _mod_err_view(zh: bool, kind: str, error: str | None = None) -> ui.LayoutView:
-    """kind: user_perm | bot_perm | sys"""
+    """kind: user_perm | bot_perm | ban_* | kick_* | mute_self | kick_mod_self | ban_self | sys"""
     view = ui.LayoutView()
     if kind == "user_perm":
         body = (
-            "<:no_red:1573271076811841667> **你沒有`禁言成員`的權限**"
+            "<:no_red:1573271076811841667> **你沒`禁言成員`的權限**"
             if zh
             else "<:no_red:1573271076811841667> **You Don't have `Time out members` permission**"
         )
     elif kind == "bot_perm":
         body = (
-            "<:no_red:1573271076811841667> **去叫管理員給我`禁言成員`的權限**"
+            "<:no_red:1573271076811841667> **去叫管理員給`禁言成員`的權限**"
             if zh
             else "<:no_red:1573271076811841667> **Call the moderator to give me `Time out members` permission**"
         )
-    else:
-        err = error or "unknown"
+    elif kind == "ban_user_perm":
         body = (
-            f"<:error_red:1573271079210713159> **發生錯誤：`{err}`**"
+            "<:no_red:1573271076811841667> **你沒有`對成員停權`的權限**"
             if zh
-            else f"<:error_red:1573271079210713159> **An error occurred: `{err}`**"
+            else "<:no_red:1573271076811841667> **You Don't have `Ban members` permission**"
         )
-        elif kind == "kick_user_perm":
+    elif kind == "ban_bot_perm":
         body = (
-            "<:no_red:1573271076811841667> **你沒有`踢出、審核與拒絕成員`的權限**"
+            "<:no_red:1573271076811841667> **去叫管理員給我`對成員停權`的權限**"
+            if zh
+            else "<:no_red:1573271076811841667> **Call the moderator to give me `Ban members` permission**"
+        )
+    elif kind == "kick_user_perm":
+        body = (
+            "<:no_red:1573271076811841667> **你沒`踢出、審核與拒絕成員`的權限**"
             if zh
             else "<:no_red:1573271076811841667> **You Don't have `Kick, Approve Reject Members` permission**"
         )
     elif kind == "kick_bot_perm":
         body = (
-            "<:no_red:1573271076811841667> **去叫管理員給我`踢出、審核與拒絕成員`的權限**"
+            "<:no_red:1573271076811841667> **去叫管理員給`踢出、審核與拒絕成員`的權限**"
             if zh
             else "<:no_red:1573271076811841667> **Call the moderator to give me `Kick, Approve Reject Members` permission**"
         )
@@ -10404,10 +10409,39 @@ def _mod_err_view(zh: bool, kind: str, error: str | None = None) -> ui.LayoutVie
             else "<:no_red:1573271076811841667> **Don't do that. I don't want be fired**"
         )
     elif kind == "kick_self":
+        # 目標是 bot
         body = (
             "<:no_red:1573271076811841667> **你有病嗎？把我自己踢掉？**"
             if zh
             else "<:no_red:1573271076811841667> **Call me to kick myself? NO way**"
+        )
+    elif kind == "mute_self":
+        # /mute 打自己
+        body = (
+            "<:no_red:1573271076811841667> **把自己禁言？先叫管理員來**"
+            if zh
+            else "<:no_red:1573271076811841667> **Mute yourself? Call the moderator first**"
+        )
+    elif kind == "kick_mod_self":
+        # /kick 打自己
+        body = (
+            "<:no_red:1573271076811841667> **把自己踢掉？先叫管理員來**"
+            if zh
+            else "<:no_red:1573271076811841667> **Kick yourself? Call the moderator first**"
+        )
+    elif kind == "ban_self":
+        # /ban 打自己
+        body = (
+            "<:no_red:1573271076811841667> **把自己停權？先叫管理員來**"
+            if zh
+            else "<:no_red:1573271076811841667> **Ban yourself? Call the moderator first**"
+        )
+    else:
+        err = error or "unknown"
+        body = (
+            f"<:error_red:1573271079210713159> **發生錯誤`{err}`**"
+            if zh
+            else f"<:error_red:1573271079210713159> **An error occurred: `{err}`**"
         )
     view.add_item(ui.Container(ui.TextDisplay(body), accent_colour=0xF44F4F))
     return view
