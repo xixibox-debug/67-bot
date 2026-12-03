@@ -10468,13 +10468,13 @@ async def mute(
             view.add_item(
                 ui.Container(
                     ui.Section(
-                        ui.TextDisplay(f"**{user.name} 已被禁言**\n-# {user.mention}"),
+                        ui.TextDisplay(f"**{user.mention} 已被禁言**\n-# {user.name}"),
                         ui.TextDisplay(f"時間：{time}\n原因：{reason_show}"),
                         accessory=ui.Thumbnail(MUTE_THUMB),
                     ),
                     ui.Separator(),
                     ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> 指令由 {interaction.user.mention}"
+                        f"-# <:command_grey:1577625673160327178> 指令由 **{interaction.user.name}**"
                     ),
                     accent_colour=0xCBB100,
                 ),
@@ -10483,13 +10483,13 @@ async def mute(
             view.add_item(
                 ui.Container(
                     ui.Section(
-                        ui.TextDisplay(f"**{user.name} has been muted**\n-# {user.mention}"),
+                        ui.TextDisplay(f"**{user.mention} has been muted**\n-# {user.name}"),
                         ui.TextDisplay(f"Time: {time}\nReason: {reason_show}"),
                         accessory=ui.Thumbnail(MUTE_THUMB),
                     ),
                     ui.Separator(),
                     ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> Command by {interaction.user.mention}"
+                        f"-# <:command_grey:1577625673160327178> Command by **{interaction.user.name}**"
                     ),
                     accent_colour=0xCBB100,
                 ),
@@ -10563,14 +10563,13 @@ async def unmute(
             view.add_item(
                 ui.Container(
                     ui.Section(
-                        ui.TextDisplay(
-                            f"**{user.name} 已被解除禁言**\n-# {user.mention}\n原因：{reason_show}"
-                        ),
+                        ui.TextDisplay(f"**{user.mention} 已被解除禁言**\n-# {user.name}"),
+                        ui.TextDisplay(f"原因：{reason_show}"),
                         accessory=ui.Thumbnail(UNMUTE_THUMB),
                     ),
                     ui.Separator(),
                     ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> 指令由 {interaction.user.mention}"
+                        f"-# <:command_grey:1577625673160327178> 指令由 **{interaction.user.name}**"
                     ),
                     accent_colour=0x00CB6A,
                 ),
@@ -10579,14 +10578,13 @@ async def unmute(
             view.add_item(
                 ui.Container(
                     ui.Section(
-                        ui.TextDisplay(
-                            f"**{user.name} has been unmuted**\n-# {user.mention}\nReason: {reason_show}"
-                        ),
+                        ui.TextDisplay(f"**{user.mention} has been unmuted**\n-# {user.name}"),
+                        ui.TextDisplay(f"Reason: {reason_show}"),
                         accessory=ui.Thumbnail(UNMUTE_THUMB),
                     ),
                     ui.Separator(),
                     ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> Command by {interaction.user.mention}"
+                        f"-# <:command_grey:1577625673160327178> Command by **{interaction.user.name}**"
                     ),
                     accent_colour=0x00CB6A,
                 ),
@@ -10617,7 +10615,7 @@ async def unmute_error(interaction: discord.Interaction, error: app_commands.App
         await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
     else:
         await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
-
+        
 @bot.tree.command(name="kick", description="Kick a member from server")
 @app_commands.checks.has_permissions(kick_members=True)
 async def kick(interaction: discord.Interaction, user: discord.Member, reason: Optional[str] = "None"):
