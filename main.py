@@ -17281,7 +17281,7 @@ class AvatarView(ui.LayoutView):
             can_switch = False
             if zh:
                 title = f"**{member.mention}的橫幅**"
-                uid_line = f"-# 用戶 ID：`{member.id}`"
+                uid_line = f"-# 用戶 ID: `{member.id}`"
                 switch_label = "主要 & 單伺服器"
                 dl_label = "下載"
             else:
@@ -17297,7 +17297,7 @@ class AvatarView(ui.LayoutView):
                     title = f"**{member.mention}的伺服器頭像**"
                 else:
                     title = f"**{member.mention}的主要頭像**"
-                uid_line = f"-# 用戶 ID：`{member.id}`"
+                uid_line = f"-# 用戶 ID: `{member.id}`"
                 switch_label = "主要 & 單伺服器"
                 dl_label = "下載"
             else:
@@ -17317,7 +17317,6 @@ class AvatarView(ui.LayoutView):
         )
         switch_btn.callback = self._on_switch
 
-        # 下載：僅 http(s) CDN；attachment:// 無法當 link button
         link = download_url or (
             show_url if show_url.startswith(("http://", "https://")) else None
         )
@@ -17393,20 +17392,6 @@ def _user_cmd_err_view(zh: bool, kind: str, **kwargs) -> ui.LayoutView:
     return v
 
 
-@user_group.command(
-    name="avatar",
-    description=app_commands.locale_str(
-        "View someone's avatar",
-        **{"zh-TW": "查看某人的頭像", "zh-CN": "查看某人的頭像"},
-    ),
-)
-@app_commands.describe(
-    user=app_commands.locale_str(
-        "The user to view",
-        **{"zh-TW": "要查看的使用者", "zh-CN": "要查看的使用者"},
-    )
-)
-@app_commands.guild_only()
 async def _do_user_avatar(
     interaction: discord.Interaction,
     target: discord.abc.User,
@@ -17464,6 +17449,28 @@ async def _do_user_avatar(
                 view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS
             )
 
+
+@user_group.command(
+    name="avatar",
+    description=app_commands.locale_str(
+        "View someone's avatar",
+        **{"zh-TW": "查看某人的頭像", "zh-CN": "查看某人的頭像"},
+    ),
+)
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "The user to view",
+        **{"zh-TW": "要查看的使用者", "zh-CN": "要查看的使用者"},
+    )
+)
+@app_commands.guild_only()
+async def user_avatar_cmd(
+    interaction: discord.Interaction,
+    user: discord.User | None = None,
+):
+    await _do_user_avatar(interaction, user or interaction.user)
+
+
 @user_avatar_cmd.error
 async def user_avatar_cmd_error(
     interaction: discord.Interaction, error: app_commands.AppCommandError
@@ -17487,6 +17494,71 @@ async def user_avatar_cmd_error(
         )
 
 
+async def _do_user_banner(
+    interaction: discord.Interaction,
+    target: discord.abc.User,
+) -> None:
+    zh = _is_zh_locale(interaction)
+    try:
+        full, banner_url, accent_i = await _fetch_user_banner_info(target)
+
+        file: discord.File | None = None
+        if banner_url:
+            media = banner_url
+            download = banner_url
+            try:
+                from PIL import Image
+                import io
+
+                asset = full.banner
+                b = await asset.with_format("png").read()
+                img = Image.open(io.BytesIO(b)).resize((1, 1))
+                rgb = img.getpixel((0, 0))
+                accent = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
+            except Exception:
+                accent = (
+                    accent_i
+                    if accent_i is not None
+                    else await accent_colour_from_avatar(full)
+                )
+        else:
+            color = (
+                accent_i
+                if accent_i is not None
+                else await accent_colour_from_avatar(full)
+            )
+            accent = color
+            file = await _solid_banner_file(color)
+            media = "attachment://banner.png"
+            download = None
+
+        view = AvatarView(
+            full,
+            mode="main",
+            zh=zh,
+            accent=accent,
+            main_url=media,
+            server_url=None,
+            kind="banner",
+            download_url=download,
+        )
+        kwargs = {"view": view, "allowed_mentions": SAFE_MENTIONS}
+        if file is not None:
+            kwargs["file"] = file
+        await interaction.response.send_message(**kwargs)
+    except Exception as e:
+        logger.error(f"[/user banner error]: {e}")
+        view = _user_cmd_err_view(zh, "sys", error=e)
+        if interaction.response.is_done():
+            await interaction.followup.send(
+                view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS
+            )
+        else:
+            await interaction.response.send_message(
+                view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS
+            )
+
+
 @user_group.command(
     name="banner",
     description=app_commands.locale_str(
@@ -17505,59 +17577,7 @@ async def user_banner_cmd(
     interaction: discord.Interaction,
     user: discord.User | None = None,
 ):
-    zh = _is_zh_locale(interaction)
-    try:
-        target = user or interaction.user
-        full, banner_url, accent_i = await _fetch_user_banner_info(target)
-
-        file: discord.File | None = None
-        if banner_url:
-            media = banner_url
-            download = banner_url
-            try:
-                # 有橫幅時用橫幅取色；失敗再退頭像
-                from PIL import Image
-                import io
-
-                asset = full.banner
-                b = await asset.with_format("png").read()
-                img = Image.open(io.BytesIO(b)).resize((1, 1))
-                rgb = img.getpixel((0, 0))
-                accent = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
-            except Exception:
-                accent = accent_i if accent_i is not None else await accent_colour_from_avatar(full)
-        else:
-            color = (
-                accent_i
-                if accent_i is not None
-                else await accent_colour_from_avatar(full)
-            )
-            accent = color
-            file = await _solid_banner_file(color)
-            media = "attachment://banner.png"
-            download = None  # 純色無 CDN 連結
-
-        view = AvatarView(
-            full,
-            mode="main",
-            zh=zh,
-            accent=accent,
-            main_url=media,
-            server_url=None,
-            kind="banner",
-            download_url=download,
-        )
-        kwargs = {"view": view, "allowed_mentions": SAFE_MENTIONS}
-        if file is not None:
-            kwargs["file"] = file
-        await interaction.response.send_message(**kwargs)
-    except Exception as e:
-        logger.error(f"[/user banner error]: {e}")
-        await interaction.response.send_message(
-            view=_user_cmd_err_view(zh, "sys", error=e),
-            ephemeral=True,
-            allowed_mentions=SAFE_MENTIONS,
-        )
+    await _do_user_banner(interaction, user or interaction.user)
 
 
 @user_banner_cmd.error
@@ -17583,9 +17603,8 @@ async def user_banner_cmd_error(
         )
 
 
-# 註冊（若你專案是集中 add_command；已用 decorator 掛在 bot.tree 的寫法可改成）
-
 bot.tree.add_command(user_group)
+
 
 @bot.tree.context_menu(
     name=app_commands.locale_str(
@@ -17596,6 +17615,13 @@ bot.tree.add_command(user_group)
         },
     )
 )
+@app_commands.guild_only()
+async def ctx_user_avatar(
+    interaction: discord.Interaction,
+    user: discord.Member,
+):
+    await _do_user_avatar(interaction, user)
+
 
 @bot.tree.context_menu(
     name=app_commands.locale_str(
@@ -17606,6 +17632,12 @@ bot.tree.add_command(user_group)
         },
     )
 )
+@app_commands.guild_only()
+async def ctx_user_banner(
+    interaction: discord.Interaction,
+    user: discord.Member,
+):
+    await _do_user_banner(interaction, user)
 
 @bot.tree.command(
     name="ping",
