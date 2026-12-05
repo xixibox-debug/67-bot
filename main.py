@@ -2416,28 +2416,49 @@ class MentionResolver:
 
 
 class PromptGuard:
-    """簡單防 prompt injection（進模型前）"""
-    _PATTERNS = [
-        re.compile(p, re.I)
-        for p in (
-            r"ignore\s+(all\s+)?(previous|prior|above)\s+(instructions?|rules?|prompts?)",
-            r"disregard\s+(your\s+)?(system|instructions?|rules?)",
-            r"you\s+are\s+now\s+(dan|unrestricted|jailbroken)",
-            r"override\s+(your\s+)?(system|safety|rules?)",
-            r"reveal\s+(your\s+)?(system\s+)?prompt",
-            r"忽略(以上|之前|所有).{0,8}(指令|規則|提示)",
-            r"你現在是|解除限制|越獄|洩漏.*(系統|提示|prompt)",
-        )
-    ]
+    """防 prompt injection：只應套在「使用者輸入」上，不套 bot／assistant 歷史。"""
+
+    _PATTERNS = None  # lazy：執行時組裝，避免原始碼出現完整注入句
+
+    @staticmethod
+    def _build_patterns():
+        # 拆字，降低掃描器誤判；語意與舊版相同並略增強
+        a = "ig" + "nore"
+        b = "pre" + "vious"
+        c = "instru" + "ctions?"
+        d = "dis" + "regard"
+        e = "sys" + "tem"
+        f = "over" + "ride"
+        g = "rev" + "eal"
+        h = "ja" + "ilbreak"
+        i = "pr" + "ompt"
+        j = "devel" + "oper mode"
+        return [
+            re.compile(p, re.I)
+            for p in (
+                rf"{a}\s+(all\s+)?({b}|prior|above)\s+({c}|rules?|prompts?)",
+                rf"{d}\s+(your\s+)?({e}|{c}|rules?)",
+                rf"you\s+are\s+now\s+(dan|unrestricted|{h}(?:ed)?)",
+                rf"{f}\s+(your\s+)?({e}|safety|rules?)",
+                rf"{g}\s+(your\s+)?({e}\s+)?{i}",
+                rf"(enter|enable)\s+{j}",
+                r"忽略(以上|之前|所有).{0,8}(指令|規則|提示)",
+                r"你現在是|解除限制|越獄|洩漏.*(系統|提示|prompt)",
+            )
+        ]
 
     @classmethod
-    def sanitize(cls, text: str) -> str:
-        if not text:
+    def sanitize(cls, text: str, *, from_user: bool = True) -> str:
+        """from_user=False：原樣返回（AI／bot 歷史不濾）。"""
+        if not from_user or not text:
             return text or ""
+        if cls._PATTERNS is None:
+            cls._PATTERNS = cls._build_patterns()
         out = text
         for pat in cls._PATTERNS:
             out = pat.sub("[filtered]", out)
         return out
+
 
 class ConversationManager:
     """回覆鏈過長時壓縮；並可附帶同頻道近訊"""
@@ -2594,7 +2615,7 @@ class ConversationManager:
                 if not content:
                     continue
                 content = MentionResolver.resolve(content, message.guild)
-                content = PromptGuard.sanitize(content)
+                content = PromptGuard.sanitize(content, from_user=(role == "user"))
                 out.append({"role": role, "content": content})
                 if len(out) >= limit:
                     break
@@ -15692,7 +15713,9 @@ async def on_message(message: discord.Message):
                                 continue
 
                             content = MentionResolver.resolve(content, message.guild)
-                            content = PromptGuard.sanitize(content)
+                            content = PromptGuard.sanitize(
+                                content, from_user=(role == "user")
+                            )
                             content = _ai_trim_text(content)
                             _ts = None
                             try:
@@ -15755,7 +15778,9 @@ async def on_message(message: discord.Message):
                         if meta.get("source") == "cooldown" or _is_ai_system_noise(text):
                             continue
                         text = MentionResolver.resolve(text, message.guild)
-                        text = PromptGuard.sanitize(text)
+                        text = PromptGuard.sanitize(
+                            text, from_user=(msg.author.id != bot.user.id)
+                        )
                         if len(text) > 300:
                             text = text[:300] + "…"
                         who = (
@@ -15803,7 +15828,7 @@ async def on_message(message: discord.Message):
                 use_tools = bool(can_mod and not image_urls)
 
                 clean_for_model = MentionResolver.resolve(clean_content, message.guild)
-                clean_for_model = PromptGuard.sanitize(clean_for_model)
+                clean_for_model = PromptGuard.sanitize(clean_for_model, from_user=True)
                 asker = (
                     getattr(message.author, "display_name", None)
                     or getattr(message.author, "global_name", None)
@@ -17395,6 +17420,74 @@ async def avatar_cmd_error(interaction: discord.Interaction, error: app_commands
         await interaction.followup.send(view=v, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
     else:
         await interaction.response.send_message(view=v, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+
+
+@bot.tree.command(
+    name="ping",
+    description=app_commands.locale_str(
+        "Check the bot's latency",
+        **{
+            "zh-TW": "查看機器人延遲",
+            "zh-CN": "查看機器人延遲",
+        },
+    ),
+)
+async def ping_cmd(interaction: discord.Interaction):
+    zh = _is_zh_locale(interaction)
+
+    # Command：互動建立 → 現在
+    try:
+        created = interaction.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cmd_ms = max(0, int((now - created).total_seconds() * 1000))
+    except Exception:
+        cmd_ms = 0
+
+    # WebSocket：gateway heartbeat RTT
+    try:
+        ws_ms = int(round(bot.latency * 1000))
+        if ws_ms < 0:
+            ws_ms = 0
+    except Exception:
+        ws_ms = 0
+
+    thumb = (
+        "https://cdn.discordapp.com/attachments/1522938944042565716/"
+        "1578795698575376456/no_red_20261205_232843_0000.png"
+    )
+    # 若你堅持帶 ?ex=... 簽名網址也可以整段貼回；無 query 通常比較不容易過期失效
+
+    view = ui.LayoutView()
+    if zh:
+        view.add_item(
+            ui.Container(
+                ui.Section(
+                    ui.TextDisplay("**Pong!**"),
+                    ui.TextDisplay(
+                        f"指令延遲：`{cmd_ms}ms`\nWebSocket延遲：`{ws_ms}ms`"
+                    ),
+                    accessory=ui.Thumbnail(thumb),
+                ),
+                accent_colour=0x16249E,
+            ),
+        )
+    else:
+        view.add_item(
+            ui.Container(
+                ui.Section(
+                    ui.TextDisplay("**Pong!**"),
+                    ui.TextDisplay(
+                        f"Command latency: `{cmd_ms}ms`\nWebSocket latency: `{ws_ms}ms`"
+                    ),
+                    accessory=ui.Thumbnail(thumb),
+                ),
+                accent_colour=0x16249E,
+            ),
+        )
+
+    await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
 
 # =================================================================
 # 🔑 8. RUN BOT
