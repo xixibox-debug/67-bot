@@ -17194,8 +17194,17 @@ async def enlargesticker(interaction: discord.Interaction):
         await interaction.followup.send(f"❌ Sry, something went wrong: {e}")
 
 # =================================================================
-# /avatar — 查看全域／伺服器頭像（Container + 切換 + 下載）
+# /user avatar · /user banner — Container +（頭像可切 main/server）+ 下載
 # =================================================================
+
+user_group = app_commands.Group(
+    name="user",
+    description=app_commands.locale_str(
+        "View user's information",
+        **{"zh-TW": "查看使用者資訊", "zh-CN": "查看使用者資訊"},
+    ),
+)
+
 
 def _avatar_urls(member: discord.Member) -> tuple[str, str | None]:
     """(main_url, server_url|None)。main = 全域頭像（無自訂則預設頭像）。"""
@@ -17208,18 +17217,56 @@ def _avatar_can_switch(main_url: str, server_url: str | None) -> bool:
     return bool(server_url) and server_url != main_url
 
 
+def _banner_url(user: discord.abc.User) -> str | None:
+    b = getattr(user, "banner", None)
+    return b.url if b is not None else None
+
+
+async def _fetch_user_banner_info(
+    user: discord.abc.User,
+) -> tuple[discord.abc.User, str | None, int | None]:
+    """fetch 後才較穩拿到 banner / accent_colour。"""
+    try:
+        full = await bot.fetch_user(user.id)
+    except Exception:
+        full = user
+    url = _banner_url(full)
+    ac = getattr(full, "accent_colour", None)
+    accent_i = int(ac.value) if ac is not None else None
+    return full, url, accent_i
+
+
+async def _solid_banner_file(color: int) -> discord.File:
+    """無橫幅時：680×240 純色 PNG。"""
+    from PIL import Image
+    import io
+
+    r, g, b = (color >> 16) & 255, (color >> 8) & 255, color & 255
+    img = Image.new("RGB", (680, 240), (r, g, b))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    return discord.File(buf, filename="banner.png")
+
+
 class AvatarView(ui.LayoutView):
-    """mode: 'main' | 'server'"""
+    """
+    kind: 'avatar' | 'banner'
+    mode: 'main' | 'server'（僅 avatar 有意義）
+    media 可為 CDN URL 或 attachment://banner.png
+    """
 
     def __init__(
         self,
-        member: discord.Member,
+        member: discord.abc.User,
         *,
         mode: str,
         zh: bool,
         accent: int,
         main_url: str,
         server_url: str | None,
+        kind: str = "avatar",
+        download_url: str | None = None,
     ):
         super().__init__(timeout=300)
         self.member = member
@@ -17227,26 +17274,40 @@ class AvatarView(ui.LayoutView):
         self.zh = zh
         self.main_url = main_url
         self.server_url = server_url
+        self.kind = kind
 
-        show_url = server_url if (mode == "server" and server_url) else main_url
-        can_switch = _avatar_can_switch(main_url, server_url)
-
-        if zh:
-            if mode == "server":
-                title = f"**{member.mention}的伺服器頭像**"
+        if kind == "banner":
+            show_url = main_url
+            can_switch = False
+            if zh:
+                title = f"**{member.mention}的橫幅**"
+                uid_line = f"-# 用戶 ID：`{member.id}`"
+                switch_label = "主要 & 單伺服器"
+                dl_label = "下載"
             else:
-                title = f"**{member.mention}的主要頭像**"
-            uid_line = f"-# 用戶 ID: `{member.id}`"
-            switch_label = "主要 & 單伺服器"
-            dl_label = "下載"
+                title = f"**{member.mention}'s banner**"
+                uid_line = f"-# User ID: `{member.id}`"
+                switch_label = "Main & Server"
+                dl_label = "Download"
         else:
-            if mode == "server":
-                title = f"**{member.mention}'s server avatar**"
+            show_url = server_url if (mode == "server" and server_url) else main_url
+            can_switch = _avatar_can_switch(main_url, server_url)
+            if zh:
+                if mode == "server":
+                    title = f"**{member.mention}的伺服器頭像**"
+                else:
+                    title = f"**{member.mention}的主要頭像**"
+                uid_line = f"-# 用戶 ID：`{member.id}`"
+                switch_label = "主要 & 單伺服器"
+                dl_label = "下載"
             else:
-                title = f"**{member.mention}'s main avatar**"
-            uid_line = f"-# User ID: `{member.id}`"
-            switch_label = "Main & Server"
-            dl_label = "Download"
+                if mode == "server":
+                    title = f"**{member.mention}'s server avatar**"
+                else:
+                    title = f"**{member.mention}'s main avatar**"
+                uid_line = f"-# User ID: `{member.id}`"
+                switch_label = "Main & Server"
+                dl_label = "Download"
 
         switch_btn = ui.Button(
             style=discord.ButtonStyle.secondary,
@@ -17256,11 +17317,19 @@ class AvatarView(ui.LayoutView):
         )
         switch_btn.callback = self._on_switch
 
-        dl_btn = ui.Button(
-            style=discord.ButtonStyle.link,
-            label=dl_label,
-            url=show_url,  # CDN；點擊即開圖
+        # 下載：僅 http(s) CDN；attachment:// 無法當 link button
+        link = download_url or (
+            show_url if show_url.startswith(("http://", "https://")) else None
         )
+        row_items: list = [switch_btn]
+        if link:
+            row_items.append(
+                ui.Button(
+                    style=discord.ButtonStyle.link,
+                    label=dl_label,
+                    url=link,
+                )
+            )
 
         self.add_item(
             ui.Container(
@@ -17269,21 +17338,20 @@ class AvatarView(ui.LayoutView):
                 ui.Separator(),
                 ui.MediaGallery(discord.MediaGalleryItem(media=show_url)),
                 ui.Separator(spacing=discord.SeparatorSpacing.large),
-                ui.ActionRow(switch_btn, dl_btn),
+                ui.ActionRow(*row_items),
                 accent_colour=accent,
             )
         )
 
     async def _on_switch(self, interaction: discord.Interaction):
-        if not _avatar_can_switch(self.main_url, self.server_url):
+        if self.kind != "avatar" or not _avatar_can_switch(self.main_url, self.server_url):
             return await interaction.response.defer()
         new_mode = "server" if self.mode == "main" else "main"
-        show_user = self.member  # 取色用目前要顯示的那張
-        # 對「切換後要顯示的 asset」取色
         try:
             from PIL import Image
             import io
-            if new_mode == "server" and self.member.guild_avatar:
+
+            if new_mode == "server" and getattr(self.member, "guild_avatar", None):
                 asset = self.member.guild_avatar
             else:
                 asset = self.member.avatar or self.member.display_avatar
@@ -17292,7 +17360,7 @@ class AvatarView(ui.LayoutView):
             rgb = img.getpixel((0, 0))
             accent = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
         except Exception:
-            accent = 0x54a7dd
+            accent = 0x54A7DD
         view = AvatarView(
             self.member,
             mode=new_mode,
@@ -17300,18 +17368,36 @@ class AvatarView(ui.LayoutView):
             accent=accent,
             main_url=self.main_url,
             server_url=self.server_url,
+            kind="avatar",
         )
         await interaction.response.edit_message(view=view, allowed_mentions=SAFE_MENTIONS)
 
 
-@bot.tree.command(
+def _user_cmd_err_view(zh: bool, kind: str, **kwargs) -> ui.LayoutView:
+    v = ui.LayoutView()
+    if kind == "not_found":
+        uid = kwargs.get("uid", "?")
+        body = (
+            f"**<:no_red:1573271076811841667> 找不到此用戶`{uid}`**"
+            if zh
+            else f"**<:no_red:1573271076811841667> Can't find this user: `{uid}`**"
+        )
+    else:
+        err = kwargs.get("error", "unknown")
+        body = (
+            f"**<:error_red:1573271079210713159> 發生錯誤`{err}`**"
+            if zh
+            else f"**<:error_red:1573271079210713159> An error occurred: `{err}`**"
+        )
+    v.add_item(ui.Container(ui.TextDisplay(body), accent_colour=0xF44F4F))
+    return v
+
+
+@user_group.command(
     name="avatar",
     description=app_commands.locale_str(
         "View someone's avatar",
-        **{
-            "zh-TW": "查看某人的頭像",
-            "zh-CN": "查看某人的頭像",
-        },
+        **{"zh-TW": "查看某人的頭像", "zh-CN": "查看某人的頭像"},
     ),
 )
 @app_commands.describe(
@@ -17321,32 +17407,11 @@ class AvatarView(ui.LayoutView):
     )
 )
 @app_commands.guild_only()
-async def avatar_cmd(
+async def user_avatar_cmd(
     interaction: discord.Interaction,
     user: discord.User | None = None,
 ):
-    loc = str(getattr(interaction.locale, "value", interaction.locale) or "")
-    zh = loc.lower().startswith("zh")
-
-    def err_view(kind: str, **kwargs) -> ui.LayoutView:
-        v = ui.LayoutView()
-        if kind == "not_found":
-            uid = kwargs.get("uid", "?")
-            body = (
-                f"**<:no_red:1573271076811841667> 找不到此用戶：`{uid}`**"
-                if zh
-                else f"**<:no_red:1573271076811841667> Can't find this user: `{uid}`**"
-            )
-        else:
-            err = kwargs.get("error", "unknown")
-            body = (
-                f"**<:error_red:1573271079210713159> 發生錯誤：`{err}`**"
-                if zh
-                else f"**<:error_red:1573271079210713159> An error occurred: `{err}`**"
-            )
-        v.add_item(ui.Container(ui.TextDisplay(body), accent_colour=0xF44F4F))
-        return v
-
+    zh = _is_zh_locale(interaction)
     try:
         target = user or interaction.user
         member: discord.Member | None = None
@@ -17355,29 +17420,25 @@ async def avatar_cmd(
             if member is None:
                 try:
                     member = await interaction.guild.fetch_member(target.id)
-                except discord.NotFound:
-                    member = None
-                except discord.HTTPException:
+                except (discord.NotFound, discord.HTTPException):
                     member = None
 
-        # 在服：完整 main/server；不在服：只顯示全域頭像（當 Member 不可用）
         if member is None:
-            # 仍可顯示全域頭像（User），不硬當「找不到」
-            # 若你堅持「必須在伺服器內才算找到」，改成下面 not_found 並 return
             main_url = (target.avatar or target.display_avatar).url
-            server_url = None
             accent = await accent_colour_from_avatar(target)
-            # AvatarView 目前註解是 Member——見第 3 點放寬型別
             view = AvatarView(
-                target,  # type: ignore[arg-type]
+                target,
                 mode="main",
                 zh=zh,
                 accent=accent,
                 main_url=main_url,
-                server_url=server_url,
+                server_url=None,
+                kind="avatar",
             )
-            return await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
-            
+            return await interaction.response.send_message(
+                view=view, allowed_mentions=SAFE_MENTIONS
+            )
+
         main_url, server_url = _avatar_urls(member)
         accent = await accent_colour_from_avatar(member)
         view = AvatarView(
@@ -17387,39 +17448,139 @@ async def avatar_cmd(
             accent=accent,
             main_url=main_url,
             server_url=server_url,
+            kind="avatar",
         )
         await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
     except Exception as e:
-        logger.error(f"[/avatar error]: {e}")
+        logger.error(f"[/user avatar error]: {e}")
         await interaction.response.send_message(
-            view=err_view("sys", error=e), ephemeral=True, allowed_mentions=SAFE_MENTIONS
+            view=_user_cmd_err_view(zh, "sys", error=e),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
         )
 
-@avatar_cmd.error
-async def avatar_cmd_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
-    loc = str(getattr(interaction.locale, "value", interaction.locale) or "")
-    zh = loc.lower().startswith("zh")
-    v = ui.LayoutView()
+
+@user_avatar_cmd.error
+async def user_avatar_cmd_error(
+    interaction: discord.Interaction, error: app_commands.AppCommandError
+):
+    zh = _is_zh_locale(interaction)
     if isinstance(error, (app_commands.TransformerError, app_commands.CommandInvokeError)):
-        # 盡量取出使用者填的值
-        raw = getattr(error, "value", None) or getattr(getattr(error, "original", None), "args", ["?"])
+        raw = getattr(error, "value", None) or getattr(
+            getattr(error, "original", None), "args", ["?"]
+        )
         uid = raw if not isinstance(raw, (list, tuple)) else (raw[0] if raw else "?")
-        body = (
-            f"**<:no_red:1573271076811841667> 找不到此用戶`{uid}`**"
-            if zh
-            else f"**<:no_red:1573271076811841667> Can't find this user: `{uid}`**"
-        )
+        view = _user_cmd_err_view(zh, "not_found", uid=uid)
     else:
-        body = (
-            f"**<:error_red:1573271079210713159> 發生錯誤`{error}`**"
-            if zh
-            else f"**<:error_red:1573271079210713159> An error occurred: `{error}`**"
-        )
-    v.add_item(ui.Container(ui.TextDisplay(body), accent_colour=0xF44F4F))
+        view = _user_cmd_err_view(zh, "sys", error=error)
     if interaction.response.is_done():
-        await interaction.followup.send(view=v, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+        await interaction.followup.send(
+            view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS
+        )
     else:
-        await interaction.response.send_message(view=v, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+        await interaction.response.send_message(
+            view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS
+        )
+
+
+@user_group.command(
+    name="banner",
+    description=app_commands.locale_str(
+        "View someone's banner",
+        **{"zh-TW": "查看某人的橫幅", "zh-CN": "查看某人的橫幅"},
+    ),
+)
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "The user to view",
+        **{"zh-TW": "要查看的使用者", "zh-CN": "要查看的使用者"},
+    )
+)
+@app_commands.guild_only()
+async def user_banner_cmd(
+    interaction: discord.Interaction,
+    user: discord.User | None = None,
+):
+    zh = _is_zh_locale(interaction)
+    try:
+        target = user or interaction.user
+        full, banner_url, accent_i = await _fetch_user_banner_info(target)
+
+        file: discord.File | None = None
+        if banner_url:
+            media = banner_url
+            download = banner_url
+            try:
+                # 有橫幅時用橫幅取色；失敗再退頭像
+                from PIL import Image
+                import io
+
+                asset = full.banner
+                b = await asset.with_format("png").read()
+                img = Image.open(io.BytesIO(b)).resize((1, 1))
+                rgb = img.getpixel((0, 0))
+                accent = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
+            except Exception:
+                accent = accent_i if accent_i is not None else await accent_colour_from_avatar(full)
+        else:
+            color = (
+                accent_i
+                if accent_i is not None
+                else await accent_colour_from_avatar(full)
+            )
+            accent = color
+            file = await _solid_banner_file(color)
+            media = "attachment://banner.png"
+            download = None  # 純色無 CDN 連結
+
+        view = AvatarView(
+            full,
+            mode="main",
+            zh=zh,
+            accent=accent,
+            main_url=media,
+            server_url=None,
+            kind="banner",
+            download_url=download,
+        )
+        kwargs = {"view": view, "allowed_mentions": SAFE_MENTIONS}
+        if file is not None:
+            kwargs["file"] = file
+        await interaction.response.send_message(**kwargs)
+    except Exception as e:
+        logger.error(f"[/user banner error]: {e}")
+        await interaction.response.send_message(
+            view=_user_cmd_err_view(zh, "sys", error=e),
+            ephemeral=True,
+            allowed_mentions=SAFE_MENTIONS,
+        )
+
+
+@user_banner_cmd.error
+async def user_banner_cmd_error(
+    interaction: discord.Interaction, error: app_commands.AppCommandError
+):
+    zh = _is_zh_locale(interaction)
+    if isinstance(error, (app_commands.TransformerError, app_commands.CommandInvokeError)):
+        raw = getattr(error, "value", None) or getattr(
+            getattr(error, "original", None), "args", ["?"]
+        )
+        uid = raw if not isinstance(raw, (list, tuple)) else (raw[0] if raw else "?")
+        view = _user_cmd_err_view(zh, "not_found", uid=uid)
+    else:
+        view = _user_cmd_err_view(zh, "sys", error=error)
+    if interaction.response.is_done():
+        await interaction.followup.send(
+            view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS
+        )
+    else:
+        await interaction.response.send_message(
+            view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS
+        )
+
+
+# 註冊（若你專案是集中 add_command；已用 decorator 掛在 bot.tree 的寫法可改成）
+# bot.tree.add_command(user_group)
 
 
 @bot.tree.command(
