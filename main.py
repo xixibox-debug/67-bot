@@ -17580,8 +17580,8 @@ async def user_banner_cmd_error(
 
 
 # 註冊（若你專案是集中 add_command；已用 decorator 掛在 bot.tree 的寫法可改成）
-# bot.tree.add_command(user_group)
 
+bot.tree.add_command(user_group)
 
 @bot.tree.command(
     name="ping",
