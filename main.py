@@ -17407,13 +17407,12 @@ def _user_cmd_err_view(zh: bool, kind: str, **kwargs) -> ui.LayoutView:
     )
 )
 @app_commands.guild_only()
-async def user_avatar_cmd(
+async def _do_user_avatar(
     interaction: discord.Interaction,
-    user: discord.User | None = None,
-):
+    target: discord.abc.User,
+) -> None:
     zh = _is_zh_locale(interaction)
     try:
-        target = user or interaction.user
         member: discord.Member | None = None
         if interaction.guild:
             member = interaction.guild.get_member(target.id)
@@ -17450,15 +17449,20 @@ async def user_avatar_cmd(
             server_url=server_url,
             kind="avatar",
         )
-        await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
+        await interaction.response.send_message(
+            view=view, allowed_mentions=SAFE_MENTIONS
+        )
     except Exception as e:
         logger.error(f"[/user avatar error]: {e}")
-        await interaction.response.send_message(
-            view=_user_cmd_err_view(zh, "sys", error=e),
-            ephemeral=True,
-            allowed_mentions=SAFE_MENTIONS,
-        )
-
+        view = _user_cmd_err_view(zh, "sys", error=e)
+        if interaction.response.is_done():
+            await interaction.followup.send(
+                view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS
+            )
+        else:
+            await interaction.response.send_message(
+                view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS
+            )
 
 @user_avatar_cmd.error
 async def user_avatar_cmd_error(
@@ -17582,6 +17586,26 @@ async def user_banner_cmd_error(
 # 註冊（若你專案是集中 add_command；已用 decorator 掛在 bot.tree 的寫法可改成）
 
 bot.tree.add_command(user_group)
+
+@bot.tree.context_menu(
+    name=app_commands.locale_str(
+        "User Avatar",
+        **{
+            "zh-TW": "用戶頭像",
+            "zh-CN": "用戶頭像",
+        },
+    )
+)
+
+@bot.tree.context_menu(
+    name=app_commands.locale_str(
+        "User Banner",
+        **{
+            "zh-TW": "用戶橫幅",
+            "zh-CN": "用戶橫幅",
+        },
+    )
+)
 
 @bot.tree.command(
     name="ping",
