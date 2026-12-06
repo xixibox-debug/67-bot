@@ -7283,6 +7283,14 @@ class SixSevenBot(commands.Bot):
 #         self.add_view(MusicControlView())  # 🎯 讓控制面板按鈕重啟後依然有效
         await self.tree.set_translator(EcoTranslator())
         await self.tree.sync()
+        for _gid in (1344211912539504730,):
+            try:
+                _g = discord.Object(id=_gid)
+                self.tree.copy_global_to(guild=_g)
+                await self.tree.sync(guild=_g)
+                logger.info(f"[tree] guild sync ok: {_gid}")
+            except Exception as _se:
+                logger.warning(f"[tree] guild sync fail {_gid}: {_se}")
 
         # ===== Lavalink（公開節點 / 自架）=====
 #         if not WAVELINK_OK or wavelink is None:
