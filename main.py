@@ -17222,22 +17222,43 @@ def _user_global_banner_url(user: discord.abc.User) -> str | None:
     return b.url if b is not None else None
 
 
-def _member_server_banner_url(member: discord.Member) -> str | None:
-    """伺服器設定檔橫幅（有才有）；與全域 User.banner 不同。"""
-    b = getattr(member, "banner", None)
-    if b is None:
+def _user_global_banner_url(user: discord.abc.User) -> str | None:
+    b = getattr(user, "banner", None)
+    return b.url if b is not None else None
+
+
+def _guild_banner_cdn(guild_id: int, user_id: int, banner_hash: str) -> str:
+    ext = "gif" if banner_hash.startswith("a_") else "png"
+    return (
+        f"https://cdn.discordapp.com/guilds/{guild_id}/users/{user_id}/banners/"
+        f"{banner_hash}.{ext}?size=512"
+    )
+
+
+async def _member_server_banner_url(
+    guild: discord.Guild, user_id: int
+) -> str | None:
+    """
+    伺服器設定檔橫幅：走 HTTP member payload 的 banner hash。
+    不要用 getattr(member, \"banner\")（常變成全域或 None）。
+    """
+    try:
+        data = await bot.http.get_member(guild.id, user_id)
+    except Exception:
         return None
-    return b.url
+    if not isinstance(data, dict):
+        return None
+    banner_hash = data.get("banner")
+    if not banner_hash:
+        return None
+    return _guild_banner_cdn(guild.id, user_id, str(banner_hash))
 
 
 async def _resolve_banner_urls(
     guild: discord.Guild | None,
     target: discord.abc.User,
 ) -> tuple[str | None, str | None, discord.abc.User, int | None]:
-    """
-    回傳 (main_url, server_url, full_user, accent_int|None)
-    main = 全域橫幅；server = 該服 Member 橫幅
-    """
+    """(main_url, server_url, full_user, accent_int|None)"""
     try:
         full = await bot.fetch_user(target.id)
     except Exception:
@@ -17249,15 +17270,7 @@ async def _resolve_banner_urls(
 
     server_url = None
     if guild is not None:
-        member = guild.get_member(target.id)
-        if member is None:
-            try:
-                member = await guild.fetch_member(target.id)
-            except (discord.NotFound, discord.HTTPException):
-                member = None
-        if member is not None:
-            server_url = _member_server_banner_url(member)
-            # 若 API 把 member.banner 指成跟全域同一張，仍可顯示；switch 用 url 是否不同判斷
+        server_url = await _member_server_banner_url(guild, target.id)
 
     return main_url, server_url, full, accent_i
 
@@ -17375,23 +17388,45 @@ class AvatarView(ui.LayoutView):
         )
 
     async def _on_switch(self, interaction: discord.Interaction):
-        if self.kind != "avatar" or not _avatar_can_switch(self.main_url, self.server_url):
+        if self.kind not in ("avatar", "banner"):
             return await interaction.response.defer()
+        if not _avatar_can_switch(self.main_url, self.server_url):
+            return await interaction.response.defer()
+
         new_mode = "server" if self.mode == "main" else "main"
+        accent = 0x54A7DD
+
         try:
             from PIL import Image
             import io
 
-            if new_mode == "server" and getattr(self.member, "guild_avatar", None):
-                asset = self.member.guild_avatar
+            if self.kind == "banner":
+                url = (
+                    self.server_url
+                    if new_mode == "server" and self.server_url
+                    else self.main_url
+                )
+                if url and url.startswith("http"):
+                    import aiohttp
+
+                    async with aiohttp.ClientSession() as session:
+                        async with session.get(url) as resp:
+                            raw = await resp.read()
+                    img = Image.open(io.BytesIO(raw)).resize((1, 1))
+                    rgb = img.getpixel((0, 0))
+                    accent = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
             else:
-                asset = self.member.avatar or self.member.display_avatar
-            b = await asset.with_format("png").read()
-            img = Image.open(io.BytesIO(b)).resize((1, 1))
-            rgb = img.getpixel((0, 0))
-            accent = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
+                if new_mode == "server" and getattr(self.member, "guild_avatar", None):
+                    asset = self.member.guild_avatar
+                else:
+                    asset = self.member.avatar or self.member.display_avatar
+                b = await asset.with_format("png").read()
+                img = Image.open(io.BytesIO(b)).resize((1, 1))
+                rgb = img.getpixel((0, 0))
+                accent = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
         except Exception:
             accent = 0x54A7DD
+
         view = AvatarView(
             self.member,
             mode=new_mode,
@@ -17399,7 +17434,7 @@ class AvatarView(ui.LayoutView):
             accent=accent,
             main_url=self.main_url,
             server_url=self.server_url,
-            kind="avatar",
+            kind=self.kind,
         )
         await interaction.response.edit_message(view=view, allowed_mentions=SAFE_MENTIONS)
 
@@ -17660,15 +17695,7 @@ async def user_banner_cmd_error(
 bot.tree.add_command(user_group)
 
 
-@bot.tree.context_menu(
-    name=app_commands.locale_str(
-        "User Avatar",
-        **{
-            "zh-TW": "用戶頭像",
-            "zh-CN": "用戶頭像",
-        },
-    )
-)
+@bot.tree.context_menu(name="User Avatar")
 @app_commands.guild_only()
 async def ctx_user_avatar(
     interaction: discord.Interaction,
@@ -17677,21 +17704,31 @@ async def ctx_user_avatar(
     await _do_user_avatar(interaction, user)
 
 
-@bot.tree.context_menu(
-    name=app_commands.locale_str(
-        "User Banner",
-        **{
-            "zh-TW": "用戶橫幅",
-            "zh-CN": "用戶橫幅",
-        },
-    )
-)
+try:
+    ctx_user_avatar.name_localizations = {
+        "zh-TW": "用戶頭像",
+        "zh-CN": "用戶頭像",
+    }
+except Exception:
+    pass
+
+
+@bot.tree.context_menu(name="User Banner")
 @app_commands.guild_only()
 async def ctx_user_banner(
     interaction: discord.Interaction,
     user: discord.Member,
 ):
     await _do_user_banner(interaction, user)
+
+
+try:
+    ctx_user_banner.name_localizations = {
+        "zh-TW": "用戶橫幅",
+        "zh-CN": "用戶橫幅",
+    }
+except Exception:
+    pass
 
 @bot.tree.command(
     name="ping",
