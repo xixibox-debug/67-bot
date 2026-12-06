@@ -13022,15 +13022,16 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
         last_rob=now,
         server_coins=my_sc,
     )
-    embed = discord.Embed(
-        title="Rob",
-        color=0xFF6B6B,
-        description=f"The police showed up and u lost **${amount}**",
+    reason = eco_rob_fail_reason(interaction)
+    view = eco_view(
+        eco_card(
+            ECO_ROB_FAIL_EMOJI,
+            L(interaction, "rob_fail_title"),
+            L(interaction, "rob_fail_body", reason=reason, money=amount),
+            color=0xF44F4F,
+        )
     )
-    embed.set_footer(
-        text=f"{interaction.guild.name}｜67" if interaction.guild else "Personal Wallet｜67"
-    )
-    await interaction.followup.send(embed=embed)
+    await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
 
 
 @eco_group.command(
