@@ -12386,7 +12386,7 @@ ECO_TEXT = {
         "zh-TW": "**你成功偷了 {target} 的 `${amount}` ！**",
         "zh-CN": "**你成功偷了 {target} 的 `${amount}` ！**",
     },
-        "rob_fail_title": {
+    "rob_fail_title": {
         "en-US": "Eco Rob",
         "zh-TW": "金融｜偷",
         "zh-CN": "金融｜偷",
@@ -12396,7 +12396,9 @@ ECO_TEXT = {
         "zh-TW": "**{reason}，損失了`${money}`**",
         "zh-CN": "**{reason}，損失了`${money}`**",
     },
-    ECO_ROB_FAIL_REASONS = [
+}
+
+ECO_ROB_FAIL_REASONS = [
     {
         "en-US": "The alarm went off, and the police have come to arrest you",
         "zh-TW": "警報響了，警察來抓你",
@@ -12404,7 +12406,7 @@ ECO_TEXT = {
     },
     {
         "en-US": "You got punched by the other person",
-        "zh-TW": "你被對方揍了,
+        "zh-TW": "你被對方揍了",
         "zh-CN": "你被對方揍了",
     },
     {
@@ -12424,8 +12426,8 @@ ECO_TEXT = {
     },
     {
         "en-US": "You grabbed an empty wallet",
-        "zh-TW": "摸到的是空錢包",
-        "zh-CN": "摸到的是空錢包",
+        "zh-TW": "你摸到的是空錢包",
+        "zh-CN": "你摸到的是空錢包",
     },
     {
         "en-US": "Security stopped you",
@@ -12448,7 +12450,6 @@ def eco_rob_fail_reason(interaction: discord.Interaction) -> str:
         or (row.get("zh-TW") if loc.startswith("zh") else None)
         or row["en-US"]
     )
-}
 
 SERVERCOIN_TEXT = {
     "amount": {
