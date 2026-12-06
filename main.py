@@ -17217,23 +17217,49 @@ def _avatar_can_switch(main_url: str, server_url: str | None) -> bool:
     return bool(server_url) and server_url != main_url
 
 
-def _banner_url(user: discord.abc.User) -> str | None:
+def _user_global_banner_url(user: discord.abc.User) -> str | None:
     b = getattr(user, "banner", None)
     return b.url if b is not None else None
 
 
-async def _fetch_user_banner_info(
-    user: discord.abc.User,
-) -> tuple[discord.abc.User, str | None, int | None]:
-    """fetch 後才較穩拿到 banner / accent_colour。"""
+def _member_server_banner_url(member: discord.Member) -> str | None:
+    """伺服器設定檔橫幅（有才有）；與全域 User.banner 不同。"""
+    b = getattr(member, "banner", None)
+    if b is None:
+        return None
+    return b.url
+
+
+async def _resolve_banner_urls(
+    guild: discord.Guild | None,
+    target: discord.abc.User,
+) -> tuple[str | None, str | None, discord.abc.User, int | None]:
+    """
+    回傳 (main_url, server_url, full_user, accent_int|None)
+    main = 全域橫幅；server = 該服 Member 橫幅
+    """
     try:
-        full = await bot.fetch_user(user.id)
+        full = await bot.fetch_user(target.id)
     except Exception:
-        full = user
-    url = _banner_url(full)
+        full = target
+
+    main_url = _user_global_banner_url(full)
     ac = getattr(full, "accent_colour", None)
     accent_i = int(ac.value) if ac is not None else None
-    return full, url, accent_i
+
+    server_url = None
+    if guild is not None:
+        member = guild.get_member(target.id)
+        if member is None:
+            try:
+                member = await guild.fetch_member(target.id)
+            except (discord.NotFound, discord.HTTPException):
+                member = None
+        if member is not None:
+            server_url = _member_server_banner_url(member)
+            # 若 API 把 member.banner 指成跟全域同一張，仍可顯示；switch 用 url 是否不同判斷
+
+    return main_url, server_url, full, accent_i
 
 
 async def _solid_banner_file(color: int) -> discord.File:
@@ -17277,15 +17303,21 @@ class AvatarView(ui.LayoutView):
         self.kind = kind
 
         if kind == "banner":
-            show_url = main_url
-            can_switch = False
+            show_url = server_url if (mode == "server" and server_url) else main_url
+            can_switch = _avatar_can_switch(main_url, server_url)
             if zh:
-                title = f"**{member.mention}的橫幅**"
+                if mode == "server":
+                    title = f"**{member.mention}的伺服器橫幅**"
+                else:
+                    title = f"**{member.mention}的主要橫幅**"
                 uid_line = f"-# 用戶 ID: `{member.id}`"
                 switch_label = "主要 & 單伺服器"
                 dl_label = "下載"
             else:
-                title = f"**{member.mention}'s banner**"
+                if mode == "server":
+                    title = f"**{member.mention}'s server banner**"
+                else:
+                    title = f"**{member.mention}'s main banner**"
                 uid_line = f"-# User ID: `{member.id}`"
                 switch_label = "Main & Server"
                 dl_label = "Download"
@@ -17500,47 +17532,69 @@ async def _do_user_banner(
 ) -> None:
     zh = _is_zh_locale(interaction)
     try:
-        full, banner_url, accent_i = await _fetch_user_banner_info(target)
+        main_url, server_url, full, accent_i = await _resolve_banner_urls(
+            interaction.guild, target
+        )
 
         file: discord.File | None = None
-        if banner_url:
-            media = banner_url
-            download = banner_url
-            try:
-                from PIL import Image
-                import io
 
-                asset = full.banner
-                b = await asset.with_format("png").read()
-                img = Image.open(io.BytesIO(b)).resize((1, 1))
-                rgb = img.getpixel((0, 0))
-                accent = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
-            except Exception:
-                accent = (
-                    accent_i
-                    if accent_i is not None
-                    else await accent_colour_from_avatar(full)
-                )
+        if server_url:
+            mode = "server"
+        elif main_url:
+            mode = "main"
         else:
+            mode = "main"
+
+        if not main_url and not server_url:
             color = (
                 accent_i
                 if accent_i is not None
                 else await accent_colour_from_avatar(full)
             )
-            accent = color
             file = await _solid_banner_file(color)
-            media = "attachment://banner.png"
+            main_url = "attachment://banner.png"
             download = None
+            accent = color
+        else:
+            if not main_url:
+                main_url = server_url
+            show = server_url if (mode == "server" and server_url) else main_url
+            download = show if show.startswith("http") else None
+            accent = (
+                accent_i
+                if accent_i is not None
+                else await accent_colour_from_avatar(full)
+            )
+            if download:
+                try:
+                    from PIL import Image
+                    import io
+                    import aiohttp
+
+                    async with aiohttp.ClientSession() as session:
+                        async with session.get(download) as resp:
+                            raw = await resp.read()
+                    img = Image.open(io.BytesIO(raw)).resize((1, 1))
+                    rgb = img.getpixel((0, 0))
+                    accent = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
+                except Exception:
+                    pass
+
+        show_user: discord.abc.User = full
+        if interaction.guild is not None:
+            m = interaction.guild.get_member(full.id)
+            if m is not None:
+                show_user = m
 
         view = AvatarView(
-            full,
-            mode="main",
+            show_user,
+            mode=mode,
             zh=zh,
             accent=accent,
-            main_url=media,
-            server_url=None,
+            main_url=main_url,
+            server_url=server_url,
             kind="banner",
-            download_url=download,
+            download_url=download if main_url or server_url else None,
         )
         kwargs = {"view": view, "allowed_mentions": SAFE_MENTIONS}
         if file is not None:
