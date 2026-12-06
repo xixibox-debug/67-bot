@@ -12364,6 +12364,7 @@ ECO_FAIL_COLOR = 0xFF6B6B
 ECO_DAILY_EMOJI = "<:eco_daily:1561940271678226564>"
 ECO_PAY_EMOJI = "<:eco_pay:1561940228116062278>"
 ECO_ROB_EMOJI = "<:eco_rob:1561944216442118194>"
+ECO_ROB_FAIL_EMOJI = "<:eco_rob_fail:1561944218023231508>"
 
 ECO_TEXT = {
     "daily_title": {"en-US": "Eco Daily", "zh-TW": "金融｜每日", "zh-CN": "金融｜每日"},
@@ -12385,6 +12386,68 @@ ECO_TEXT = {
         "zh-TW": "**你成功偷了 {target} 的 `${amount}` ！**",
         "zh-CN": "**你成功偷了 {target} 的 `${amount}` ！**",
     },
+        "rob_fail_title": {
+        "en-US": "Eco Rob",
+        "zh-TW": "金融｜偷",
+        "zh-CN": "金融｜偷",
+    },
+    "rob_fail_body": {
+        "en-US": "**{reason} and lost `${money}`**",
+        "zh-TW": "**{reason}，損失了`${money}`**",
+        "zh-CN": "**{reason}，損失了`${money}`**",
+    },
+    ECO_ROB_FAIL_REASONS = [
+    {
+        "en-US": "The alarm went off, and the police have come to arrest you",
+        "zh-TW": "警報響了，警察來抓你",
+        "zh-CN": "警報響了，警察來抓你",
+    },
+    {
+        "en-US": "You got punched by the other person",
+        "zh-TW": "你被對方揍了,
+        "zh-CN": "你被對方揍了",
+    },
+    {
+        "en-US": "You got caught on CCTV",
+        "zh-TW": "你被監視器拍到了",
+        "zh-CN": "你被監視器拍到了",
+    },
+    {
+        "en-US": "You tripped while running away",
+        "zh-TW": "逃跑時跌倒了",
+        "zh-CN": "逃跑時跌倒了",
+    },
+    {
+        "en-US": "You picked the wrong person to steal",
+        "zh-TW": "你偷錯人了",
+        "zh-CN": "你偷錯人了",
+    },
+    {
+        "en-US": "You grabbed an empty wallet",
+        "zh-TW": "摸到的是空錢包",
+        "zh-CN": "摸到的是空錢包",
+    },
+    {
+        "en-US": "Security stopped you",
+        "zh-TW": "保全攔下了你",
+        "zh-CN": "保全攔下了你",
+    },
+    {
+        "en-US": "You panicked and dropped the cash",
+        "zh-TW": "你太緊張把錢弄掉了",
+        "zh-CN": "你太緊張把錢弄掉了",
+    },
+]
+
+
+def eco_rob_fail_reason(interaction: discord.Interaction) -> str:
+    row = random.choice(ECO_ROB_FAIL_REASONS)
+    loc = interaction.locale.value
+    return (
+        row.get(loc)
+        or (row.get("zh-TW") if loc.startswith("zh") else None)
+        or row["en-US"]
+    )
 }
 
 SERVERCOIN_TEXT = {
