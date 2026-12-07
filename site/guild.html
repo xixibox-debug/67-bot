@@ -184,10 +184,10 @@
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
-        <button type="button" class="row soon" disabled aria-disabled="true">
+        <button type="button" class="row" data-href="log">
           <div class="row-ico"><span class="material-symbols-outlined">receipt_long</span></div>
           <div class="row-body">
-            <div class="row-title">Log <span class="badge">Coming Soon</span></div>
+            <div class="row-title">Log</div>
           </div>
           <span class="material-symbols-outlined row-chev">chevron_right</span>
         </button>
@@ -245,6 +245,7 @@
         if (href === "auto-ban") location.href = "/guild-auto-ban.html?" + q();
         if (href === "ai") location.href = "/guild-ai.html?" + q();
         if (href === "warn") location.href = "/guild-warn.html?" + q();
+        if (href === "log") location.href = "/guild-log.html?" + q();
         if (href === "auto-reply") location.href = "/guild-auto-reply.html?" + q();
       });
     });

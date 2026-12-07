@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Log · 67</title>
+  <meta name="theme-color" content="#f7b0b8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <link rel="icon" href="/67-logo.png" type="image/png" />
+  <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500,700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
+  <link rel="stylesheet" href="/shared-nav.css" />
+  <link rel="stylesheet" href="/tap-reset.css" />
+  <style>
+    :root{--nav:#f7b0b8;--bg0:#1a0508;--btn:#5b4dff;--btn-hover:#6e63ff;--text:#e8eaed;--muted:#9aa0a6;--card:#16181d;--line:#2a2d36}
+    *{box-sizing:border-box;margin:0;padding:0}
+    html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
+    h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:0}
+    .title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+    .material-symbols-outlined{font-family:"Material Symbols Outlined";font-size:20px;line-height:1}
+    .wrap{max-width:640px;margin:0 auto;padding:20px 16px 140px}
+    .sub{color:var(--muted);font-size:.9rem;margin-bottom:20px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+    .field-label{font-size:.85rem;font-weight:600;color:#fff;margin-bottom:8px;display:block}
+    .hint{font-size:.78rem;color:var(--muted);line-height:1.4;margin-bottom:8px}
+    .btn{border:none;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer;background:var(--btn);color:#fff;font:inherit}
+    .btn.ghost{background:#1e2128;border:1px solid var(--line)}
+    .btn.danger{background:#5a2030}
+    .btn:disabled{opacity:.5;cursor:default}
+    .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
+    #loadingBox[hidden],#mainContent[hidden],.picker-sheet[hidden]{display:none!important}
+    .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    .rule{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;background:#101216}
+    .rule-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+    .rule-ch{font-weight:700;color:#fff;font-size:.95rem}
+    .rule-kinds{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+    .chip{font-size:.72rem;padding:3px 9px;border-radius:999px;background:#1e2128;border:1px solid var(--line);color:#d6d9de}
+    .badge{font-size:.7rem;padding:3px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+    .badge.free{color:#8ef0a8;border-color:#2d5a3a}
+    .badge.paid{color:#ffd66e;border-color:#6b5518}
+    .badge.pending{color:#7ec8ff;border-color:#2c4a6b}
+    .badge.inactive{color:#ff9aa5;border-color:#5a3038}
+    .kind-check{display:flex;align-items:center;gap:8px;padding:8px 2px;font-size:.9rem;cursor:pointer}
+    .kind-check input{width:16px;height:16px;accent-color:#5b4dff}
+    .stat{font-size:.95rem;color:#fff}
+    .toast{position:fixed;bottom:88px;left:50%;transform:translateX(-50%);background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;padding:10px 16px;border-radius:10px;font-size:.9rem;display:none;z-index:90;max-width:90%}
+    .toast.show{display:block}.toast.err{background:#2a1a1e;border-color:#5a3038;color:#ffb0b8}
+    .picker-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;cursor:pointer;margin-bottom:12px;text-align:left;min-height:42px}
+    .picker-sheet{position:fixed;inset:0;z-index:80}
+    .picker-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.55)}
+    .picker-panel{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:min(520px,100%);max-height:min(70vh,520px);background:#16181d;border:1px solid var(--line);border-radius:16px 16px 0 0;display:flex;flex-direction:column;padding:12px 12px 20px}
+    .picker-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;color:#fff;font-weight:600}
+    .picker-close{border:none;background:transparent;color:var(--muted);font-size:1.4rem;cursor:pointer}
+    .picker-list{overflow:auto;flex:1}
+    .picker-item{width:100%;text-align:left;border:none;background:transparent;color:var(--text);padding:12px 10px;border-radius:8px;cursor:pointer;font:inherit}
+    .picker-item:hover,.picker-item.active{background:#1e2128}
+  </style>
+</head>
+<body class="is-logged-in">
+  <div id="nav-root"></div>
+  <div class="wrap">
+    <div class="title-row">
+      <h1>Log</h1>
+    </div>
+    <p class="sub" id="guildLabel">Loading…</p>
+
+    <div id="loadingBox" class="card loading-box">
+      <div class="spinner"></div>
+      <span>Loading log rules…</span>
+    </div>
+
+    <div id="mainContent" hidden>
+      <div class="card">
+        <div class="stat" id="quotaLine"></div>
+        <p class="hint" id="balanceLine"></p>
+        <p class="hint">Each rule sends one kind of event to one channel. The first 3 rules are free; every extra rule costs <b id="priceLabel">5</b> Server Coin / month (auto-renewed; cancelled automatically when the server wallet can't afford it).</p>
+      </div>
+
+      <div class="card">
+        <div class="field-label">Rules</div>
+        <div id="ruleList"></div>
+      </div>
+
+      <div class="card">
+        <div class="field-label">Add a rule</div>
+        <button type="button" class="picker-btn" id="btnPickChannel">
+          <span id="channelLabel">Select channel…</span>
+          <span class="material-symbols-outlined">expand_more</span>
+        </button>
+        <input type="hidden" id="f-channel" value="" />
+
+        <label class="kind-check"><input type="checkbox" class="k-kind" value="join_leave" checked /> Join / Leave</label>
+        <label class="kind-check"><input type="checkbox" class="k-kind" value="mute" checked /> Mute / Unmute</label>
+        <label class="kind-check"><input type="checkbox" class="k-kind" value="edit" /> Edit</label>
+        <label class="kind-check"><input type="checkbox" class="k-kind" value="delete" /> Delete</label>
+
+        <button type="button" class="btn" id="btnAdd" style="margin-top:12px;width:100%">Add rule</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="picker-sheet" id="pickerSheet" hidden>
+    <div class="picker-backdrop" id="pickerBackdrop"></div>
+    <div class="picker-panel">
+      <div class="picker-head">
+        <span id="pickerTitle">Select channel</span>
+        <button type="button" class="picker-close" id="pickerClose">×</button>
+      </div>
+      <input type="search" id="pickerSearch" placeholder="Search…" autocomplete="off" />
+      <div class="picker-list" id="pickerList"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="/shared-nav.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const guildId = params.get("id") || "";
+    const guildName = params.get("name") || "Server";
+    const guildIcon = params.get("icon") || "";
+
+    const KIND_LABEL = {
+      join_leave: "Join / Leave",
+      mute: "Mute / Unmute",
+      edit: "Edit",
+      delete: "Delete",
+    };
+
+    let rules = [];
+    let channels = [];
+    let freeLimit = 3;
+    let extraPrice = 5;
+    let newChannelId = "";
+
+    function toast(msg, isErr) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.toggle("err", !!isErr);
+      t.classList.add("show");
+      setTimeout(function () { t.classList.remove("show"); }, 3200);
+    }
+
+    function channelName(id) {
+      const c = channels.find(function (x) { return String(x.id) === String(id); });
+      return c ? "#" + c.name : "#" + id;
+    }
+
+    function ruleBadge(r, rank) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (rank <= freeLimit) return '<span class="badge free">Free</span>';
+      if (r.paid_until > nowSec) {
+        const d = new Date(r.paid_until * 1000);
+        return '<span class="badge paid">Paid · till ' + d.toISOString().slice(0, 10) + "</span>";
+      }
+      if (r.paid_until === 0 && r.created_at > Date.now() / 1000 - 86400) {
+        return '<span class="badge pending">Payment pending…</span>';
+      }
+      return '<span class="badge inactive">Needs payment</span>';
+    }
+
+    function paint() {
+      const quota = document.getElementById("quotaLine");
+      quota.textContent = "Rules: " + rules.length + " / " + freeLimit + " free";
+      const list = document.getElementById("ruleList");
+      list.innerHTML = "";
+      if (!rules.length) {
+        list.innerHTML = '<p class="hint">No rules yet — add one below.</p>';
+      }
+      rules.forEach(function (r, i) {
+        const rank = i + 1;
+        const div = document.createElement("div");
+        div.className = "rule";
+        const chips = (r.kinds || [])
+          .map(function (k) { return '<span class="chip">' + (KIND_LABEL[k] || k) + "</span>"; })
+          .join("");
+        div.innerHTML =
+          '<div class="rule-top"><span class="rule-ch">' + channelName(r.channel_id) + "</span>" + ruleBadge(r, rank) + "</div>" +
+          '<div class="rule-kinds">' + (chips || '<span class="chip">no kinds</span>') + "</div>";
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;gap:8px;margin-top:8px";
+        const tgl = document.createElement("button");
+        tgl.type = "button";
+        tgl.className = "btn ghost";
+        tgl.style.flex = "1";
+        tgl.textContent = r.enabled ? "Disable" : "Enable";
+        tgl.onclick = async function () {
+          tgl.disabled = true;
+          await post({ action: "toggle", rule_id: r.id });
+          tgl.disabled = false;
+        };
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "btn danger";
+        del.style.flex = "1";
+        del.textContent = "Delete";
+        del.onclick = async function () {
+          if (!confirm("Delete this rule?")) return;
+          del.disabled = true;
+          await post({ action: "delete", rule_id: r.id });
+          del.disabled = false;
+        };
+        row.appendChild(tgl);
+        row.appendChild(del);
+        div.appendChild(row);
+        list.appendChild(div);
+      });
+      const btnAdd = document.getElementById("btnAdd");
+      if (rules.length >= freeLimit) {
+        btnAdd.textContent = "Add rule (" + extraPrice + " Server Coin / month)";
+      } else {
+        btnAdd.textContent = "Add rule";
+      }
+    }
+
+    function openPicker() {
+      document.getElementById("pickerSheet").hidden = false;
+      document.getElementById("pickerSearch").value = "";
+      renderPicker();
+    }
+    function closePicker() {
+      document.getElementById("pickerSheet").hidden = true;
+    }
+    function renderPicker() {
+      const q = (document.getElementById("pickerSearch").value || "").toLowerCase();
+      const box = document.getElementById("pickerList");
+      box.innerHTML = "";
+      channels
+        .filter(function (c) { return !q || (c.name || "").toLowerCase().indexOf(q) >= 0; })
+        .forEach(function (c) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "picker-item" + (String(c.id) === String(newChannelId) ? " active" : "");
+          b.textContent = "#" + c.name;
+          b.onclick = function () {
+            newChannelId = c.id;
+            document.getElementById("f-channel").value = c.id;
+            document.getElementById("channelLabel").textContent = "#" + c.name;
+            closePicker();
+          };
+          box.appendChild(b);
+        });
+      if (!box.children.length) {
+        box.innerHTML = '<p class="hint" style="padding:12px">Nothing found</p>';
+      }
+    }
+
+    document.getElementById("btnPickChannel").onclick = openPicker;
+    document.getElementById("pickerClose").onclick = closePicker;
+    document.getElementById("pickerBackdrop").onclick = closePicker;
+    document.getElementById("pickerSearch").oninput = renderPicker;
+
+    async function post(payload) {
+      try {
+        const res = await fetch("/api/log", {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(Object.assign({ guild_id: guildId }, payload)),
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          toast(data.message || data.error || "Save failed", true);
+          return null;
+        }
+        if (Array.isArray(data.rules)) {
+          rules = data.rules;
+          paint();
+        }
+        if (data.payment_status === "pending") {
+          toast("Rule created — payment queued (5 Server Coin / month). If the wallet can't afford it, the rule is cancelled automatically.");
+        } else if (payload.action === "create") {
+          toast("Rule added");
+        } else {
+          toast("Saved");
+        }
+        return data;
+      } catch (e) {
+        toast("Network error", true);
+        return null;
+      }
+    }
+
+    document.getElementById("btnAdd").onclick = async function () {
+      const kinds = Array.prototype.slice
+        .call(document.querySelectorAll(".k-kind:checked"))
+        .map(function (el) { return el.value; });
+      if (!newChannelId) { toast("Pick a channel first", true); return; }
+      if (!kinds.length) { toast("Pick at least one kind", true); return; }
+      const btn = document.getElementById("btnAdd");
+      btn.disabled = true;
+      await post({ action: "create", rule: { channel_id: newChannelId, kinds: kinds } });
+      btn.disabled = false;
+    };
+
+    (async function init() {
+      let me = {};
+      try {
+        if (window.Nav67 && Nav67.mount) {
+          me =
+            (await Nav67.mount({
+              mode: "guild",
+              guildId: guildId,
+              guildIcon: guildIcon,
+              guildName: guildName,
+              pageTitle: "Log",
+            })) || {};
+        }
+      } catch (e) {}
+      if (!me.loggedIn) {
+        location.href = "/api/me?go=login";
+        return;
+      }
+      if (!guildId) {
+        document.getElementById("guildLabel").textContent = "Missing server id";
+        return;
+      }
+      document.getElementById("guildLabel").textContent = guildName + " · loading";
+
+      try {
+        const [lrRes, grRes] = await Promise.all([
+          fetch("/api/log?guild_id=" + encodeURIComponent(guildId), {
+            credentials: "include",
+            cache: "no-store",
+          }),
+          fetch("/api/guild-resources?guild_id=" + encodeURIComponent(guildId), {
+            credentials: "include",
+            cache: "no-store",
+          }),
+        ]);
+        const lr = await lrRes.json().catch(function () { return {}; });
+        const gr = await grRes.json().catch(function () { return {}; });
+
+        if (!lrRes.ok) {
+          document.getElementById("loadingBox").innerHTML =
+            "<span>Could not load log rules (" + (lr.error || lrRes.status) + ")</span>";
+          return;
+        }
+
+        rules = Array.isArray(lr.rules) ? lr.rules : [];
+        channels = Array.isArray(gr.channels) ? gr.channels : [];
+        freeLimit = Number(lr.free_limit) || 3;
+        extraPrice = Number(lr.extra_price) || 5;
+        document.getElementById("priceLabel").textContent = String(extraPrice);
+        document.getElementById("balanceLine").textContent = lr.unlimited
+          ? "Server wallet: unlimited"
+          : "Server wallet: " + (Number(lr.balance) || 0) + " Server Coin";
+
+        document.getElementById("loadingBox").hidden = true;
+        document.getElementById("mainContent").hidden = false;
+        document.getElementById("guildLabel").textContent = guildName + " · loaded";
+        paint();
+      } catch (e) {
+        document.getElementById("loadingBox").innerHTML = "<span>Network error</span>";
+      }
+    })();
+  </script>
+</body>
+</html>
