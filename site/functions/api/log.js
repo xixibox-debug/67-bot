@@ -4,6 +4,8 @@ import {
   tursoBatch,
   tursoExecute,
   touchSyncMeta,
+  readFeatureToggle,
+  writeFeatureToggle,
 } from "../_lib/turso.js";
 
 async function requireSession(request, env) {
@@ -20,18 +22,10 @@ function json(data, status = 200) {
   });
 }
 
-/**
- * Log rules — aligned with bot main.py:
- * - log_rules: 每條 rule = 一個發送頻道 + 一組種類（join_leave / mute / edit / delete）
- * - bot 事件只讀本地（fastpull scope "log_rules" 拉回），官網是唯一設定寫入端
- * - 每服前 3 條免費；第 4 條起每月 5 Server Coin：
- *   建立 rule 時寫 coin_payments(kind='log_rule_extra', note=rule id, status='pending')
- *   + sync_meta(scope='log_rules') → bot fastpull 扣款開通；錢不夠 bot 自動取消該 rule
- * - 到期續約由 bot 自動處理（有錢續、沒錢刪 rule）
- */
 const LOG_RULES_FREE_LIMIT = 3;
 const LOG_RULE_EXTRA_PRICE = 5;
 const LOG_KINDS = ["join_leave", "mute", "edit", "delete"];
+const LOG_FEATURE = "log";
 
 async function ensureLogRulesSchema(env) {
   await tursoBatch(env, [
@@ -72,7 +66,6 @@ async function ensureLogRulesSchema(env) {
   ]);
 }
 
-/** Text channels (type 0 / 5) of the guild via bot token. Returns null on failure. */
 async function fetchGuildTextChannels(env, guildId) {
   const botToken = (env.DISCORD_BOT_TOKEN || env.BOT_TOKEN || "").trim();
   if (!botToken) return null;
@@ -125,6 +118,7 @@ async function readBalance(env, gid) {
   }
 }
 
+/** Keep order; for create UI we only send one kind. */
 function normalizeKinds(list) {
   const out = [];
   for (const k of Array.isArray(list) ? list : []) {
@@ -144,16 +138,26 @@ export async function onRequestGet(context) {
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
   if (!tursoConfigured(env)) {
-    return json({ ok: true, guild_id: guildId, rules: [], balance: 0, unlimited: false, warning: "no_turso" });
+    return json({
+      ok: true,
+      guild_id: guildId,
+      enabled: 0,
+      rules: [],
+      balance: 0,
+      unlimited: false,
+      warning: "no_turso",
+    });
   }
 
   try {
     await ensureLogRulesSchema(env);
     const rules = await readRules(env, guildId);
     const { balance, unlimited } = await readBalance(env, guildId);
+    const enabled = await readFeatureToggle(env, guildId, LOG_FEATURE);
     return json({
       ok: true,
       guild_id: guildId,
+      enabled,
       rules,
       free_limit: LOG_RULES_FREE_LIMIT,
       extra_price: LOG_RULE_EXTRA_PRICE,
@@ -190,13 +194,23 @@ export async function onRequestPost(context) {
     const gid = String(guildId);
     const now = Date.now();
 
+    if (action === "set_enabled") {
+      const en = body.enabled === true || body.enabled === 1 || body.enabled === "1" ? 1 : 0;
+      await writeFeatureToggle(env, gid, LOG_FEATURE, en);
+      await touchSyncMeta(env, "log_rules", gid, "dashboard");
+      await touchSyncMeta(env, "feature_toggles", gid, "dashboard");
+      const rules = await readRules(env, gid);
+      return json({ ok: true, enabled: en, rules });
+    }
+
     if (action === "delete") {
       const rid = parseInt(body.rule_id, 10);
       if (!Number.isFinite(rid) || rid <= 0) return json({ error: "bad_rule_id" }, 400);
       await tursoExecute(env, "DELETE FROM log_rules WHERE id = ? AND guild_id = ?", [rid, gid]);
       await touchSyncMeta(env, "log_rules", gid, "dashboard");
       const rules = await readRules(env, gid);
-      return json({ ok: true, rules });
+      const enabled = await readFeatureToggle(env, gid, LOG_FEATURE);
+      return json({ ok: true, enabled, rules });
     }
 
     if (action === "toggle") {
@@ -214,15 +228,17 @@ export async function onRequestPost(context) {
       ]);
       await touchSyncMeta(env, "log_rules", gid, "dashboard");
       const fresh = await readRules(env, gid);
-      return json({ ok: true, rules: fresh });
+      const enabled = await readFeatureToggle(env, gid, LOG_FEATURE);
+      return json({ ok: true, enabled, rules: fresh });
     }
 
     if (action === "update") {
       const rid = parseInt(body.rule_id, 10);
       if (!Number.isFinite(rid) || rid <= 0) return json({ error: "bad_rule_id" }, 400);
       const incoming = body.rule && typeof body.rule === "object" ? body.rule : {};
-      const kinds = normalizeKinds(incoming.kinds);
-      if (!kinds.length) return json({ error: "no_kinds", message: "Pick at least one kind" }, 400);
+      let kinds = normalizeKinds(incoming.kinds);
+      if (!kinds.length) return json({ error: "no_kinds", message: "Pick one event type" }, 400);
+      kinds = kinds.slice(0, 1);
       const channel_id = String(incoming.channel_id || "").trim();
       if (channel_id && !/^\d{5,20}$/.test(channel_id)) {
         return json({ error: "invalid_channel", message: "Bad channel id" }, 400);
@@ -239,18 +255,23 @@ export async function onRequestPost(context) {
       );
       await touchSyncMeta(env, "log_rules", gid, "dashboard");
       const rules = await readRules(env, gid);
-      return json({ ok: true, rules });
+      const enabled = await readFeatureToggle(env, gid, LOG_FEATURE);
+      return json({ ok: true, enabled, rules });
     }
 
-    // action === "create"
+    // create
     const incoming = body.rule && typeof body.rule === "object" ? body.rule : body;
-    const kinds = normalizeKinds(incoming.kinds);
-    if (!kinds.length) return json({ error: "no_kinds", message: "Pick at least one kind" }, 400);
+    let kinds = normalizeKinds(incoming.kinds);
+    if (!kinds.length) return json({ error: "no_kinds", message: "Pick one event type" }, 400);
+    kinds = kinds.slice(0, 1);
     const channel_id = String(incoming.channel_id || "").trim();
     if (!/^\d{5,20}$/.test(channel_id)) return json({ error: "invalid_channel", message: "Pick a channel" }, 400);
     const channels = await fetchGuildTextChannels(env, gid);
     if (!channels) {
-      return json({ error: "channels_unavailable", message: "Cannot verify guild channels (bot token missing or Discord fetch failed)" }, 500);
+      return json({
+        error: "channels_unavailable",
+        message: "Cannot verify guild channels (bot token missing or Discord fetch failed)",
+      }, 500);
     }
     if (!channels.includes(channel_id)) {
       return json({ error: "invalid_channel", message: "Channel not in this guild: " + channel_id }, 400);
@@ -272,7 +293,6 @@ export async function onRequestPost(context) {
       ruleId = 0;
     }
     if (!ruleId) {
-      // lastInsertRowid 不支援時用最大 id
       try {
         const rr = await tursoExecute(env, "SELECT MAX(id) FROM log_rules WHERE guild_id = ?", [gid]);
         ruleId = Number(rr.rows?.[0]?.[0] ?? 0) || 0;
@@ -283,7 +303,6 @@ export async function onRequestPost(context) {
 
     let payment_status = "free";
     if (needsPayment && ruleId) {
-      // 第 4+ 條：排扣款佇列，bot 扣 5 Server Coin / 30 天開通；錢不夠會自動取消這條 rule
       await tursoExecute(
         env,
         "INSERT INTO coin_payments (guild_id, kind, amount, status, note, created_at, updated_at) " +
@@ -296,9 +315,11 @@ export async function onRequestPost(context) {
 
     const rules = await readRules(env, gid);
     const { balance, unlimited } = await readBalance(env, gid);
+    const enabled = await readFeatureToggle(env, gid, LOG_FEATURE);
     return json({
       ok: true,
       guild_id: gid,
+      enabled,
       rules,
       rule_id: ruleId,
       rank,
