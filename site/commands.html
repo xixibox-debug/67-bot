@@ -73,7 +73,7 @@
   </div>
   <div class="wrap">
     <h1>Commands</h1>
-    <p class="sub">All public slash commands. Type / in Discord to use them.</p>
+    <p class="sub">All public slash commands and context menus. Type / in Discord or right-click a user to use them.</p>
     <input class="search" id="q" type="search" placeholder="Search commands…" autocomplete="off" />
     <div id="list"></div>
   </div>
@@ -82,50 +82,52 @@
     var COMMANDS = [
       { cat: "General", items: [
         { name: "/help", desc: "Show help menu." },
+        { name: "/ping", desc: "Check the bot's latency." },
         { name: "/settings", desc: "Open bot configuration hub (Manage Server required)." },
-        { name: "/manualmsg", desc: "Send a message as the bot (moderators); optional 67+AI watermark." }
+        { name: "/manualmsg", desc: "Send a message as the bot (moderators); optional 67+AI watermark." },
+        { name: "/random67", desc: "Get a random 67 message / meme." },
+        { name: "/servercoin", desc: "Show total server coins of a guild (optional guild ID)." }
       ]},
       { cat: "Moderation", items: [
-        { name: "/warn", desc: "Warn a member (and send via DM)." },
-        { name: "/mute", desc: "Timeout a server member." },
-        { name: "/unmute", desc: "Remove timeout from a member." },
-        { name: "/kick", desc: "Kick a member from the server." },
-        { name: "/ban", desc: "Ban a member from the server (supports user ID)." },
-        { name: "/unban", desc: "Unban a user from the server." },
+        { name: "/warn", desc: "Warn a member (also sent via DM)." },
+        { name: "/mute", desc: "Timeout a member." },
+        { name: "/unmute", desc: "Remove the timeout of a member." },
+        { name: "/kick", desc: "Kick a member." },
+        { name: "/ban", desc: "Ban a member (supports user ID for users not in the server)." },
+        { name: "/unban", desc: "Unban a user." },
+        { name: "/clear", desc: "Bulk delete messages in this channel (1–100)." },
         { name: "/addrole", desc: "Manually add a role to a user." },
         { name: "/removerole", desc: "Manually remove a role from a user." }
       ]},
       { cat: "Levels & Streaks", items: [
         { name: "/level", desc: "Check current activity stats and 67 counts." },
-        { name: "/setlevel", desc: "Manually set a member's level (admin)." },
-        { name: "/streaks", desc: "Check your message streak or view the leaderboard." },
-        { name: "/set streaks", desc: "Set a member's streak days (admin). Subcommand of /set." }
+        { name: "/streaks", desc: "Check someone's message streak." },
+        { name: "/leaderboard level", desc: "Server level leaderboard." },
+        { name: "/leaderboard streaks", desc: "Server streaks leaderboard." },
+        { name: "/set level", desc: "Set a member's level or XP (admin)." },
+        { name: "/set streaks", desc: "Set a member's streak days (admin)." }
       ]},
       { cat: "Economy", items: [
-        { name: "/ecobalance", desc: "Check account balance or view top rank leaderboard." },
-        { name: "/ecodaily", desc: "Claim your daily reward." },
-        { name: "/ecowork", desc: "Go to work and earn money." },
-        { name: "/ecopay", desc: "Pay money to another user." },
-        { name: "/ecorob", desc: "Attempt to rob money from another user." },
-        { name: "/setbalance", desc: "Admin command to modify user balance." }
+        { name: "/eco balance", desc: "Check balance." },
+        { name: "/eco daily", desc: "Claim your daily reward." },
+        { name: "/eco work", desc: "Go to work and earn money." },
+        { name: "/eco pay", desc: "Pay money to another user." },
+        { name: "/eco rob", desc: "Attempt to rob money from another user." },
+        { name: "/set balance", desc: "Set a member's balance (admin)." }
+      ]},
+      { cat: "User profile", items: [
+        { name: "/user avatar", desc: "View someone's avatar (main or server)." },
+        { name: "/user banner", desc: "View someone's banner." },
+        { name: "User Avatar (right-click)", desc: "Context menu: view a user's avatar." },
+        { name: "User Banner (right-click)", desc: "Context menu: view a user's banner." }
       ]},
       { cat: "Server tools", items: [
-        { name: "/setserverstats", desc: "Create SERVER STATS voice channels." },
-        { name: "/afkvoice", desc: "Let the bot AFK in a voice channel." },
-        { name: "/random67", desc: "Get a 67 message / meme." }
-      ]},
-      { cat: "Music & Voice", items: [
-        { name: "/play", desc: "Play a song from YouTube." },
-        { name: "/skip", desc: "Skip the current song." },
-        { name: "/pause", desc: "Pause the current song." },
-        { name: "/resume", desc: "Resume the current song." },
-        { name: "/stop", desc: "Stop playback and clear the queue." },
-        { name: "/queue", desc: "Show the current song queue." },
-        { name: "/nggyu", desc: "Play Never Gonna Give You Up once." }
+        { name: "/setserverstats", desc: "Create a SERVER STATS category with live member/bot/ban/mute voice channels." },
+        { name: "/afk voice", desc: "Let the bot AFK in a voice channel (and increase Voice Hours)." }
       ]},
       { cat: "Media", items: [
-        { name: "/enlargeemoji", desc: "Enlarge a custom emoji and show its URL." },
-        { name: "/enlargesticker", desc: "Enlarge the latest sticker or image above." }
+        { name: "/enlargeemoji", desc: "Enlarge an emoji image and show its URL." },
+        { name: "/enlargesticker", desc: "Enlarge the latest sticker or image from the message above." }
       ]}
     ];
     function render(filter) {
