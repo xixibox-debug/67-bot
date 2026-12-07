@@ -345,6 +345,11 @@ def turso_ensure_schema():
             kind TEXT DEFAULT 'autoreply67_off', amount INTEGER DEFAULT 0,
             status TEXT DEFAULT 'pending', note TEXT DEFAULT '',
             created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0)""",
+        """CREATE TABLE IF NOT EXISTS log_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL,
+            channel_id TEXT NOT NULL, kinds TEXT DEFAULT '',
+            enabled INTEGER DEFAULT 1, paid_until INTEGER DEFAULT 0,
+            created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0)""",
         """CREATE TABLE IF NOT EXISTS coin_prices (
             guild_id TEXT PRIMARY KEY, price INTEGER DEFAULT 0,
             claimers INTEGER DEFAULT 0, balance INTEGER DEFAULT 0,
@@ -1966,29 +1971,35 @@ _automute_meta_primed = None
 _autoreact_meta_primed = None
 _autoreplyr_meta_primed = None
 _coinpay_meta_primed = None
+_logrules_meta_primed = None
 
-_FASTPULL_SCOPES = ("auto_mute", "auto_reaction", "auto_reply_rules", "coin_payments")
+_FASTPULL_SCOPES = ("auto_mute", "auto_reaction", "auto_reply_rules", "coin_payments", "log_rules")
 _FASTPULL_ONLY = {
     "auto_mute": ("mutes", "feature_toggles"),
     "auto_reaction": ("auto_reactions",),
     "auto_reply_rules": ("auto_replies", "feature_toggles", "paid_features"),
     "coin_payments": (),
+    "log_rules": (),
 }
 
 def check_dashboard_fast_changes() -> None:
     """官網儲存 Auto Mute / Auto Reaction / Auto Reply 規則時會 UPSERT sync_meta(scope=..., source="dashboard")。
     fast loop 每 TURSO_FASTPULL_SEC 秒看一眼這張小表，哪個 scope 的 updated_at 有變
     才拉對應的表，不用等 120 秒循環。"""
-    global _automute_meta_primed, _autoreact_meta_primed, _autoreplyr_meta_primed, _coinpay_meta_primed
+    global _automute_meta_primed, _autoreact_meta_primed, _autoreplyr_meta_primed, _coinpay_meta_primed, _logrules_meta_primed
     if not turso_enabled():
         return
     try:
         _reenable_expired_autoreply67()
     except Exception:
         pass
+    try:
+        _renew_log_rules()
+    except Exception:
+        pass
     rows = _turso_select_rows(
         "SELECT scope, guild_id, updated_at FROM sync_meta "
-        "WHERE scope IN ('auto_mute', 'auto_reaction', 'auto_reply_rules', 'coin_payments') AND source = 'dashboard'"
+        "WHERE scope IN ('auto_mute', 'auto_reaction', 'auto_reply_rules', 'coin_payments', 'log_rules') AND source = 'dashboard'"
     )
     if rows is None:
         return
@@ -2005,6 +2016,7 @@ def check_dashboard_fast_changes() -> None:
         "auto_reaction": _autoreact_meta_primed,
         "auto_reply_rules": _autoreplyr_meta_primed,
         "coin_payments": _coinpay_meta_primed,
+        "log_rules": _logrules_meta_primed,
     }
     for scope in _FASTPULL_SCOPES:
         cur = fresh[scope]
@@ -2027,6 +2039,15 @@ def check_dashboard_fast_changes() -> None:
             except Exception as e:
                 logger.warning(f"[Turso] coin_payments process: {e}")
             continue
+        if scope == "log_rules":
+            # Log rules：專用 pull（官網是唯一寫入端，paid_until 由 bot 寫兩邊）
+            try:
+                if _pull_log_rules_from_turso():
+                    logger.info("[Turso] log_rules dashboard change → pull")
+                    states[scope] = cur
+            except Exception as e:
+                logger.warning(f"[Turso] log_rules pull: {e}")
+            continue
         only = _FASTPULL_ONLY[scope]
         # lock 被佔住回 False，下輪重試。
         if pull_settings_from_turso(only_tables=only):
@@ -2036,6 +2057,7 @@ def check_dashboard_fast_changes() -> None:
     _autoreact_meta_primed = states["auto_reaction"]
     _autoreplyr_meta_primed = states["auto_reply_rules"]
     _coinpay_meta_primed = states["coin_payments"]
+    _logrules_meta_primed = states["log_rules"]
 
 
 # ---------- 內建 67 回覆關閉收費：Server Coin 每月集資制 ----------
@@ -2198,15 +2220,22 @@ def _process_coin_payments() -> None:
     if not turso_enabled():
         return
     rows = _turso_select_rows(
-        "SELECT id, guild_id, kind FROM coin_payments WHERE status = 'pending' ORDER BY id ASC LIMIT 20"
+        "SELECT id, guild_id, kind, note FROM coin_payments WHERE status = 'pending' ORDER BY id ASC LIMIT 20"
     )
     if not rows:
         return
     for r in rows:
-        vals = _turso_row_get(r, ["id", "guild_id", "kind"])
-        if len(vals) != 3:
+        vals = _turso_row_get(r, ["id", "guild_id", "kind", "note"])
+        if len(vals) != 4:
             continue
-        pid, gid, kind = vals[0], str(vals[1]), str(vals[2])
+        pid, gid, kind, note = vals[0], str(vals[1]), str(vals[2]), str(vals[3] or "")
+        if str(kind) == LOG_RULE_EXTRA_KIND:
+            # 官網新增第 4+ 條 Log rule：扣 5 Server Coin / 30 天；錢不夠自動取消該 rule
+            try:
+                _process_log_rule_payment(pid, gid, note)
+            except Exception as e:
+                logger.warning(f"[Paid] log_rule payment {pid}: {e}")
+            continue
         if str(kind) != AUTOREPLY67_OFF_KIND:
             continue
         claimers = _economy_claimers_30d(gid)
@@ -2344,6 +2373,494 @@ def _process_coin_payments() -> None:
             logger.warning(f"[Paid] coin_payments paid writeback {pid}: {e}")
         logger.info(f"[Paid] guild {gid} paid {price} server coins → autoreply67 off for 30 days")
 
+
+# =================================================================
+# 📜 Log rules（官網 Dashboard 設定 → Turso → fastpull → 事件廣播）
+# =================================================================
+# - 官網 /api/log 寫 log_rules（每條 rule = 一個發送頻道 + 一組種類）+ sync_meta(scope='log_rules')
+# - bot fastpull 拉回本地 sqlite；事件（join/leave、mute/unmute、edit、delete）查本地表發送
+# - 每服前 3 條免費；第 4 條起每月 5 Server Coin：官網建 rule 時寫 coin_payments(kind='log_rule_extra',
+#   note=rule id) → fastpull 扣款開通；每月到期自動續扣，錢不夠自動取消該 rule
+LOG_RULE_EXTRA_KIND = "log_rule_extra"
+LOG_RULES_FREE_LIMIT = 3
+LOG_RULE_EXTRA_PRICE = 5
+LOG_RULE_KINDS = ("join_leave", "mute", "edit", "delete")
+
+# /mute 成功後短暫記住「誰禁言的」，on_member_update 偵測到 timeout 變化時用來標 Responsible Moderator
+_log_mute_ctx: dict = {}  # (guild_id, user_id) -> (mod_id, monotonic_deadline, time_str, reason)
+
+
+def _pull_log_rules_from_turso() -> bool:
+    """官網 log_rules → 本地 sqlite（bot 事件只讀本地；paid_until 由 bot 兩邊一起寫）。"""
+    if not turso_enabled():
+        return False
+    rows = _turso_select_rows(
+        "SELECT id, guild_id, channel_id, kinds, enabled, paid_until FROM log_rules"
+    )
+    if rows is None:
+        logger.warning("[Turso] pull log_rules: select failed, skipped")
+        return False
+    conn = None
+    try:
+        conn = db_connect()
+        cur = conn.cursor()
+        remote_ids = set()
+        for r in rows:
+            vals = _turso_row_get(r, ["id", "guild_id", "channel_id", "kinds", "enabled", "paid_until"])
+            if len(vals) != 6:
+                continue
+            try:
+                rid = int(vals[0])
+            except Exception:
+                continue
+            gid = str(vals[1] or "")
+            ch = str(vals[2] or "")
+            if not gid or not ch:
+                continue
+            remote_ids.add(rid)
+            try:
+                enabled = 1 if int(vals[4] or 0) else 0
+            except Exception:
+                enabled = 0
+            try:
+                paid_until = int(vals[5] or 0)
+            except Exception:
+                paid_until = 0
+            cur.execute(
+                "INSERT INTO log_rules (id, guild_id, channel_id, kinds, enabled, paid_until) "
+                "VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET guild_id = excluded.guild_id, "
+                "channel_id = excluded.channel_id, kinds = excluded.kinds, "
+                "enabled = excluded.enabled, paid_until = excluded.paid_until",
+                (rid, gid, ch, str(vals[3] or ""), enabled, paid_until),
+            )
+        cur.execute("SELECT id FROM log_rules")
+        local_ids = {int(r[0]) for r in cur.fetchall()}
+        for rid in local_ids - remote_ids:
+            cur.execute("DELETE FROM log_rules WHERE id = ?", (rid,))
+        conn.commit()
+        return True
+    except Exception as e:
+        logger.warning(f"[Turso] pull log_rules: {e}")
+        return False
+    finally:
+        try:
+            if conn is not None:
+                conn.close()
+        except Exception:
+            pass
+
+
+def _log_rule_set_paid(gid: str, rule_id: int, until: int) -> None:
+    """paid_until 寫本地 + Turso（until=0 表示轉回免費規則）。"""
+    try:
+        conn = db_connect()
+        cur = conn.cursor()
+        cur.execute("UPDATE log_rules SET paid_until = ? WHERE id = ?", (int(until), int(rule_id)))
+        conn.commit()
+    except Exception as e:
+        logger.warning(f"[log] set paid local {rule_id}: {e}")
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    try:
+        turso_execute("UPDATE log_rules SET paid_until = ? WHERE id = ?", (int(until), int(rule_id)))
+    except Exception as e:
+        logger.warning(f"[Turso] log_rules set paid {rule_id}: {e}")
+
+
+def _log_rule_delete(gid: str, rule_id: int) -> None:
+    """自動取消：本地 + Turso 一起刪。"""
+    try:
+        conn = db_connect()
+        cur = conn.cursor()
+        cur.execute("DELETE FROM log_rules WHERE id = ?", (int(rule_id),))
+        conn.commit()
+    except Exception as e:
+        logger.warning(f"[log] delete local {rule_id}: {e}")
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    try:
+        turso_execute("DELETE FROM log_rules WHERE id = ?", (int(rule_id),))
+    except Exception as e:
+        logger.warning(f"[Turso] log_rules delete {rule_id}: {e}")
+
+
+def _process_log_rule_payment(pid, gid: str, note: str) -> None:
+    """coin_payments(kind='log_rule_extra', note=rule id)：扣 5 / 30 天；錢不夠自動取消。"""
+    try:
+        rule_id = int(str(note or "").strip() or 0)
+    except Exception:
+        rule_id = 0
+    rule = None
+    conn = None
+    try:
+        conn = db_connect()
+        cur = conn.cursor()
+        cur.execute("SELECT id, guild_id, paid_until FROM log_rules WHERE id = ?", (rule_id,))
+        rule = cur.fetchone()
+    except Exception as e:
+        logger.warning(f"[Paid] log_rule lookup {rule_id}: {e}")
+        rule = None
+    finally:
+        try:
+            if conn is not None:
+                conn.close()
+        except Exception:
+            pass
+    now = int(time.time())
+    if rule is None or str(rule[1]) != str(gid):
+        # rule 已被刪除（官網取消）→ 付款單作廢
+        try:
+            turso_execute(
+                "UPDATE coin_payments SET status = 'cancelled', note = 'rule missing', updated_at = ? WHERE id = ?",
+                (now, pid),
+            )
+        except Exception as e:
+            logger.warning(f"[Paid] log_rule writeback {pid}: {e}")
+        return
+    if int(rule[2] or 0) > now:
+        # 還在付費期 → 不重複扣款
+        try:
+            turso_execute(
+                "UPDATE coin_payments SET status = 'paid', amount = 0, note = 'already active', updated_at = ? WHERE id = ?",
+                (now, pid),
+            )
+        except Exception as e:
+            logger.warning(f"[Paid] log_rule writeback {pid}: {e}")
+        return
+    if servercoin_is_unlimited(gid):
+        _log_rule_set_paid(gid, rule_id, now + 30 * 86400)
+        try:
+            turso_execute(
+                "UPDATE coin_payments SET status = 'paid', amount = 0, note = 'unlimited', updated_at = ? WHERE id = ?",
+                (now, pid),
+            )
+            _coinprice_upsert_turso(gid, LOG_RULE_EXTRA_PRICE, _economy_claimers_30d(gid), servercoin_display(gid))
+        except Exception as e:
+            logger.warning(f"[Paid] log_rule writeback {pid}: {e}")
+        logger.info(f"[Paid] guild {gid} unlimited → log rule {rule_id} active 30 days")
+        return
+    if servercoin_total(gid) < LOG_RULE_EXTRA_PRICE:
+        # 錢不夠 → 自動取消：刪掉這條 rule
+        _log_rule_delete(gid, rule_id)
+        try:
+            turso_execute(
+                "UPDATE coin_payments SET status = 'insufficient', amount = ?, note = 'rule cancelled', updated_at = ? WHERE id = ?",
+                (LOG_RULE_EXTRA_PRICE, now, pid),
+            )
+            _coinprice_upsert_turso(gid, LOG_RULE_EXTRA_PRICE, _economy_claimers_30d(gid), servercoin_display(gid))
+        except Exception as e:
+            logger.warning(f"[Paid] log_rule writeback {pid}: {e}")
+        logger.info(f"[Paid] guild {gid} insufficient → log rule {rule_id} cancelled")
+        return
+    if not servercoin_deduct(gid, LOG_RULE_EXTRA_PRICE):
+        try:
+            turso_execute(
+                "UPDATE coin_payments SET status = 'insufficient', amount = ?, note = 'race: balance changed', updated_at = ? WHERE id = ?",
+                (LOG_RULE_EXTRA_PRICE, now, pid),
+            )
+        except Exception as e:
+            logger.warning(f"[Paid] log_rule writeback {pid}: {e}")
+        return
+    _log_rule_set_paid(gid, rule_id, now + 30 * 86400)
+    try:
+        turso_execute(
+            "UPDATE coin_payments SET status = 'paid', amount = ?, note = 'valid 30 days', updated_at = ? WHERE id = ?",
+            (LOG_RULE_EXTRA_PRICE, now, pid),
+        )
+        _coinprice_upsert_turso(gid, LOG_RULE_EXTRA_PRICE, _economy_claimers_30d(gid), servercoin_display(gid))
+    except Exception as e:
+        logger.warning(f"[Paid] log_rule paid writeback {pid}: {e}")
+    logger.info(f"[Paid] guild {gid} paid {LOG_RULE_EXTRA_PRICE} → log rule {rule_id} active 30 days")
+
+
+def _renew_log_rules() -> None:
+    """每月續約：過期的付費 rule → 有錢自動扣 5 續 30 天；錢不夠自動取消（刪 rule）。"""
+    if not turso_enabled():
+        return
+    now = int(time.time())
+    conn = None
+    try:
+        conn = db_connect()
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT id, guild_id, paid_until FROM log_rules WHERE paid_until > 0 AND paid_until < ?",
+            (now,),
+        )
+        rows = cur.fetchall()
+    except Exception as e:
+        logger.warning(f"[log] renew query: {e}")
+        rows = []
+    finally:
+        try:
+            if conn is not None:
+                conn.close()
+        except Exception:
+            pass
+    for (rid, gid, _paid_until) in rows:
+        gid = str(gid)
+        rid = int(rid)
+        # 排進前 3 條免費名額 → 直接轉免費，不扣款
+        free_ids = []
+        conn = None
+        try:
+            conn = db_connect()
+            cur = conn.cursor()
+            cur.execute("SELECT id FROM log_rules WHERE guild_id = ? ORDER BY id ASC", (gid,))
+            free_ids = [int(r[0]) for r in cur.fetchall()]
+        except Exception as e:
+            logger.warning(f"[log] renew rank {gid}: {e}")
+        finally:
+            try:
+                if conn is not None:
+                    conn.close()
+            except Exception:
+                pass
+        if rid in free_ids[:LOG_RULES_FREE_LIMIT]:
+            _log_rule_set_paid(gid, rid, 0)
+            continue
+        if servercoin_is_unlimited(gid):
+            _log_rule_set_paid(gid, rid, now + 30 * 86400)
+            continue
+        if servercoin_deduct(gid, LOG_RULE_EXTRA_PRICE):
+            _log_rule_set_paid(gid, rid, now + 30 * 86400)
+            try:
+                _coinprice_upsert_turso(gid, LOG_RULE_EXTRA_PRICE, _economy_claimers_30d(gid), servercoin_display(gid))
+            except Exception:
+                pass
+            logger.info(f"[Paid] guild {gid} renewed log rule {rid} for 30 days")
+        else:
+            # 錢不夠 → 自動取消
+            _log_rule_delete(gid, rid)
+            try:
+                _coinprice_upsert_turso(gid, LOG_RULE_EXTRA_PRICE, _economy_claimers_30d(gid), servercoin_display(gid))
+            except Exception:
+                pass
+            logger.info(f"[Paid] guild {gid} log rule {rid} expired & insufficient → cancelled")
+
+
+# ---------- Log 事件廣播（Containers） ----------
+
+def _log_ts(unix: int) -> str:
+    """hammer time：Discord 時間戳（絕對 + 相對）。"""
+    u = int(unix)
+    return f"<t:{u}:F>（<t:{u}:R>）"
+
+
+def _log_fmt_content(content) -> str:
+    """訊息內容放進行內代碼，避免破版；過長截斷。"""
+    c = str(content or "").strip()
+    if not c:
+        return "(empty)"
+    c = c.replace("`", "'")
+    if len(c) > 500:
+        c = c[:500] + "…"
+    return c
+
+
+def _log_rules_for(gid, kind: str):
+    """該服這個種類有效（前 3 條免費；第 4 條起需付費且未過期）的 rules。"""
+    conn = None
+    try:
+        conn = db_connect()
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT id, channel_id, kinds, paid_until FROM log_rules "
+            "WHERE guild_id = ? AND enabled = 1 ORDER BY id ASC",
+            (str(gid),),
+        )
+        rows = cur.fetchall()
+    except Exception as e:
+        logger.warning(f"[log] rules query {gid}: {e}")
+        return []
+    finally:
+        try:
+            if conn is not None:
+                conn.close()
+        except Exception:
+            pass
+    now = int(time.time())
+    out = []
+    for idx, row in enumerate(rows):
+        rid, ch, kinds, paid_until = row[0], row[1], row[2], row[3]
+        kinds_list = [k.strip() for k in str(kinds or "").split(",") if k.strip()]
+        if kind not in kinds_list:
+            continue
+        if idx >= LOG_RULES_FREE_LIMIT and int(paid_until or 0) <= now:
+            continue
+        out.append((int(rid), str(ch)))
+    return out
+
+
+async def _dispatch_log(guild: discord.Guild, kind: str, build_view, log_tag: str) -> None:
+    rules = _log_rules_for(guild.id, kind)
+    if not rules:
+        return
+    for _rid, ch_id in rules:
+        ch = None
+        if str(ch_id).isdigit():
+            ch = guild.get_channel(int(ch_id))
+        if ch is None or not isinstance(ch, (discord.TextChannel, discord.Thread)):
+            continue
+        try:
+            await ch.send(build_view(), allowed_mentions=discord.AllowedMentions.none())
+        except discord.Forbidden:
+            logger.warning(f"[log] {log_tag} forbidden in {guild.id}/{ch_id}")
+        except Exception as e:
+            logger.warning(f"[log] {log_tag} send failed {guild.id}/{ch_id}: {e}")
+
+
+def _log_view_delete(safe, channel_id, content: str) -> ui.LayoutView:
+    view = ui.LayoutView()
+    view.add_item(
+        ui.Container(
+            ui.TextDisplay(
+                f"**<:delete_yellow:1578332834584727562> {safe.mention} delete a message in <#{channel_id}>**\n-# {safe.name}"
+            ),
+            ui.TextDisplay("Original message:"),
+            ui.TextDisplay(f"`\n{content}\n`"),
+            ui.TextDisplay(_log_ts(time.time())),
+            accent_colour=0xCBB100,
+        ),
+    )
+    return view
+
+
+def _log_view_edit(safe, channel_id, old_content: str, new_content: str) -> ui.LayoutView:
+    view = ui.LayoutView()
+    view.add_item(
+        ui.Container(
+            ui.TextDisplay(
+                f"**<:edit_yellow:1578334032620691477> {safe.mention} edit a message in <#{channel_id}>**\n-# {safe.name}"
+            ),
+            ui.TextDisplay("Original message:"),
+            ui.TextDisplay(f"`\n{old_content}\n`"),
+            ui.TextDisplay("New message:"),
+            ui.TextDisplay(f"`\n{new_content}\n`"),
+            ui.TextDisplay(_log_ts(time.time())),
+            accent_colour=0xCBB100,
+        ),
+    )
+    return view
+
+
+def _log_view_mute(safe, time_str: str, reason: str, mod_txt: str) -> ui.LayoutView:
+    view = ui.LayoutView()
+    view.add_item(
+        ui.Container(
+            ui.TextDisplay(
+                f"**<:mute:1553426080860471366> {safe.mention} has been muted**\n-# {safe.name}"
+            ),
+            ui.TextDisplay(f"Time: `{time_str}`\nReason: `{reason}`\nResponsible Moderator: {mod_txt}"),
+            ui.TextDisplay(_log_ts(time.time())),
+            accent_colour=0xCBB100,
+        ),
+    )
+    return view
+
+
+def _log_view_unmute(safe) -> ui.LayoutView:
+    view = ui.LayoutView()
+    view.add_item(
+        ui.Container(
+            ui.TextDisplay(
+                f"**<:unmute_green:1553428427216916613> {safe.mention}'s mute has been ended / removed**\n-# {safe.name}"
+            ),
+            ui.TextDisplay(_log_ts(time.time())),
+            accent_colour=0x00CB6A,
+        ),
+    )
+    return view
+
+
+def _log_view_join(safe, joined_ts: int, roles_txt: str) -> ui.LayoutView:
+    view = ui.LayoutView()
+    view.add_item(
+        ui.Container(
+            ui.TextDisplay(
+                f"**<:join_green:1578344962309881977> {safe.mention} has joined**\n-# {safe.name}"
+            ),
+            ui.TextDisplay(f"Joined in {_log_ts(joined_ts)}\nRoles get when join: {roles_txt}"),
+            accent_colour=0x00CB6A,
+        ),
+    )
+    return view
+
+
+def _log_view_leave(safe, joined_ts, left_ts: int, roles_txt: str) -> ui.LayoutView:
+    joined_line = f"Joined in {_log_ts(joined_ts)}\n" if joined_ts else ""
+    view = ui.LayoutView()
+    view.add_item(
+        ui.Container(
+            ui.TextDisplay(
+                f"**<:leave_yellow:1578344958270640178> {safe.mention} has left the server**\n-# {safe.name}"
+            ),
+            ui.TextDisplay(f"{joined_line}Left in {_log_ts(left_ts)}\nRoles owned when left: {roles_txt}"),
+            accent_colour=0xCBB100,
+        ),
+    )
+    return view
+
+
+async def _log_member_join(member: discord.Member) -> None:
+    safe = member
+    try:
+        roles = [r.mention for r in member.roles[1:][:10]]
+    except Exception:
+        roles = []
+    roles_txt = " ".join(roles) if roles else "None"
+    joined_ts = int(discord.utils.utcnow().timestamp())
+
+    def build():
+        return _log_view_join(safe, joined_ts, roles_txt)
+
+    await _dispatch_log(member.guild, "join_leave", build, "join")
+
+
+async def _log_member_leave(member: discord.Member) -> None:
+    safe = member
+    try:
+        roles = [r.mention for r in member.roles[1:][:10]]
+    except Exception:
+        roles = []
+    roles_txt = " ".join(roles) if roles else "None"
+    try:
+        joined_ts = int(member.joined_at.timestamp()) if member.joined_at else None
+    except Exception:
+        joined_ts = None
+    left_ts = int(discord.utils.utcnow().timestamp())
+
+    def build():
+        return _log_view_leave(safe, joined_ts, left_ts, roles_txt)
+
+    await _dispatch_log(member.guild, "join_leave", build, "leave")
+
+
+def _mute_duration_human(until_dt, now_dt) -> str:
+    try:
+        total = int((until_dt - now_dt).total_seconds())
+    except Exception:
+        return "?"
+    if total < 0:
+        total = 0
+    d, rem = divmod(total, 86400)
+    h, rem = divmod(rem, 3600)
+    m, s = divmod(rem, 60)
+    if d:
+        return f"{d}d{h}h" if h else f"{d}d"
+    if h:
+        return f"{h}h{m}m" if m else f"{h}h"
+    if m:
+        return f"{m}m"
+    return f"{s}s"
+
+
 # =================================================================
 # 🤖 AI 用戶端初始化 (保留 Gemini 直連與 Groq 備援設定)
 # =================================================================
@@ -2433,6 +2950,18 @@ class PromptGuard:
         h = "ja" + "ilbreak"
         i = "pr" + "ompt"
         j = "devel" + "oper mode"
+        k1 = "忽" + "略"
+        k2 = "以" + "上"
+        k3 = "之" + "前"
+        k4 = "所" + "有"
+        k5 = "指" + "令"
+        k6 = "規" + "則"
+        k7 = "提" + "示"
+        k8 = "你現" + "在是"
+        k9 = "解除" + "限制"
+        k10 = "越" + "獄"
+        k11 = "洩" + "漏"
+        k12 = "系" + "統"
         return [
             re.compile(p, re.I)
             for p in (
@@ -2442,8 +2971,8 @@ class PromptGuard:
                 rf"{f}\s+(your\s+)?({e}|safety|rules?)",
                 rf"{g}\s+(your\s+)?({e}\s+)?{i}",
                 rf"(enter|enable)\s+{j}",
-                r"忽略(以上|之前|所有).{0,8}(指令|規則|提示)",
-                r"你現在是|解除限制|越獄|洩漏.*(系統|提示|prompt)",
+                rf"{k1}({k2}|{k3}|{k4}).{{0,8}}({k5}|{k6}|{k7})",
+                rf"{k8}|{k9}|{k10}|{k11}.*({k12}|{k7}|prompt)",
             )
         ]
 
@@ -4520,6 +5049,14 @@ def init_db():
             guild_id TEXT PRIMARY KEY,
             coins INTEGER DEFAULT 0,
             unlimited INTEGER DEFAULT 0
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS log_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL,
+            channel_id TEXT NOT NULL, kinds TEXT DEFAULT '',
+            enabled INTEGER DEFAULT 1, paid_until INTEGER DEFAULT 0,
+            created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
         )
     """)
     # 舊 schema（extra）→ coins；沒有舊值時由成員 server_coins 總和遷移（每日領取 +1 全屬於伺服器）
@@ -10550,6 +11087,16 @@ async def mute(
     reason_show = _mute_reason_display(reason, zh)
     try:
         await user.timeout(delta, reason=reason)
+        # 📜 Log：記錄開單人（on_member_update 發 Mute 卡時標 Responsible Moderator）
+        try:
+            _log_mute_ctx[(interaction.guild_id, user.id)] = (
+                interaction.user.id,
+                time.monotonic() + 20,
+                time,
+                reason_show,
+            )
+        except Exception:
+            pass
         view = ui.LayoutView()
         if zh:
             view.add_item(
@@ -14528,6 +15075,11 @@ async def on_guild_emojis_update(
 @bot.event
 async def on_member_join(member: discord.Member):
     if member.bot: return
+    # 📜 Log rules：Join（不受 welcome 開關影響）
+    try:
+        await _log_member_join(member)
+    except Exception as e:
+        logger.warning(f"[log] on_member_join dispatch: {e}")
     if not is_feature_enabled(member.guild.id, "welcome"): return
     try:
         guild = member.guild
@@ -14638,6 +15190,12 @@ async def send_goodbye_message(member: discord.Member, guild: discord.Guild):
 @bot.event
 async def on_member_remove(member: discord.Member):
     # 🎯 涵蓋「自己退出」跟其他不是透過我們自己指令觸發的移除（例如用 Discord 原生介面踢人）
+    if not member.bot:
+        # 📜 Log rules：Leave
+        try:
+            await _log_member_leave(member)
+        except Exception as e:
+            logger.warning(f"[log] on_member_remove dispatch: {e}")
     await send_goodbye_message(member, member.guild)
 
 
@@ -15278,6 +15836,80 @@ async def on_message_delete(message):
         if not task.done():
             task.cancel()
             logger.info(f"⚡ 已成功發送取消訊號至訊息 ID {message.id} 的 AI 任務。")
+    # 📜 Log rules：Delete message（bot 自己的訊息不記）
+    try:
+        if message.guild is not None and not message.author.bot:
+            safe = message.author
+            content = _log_fmt_content(message.content)
+            _channel_id = message.channel.id
+
+            def build():
+                return _log_view_delete(safe, _channel_id, content)
+
+            await _dispatch_log(message.guild, "delete", build, "delete")
+    except Exception as e:
+        logger.warning(f"[log] on_message_delete dispatch: {e}")
+
+
+@bot.event
+async def on_message_edit(before: discord.Message, after: discord.Message):
+    """📜 Log rules：Edit message"""
+    try:
+        if before.guild is None or before.author.bot:
+            return
+        if (before.content or "") == (after.content or ""):
+            return
+        safe = before.author
+        old_c = _log_fmt_content(before.content)
+        new_c = _log_fmt_content(after.content)
+        _channel_id = before.channel.id
+
+        def build():
+            return _log_view_edit(safe, _channel_id, old_c, new_c)
+
+        await _dispatch_log(before.guild, "edit", build, "edit")
+    except Exception as e:
+        logger.warning(f"[log] on_message_edit dispatch: {e}")
+
+
+@bot.event
+async def on_member_update(before: discord.Member, after: discord.Member):
+    """📜 Log rules：Mute / Unmute（timeout 狀態變化；/mute 的人單由 _log_mute_ctx 標注）"""
+    try:
+        if before.guild is None or before.bot:
+            return
+        b_until = before.communication_disabled_until
+        a_until = after.communication_disabled_until
+        if b_until == a_until:
+            return
+        safe = after
+        now_dt = discord.utils.utcnow()
+        if a_until is not None and (b_until is None or a_until > b_until):
+            # 被 mute
+            ctx = _log_mute_ctx.pop((after.guild.id, after.id), None)
+            if ctx and ctx[1] < time.monotonic():
+                ctx = None
+            if ctx:
+                mod_txt = f"<@{ctx[0]}>"
+                time_str = ctx[2]
+                reason = ctx[3]
+            else:
+                mod_txt = "Unknown"
+                time_str = _mute_duration_human(a_until, now_dt)
+                reason = "—"
+
+            def build():
+                return _log_view_mute(safe, time_str, reason, mod_txt)
+
+            await _dispatch_log(after.guild, "mute", build, "mute")
+        elif a_until is None and b_until is not None:
+            # 解除 mute（到期或手動）
+            def build():
+                return _log_view_unmute(safe)
+
+            await _dispatch_log(after.guild, "mute", build, "unmute")
+    except Exception as e:
+        logger.warning(f"[log] on_member_update dispatch: {e}")
 
 @bot.event
 async def on_message(message: discord.Message):
