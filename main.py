@@ -2704,7 +2704,7 @@ async def _dispatch_log(guild: discord.Guild, kind: str, build_view, log_tag: st
     if not is_feature_enabled(guild.id, "log"):
         return
     rules = _log_rules_for(guild.id, kind)
-    if not rules
+    if not rules:
         return
     for _rid, ch_id in rules:
         ch = None
