@@ -6,6 +6,7 @@ import {
   touchSyncMeta,
   readFeatureToggle,
   writeFeatureToggle,
+  ensureFeatureTogglesSchema,
 } from "../_lib/turso.js";
 
 async function requireSession(request, env) {
@@ -64,6 +65,7 @@ async function ensureLogRulesSchema(env) {
         "updated_at INTEGER DEFAULT 0)",
     },
   ]);
+  await ensureFeatureTogglesSchema(env);
 }
 
 async function fetchGuildTextChannels(env, guildId) {
