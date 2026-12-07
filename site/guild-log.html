@@ -79,6 +79,9 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .btn-primary:disabled{opacity:.55;cursor:not-allowed}
 .btn-secondary{background:#1e2128;border-color:var(--line);color:#d7d9de}
 .btn-danger{background:#8f2638;color:#fff}
+.btn-primary.btn-icon{width:44px;min-width:44px;padding:0}
+.btn-primary.btn-icon .material-symbols-outlined{font-size:22px;line-height:1}
+#editDelete[hidden]{display:none!important}
 body.modal-open{overflow:hidden}
 .unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;background:#1e1f22;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
 .unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
@@ -137,8 +140,7 @@ body.modal-open{overflow:hidden}
     <div class="modal-actions">
       <button type="button" class="btn-danger" id="editDelete" hidden>Delete rule</button>
       <span class="spacer"></span>
-      <button type="button" class="btn-secondary" id="editCancel">Cancel</button>
-      <button type="button" class="btn-primary" id="editDone">Done</button>
+      <button type="button" class="btn-primary btn-icon" id="editDone" aria-label="Done"><span class="material-symbols-outlined" aria-hidden="true">check</span></button>
     </div>
   </div>
 </div>
@@ -159,7 +161,7 @@ const guildId=params.get("id")||"";
 const guildName=params.get("name")||"Server";
 const guildIcon=params.get("icon")||"";
 const KIND_LABEL={join_leave:"Join / Leave",mute:"Mute / Unmute",edit:"Edit",delete:"Delete"};
-let items=[];let savedItems=[];let enabled=0;let savedEnabled=0;let channels=[];let freeLimit=3;let extraPrice=5;let editIndex=-1;
+let items=[];let savedItems=[];let enabled=0;let savedEnabled=0;let channels=[];let freeLimit=3;let extraPrice=5;let editIndex=-1;let addDraft=null;
 function toast(msg,isErr){const t=document.getElementById("toast");t.textContent=msg;t.classList.toggle("err",!!isErr);t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2800);}
 function cloneRules(arr){return JSON.parse(JSON.stringify(arr||[]));}
 function snap(){return JSON.stringify({enabled:Number(enabled)?1:0,items});}
@@ -172,13 +174,14 @@ function paint(){const list=document.getElementById("ruleList");list.innerHTML="
 function fillChannels(selected){const sel=document.getElementById("f-channel");sel.innerHTML="";if(!channels.length){sel.innerHTML='<option value="">No channels</option>';return;}channels.forEach(c=>{const o=document.createElement("option");o.value=c.id;o.textContent="#"+c.name;if(String(c.id)===String(selected||""))o.selected=true;sel.appendChild(o);});}
 function openModal(id){const root=document.getElementById(id);root.classList.add("open");root.setAttribute("aria-hidden","false");document.body.classList.add("modal-open");}
 function closeModal(id){const root=document.getElementById(id);root.classList.remove("open");root.setAttribute("aria-hidden","true");if(!document.querySelector(".modal-root.open"))document.body.classList.remove("modal-open");}
-function openEdit(index){editIndex=index;const isNew=index<0;document.getElementById("editTitle").textContent=isNew?"Add rule":"Edit rule";document.getElementById("editDelete").hidden=isNew;const r=isNew?{kinds:["join_leave"],channel_id:channels[0]?channels[0].id:"",enabled:1}:items[index];const kind=(r.kinds&&r.kinds[0])||"join_leave";const radio=document.querySelector('input[name="kind"][value="'+kind+'"]');if(radio)radio.checked=true;fillChannels(r.channel_id);openModal("editModal");}
-function applyEditDone(){const kindEl=document.querySelector('input[name="kind"]:checked');const kind=kindEl?kindEl.value:"";const channelId=document.getElementById("f-channel").value;if(!kind){toast("Pick an event type",true);return;}if(!channelId){toast("Pick a channel",true);return;}if(editIndex<0){if(items.length>=freeLimit){if(!confirm("Extra rules cost "+extraPrice+" Server Coin per month. Continue?"))return;}items.push({id:0,channel_id:channelId,kinds:[kind],enabled:1,paid_until:0,created_at:0});}else{items[editIndex]=Object.assign({},items[editIndex],{channel_id:channelId,kinds:[kind]});}closeModal("editModal");paint();}
+function readFormDraft(){const kindEl=document.querySelector('input[name="kind"]:checked');return{kind:kindEl?kindEl.value:"join_leave",channel_id:document.getElementById("f-channel").value||""};}
+function closeEditModal(saveDraft){if(saveDraft&&editIndex<0){addDraft=readFormDraft();}closeModal("editModal");}
+function openEdit(index){editIndex=index;const isNew=index<0;document.getElementById("editTitle").textContent=isNew?"Add rule":"Edit rule";const del=document.getElementById("editDelete");del.hidden=!!isNew;del.style.display=isNew?"none":"";let r;if(isNew){const d=addDraft||{};r={kinds:[d.kind||"join_leave"],channel_id:d.channel_id||(channels[0]?channels[0].id:""),enabled:1};}else{r=items[index];}const kind=(r.kinds&&r.kinds[0])||"join_leave";const radio=document.querySelector('input[name="kind"][value="'+kind+'"]');if(radio)radio.checked=true;fillChannels(r.channel_id);openModal("editModal");}
+function applyEditDone(){const kindEl=document.querySelector('input[name="kind"]:checked');const kind=kindEl?kindEl.value:"";const channelId=document.getElementById("f-channel").value;if(!kind){toast("Pick an event type",true);return;}if(!channelId){toast("Pick a channel",true);return;}if(editIndex<0){if(items.length>=freeLimit){if(!confirm("Extra rules cost "+extraPrice+" Server Coin per month. Continue?"))return;}items.push({id:0,channel_id:channelId,kinds:[kind],enabled:1,paid_until:0,created_at:0});addDraft=null;}else{items[editIndex]=Object.assign({},items[editIndex],{channel_id:channelId,kinds:[kind]});}closeModal("editModal");paint();}
 document.getElementById("sysEnabled").onchange=function(){enabled=this.checked?1:0;paintEnabled();updateBar();};
 document.getElementById("btnAdd").onclick=function(){if(Number(enabled)===0){toast("Turn on Log first",true);return;}openEdit(-1);};
-document.getElementById("editClose").onclick=()=>closeModal("editModal");
-document.getElementById("editCancel").onclick=()=>closeModal("editModal");
-document.getElementById("editBackdrop").onclick=()=>closeModal("editModal");
+document.getElementById("editClose").onclick=()=>closeEditModal(true);
+document.getElementById("editBackdrop").onclick=()=>closeEditModal(true);
 document.getElementById("editDone").onclick=applyEditDone;
 document.getElementById("editDelete").onclick=function(){if(editIndex<0)return;if(!confirm("Delete this rule?"))return;items.splice(editIndex,1);closeModal("editModal");paint();};
 document.getElementById("btnReset").onclick=function(){items=cloneRules(savedItems);enabled=savedEnabled;paint();};
