@@ -2040,10 +2040,12 @@ def check_dashboard_fast_changes() -> None:
                 logger.warning(f"[Turso] coin_payments process: {e}")
             continue
         if scope == "log_rules":
-            # Log rules：專用 pull（官網是唯一寫入端，paid_until 由 bot 寫兩邊）
+            # Log rules：專用 pull；同時拉 feature_toggles（官網大開關 feature=log）
             try:
-                if _pull_log_rules_from_turso():
-                    logger.info("[Turso] log_rules dashboard change → pull")
+                ok_rules = _pull_log_rules_from_turso()
+                ok_ft = pull_settings_from_turso(only_tables=("feature_toggles",))
+                if ok_rules or ok_ft:
+                    logger.info("[Turso] log_rules dashboard change → pull (+ feature_toggles)")
                     states[scope] = cur
             except Exception as e:
                 logger.warning(f"[Turso] log_rules pull: {e}")
@@ -2699,8 +2701,10 @@ def _log_rules_for(gid, kind: str):
 
 
 async def _dispatch_log(guild: discord.Guild, kind: str, build_view, log_tag: str) -> None:
+    if not is_feature_enabled(guild.id, "log"):
+        return
     rules = _log_rules_for(guild.id, kind)
-    if not rules:
+    if not rules
         return
     for _rid, ch_id in rules:
         ch = None
