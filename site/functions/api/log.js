@@ -118,14 +118,13 @@ async function readBalance(env, gid) {
   }
 }
 
-/** Keep order; for create UI we only send one kind. */
 function normalizeKinds(list) {
   const out = [];
   for (const k of Array.isArray(list) ? list : []) {
     const s = String(k || "").trim();
     if (LOG_KINDS.includes(s) && !out.includes(s)) out.push(s);
   }
-  return out;
+  return out.slice(0, 1);
 }
 
 export async function onRequestGet(context) {
@@ -194,6 +193,96 @@ export async function onRequestPost(context) {
     const gid = String(guildId);
     const now = Date.now();
 
+    if (action === "save") {
+      const en = body.enabled === true || body.enabled === 1 || body.enabled === "1" ? 1 : 0;
+      await writeFeatureToggle(env, gid, LOG_FEATURE, en);
+
+      const incoming = Array.isArray(body.rules) ? body.rules : [];
+      const existing = await readRules(env, gid);
+      const byId = new Map(existing.map((r) => [r.id, r]));
+      const keepIds = new Set();
+      const channels = await fetchGuildTextChannels(env, gid);
+      if (!channels) {
+        return json({
+          error: "channels_unavailable",
+          message: "Cannot verify guild channels (bot token missing or Discord fetch failed)",
+        }, 500);
+      }
+
+      let payment_status = "ok";
+      let rank = 0;
+
+      for (const raw of incoming) {
+        const kinds = normalizeKinds(raw.kinds);
+        if (!kinds.length) continue;
+        const channel_id = String(raw.channel_id || "").trim();
+        if (!/^\d{5,20}$/.test(channel_id) || !channels.includes(channel_id)) {
+          return json({ error: "invalid_channel", message: "Invalid channel: " + channel_id }, 400);
+        }
+        const ruleEnabled = raw.enabled === false || raw.enabled === 0 || raw.enabled === "0" ? 0 : 1;
+        const rid = parseInt(raw.id, 10);
+        rank += 1;
+
+        if (Number.isFinite(rid) && rid > 0 && byId.has(rid)) {
+          keepIds.add(rid);
+          await tursoExecute(
+            env,
+            "UPDATE log_rules SET channel_id = ?, kinds = ?, enabled = ?, updated_at = ? WHERE id = ? AND guild_id = ?",
+            [channel_id, kinds.join(","), ruleEnabled, now, rid, gid]
+          );
+        } else {
+          const needsPayment = rank > LOG_RULES_FREE_LIMIT;
+          const inserted = await tursoExecute(
+            env,
+            "INSERT INTO log_rules (guild_id, channel_id, kinds, enabled, paid_until, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)",
+            [gid, channel_id, kinds.join(","), ruleEnabled, now, now]
+          );
+          let ruleId = 0;
+          try {
+            ruleId = Number(inserted?.lastInsertRowid ?? 0) || 0;
+          } catch (_) {
+            ruleId = 0;
+          }
+          if (!ruleId) {
+            try {
+              const rr = await tursoExecute(env, "SELECT MAX(id) FROM log_rules WHERE guild_id = ?", [gid]);
+              ruleId = Number(rr.rows?.[0]?.[0] ?? 0) || 0;
+            } catch (_) {}
+          }
+          if (needsPayment && ruleId) {
+            await tursoExecute(
+              env,
+              "INSERT INTO coin_payments (guild_id, kind, amount, status, note, created_at, updated_at) " +
+                "VALUES (?, 'log_rule_extra', ?, 'pending', ?, ?, ?)",
+              [gid, LOG_RULE_EXTRA_PRICE, String(ruleId), now, now]
+            );
+            payment_status = "pending";
+          }
+        }
+      }
+
+      for (const old of existing) {
+        if (!keepIds.has(old.id)) {
+          await tursoExecute(env, "DELETE FROM log_rules WHERE id = ? AND guild_id = ?", [old.id, gid]);
+        }
+      }
+
+      await touchSyncMeta(env, "log_rules", gid, "dashboard");
+      await touchSyncMeta(env, "feature_toggles", gid, "dashboard");
+      const rules = await readRules(env, gid);
+      const { balance, unlimited } = await readBalance(env, gid);
+      return json({
+        ok: true,
+        enabled: en,
+        rules,
+        payment_status,
+        free_limit: LOG_RULES_FREE_LIMIT,
+        extra_price: LOG_RULE_EXTRA_PRICE,
+        balance,
+        unlimited,
+      });
+    }
+
     if (action === "set_enabled") {
       const en = body.enabled === true || body.enabled === 1 || body.enabled === "1" ? 1 : 0;
       await writeFeatureToggle(env, gid, LOG_FEATURE, en);
@@ -203,133 +292,7 @@ export async function onRequestPost(context) {
       return json({ ok: true, enabled: en, rules });
     }
 
-    if (action === "delete") {
-      const rid = parseInt(body.rule_id, 10);
-      if (!Number.isFinite(rid) || rid <= 0) return json({ error: "bad_rule_id" }, 400);
-      await tursoExecute(env, "DELETE FROM log_rules WHERE id = ? AND guild_id = ?", [rid, gid]);
-      await touchSyncMeta(env, "log_rules", gid, "dashboard");
-      const rules = await readRules(env, gid);
-      const enabled = await readFeatureToggle(env, gid, LOG_FEATURE);
-      return json({ ok: true, enabled, rules });
-    }
-
-    if (action === "toggle") {
-      const rid = parseInt(body.rule_id, 10);
-      if (!Number.isFinite(rid) || rid <= 0) return json({ error: "bad_rule_id" }, 400);
-      const rules = await readRules(env, gid);
-      const rule = rules.find((r) => r.id === rid);
-      if (!rule) return json({ error: "rule_not_found" }, 404);
-      const next = rule.enabled ? 0 : 1;
-      await tursoExecute(env, "UPDATE log_rules SET enabled = ?, updated_at = ? WHERE id = ? AND guild_id = ?", [
-        next,
-        now,
-        rid,
-        gid,
-      ]);
-      await touchSyncMeta(env, "log_rules", gid, "dashboard");
-      const fresh = await readRules(env, gid);
-      const enabled = await readFeatureToggle(env, gid, LOG_FEATURE);
-      return json({ ok: true, enabled, rules: fresh });
-    }
-
-    if (action === "update") {
-      const rid = parseInt(body.rule_id, 10);
-      if (!Number.isFinite(rid) || rid <= 0) return json({ error: "bad_rule_id" }, 400);
-      const incoming = body.rule && typeof body.rule === "object" ? body.rule : {};
-      let kinds = normalizeKinds(incoming.kinds);
-      if (!kinds.length) return json({ error: "no_kinds", message: "Pick one event type" }, 400);
-      kinds = kinds.slice(0, 1);
-      const channel_id = String(incoming.channel_id || "").trim();
-      if (channel_id && !/^\d{5,20}$/.test(channel_id)) {
-        return json({ error: "invalid_channel", message: "Bad channel id" }, 400);
-      }
-      if (channel_id) {
-        const channels = await fetchGuildTextChannels(env, gid);
-        if (!channels) return json({ error: "channels_unavailable", message: "Cannot verify guild channels" }, 500);
-        if (!channels.includes(channel_id)) return json({ error: "invalid_channel", message: "Channel not in this guild" }, 400);
-      }
-      await tursoExecute(
-        env,
-        "UPDATE log_rules SET channel_id = COALESCE(NULLIF(?, ''), channel_id), kinds = ?, updated_at = ? WHERE id = ? AND guild_id = ?",
-        [channel_id, kinds.join(","), now, rid, gid]
-      );
-      await touchSyncMeta(env, "log_rules", gid, "dashboard");
-      const rules = await readRules(env, gid);
-      const enabled = await readFeatureToggle(env, gid, LOG_FEATURE);
-      return json({ ok: true, enabled, rules });
-    }
-
-    // create
-    const incoming = body.rule && typeof body.rule === "object" ? body.rule : body;
-    let kinds = normalizeKinds(incoming.kinds);
-    if (!kinds.length) return json({ error: "no_kinds", message: "Pick one event type" }, 400);
-    kinds = kinds.slice(0, 1);
-    const channel_id = String(incoming.channel_id || "").trim();
-    if (!/^\d{5,20}$/.test(channel_id)) return json({ error: "invalid_channel", message: "Pick a channel" }, 400);
-    const channels = await fetchGuildTextChannels(env, gid);
-    if (!channels) {
-      return json({
-        error: "channels_unavailable",
-        message: "Cannot verify guild channels (bot token missing or Discord fetch failed)",
-      }, 500);
-    }
-    if (!channels.includes(channel_id)) {
-      return json({ error: "invalid_channel", message: "Channel not in this guild: " + channel_id }, 400);
-    }
-
-    const existing = await readRules(env, gid);
-    const rank = existing.length + 1;
-    const needsPayment = rank > LOG_RULES_FREE_LIMIT;
-
-    const inserted = await tursoExecute(
-      env,
-      "INSERT INTO log_rules (guild_id, channel_id, kinds, enabled, paid_until, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?)",
-      [gid, channel_id, kinds.join(","), now, now]
-    );
-    let ruleId = 0;
-    try {
-      ruleId = Number(inserted?.lastInsertRowid ?? 0) || 0;
-    } catch (_) {
-      ruleId = 0;
-    }
-    if (!ruleId) {
-      try {
-        const rr = await tursoExecute(env, "SELECT MAX(id) FROM log_rules WHERE guild_id = ?", [gid]);
-        ruleId = Number(rr.rows?.[0]?.[0] ?? 0) || 0;
-      } catch (_) {
-        ruleId = 0;
-      }
-    }
-
-    let payment_status = "free";
-    if (needsPayment && ruleId) {
-      await tursoExecute(
-        env,
-        "INSERT INTO coin_payments (guild_id, kind, amount, status, note, created_at, updated_at) " +
-          "VALUES (?, 'log_rule_extra', ?, 'pending', ?, ?, ?)",
-        [gid, LOG_RULE_EXTRA_PRICE, String(ruleId), now, now]
-      );
-      payment_status = "pending";
-    }
-    await touchSyncMeta(env, "log_rules", gid, "dashboard");
-
-    const rules = await readRules(env, gid);
-    const { balance, unlimited } = await readBalance(env, gid);
-    const enabled = await readFeatureToggle(env, gid, LOG_FEATURE);
-    return json({
-      ok: true,
-      guild_id: gid,
-      enabled,
-      rules,
-      rule_id: ruleId,
-      rank,
-      needs_payment: needsPayment,
-      payment_status,
-      extra_price: LOG_RULE_EXTRA_PRICE,
-      balance,
-      unlimited,
-      updated_by: String(session.id),
-    });
+    return json({ error: "unknown_action", message: "Use action=save from the dashboard" }, 400);
   } catch (e) {
     return json({ error: "turso_write_failed", message: String(e) }, 500);
   }
