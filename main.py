@@ -15878,8 +15878,8 @@ async def on_member_update(before: discord.Member, after: discord.Member):
     try:
         if before.guild is None or before.bot:
             return
-        b_until = before.communication_disabled_until
-        a_until = after.communication_disabled_until
+        b_until = getattr(before, "timed_out_until", None)
+        a_until = getattr(after, "timed_out_until", None)
         if b_until == a_until:
             return
         safe = after
