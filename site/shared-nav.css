@@ -98,7 +98,8 @@ body {
   opacity: 0.75;
 }
 
-.btn-add {
+.btn-add,
+.nav a.btn-add {
   display: none;
   align-items: center;
   justify-content: center;
@@ -625,7 +626,8 @@ body.mob-menu-open {
     display: flex;
   }
 
-  body:not(.is-logged-in) .btn-add {
+  body:not(.is-logged-in) .btn-add,
+  body:not(.is-logged-in) .nav a.btn-add {
     display: inline-flex;
   }
 
