@@ -35,24 +35,33 @@
       font-family: "Material Symbols Outlined"; font-size: 20px; line-height: 1;
       display: inline-block; color: inherit; vertical-align: middle;
     }
-    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
 
+    /* —— Hero —— */
     .hero {
-      display: grid; gap: 36px; align-items: center;
-      padding: 48px 24px 56px; max-width: 1120px; margin: 0 auto;
+      display: flex; flex-direction: column; align-items: center; text-align: center;
+      gap: 28px; padding: 36px 20px 48px; max-width: 1120px; margin: 0 auto;
+    }
+    .hero-logo { order: 0; display: flex; justify-content: center; }
+    .hero-copy { order: 1; width: 100%; }
+    .sign {
+      width: min(160px, 42vw);
+      filter: drop-shadow(0 20px 40px rgba(0,0,0,.45));
     }
     .hero-copy h1 {
       font-family: Chillax, system-ui, sans-serif;
-      font-weight: 700; font-size: clamp(1.85rem, 5vw, 3.1rem);
-      line-height: 1.15; letter-spacing: -0.03em; color: #fff;
-      max-width: 16ch;
+      font-weight: 700; font-size: clamp(1.7rem, 7vw, 2rem);
+      line-height: 1.2; letter-spacing: -0.03em; color: #fff;
+      text-wrap: balance;
     }
-    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+    .hero-actions {
+      display: flex; flex-direction: column; gap: 10px;
+      margin-top: 22px; width: 100%;
+    }
     .btn {
       display: inline-flex; align-items: center; justify-content: center;
-      border: none; border-radius: 10px; padding: 12px 20px;
+      border: none; border-radius: 10px; padding: 13px 20px;
       font-weight: 600; font-size: .95rem; cursor: pointer;
-      background: var(--btn); color: #fff;
+      background: var(--btn); color: #fff; width: 100%;
     }
     .btn:hover { background: var(--btn-hover); }
     .btn-ghost {
@@ -60,43 +69,52 @@
       border: 1px solid var(--line);
     }
     .btn-ghost:hover { background: #321219; }
-    .hero-logo { display: flex; justify-content: center; }
-    .sign {
-      width: min(280px, 68vw);
-      filter: drop-shadow(0 24px 48px rgba(0,0,0,.45));
-    }
+
     @media (min-width: 900px) {
       .hero {
-        grid-template-columns: 1.15fr .85fr; text-align: left;
+        display: grid; grid-template-columns: 1.15fr .85fr;
+        text-align: left; align-items: center; gap: 40px;
         padding: 64px 32px 72px;
       }
       .hero-logo { order: 2; }
       .hero-copy { order: 1; }
       .sign { width: min(320px, 34vw); }
-    }
-    @media (max-width: 899px) {
-      .hero { text-align: center; }
-      .hero-copy h1 { max-width: none; margin: 0 auto; }
-      .hero-actions { justify-content: center; }
+      .hero-copy h1 {
+        font-size: clamp(1.85rem, 5vw, 3.1rem); line-height: 1.15;
+        max-width: 16ch;
+      }
+      .hero-actions {
+        flex-direction: row; flex-wrap: wrap; width: auto; justify-content: flex-start;
+      }
+      .btn { width: auto; }
     }
 
+    /* —— Marquee —— */
     .marquee-wrap {
       border-top: 1px solid var(--line);
       border-bottom: 1px solid var(--line);
       background: rgba(18, 4, 7, .55);
-      padding: 14px 0; overflow: hidden;
+      padding: 12px 0; overflow: hidden;
     }
     .marquee-track {
       display: flex; width: max-content;
-      animation: marquee 36s linear infinite;
+      animation: marquee 28s linear infinite;
+    }
+    @media (min-width: 900px) {
+      .marquee-track { animation-duration: 36s; }
+      .marquee-wrap { padding: 14px 0; }
     }
     .marquee-track:hover { animation-play-state: paused; }
-    .marquee-set { display: flex; align-items: center; gap: 10px; padding-right: 10px; }
+    .marquee-set { display: flex; align-items: center; gap: 8px; padding-right: 8px; }
     .chip {
-      display: inline-flex; padding: 6px 14px; border-radius: 999px;
+      display: inline-flex; padding: 5px 12px; border-radius: 999px;
       background: #1d080d; border: 1px solid var(--line);
-      font-family: Ubuntu, monospace; font-size: .85rem; color: #e8eaed;
+      font-family: Ubuntu, monospace; font-size: .8rem; color: #e8eaed;
       white-space: nowrap;
+    }
+    @media (min-width: 900px) {
+      .marquee-set { gap: 10px; padding-right: 10px; }
+      .chip { padding: 6px 14px; font-size: .85rem; }
     }
     .chip.hi { color: var(--primary); }
     .chip.accent { color: #f7b0b8; }
@@ -108,92 +126,159 @@
       .marquee-track { animation: none; }
     }
 
+    /* —— Status —— */
     .status {
       max-width: 1120px; margin: 0 auto;
-      padding: 56px 24px 40px;
+      padding: 40px 16px 28px;
+    }
+    @media (min-width: 900px) {
+      .status { padding: 56px 24px 40px; }
     }
     .status-head {
       display: flex; align-items: flex-end; justify-content: space-between;
-      gap: 16px; margin-bottom: 22px; flex-wrap: wrap;
+      gap: 12px; margin-bottom: 16px;
     }
     .status-live {
-      display: inline-flex; align-items: center; gap: 8px;
-      font-size: .72rem; font-weight: 600; letter-spacing: .06em;
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: .7rem; font-weight: 600; letter-spacing: .04em;
       text-transform: uppercase; color: var(--online);
     }
     .status-live.is-down { color: var(--offline); }
     .status-live .dot {
-      width: 9px; height: 9px; border-radius: 50%; background: currentColor;
+      width: 8px; height: 8px; border-radius: 50%; background: currentColor;
     }
     .status-head h2 {
-      font-size: clamp(1.45rem, 3vw, 2rem); font-weight: 700; color: #fff;
-      margin-top: 6px;
+      font-size: 1.45rem; font-weight: 700; color: #fff; margin-top: 4px;
+    }
+    @media (min-width: 900px) {
+      .status-head h2 { font-size: clamp(1.45rem, 3vw, 2rem); margin-top: 6px; }
+      .status-live { font-size: .72rem; gap: 8px; letter-spacing: .06em; }
+      .status-live .dot { width: 9px; height: 9px; }
     }
     .status-link {
-      display: inline-flex; align-items: center; gap: 4px;
-      color: var(--primary); font-size: .9rem; font-weight: 500;
+      display: inline-flex; align-items: center; gap: 2px;
+      color: var(--primary); font-size: .82rem; font-weight: 500;
+      white-space: nowrap; flex-shrink: 0;
+    }
+    .status-link .full { display: none; }
+    .status-link .short { display: inline; }
+    @media (min-width: 900px) {
+      .status-link { font-size: .9rem; gap: 4px; }
+      .status-link .full { display: inline; }
+      .status-link .short { display: none; }
     }
     .status-link:hover { opacity: .85; }
+
     .stat-grid {
-      display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;
-      margin-bottom: 12px;
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px;
+      margin-bottom: 10px;
     }
-    @media (min-width: 800px) {
-      .stat-grid { grid-template-columns: repeat(4, 1fr); }
+    @media (min-width: 900px) {
+      .stat-grid { grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 12px; }
     }
     .stat-card {
       background: rgba(29, 8, 13, .9); border: 1px solid var(--line);
-      border-radius: 14px; padding: 16px 18px;
+      border-radius: 14px; padding: 14px 14px;
     }
-    .stat-card .label { font-size: .78rem; color: var(--muted); }
+    @media (min-width: 900px) {
+      .stat-card { padding: 16px 18px; }
+    }
+    .stat-card .label { font-size: .75rem; color: var(--muted); }
+    .stat-card .label .full { display: none; }
+    .stat-card .label .short { display: inline; }
+    @media (min-width: 900px) {
+      .stat-card .label { font-size: .78rem; }
+      .stat-card .label .full { display: inline; }
+      .stat-card .label .short { display: none; }
+    }
     .stat-card .value {
       font-family: Chillax, system-ui, sans-serif;
-      font-size: 1.35rem; font-weight: 700; margin-top: 4px;
+      font-size: 1.25rem; font-weight: 700; margin-top: 4px;
       font-variant-numeric: tabular-nums;
     }
-    .uptime-row {
-      display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px;
+    @media (min-width: 900px) {
+      .stat-card .value { font-size: 1.35rem; }
     }
-    @media (min-width: 800px) {
-      .uptime-row { grid-template-columns: repeat(4, 1fr); }
+
+    .uptime-row {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
+    }
+    @media (min-width: 900px) {
+      .uptime-row { grid-template-columns: repeat(4, 1fr); gap: 10px; }
     }
     .uptime-card {
       background: rgba(18, 4, 7, .7); border: 1px solid var(--line);
-      border-radius: 12px; padding: 12px 14px;
-      display: flex; justify-content: space-between; align-items: center; gap: 8px;
-      font-size: .82rem;
+      border-radius: 10px; padding: 10px 12px;
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+      font-size: .8rem;
     }
     .uptime-card .k { color: var(--muted); }
+    .uptime-card .k .full { display: none; }
+    .uptime-card .k .short { display: inline; }
+    @media (min-width: 900px) {
+      .uptime-card { border-radius: 12px; padding: 12px 14px; font-size: .82rem; }
+      .uptime-card .k .full { display: inline; }
+      .uptime-card .k .short { display: none; }
+    }
     .uptime-card .v { color: var(--online); font-weight: 600; font-variant-numeric: tabular-nums; }
 
+    /* —— CTA —— */
     .cta-section {
       max-width: 1120px; margin: 0 auto;
-      padding: 48px 24px 64px;
+      padding: 36px 16px 48px;
+    }
+    @media (min-width: 900px) {
+      .cta-section { padding: 48px 24px 64px; }
     }
     .cta-box {
-      border-radius: 18px; background: rgba(29, 8, 13, .92);
-      border: 1px solid var(--line); padding: 28px 28px;
-      display: flex; flex-wrap: wrap; align-items: center;
-      justify-content: space-between; gap: 20px;
+      border-radius: 16px; background: rgba(29, 8, 13, .92);
+      border: 1px solid var(--line); padding: 22px 18px;
+      display: flex; flex-direction: column; gap: 16px;
+    }
+    @media (min-width: 900px) {
+      .cta-box {
+        border-radius: 18px; padding: 28px;
+        flex-direction: row; align-items: center; justify-content: space-between; gap: 20px;
+      }
     }
     .cta-box h2 {
-      font-size: clamp(1.35rem, 2.8vw, 1.75rem); font-weight: 700; color: #fff;
+      font-size: 1.45rem; font-weight: 700; color: #fff;
+    }
+    @media (min-width: 900px) {
+      .cta-box h2 { font-size: clamp(1.35rem, 2.8vw, 1.75rem); }
     }
     .cta-box p {
-      margin-top: 6px; color: var(--muted); font-size: .95rem; line-height: 1.45;
-      max-width: 42ch;
+      margin-top: 6px; color: var(--muted); font-size: .9rem; line-height: 1.45;
     }
-    .cta-actions { display: flex; flex-wrap: wrap; gap: 10px; flex-shrink: 0; }
+    @media (min-width: 900px) {
+      .cta-box p { font-size: .95rem; max-width: 42ch; }
+    }
+    .cta-actions {
+      display: flex; flex-direction: column; gap: 10px; width: 100%;
+    }
+    @media (min-width: 900px) {
+      .cta-actions {
+        flex-direction: row; flex-wrap: wrap; width: auto; flex-shrink: 0;
+      }
+    }
 
+    /* —— Footer —— */
     .site-footer {
       border-top: 1px solid var(--line);
       background: rgba(10, 2, 4, .55);
-      padding: 28px 24px 36px;
+      padding: 24px 16px 32px;
+    }
+    @media (min-width: 900px) {
+      .site-footer { padding: 28px 24px 36px; }
     }
     .footer-inner {
       max-width: 1120px; margin: 0 auto;
-      display: flex; flex-wrap: wrap; align-items: center;
-      justify-content: space-between; gap: 16px;
+      display: flex; flex-direction: column; align-items: flex-start; gap: 14px;
+    }
+    @media (min-width: 900px) {
+      .footer-inner {
+        flex-direction: row; align-items: center; justify-content: space-between; gap: 16px;
+      }
     }
     .footer-brand {
       display: inline-flex; align-items: center; gap: 10px;
@@ -203,7 +288,7 @@
       width: 28px; height: 28px; border-radius: 50%; object-fit: cover;
     }
     .footer-links {
-      display: flex; flex-wrap: wrap; gap: 18px;
+      display: flex; flex-wrap: wrap; gap: 14px 16px;
       font-size: .88rem; color: var(--muted);
     }
     .footer-links a:hover { color: #fff; }
@@ -239,19 +324,23 @@
           <div class="status-live" id="statusLive"><span class="dot" aria-hidden="true"></span> <span id="statusLiveText">Checking…</span></div>
           <h2>Manage with Reliable</h2>
         </div>
-        <a class="status-link" href="/status">View Status History <span class="material-symbols-outlined">arrow_forward</span></a>
+        <a class="status-link" href="/status">
+          <span class="full">View Status History</span>
+          <span class="short">History</span>
+          <span class="material-symbols-outlined">arrow_forward</span>
+        </a>
       </div>
       <div class="stat-grid">
         <div class="stat-card"><div class="label">Servers</div><div class="value" id="statServers">—</div></div>
         <div class="stat-card"><div class="label">Members</div><div class="value" id="statMembers">—</div></div>
-        <div class="stat-card"><div class="label">Response Latency</div><div class="value" id="statLatency">—</div></div>
-        <div class="stat-card"><div class="label">Current Streak</div><div class="value" id="statStreak">—</div></div>
+        <div class="stat-card"><div class="label"><span class="full">Response Latency</span><span class="short">Latency</span></div><div class="value" id="statLatency">—</div></div>
+        <div class="stat-card"><div class="label"><span class="full">Current Streak</span><span class="short">Uptime</span></div><div class="value" id="statStreak">—</div></div>
       </div>
       <div class="uptime-row">
-        <div class="uptime-card"><span class="k">Past 24 Hours</span><span class="v" id="up24">—</span></div>
-        <div class="uptime-card"><span class="k">Past 7 Days</span><span class="v" id="up7">—</span></div>
-        <div class="uptime-card"><span class="k">Past 30 Days</span><span class="v" id="up30">—</span></div>
-        <div class="uptime-card"><span class="k">Past 90 Days</span><span class="v" id="up90">—</span></div>
+        <div class="uptime-card"><span class="k"><span class="full">Past 24 Hours</span><span class="short">24h</span></span><span class="v" id="up24">—</span></div>
+        <div class="uptime-card"><span class="k"><span class="full">Past 7 Days</span><span class="short">7d</span></span><span class="v" id="up7">—</span></div>
+        <div class="uptime-card"><span class="k"><span class="full">Past 30 Days</span><span class="short">30d</span></span><span class="v" id="up30">—</span></div>
+        <div class="uptime-card"><span class="k"><span class="full">Past 90 Days</span><span class="short">90d</span></span><span class="v" id="up90">—</span></div>
       </div>
     </section>
 
@@ -330,10 +419,14 @@
         var liveText = document.getElementById("statusLiveText");
         if (st.online) {
           live.classList.remove("is-down");
-          liveText.textContent = "All Systems Operational";
+          liveText.textContent = window.matchMedia("(max-width: 899px)").matches
+            ? "Online"
+            : "All Systems Operational";
         } else {
           live.classList.add("is-down");
-          liveText.textContent = "Degraded / Offline";
+          liveText.textContent = window.matchMedia("(max-width: 899px)").matches
+            ? "Offline"
+            : "Degraded / Offline";
         }
         var servers = st.servers != null ? st.servers : st.guilds;
         if (servers != null) setText("statServers", fmtNum(servers));
