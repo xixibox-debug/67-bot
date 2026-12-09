@@ -1,12 +1,20 @@
 const ONLINE_GRACE_MS = 5 * 60 * 1000; // 5 分鐘沒心跳 → offline
 const UPDATE_MAX_MS = 10 * 60 * 1000; // 離線 ≤10 分鐘再上線 → update，不算故障
 
+function normalizeLatencyMs(body) {
+  const raw =
+    body?.ws_latency_ms ?? body?.latency_ms ?? body?.latency ?? null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return null;
+  if (n > 0 && n < 1) return Math.round(n * 1000);
+  return Math.round(n);
+}
+
 async function readAnnouncements(env, now) {
   if (!env.STATUS_KV) return [];
   const raw = await env.STATUS_KV.get("announcements");
   let list = raw ? JSON.parse(raw) : [];
   const alive = list.filter((a) => !a.expires_at || a.expires_at > now);
-  // 過期的清掉（偶爾多一次 put，可接受）
   if (alive.length !== list.length) {
     try {
       await env.STATUS_KV.put("announcements", JSON.stringify(alive.slice(0, 30)));
@@ -44,6 +52,7 @@ async function readStatus(env) {
     online,
     last_seen: meta?.last_seen ?? null,
     guilds: meta?.guilds ?? null,
+    latency_ms: meta?.latency_ms ?? meta?.ws_latency_ms ?? null,
     events,
     announcements,
     server_time: now,
@@ -58,7 +67,7 @@ export async function onRequestGet(context) {
   });
 }
 
-/** Bot 心跳：POST /api/health  body: { secret, guilds } */
+/** Bot 心跳：POST /api/health  body: { secret, guilds, latency_ms? } */
 export async function onRequestPost(context) {
   const { request, env } = context;
 
@@ -111,14 +120,21 @@ export async function onRequestPost(context) {
     }
   }
 
-  await env.STATUS_KV.put(
-    "meta",
-    JSON.stringify({
-      last_seen: now,
-      guilds: body.guilds ?? null,
-      online: true,
-    })
-  );
+  const ws_latency_ms = normalizeLatencyMs(body);
+  const meta = {
+    last_seen: now,
+    guilds: body.guilds ?? null,
+    online: true,
+  };
+  if (ws_latency_ms != null) {
+    meta.ws_latency_ms = ws_latency_ms;
+    meta.latency_ms = ws_latency_ms;
+  } else if (prev && prev.latency_ms != null) {
+    meta.ws_latency_ms = prev.ws_latency_ms ?? prev.latency_ms;
+    meta.latency_ms = prev.latency_ms;
+  }
+
+  await env.STATUS_KV.put("meta", JSON.stringify(meta));
 
   if (eventsChanged && events) {
     await env.STATUS_KV.put("events", JSON.stringify(events));
