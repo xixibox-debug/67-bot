@@ -39,34 +39,34 @@
     /* —— Hero: full viewport —— */
     .hero-screen {
       position: relative;
-      /* body already has padding-top for fixed nav (~68px + safe-area) */
       min-height: calc(100dvh - 68px - env(safe-area-inset-top, 0px));
       min-height: calc(100svh - 68px - env(safe-area-inset-top, 0px));
       display: flex;
       flex-direction: column;
-      justify-content: center;
-      padding: 12px 0 56px;
+      justify-content: space-between;
+      padding: 8px 0 12px;
     }
     .hero {
       display: flex; flex-direction: column; align-items: center; text-align: center;
-      gap: 28px; padding: 20px 20px 12px; max-width: 1120px; margin: 0 auto;
+      gap: 40px; padding: 28px 20px 20px; max-width: 1120px; margin: 0 auto;
       width: 100%; flex: 1; justify-content: center;
     }
     .hero-logo { order: 0; display: flex; justify-content: center; }
     .hero-copy { order: 1; width: 100%; }
     .sign {
-      width: min(160px, 42vw);
+      width: min(168px, 44vw);
       filter: drop-shadow(0 20px 40px rgba(0,0,0,.45));
     }
     .hero-copy h1 {
       font-family: Chillax, system-ui, sans-serif;
       font-weight: 700; font-size: clamp(1.7rem, 7vw, 2rem);
-      line-height: 1.2; letter-spacing: -0.03em; color: #fff;
+      line-height: 1.25; letter-spacing: -0.03em; color: #fff;
       text-wrap: balance;
+      margin-bottom: 8px;
     }
     .hero-actions {
-      display: flex; flex-direction: column; gap: 10px;
-      margin-top: 22px; width: 100%;
+      display: flex; flex-direction: column; gap: 12px;
+      margin-top: 28px; width: 100%;
     }
     .btn {
       display: inline-flex; align-items: center; justify-content: center;
@@ -81,10 +81,17 @@
     }
     .btn-ghost:hover { background: #321219; }
 
+    .hero-bottom {
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
     .hero-scroll {
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       gap: 2px; border: none; background: transparent; color: rgba(255,255,255,.55);
-      cursor: pointer; padding: 10px 16px; margin: 0 auto;
+      cursor: pointer; padding: 8px 16px; margin: 0 auto;
       font-family: inherit; -webkit-tap-highlight-color: transparent;
     }
     .hero-scroll:hover { color: #fff; }
@@ -103,12 +110,12 @@
     @media (min-width: 900px) {
       .hero-screen {
         min-height: calc(100dvh - 68px - env(safe-area-inset-top, 0px));
-        padding: 16px 0 48px;
+        padding: 12px 0 16px;
       }
       .hero {
         display: grid; grid-template-columns: 1.15fr .85fr;
-        text-align: left; align-items: center; gap: 40px;
-        padding: 24px 32px 12px;
+        text-align: left; align-items: center; gap: 48px;
+        padding: 32px 32px 24px;
         flex: 1;
       }
       .hero-logo { order: 2; }
@@ -116,27 +123,29 @@
       .sign { width: min(320px, 34vw); }
       .hero-copy h1 {
         font-size: clamp(1.85rem, 5vw, 3.1rem); line-height: 1.15;
-        max-width: 16ch;
+        max-width: 16ch; margin-bottom: 0;
       }
       .hero-actions {
         flex-direction: row; flex-wrap: wrap; width: auto; justify-content: flex-start;
+        margin-top: 32px; gap: 14px;
       }
       .btn { width: auto; }
     }
 
-    /* —— Marquee —— */
+    /* —— Marquee (inside hero screen) —— */
     .marquee-wrap {
       border-top: 1px solid var(--line);
       border-bottom: 1px solid var(--line);
       background: rgba(18, 4, 7, .55);
       padding: 12px 0; overflow: hidden;
+      width: 100%;
     }
     .marquee-track {
       display: flex; width: max-content;
-      animation: marquee 28s linear infinite;
+      animation: marquee 32s linear infinite;
     }
     @media (min-width: 900px) {
-      .marquee-track { animation-duration: 36s; }
+      .marquee-track { animation-duration: 40s; }
       .marquee-wrap { padding: 14px 0; }
     }
     .marquee-track:hover { animation-play-state: paused; }
@@ -346,19 +355,21 @@
           </div>
         </div>
       </section>
-      <button type="button" class="hero-scroll" id="heroScroll" aria-label="Scroll down">
-        <span class="material-symbols-outlined" aria-hidden="true">keyboard_arrow_down</span>
-      </button>
+
+      <div class="hero-bottom">
+        <section class="marquee-wrap" aria-label="Slash commands">
+          <div class="marquee-track">
+            <div class="marquee-set" id="marqueeA"></div>
+            <div class="marquee-set" id="marqueeB" aria-hidden="true"></div>
+          </div>
+        </section>
+        <button type="button" class="hero-scroll" id="heroScroll" aria-label="Scroll down">
+          <span class="material-symbols-outlined" aria-hidden="true">keyboard_arrow_down</span>
+        </button>
+      </div>
     </div>
 
-    <section class="marquee-wrap" id="after-hero" aria-label="Slash commands">
-      <div class="marquee-track">
-        <div class="marquee-set" id="marqueeA"></div>
-        <div class="marquee-set" id="marqueeB" aria-hidden="true"></div>
-      </div>
-    </section>
-
-    <section class="status" aria-label="Live status">
+    <section class="status" id="after-hero" aria-label="Live status">
       <div class="status-head">
         <div>
           <div class="status-live" id="statusLive"><span class="dot" aria-hidden="true"></span> <span id="statusLiveText">Checking…</span></div>
@@ -422,20 +433,31 @@
     });
 
     var CMDS = [
-      "/help", "/ping", "/settings", "/warn", "/mute", "/clear", "/level", "/streaks",
-      "/leaderboard level", "/eco daily", "/eco work", "/eco pay", "/user avatar",
-      "/setserverstats", "/afk voice", "/enlargeemoji", "/random67"
+      "/mute", "/unmute", "/ban", "/unban", "/kick",
+      "/enlargeemoji", "/enlargesticker", "/manualmsg", "/afk voice",
+      "/eco work", "/eco daily", "/eco", "/level", "/streaks",
+      "/set balance", "/set level", "/set streaks"
     ];
-    var HI = { "/ping": 1, "/level": 1, "/user avatar": 1 };
-    var ACC = { "/warn": 1, "/eco daily": 1, "/enlargeemoji": 1 };
+    var HI = { "/level": 1, "/streaks": 1, "/ban": 1, "/eco daily": 1 };
+    var ACC = { "/mute": 1, "/kick": 1, "/enlargeemoji": 1, "/eco work": 1 };
+
+    function shuffle(arr) {
+      var a = arr.slice();
+      for (var i = a.length - 1; i > 0; i--) {
+        var j = Math.floor(Math.random() * (i + 1));
+        var t = a[i]; a[i] = a[j]; a[j] = t;
+      }
+      return a;
+    }
     function chipHtml(list) {
       return list.map(function (c) {
         var cls = "chip" + (HI[c] ? " hi" : ACC[c] ? " accent" : "");
         return '<span class="' + cls + '">' + c + "</span>";
       }).join("");
     }
-    document.getElementById("marqueeA").innerHTML = chipHtml(CMDS);
-    document.getElementById("marqueeB").innerHTML = chipHtml(CMDS);
+    var shuffled = shuffle(CMDS);
+    document.getElementById("marqueeA").innerHTML = chipHtml(shuffled);
+    document.getElementById("marqueeB").innerHTML = chipHtml(shuffled);
 
     document.getElementById("heroScroll").addEventListener("click", function () {
       var el = document.getElementById("after-hero");
