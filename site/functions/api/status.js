@@ -14,22 +14,6 @@ function json(data, status = 200) {
   });
 }
 
-/** Discord API RTT + bot identity. */
-async function measureDiscordLatency(token) {
-  const t0 = Date.now();
-  try {
-    const res = await fetch("https://discord.com/api/v10/users/@me", {
-      headers: { Authorization: "Bot " + token },
-    });
-    const ms = Date.now() - t0;
-    if (!res.ok) return { latency_ms: ms, ok: false, status: res.status };
-    const me = await res.json().catch(() => null);
-    return { latency_ms: ms, ok: true, bot_id: me?.id || null, bot_username: me?.username || null };
-  } catch (e) {
-    return { latency_ms: Date.now() - t0, ok: false, error: String(e) };
-  }
-}
-
 /** Sum approximate_member_count across all guilds the bot is in. */
 async function fetchGuildStats(token) {
   let servers = 0;
@@ -58,11 +42,6 @@ async function fetchGuildStats(token) {
   return { servers, members, error: null };
 }
 
-/**
- * Uptime % over windows from outage events.
- * events: [{ type, from, to, duration_sec }]
- * online time = window - sum(outage overlap)
- */
 function computeUptime(events, now, lastSeen, online) {
   const list = Array.isArray(events) ? events : [];
   const windows = [
@@ -72,13 +51,10 @@ function computeUptime(events, now, lastSeen, online) {
     ["uptime_90d", 90 * 24 * 3600 * 1000],
   ];
   const out = {};
-
-  // Treat current offline gap as ongoing outage for % calc
   const openGaps = [];
   if (!online && lastSeen && now - lastSeen > ONLINE_GRACE_MS) {
     openGaps.push({ from: lastSeen, to: now });
   }
-
   for (const [key, winMs] of windows) {
     const start = now - winMs;
     let down = 0;
@@ -97,12 +73,11 @@ function computeUptime(events, now, lastSeen, online) {
       if (to > from) down += to - from;
     }
     const up = Math.max(0, winMs - down);
-    out[key] = Math.round((up / winMs) * 10000) / 100; // 2 decimals
+    out[key] = Math.round((up / winMs) * 10000) / 100;
   }
   return out;
 }
 
-/** Continuous online streak since last outage ended (or last_seen chain). */
 function computeStreak(events, now, lastSeen, online) {
   if (!online || !lastSeen) return null;
   const list = Array.isArray(events) ? events : [];
@@ -112,12 +87,8 @@ function computeStreak(events, now, lastSeen, online) {
     const to = Number(e.to) || 0;
     if (to && (since == null || to > since)) since = to;
   }
-  // If never had outage, approximate from first known last_seen is weak — use last outage end or 0
   if (since == null) {
-    // No recorded outage: show time since last_seen is wrong; show "stable" as time from oldest event or last_seen
-    // Prefer: if events empty, null (unknown long)
     if (!list.length) return { streak_ms: null, streak: null };
-    // else use earliest event.from as rough start of monitoring
     let earliest = null;
     for (const e of list) {
       const a = Number(e.from) || Number(e.at) || 0;
@@ -140,6 +111,25 @@ function formatStreak(ms) {
   return m + "m";
 }
 
+/** Prefer bot-reported WS latency from heartbeat; never use CF→Discord REST as the public figure. */
+function pickLatency(meta) {
+  if (!meta) return null;
+  const candidates = [
+    meta.ws_latency_ms,
+    meta.latency_ms,
+    meta.latency,
+  ];
+  let best = null;
+  for (const c of candidates) {
+    const n = Number(c);
+    if (!Number.isFinite(n) || n < 0) continue;
+    // discord.py can report float seconds rarely — normalize
+    const ms = n > 0 && n < 1 ? Math.round(n * 1000) : Math.round(n);
+    if (best == null || ms < best) best = ms;
+  }
+  return best;
+}
+
 export async function onRequestGet(context) {
   const { env } = context;
   const now = Date.now();
@@ -160,22 +150,23 @@ export async function onRequestGet(context) {
   const online = !!(last_seen && now - last_seen < ONLINE_GRACE_MS);
   const heartbeatGuilds = meta?.guilds ?? null;
 
-  // Parallel: Discord latency + guild member counts
-  let latency_ms = null;
+  // Latency: ONLY from bot heartbeat (WebSocket RTT). CF REST is 200–400ms noise.
+  let latency_ms = pickLatency(meta);
+
   let servers = heartbeatGuilds;
   let members = null;
   let discord_error = null;
 
   if (token) {
-    const [lat, guilds] = await Promise.all([
-      measureDiscordLatency(token),
-      fetchGuildStats(token),
-    ]);
-    latency_ms = lat.latency_ms;
-    if (guilds.servers != null) servers = guilds.servers;
-    if (guilds.members != null) members = guilds.members;
-    if (guilds.error) discord_error = guilds.error;
-  } else {
+    try {
+      const guilds = await fetchGuildStats(token);
+      if (guilds.servers != null) servers = guilds.servers;
+      if (guilds.members != null) members = guilds.members;
+      if (guilds.error) discord_error = guilds.error;
+    } catch (e) {
+      discord_error = String(e);
+    }
+  } else if (servers == null) {
     discord_error = "no_bot_token";
   }
 
