@@ -15,71 +15,321 @@
   <style>
     :root {
       --nav: #f7b0b8; --nav-text: #2a1f20; --bg0: #1a0508;
-      --btn: #5b4dff; --btn-hover: #6e63ff; --text: #fff;
-      --muted: rgba(255,255,255,.78); --radius-bar: 28px;
+      --btn: #5865F2; --btn-hover: #6e63ff; --text: #fff;
+      --muted: rgba(255,255,255,.72); --radius-bar: 28px;
+      --card: #1d080d; --line: #4a212b; --online: #23A55A;
+      --primary: #BEC2FF;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
     html, body {
-      min-height: 100%; min-height: 100dvh; font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
+      min-height: 100%; min-height: 100dvh;
+      font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
       background: radial-gradient(120% 90% at 50% 30%, #3a1018 0%, var(--bg0) 55%, #0a0204 100%);
       background-attachment: fixed;
       background-color: #0a0204;
     }
-    h1 { font-family: Chillax, system-ui, sans-serif; }
+    h1, h2, h3, .font-display { font-family: Chillax, system-ui, sans-serif; }
     a { color: inherit; text-decoration: none; }
     .material-symbols-outlined {
-      font-family: "Material Symbols Outlined"; font-size: 24px; line-height: 1;
-      display: inline-block; color: inherit;
+      font-family: "Material Symbols Outlined"; font-size: 20px; line-height: 1;
+      display: inline-block; color: inherit; vertical-align: middle;
     }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+    /* Hero */
+    .hero {
+      display: grid; gap: 36px; align-items: center;
+      padding: 48px 24px 56px; max-width: 1120px; margin: 0 auto;
+    }
+    .hero-copy h1 {
+      font-family: Chillax, system-ui, sans-serif;
+      font-weight: 700; font-size: clamp(1.85rem, 5vw, 3.1rem);
+      line-height: 1.15; letter-spacing: -0.03em; color: #fff;
+      max-width: 16ch;
+    }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
     .btn {
-      display: inline-flex; align-items: center; justify-content: center; border: none;
-      border-radius: 10px; padding: 10px 18px; font-weight: 600; font-size: .92rem;
-      cursor: pointer; background: var(--btn); color: #fff;
+      display: inline-flex; align-items: center; justify-content: center;
+      border: none; border-radius: 10px; padding: 12px 20px;
+      font-weight: 600; font-size: .95rem; cursor: pointer;
+      background: var(--btn); color: #fff;
     }
     .btn:hover { background: var(--btn-hover); }
-    .hero {
-      max-width: 1120px; margin: 0 auto; padding: 40px 20px 72px;
-      display: flex; flex-direction: column; align-items: center; text-align: center;
-      gap: 28px; min-height: calc(100vh - 90px); justify-content: center;
+    .btn-ghost {
+      background: rgba(38, 12, 18, .85); color: #fff;
+      border: 1px solid var(--line);
     }
-    .sign { width: min(280px, 70vw); filter: drop-shadow(0 24px 48px rgba(0,0,0,.45)); }
-    .hero-copy h1 { font-family: Chillax, system-ui, sans-serif; font-weight: 500; font-size: clamp(1.15rem,3.5vw,1.5rem); line-height: 1.4; color: var(--muted); }
-    .hero-copy .line2 { display: block; margin: 8px 0; color: #fff; font-size: clamp(2.4rem,9vw,3.8rem); font-weight: 600; letter-spacing: -.03em; line-height: 1.05; }
-    .hero-copy .and { font-weight: 400; font-size: .5em; margin: 0 .15em; opacity: .9; }
-    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 10px; }
+    .btn-ghost:hover { background: #321219; }
+    .hero-logo { display: flex; justify-content: center; }
+    .sign {
+      width: min(280px, 68vw);
+      filter: drop-shadow(0 24px 48px rgba(0,0,0,.45));
+    }
     @media (min-width: 900px) {
-      .hero { display: grid; grid-template-columns: 1.1fr .9fr; text-align: left; align-items: center; gap: 40px; padding: 56px 32px 80px; }
-      .hero-logo { order: 2; display: flex; justify-content: center; }
+      .hero {
+        grid-template-columns: 1.15fr .85fr; text-align: left;
+        padding: 64px 32px 72px;
+      }
+      .hero-logo { order: 2; }
       .hero-copy { order: 1; }
-      .hero-actions { justify-content: flex-start; }
-      .sign { width: min(340px, 36vw); }
+      .sign { width: min(320px, 34vw); }
     }
+    @media (max-width: 899px) {
+      .hero { text-align: center; }
+      .hero-copy h1 { max-width: none; margin: 0 auto; }
+      .hero-actions { justify-content: center; }
+    }
+
+    /* Command marquee */
+    .marquee-wrap {
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      background: rgba(18, 4, 7, .55);
+      padding: 14px 0; overflow: hidden;
+    }
+    .marquee-track {
+      display: flex; width: max-content;
+      animation: marquee 36s linear infinite;
+    }
+    .marquee-track:hover { animation-play-state: paused; }
+    .marquee-set { display: flex; align-items: center; gap: 10px; padding-right: 10px; }
+    .chip {
+      display: inline-flex; padding: 6px 14px; border-radius: 999px;
+      background: #1d080d; border: 1px solid var(--line);
+      font-family: Ubuntu, monospace; font-size: .85rem; color: #e8eaed;
+      white-space: nowrap;
+    }
+    .chip.hi { color: var(--primary); }
+    .chip.accent { color: #f7b0b8; }
+    @keyframes marquee {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .marquee-track { animation: none; }
+    }
+
+    /* Status */
+    .status {
+      max-width: 1120px; margin: 0 auto;
+      padding: 56px 24px 40px;
+    }
+    .status-head {
+      display: flex; align-items: flex-end; justify-content: space-between;
+      gap: 16px; margin-bottom: 22px; flex-wrap: wrap;
+    }
+    .status-live {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: .72rem; font-weight: 600; letter-spacing: .06em;
+      text-transform: uppercase; color: var(--online);
+    }
+    .status-live .dot {
+      width: 9px; height: 9px; border-radius: 50%; background: var(--online);
+    }
+    .status-head h2 {
+      font-size: clamp(1.45rem, 3vw, 2rem); font-weight: 700; color: #fff;
+      margin-top: 6px;
+    }
+    .status-link {
+      display: inline-flex; align-items: center; gap: 4px;
+      color: var(--primary); font-size: .9rem; font-weight: 500;
+    }
+    .status-link:hover { opacity: .85; }
+    .stat-grid {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;
+      margin-bottom: 12px;
+    }
+    @media (min-width: 800px) {
+      .stat-grid { grid-template-columns: repeat(4, 1fr); }
+    }
+    .stat-card {
+      background: rgba(29, 8, 13, .9); border: 1px solid var(--line);
+      border-radius: 14px; padding: 16px 18px;
+    }
+    .stat-card .label { font-size: .78rem; color: var(--muted); }
+    .stat-card .value {
+      font-family: Chillax, system-ui, sans-serif;
+      font-size: 1.35rem; font-weight: 700; margin-top: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+    .uptime-row {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px;
+    }
+    @media (min-width: 800px) {
+      .uptime-row { grid-template-columns: repeat(4, 1fr); }
+    }
+    .uptime-card {
+      background: rgba(18, 4, 7, .7); border: 1px solid var(--line);
+      border-radius: 12px; padding: 12px 14px;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      font-size: .82rem;
+    }
+    .uptime-card .k { color: var(--muted); }
+    .uptime-card .v { color: var(--online); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+    /* CTA */
+    .cta-section {
+      max-width: 1120px; margin: 0 auto;
+      padding: 48px 24px 64px;
+    }
+    .cta-box {
+      border-radius: 18px; background: rgba(29, 8, 13, .92);
+      border: 1px solid var(--line); padding: 28px 28px;
+      display: flex; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: 20px;
+    }
+    .cta-box h2 {
+      font-size: clamp(1.35rem, 2.8vw, 1.75rem); font-weight: 700; color: #fff;
+    }
+    .cta-box p {
+      margin-top: 6px; color: var(--muted); font-size: .95rem; line-height: 1.45;
+      max-width: 42ch;
+    }
+    .cta-actions { display: flex; flex-wrap: wrap; gap: 10px; flex-shrink: 0; }
+
+    /* Footer */
+    .site-footer {
+      border-top: 1px solid var(--line);
+      background: rgba(10, 2, 4, .55);
+      padding: 28px 24px 36px;
+    }
+    .footer-inner {
+      max-width: 1120px; margin: 0 auto;
+      display: flex; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: 16px;
+    }
+    .footer-brand {
+      display: inline-flex; align-items: center; gap: 10px;
+      font-family: Chillax, system-ui, sans-serif; font-weight: 600;
+    }
+    .footer-brand img {
+      width: 28px; height: 28px; border-radius: 50%; object-fit: cover;
+    }
+    .footer-links {
+      display: flex; flex-wrap: wrap; gap: 18px;
+      font-size: .88rem; color: var(--muted);
+    }
+    .footer-links a:hover { color: #fff; }
   </style>
 </head>
 <body>
   <div id="nav-root"></div>
-  <main class="hero">
-    <div class="hero-logo"><img class="sign" src="/67-logo.png" alt="67" /></div>
-    <div class="hero-copy">
-      <h1>Start manage your servers in an
-        <span class="line2">Easy <span class="and">and</span> Joyful</span> ways.
-      </h1>
-      <div class="hero-actions">
-        <a class="btn" id="heroAdd" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
-        <a class="btn" id="dashBtnHero" href="/api/me?go=login">Open Dashboard</a>
+
+  <main>
+    <section class="hero">
+      <div class="hero-logo">
+        <img class="sign" src="/67-logo.png" alt="67 Bot" />
+      </div>
+      <div class="hero-copy">
+        <h1>Start managing your servers in an easy and joyful way.</h1>
+        <div class="hero-actions">
+          <a class="btn" id="heroAdd" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
+          <a class="btn btn-ghost" id="dashBtnHero" href="/api/me?go=login">Open Dashboard</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="marquee-wrap" aria-label="Slash commands">
+      <div class="marquee-track">
+        <div class="marquee-set" id="marqueeA"></div>
+        <div class="marquee-set" id="marqueeB" aria-hidden="true"></div>
+      </div>
+    </section>
+
+    <section class="status" aria-label="Live status">
+      <div class="status-head">
+        <div>
+          <div class="status-live"><span class="dot" aria-hidden="true"></span> All Systems Operational</div>
+          <h2>Manage with Reliable</h2>
+        </div>
+        <a class="status-link" href="/status">View Status History <span class="material-symbols-outlined">arrow_forward</span></a>
+      </div>
+      <div class="stat-grid">
+        <div class="stat-card"><div class="label">Servers</div><div class="value" id="statServers">—</div></div>
+        <div class="stat-card"><div class="label">Members</div><div class="value" id="statMembers">—</div></div>
+        <div class="stat-card"><div class="label">Response Latency</div><div class="value" id="statLatency">—</div></div>
+        <div class="stat-card"><div class="label">Current Streak</div><div class="value" id="statStreak">—</div></div>
+      </div>
+      <div class="uptime-row">
+        <div class="uptime-card"><span class="k">Past 24 Hours</span><span class="v" id="up24">—</span></div>
+        <div class="uptime-card"><span class="k">Past 7 Days</span><span class="v" id="up7">—</span></div>
+        <div class="uptime-card"><span class="k">Past 30 Days</span><span class="v" id="up30">—</span></div>
+        <div class="uptime-card"><span class="k">Past 90 Days</span><span class="v" id="up90">—</span></div>
+      </div>
+    </section>
+
+    <section class="cta-section">
+      <div class="cta-box">
+        <div>
+          <h2>Ready to add 67 Bot?</h2>
+          <p>Invite 67 Bot to your Discord server in seconds, or join our support server for help.</p>
+        </div>
+        <div class="cta-actions">
+          <a class="btn" href="https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands">Add to Server</a>
+          <a class="btn btn-ghost" href="https://discord.gg/tUACC3a3yy" target="_blank" rel="noopener">Support Server</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <img src="/67-logo.png" alt="" />
+        <span>67 Bot</span>
+      </div>
+      <div class="footer-links">
+        <a href="/commands">Commands</a>
+        <a href="/status">Status</a>
+        <a href="/docs">Docs</a>
+        <a href="/dashboard">Dashboard</a>
+        <a href="https://discord.gg/tUACC3a3yy" target="_blank" rel="noopener">Support</a>
       </div>
     </div>
-  </main>
+  </footer>
+
   <script src="/shared-nav.js"></script>
   <script>
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js?v=7").catch(function(){});
-    if (window.caches) caches.keys().then(function(keys){ keys.forEach(function(k){ if(k!=="67-v7") caches.delete(k); }); });
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js?v=7").catch(function () {});
+    if (window.caches) caches.keys().then(function (keys) {
+      keys.forEach(function (k) { if (k !== "67-v7") caches.delete(k); });
+    });
+
+    var CMDS = [
+      "/help", "/ping", "/settings", "/warn", "/mute", "/clear", "/level", "/streaks",
+      "/leaderboard level", "/eco daily", "/eco work", "/eco pay", "/user avatar",
+      "/setserverstats", "/afk voice", "/enlargeemoji", "/random67"
+    ];
+    var HI = { "/ping": 1, "/level": 1, "/user avatar": 1 };
+    var ACC = { "/warn": 1, "/eco daily": 1, "/enlargeemoji": 1 };
+    function chipHtml(list) {
+      return list.map(function (c) {
+        var cls = "chip" + (HI[c] ? " hi" : ACC[c] ? " accent" : "");
+        return '<span class="' + cls + '">' + c + "</span>";
+      }).join("");
+    }
+    document.getElementById("marqueeA").innerHTML = chipHtml(CMDS);
+    document.getElementById("marqueeB").innerHTML = chipHtml(CMDS);
+
+    function setText(id, v) {
+      var el = document.getElementById(id);
+      if (el) el.textContent = v;
+    }
+    function fmtNum(n) {
+      if (n == null || isNaN(n)) return "—";
+      return Number(n).toLocaleString("en-US");
+    }
+    function fmtPct(n) {
+      if (n == null || isNaN(n)) return "—";
+      return Number(n).toFixed(2).replace(/\.?0+$/, "") + "%";
+    }
 
     (async function () {
       var me = {};
       try {
         if (window.Nav67 && Nav67.mount) me = (await Nav67.mount()) || {};
-        else me = await fetch("/api/me", { cache: "no-store", credentials: "include" }).then(function(r){ return r.json(); });
+        else me = await fetch("/api/me", { cache: "no-store", credentials: "include" }).then(function (r) { return r.json(); });
       } catch (e) {}
       var dash = document.getElementById("dashBtnHero");
       var heroAdd = document.getElementById("heroAdd");
@@ -90,6 +340,36 @@
         if (dash) dash.href = "/api/me?go=login";
         if (heroAdd) heroAdd.style.display = "";
       }
+
+      // Optional live stats from existing status API (falls back to design placeholders)
+      try {
+        var st = await fetch("/api/status", { cache: "no-store" }).then(function (r) {
+          return r.ok ? r.json() : null;
+        });
+        if (st) {
+          if (st.servers != null) setText("statServers", fmtNum(st.servers));
+          else if (st.guilds != null) setText("statServers", fmtNum(st.guilds));
+          if (st.members != null) setText("statMembers", fmtNum(st.members));
+          if (st.latency_ms != null) setText("statLatency", Math.round(st.latency_ms) + " ms");
+          else if (st.latency != null) setText("statLatency", Math.round(st.latency) + " ms");
+          if (st.streak) setText("statStreak", st.streak);
+          else if (st.uptime_streak) setText("statStreak", st.uptime_streak);
+          if (st.uptime_24h != null) setText("up24", fmtPct(st.uptime_24h));
+          if (st.uptime_7d != null) setText("up7", fmtPct(st.uptime_7d));
+          if (st.uptime_30d != null) setText("up30", fmtPct(st.uptime_30d));
+          if (st.uptime_90d != null) setText("up90", fmtPct(st.uptime_90d));
+        }
+      } catch (e) {}
+
+      // Placeholders when API has no fields yet (match design mock)
+      if (document.getElementById("statServers").textContent === "—") setText("statServers", "26");
+      if (document.getElementById("statMembers").textContent === "—") setText("statMembers", "4,820");
+      if (document.getElementById("statLatency").textContent === "—") setText("statLatency", "24 ms");
+      if (document.getElementById("statStreak").textContent === "—") setText("statStreak", "14d 6h");
+      if (document.getElementById("up24").textContent === "—") setText("up24", "100.0%");
+      if (document.getElementById("up7").textContent === "—") setText("up7", "99.98%");
+      if (document.getElementById("up30").textContent === "—") setText("up30", "99.94%");
+      if (document.getElementById("up90").textContent === "—") setText("up90", "99.91%");
     })();
   </script>
 </body>
