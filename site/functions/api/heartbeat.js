@@ -2,6 +2,16 @@ const ONLINE_GRACE_MS = 5 * 60 * 1000;
 const UPDATE_MAX_MS = 10 * 60 * 1000;
 const PENDING_KEY = "sync_pending";
 
+function normalizeLatencyMs(body) {
+  const raw =
+    body.ws_latency_ms ?? body.latency_ms ?? body.latency ?? null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return null;
+  // seconds → ms if bot accidentally sent float seconds
+  if (n > 0 && n < 1) return Math.round(n * 1000);
+  return Math.round(n);
+}
+
 export async function onRequestPost(context) {
   const { request, env } = context;
   if (!env.STATUS_KV || !env.HEARTBEAT_SECRET) {
@@ -43,14 +53,22 @@ export async function onRequestPost(context) {
     }
   }
 
-  await env.STATUS_KV.put(
-    "meta",
-    JSON.stringify({
-      last_seen: now,
-      guilds: body.guilds ?? null,
-      online: true,
-    })
-  );
+  const ws_latency_ms = normalizeLatencyMs(body);
+  const meta = {
+    last_seen: now,
+    guilds: body.guilds ?? null,
+    online: true,
+  };
+  if (ws_latency_ms != null) {
+    meta.ws_latency_ms = ws_latency_ms;
+    meta.latency_ms = ws_latency_ms;
+  } else if (prev && prev.latency_ms != null) {
+    // keep last known if this beat omitted latency
+    meta.ws_latency_ms = prev.ws_latency_ms ?? prev.latency_ms;
+    meta.latency_ms = prev.latency_ms;
+  }
+
+  await env.STATUS_KV.put("meta", JSON.stringify(meta));
 
   if (eventsChanged && events) {
     await env.STATUS_KV.put("events", JSON.stringify(events));
