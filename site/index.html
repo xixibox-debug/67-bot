@@ -17,7 +17,7 @@
       --nav: #f7b0b8; --nav-text: #2a1f20; --bg0: #1a0508;
       --btn: #5865F2; --btn-hover: #6e63ff; --text: #fff;
       --muted: rgba(255,255,255,.72); --radius-bar: 28px;
-      --card: #1d080d; --line: #4a212b; --online: #23A55A;
+      --card: #1d080d; --line: #4a212b; --online: #23A55A; --offline: #f23f43;
       --primary: #BEC2FF;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -37,7 +37,6 @@
     }
     .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
 
-    /* Hero */
     .hero {
       display: grid; gap: 36px; align-items: center;
       padding: 48px 24px 56px; max-width: 1120px; margin: 0 auto;
@@ -81,7 +80,6 @@
       .hero-actions { justify-content: center; }
     }
 
-    /* Command marquee */
     .marquee-wrap {
       border-top: 1px solid var(--line);
       border-bottom: 1px solid var(--line);
@@ -110,7 +108,6 @@
       .marquee-track { animation: none; }
     }
 
-    /* Status */
     .status {
       max-width: 1120px; margin: 0 auto;
       padding: 56px 24px 40px;
@@ -124,8 +121,9 @@
       font-size: .72rem; font-weight: 600; letter-spacing: .06em;
       text-transform: uppercase; color: var(--online);
     }
+    .status-live.is-down { color: var(--offline); }
     .status-live .dot {
-      width: 9px; height: 9px; border-radius: 50%; background: var(--online);
+      width: 9px; height: 9px; border-radius: 50%; background: currentColor;
     }
     .status-head h2 {
       font-size: clamp(1.45rem, 3vw, 2rem); font-weight: 700; color: #fff;
@@ -168,7 +166,6 @@
     .uptime-card .k { color: var(--muted); }
     .uptime-card .v { color: var(--online); font-weight: 600; font-variant-numeric: tabular-nums; }
 
-    /* CTA */
     .cta-section {
       max-width: 1120px; margin: 0 auto;
       padding: 48px 24px 64px;
@@ -188,7 +185,6 @@
     }
     .cta-actions { display: flex; flex-wrap: wrap; gap: 10px; flex-shrink: 0; }
 
-    /* Footer */
     .site-footer {
       border-top: 1px solid var(--line);
       background: rgba(10, 2, 4, .55);
@@ -240,7 +236,7 @@
     <section class="status" aria-label="Live status">
       <div class="status-head">
         <div>
-          <div class="status-live"><span class="dot" aria-hidden="true"></span> All Systems Operational</div>
+          <div class="status-live" id="statusLive"><span class="dot" aria-hidden="true"></span> <span id="statusLiveText">Checking…</span></div>
           <h2>Manage with Reliable</h2>
         </div>
         <a class="status-link" href="/status">View Status History <span class="material-symbols-outlined">arrow_forward</span></a>
@@ -317,12 +313,38 @@
       if (el) el.textContent = v;
     }
     function fmtNum(n) {
-      if (n == null || isNaN(n)) return "—";
+      if (n == null || n === "" || isNaN(Number(n))) return "—";
       return Number(n).toLocaleString("en-US");
     }
     function fmtPct(n) {
-      if (n == null || isNaN(n)) return "—";
-      return Number(n).toFixed(2).replace(/\.?0+$/, "") + "%";
+      if (n == null || isNaN(Number(n))) return "—";
+      return Number(n).toFixed(2) + "%";
+    }
+
+    async function loadStats() {
+      try {
+        var res = await fetch("/api/status", { cache: "no-store" });
+        if (!res.ok) return;
+        var st = await res.json();
+        var live = document.getElementById("statusLive");
+        var liveText = document.getElementById("statusLiveText");
+        if (st.online) {
+          live.classList.remove("is-down");
+          liveText.textContent = "All Systems Operational";
+        } else {
+          live.classList.add("is-down");
+          liveText.textContent = "Degraded / Offline";
+        }
+        var servers = st.servers != null ? st.servers : st.guilds;
+        if (servers != null) setText("statServers", fmtNum(servers));
+        if (st.members != null) setText("statMembers", fmtNum(st.members));
+        if (st.latency_ms != null) setText("statLatency", Math.round(st.latency_ms) + " ms");
+        if (st.streak) setText("statStreak", st.streak);
+        if (st.uptime_24h != null) setText("up24", fmtPct(st.uptime_24h));
+        if (st.uptime_7d != null) setText("up7", fmtPct(st.uptime_7d));
+        if (st.uptime_30d != null) setText("up30", fmtPct(st.uptime_30d));
+        if (st.uptime_90d != null) setText("up90", fmtPct(st.uptime_90d));
+      } catch (e) {}
     }
 
     (async function () {
@@ -340,36 +362,7 @@
         if (dash) dash.href = "/api/me?go=login";
         if (heroAdd) heroAdd.style.display = "";
       }
-
-      // Optional live stats from existing status API (falls back to design placeholders)
-      try {
-        var st = await fetch("/api/status", { cache: "no-store" }).then(function (r) {
-          return r.ok ? r.json() : null;
-        });
-        if (st) {
-          if (st.servers != null) setText("statServers", fmtNum(st.servers));
-          else if (st.guilds != null) setText("statServers", fmtNum(st.guilds));
-          if (st.members != null) setText("statMembers", fmtNum(st.members));
-          if (st.latency_ms != null) setText("statLatency", Math.round(st.latency_ms) + " ms");
-          else if (st.latency != null) setText("statLatency", Math.round(st.latency) + " ms");
-          if (st.streak) setText("statStreak", st.streak);
-          else if (st.uptime_streak) setText("statStreak", st.uptime_streak);
-          if (st.uptime_24h != null) setText("up24", fmtPct(st.uptime_24h));
-          if (st.uptime_7d != null) setText("up7", fmtPct(st.uptime_7d));
-          if (st.uptime_30d != null) setText("up30", fmtPct(st.uptime_30d));
-          if (st.uptime_90d != null) setText("up90", fmtPct(st.uptime_90d));
-        }
-      } catch (e) {}
-
-      // Placeholders when API has no fields yet (match design mock)
-      if (document.getElementById("statServers").textContent === "—") setText("statServers", "26");
-      if (document.getElementById("statMembers").textContent === "—") setText("statMembers", "4,820");
-      if (document.getElementById("statLatency").textContent === "—") setText("statLatency", "24 ms");
-      if (document.getElementById("statStreak").textContent === "—") setText("statStreak", "14d 6h");
-      if (document.getElementById("up24").textContent === "—") setText("up24", "100.0%");
-      if (document.getElementById("up7").textContent === "—") setText("up7", "99.98%");
-      if (document.getElementById("up30").textContent === "—") setText("up30", "99.94%");
-      if (document.getElementById("up90").textContent === "—") setText("up90", "99.91%");
+      await loadStats();
     })();
   </script>
 </body>
