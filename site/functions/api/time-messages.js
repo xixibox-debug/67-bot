@@ -1,4 +1,5 @@
 import { getCookie, openSession } from "../_lib/session.js";
+import { userCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
   tursoBatch,
@@ -122,6 +123,10 @@ export async function onRequestGet(context) {
   const guildId = (url.searchParams.get("guild_id") || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
+  if (!(await userCanManageGuild(session.access_token, guildId))) {
+    return json({ error: "forbidden" }, 403);
+  }
+
   if (!tursoConfigured(env)) {
     return json({
       ok: true,
@@ -198,6 +203,10 @@ export async function onRequestPost(context) {
 
   const guildId = String(body.guild_id || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
+
+  if (!(await userCanManageGuild(session.access_token, guildId))) {
+    return json({ error: "forbidden" }, 403);
+  }
 
   if (!tursoConfigured(env)) {
     return json(

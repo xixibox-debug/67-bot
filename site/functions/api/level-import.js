@@ -1,4 +1,5 @@
 import { getCookie, openSession } from "../_lib/session.js";
+import { userCanManageGuild } from "../_lib/guild-auth.js";
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -187,6 +188,9 @@ export async function onRequestPost(context) {
   }
 
   const guildFromUrl = extractGuildIdFromUrl(url);
+  if (guildFromUrl && !(await userCanManageGuild(session.access_token, guildFromUrl))) {
+    return json({ error: "forbidden" }, 403);
+  }
   const candidates = [url];
   if (host.includes("mee6.xyz") && guildFromUrl) {
     candidates.unshift(

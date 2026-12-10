@@ -1,28 +1,11 @@
 import { getCookie, openSession } from "../_lib/session.js";
-
-const MANAGE_GUILD = 0x20n;
-const ADMIN = 0x8n;
+import { userCanManageGuild } from "../_lib/guild-auth.js";
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
-}
-
-async function userCanManageGuild(accessToken, guildId) {
-  const res = await fetch("https://discord.com/api/users/@me/guilds", {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!res.ok) return false;
-  const guilds = await res.json();
-  const g = (Array.isArray(guilds) ? guilds : []).find(
-    (x) => String(x.id) === String(guildId)
-  );
-  if (!g) return false;
-  if (g.owner) return true;
-  const perms = BigInt(g.permissions || "0");
-  return (perms & ADMIN) === ADMIN || (perms & MANAGE_GUILD) === MANAGE_GUILD;
 }
 
 /** GET /api/guild-resources?guild_id=&users=123,456 → channels + roles + emojis + resolved users (bot token) */

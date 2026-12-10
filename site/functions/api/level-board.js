@@ -1,4 +1,5 @@
 import { getCookie, openSession } from "../_lib/session.js";
+import { userCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
   tursoExecute,
@@ -154,6 +155,9 @@ export async function onRequestGet(context) {
   if (!session) return json({ error: "unauthorized" }, 401);
   const guildId = (new URL(request.url).searchParams.get("guild_id") || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
+  if (!(await userCanManageGuild(session.access_token, guildId))) {
+    return json({ error: "forbidden" }, 403);
+  }
   if (!tursoConfigured(env)) return json({ ok: true, guild_id: guildId, entries: [], warning: "turso_not_configured" });
   try {
     await ensureLevelsTable(env);
@@ -189,6 +193,9 @@ export async function onRequestPost(context) {
   }
   const guildId = String(body.guild_id || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
+  if (!(await userCanManageGuild(session.access_token, guildId))) {
+    return json({ error: "forbidden" }, 403);
+  }
   const mode = body.mode === "merge" ? "merge" : "replace";
   let entries = null;
   let meta = {};

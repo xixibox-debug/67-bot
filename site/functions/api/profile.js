@@ -1,4 +1,5 @@
 import { getCookie, openSession } from "../_lib/session.js";
+import { userCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
   tursoExecute,
@@ -278,6 +279,13 @@ export async function onRequestGet(context) {
       });
     }
 
+    if (guildId && !(await userCanManageGuild(session.access_token, guildId))) {
+      return new Response(JSON.stringify({ error: "forbidden" }), {
+        status: 403,
+        headers: { "content-type": "application/json" },
+      });
+    }
+
     const emptyPayload = {
       ok: true,
       guild_id: guildId || null,
@@ -509,6 +517,13 @@ export async function onRequestPost(context) {
     if (!guildId) {
       return new Response(JSON.stringify({ error: "missing_guild_id" }), {
         status: 400,
+        headers: { "content-type": "application/json" },
+      });
+    }
+
+    if (!(await userCanManageGuild(session.access_token, guildId))) {
+      return new Response(JSON.stringify({ error: "forbidden" }), {
+        status: 403,
         headers: { "content-type": "application/json" },
       });
     }
