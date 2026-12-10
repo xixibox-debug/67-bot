@@ -9190,6 +9190,43 @@ class ManualMsgModal(ui.Modal, title="Send a message with 67 Bot"):
                 )
 
 
+def build_welcome_goodbye_view(
+    title: str,
+    description: str,
+    accent_colour,
+    thumbnail_url: str | None = None,
+    trailing_text: str | None = None,
+) -> ui.LayoutView:
+    """Welcome/Goodbye 暫時版 Components V2：Container 卡片 + 尾端 TextDisplay。"""
+    title = title or ""
+    description = description or ""
+    children = []
+    if thumbnail_url:
+        title_text = f"**{title}**" if title.strip() else "_ _"
+        children.append(
+            ui.Section(
+                ui.TextDisplay(title_text),
+                accessory=ui.Thumbnail(thumbnail_url),
+            )
+        )
+    elif title.strip():
+        children.append(ui.TextDisplay(f"**{title}**"))
+    children.append(ui.TextDisplay(description if description.strip() else "_ _"))
+
+    # Embed color=0 代表不顯示色條；Container 傳 0 會變成黑色色條，故轉成 None。
+    if isinstance(accent_colour, discord.Colour):
+        accent_colour = accent_colour.value or None
+    elif accent_colour == 0:
+        accent_colour = None
+
+    view = ui.LayoutView()
+    view.add_item(ui.Container(*children, accent_colour=accent_colour))
+    view.add_item(
+        ui.TextDisplay(trailing_text if trailing_text and trailing_text.strip() else "_ _")
+    )
+    return view
+
+
 # 🛠️ 修正點：縮短 Label 長度至 45 字元內，防範 Discord API 噴出 400 錯誤（對應圖 5）
 class WelcomeGoodbyeModal(ui.Modal, title="Set Welcome Message"):
     def __init__(self, cid: str = None, w_t: str = None, w_d: str = None, g_t: str = None, g_d: str = None):
@@ -9225,10 +9262,17 @@ class WelcomeGoodbyeModal(ui.Modal, title="Set Welcome Message"):
         schedule_welcome_push(interaction.guild_id)
         w_t = parse_placeholders(self.w_title.value, interaction.user, interaction.guild)
         w_d = parse_placeholders(self.w_desc.value, interaction.user, interaction.guild)
-        embed = discord.Embed(title=w_t, description=w_d, color=interaction.user.color)
-        embed.set_thumbnail(url=interaction.user.display_avatar.url)
-        embed.set_footer(text=f"{interaction.guild.name}｜67")
-        await interaction.response.send_message(content="✅ **Embed Text Content Saved!** Preview:", embed=embed, ephemeral=True)
+        view = build_welcome_goodbye_view(
+            w_t,
+            w_d,
+            interaction.user.color,
+            thumbnail_url=interaction.user.display_avatar.url,
+            trailing_text=(
+                "✅ **Embed Text Content Saved!** Preview:\n"
+                f"-# {interaction.guild.name}｜67"
+            ),
+        )
+        await interaction.response.send_message(view=view, ephemeral=True)
 
 class WelcomeConfigView(ui.View):
     def __init__(self, guild_id: int = None):
@@ -16002,10 +16046,14 @@ async def on_member_join(member: discord.Member):
                     embed_color = discord.Color.from_rgb(rgb[0], rgb[1], rgb[2])
                 except: pass
                 
-                embed = discord.Embed(title=title, description=desc, color=embed_color)
-                embed.set_thumbnail(url=member.display_avatar.url)
-                embed.set_footer(text=f"{guild.name}｜67")
-                await channel.send(content=member.mention, embed=embed)
+                view = build_welcome_goodbye_view(
+                    title,
+                    desc,
+                    embed_color,
+                    thumbnail_url=member.display_avatar.url,
+                    trailing_text=f"{member.mention}\n-# {guild.name}｜67",
+                )
+                await channel.send(view=view)
 
         # 🎯 Give role when join：不管有沒有設定歡迎頻道，只要有設定身分組就發放
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
@@ -16038,10 +16086,14 @@ async def send_goodbye_message(member: discord.Member, guild: discord.Guild):
                 title = parse_placeholders(row[1] or "Goodbye!", member, guild)
                 desc = parse_placeholders(row[2], member, guild)
                 embed_color = discord.Color(0xe74c3c)
-                embed = discord.Embed(title=title, description=desc, color=embed_color)
-                embed.set_thumbnail(url=member.display_avatar.url)
-                embed.set_footer(text=f"{guild.name}｜67")
-                await channel.send(embed=embed)
+                view = build_welcome_goodbye_view(
+                    title,
+                    desc,
+                    embed_color,
+                    thumbnail_url=member.display_avatar.url,
+                    trailing_text=f"-# {guild.name}｜67",
+                )
+                await channel.send(view=view)
     except Exception as e: logger.error(f"[send_goodbye_message 崩潰]: {e}")
 
 
