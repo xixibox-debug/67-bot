@@ -11465,19 +11465,21 @@ async def mute(
     # ⚡ 先 defer 搶下 3 秒回應窗：user.timeout() 是 Discord API 呼叫，慢了會讓
     # interaction token 失效（10062 Unknown interaction），成功訊息永遠送不出去。
     await interaction.response.defer()
+    # 📜 Log：先記錄開單人，再呼叫 timeout（on_member_update 發 Mute 卡時標 Responsible Moderator）。
+    # 順序很重要：timeout 觸發的 member-update 事件在另一個 task 派發，可能比本 coroutine
+    # 在 REST 回來後恢復執行更早查 _log_mute_ctx；寫在 timeout 之後會 race 漏失（Mod 變 Unknown）。
+    # 注意：參數 time 是字串、遮蔽了 time 模組，deadline 改用 asyncio loop time（同 monotonic 時鐘）
+    try:
+        _log_mute_ctx[(interaction.guild_id, user.id)] = (
+            interaction.user.id,
+            asyncio.get_running_loop().time() + 20,
+            time,
+            reason_show,
+        )
+    except Exception as e:
+        logger.warning(f"[log] mute ctx store failed: {e}")
     try:
         await user.timeout(delta, reason=reason)
-        # 📜 Log：記錄開單人（on_member_update 發 Mute 卡時標 Responsible Moderator）
-        # 注意：參數 time 是字串、遮蔽了 time 模組，deadline 改用 asyncio loop time（同 monotonic 時鐘）
-        try:
-            _log_mute_ctx[(interaction.guild_id, user.id)] = (
-                interaction.user.id,
-                asyncio.get_running_loop().time() + 20,
-                time,
-                reason_show,
-            )
-        except Exception:
-            pass
         view = ui.LayoutView()
         if zh:
             view.add_item(
@@ -11511,12 +11513,14 @@ async def mute(
             )
         await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
     except discord.Forbidden:
+        _log_mute_ctx.pop((interaction.guild_id, user.id), None)  # timeout 沒成功 → 回收預寫的 ctx
         await interaction.followup.send(
             view=_mod_err_view(zh, "bot_perm"),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
         )
     except Exception as e:
+        _log_mute_ctx.pop((interaction.guild_id, user.id), None)  # timeout 沒成功 → 回收預寫的 ctx
         await interaction.followup.send(
             view=_mod_err_view(zh, "sys", error=str(e)),
             ephemeral=True,
@@ -16383,6 +16387,51 @@ async def on_raw_message_edit(payload):
         logger.warning(f"[log] on_raw_message_edit: {e}")
 
 
+async def _log_audit_timeout_actor(guild, member_id: int):
+    """📜 _log_mute_ctx 漏失時的備援：查 audit log 找剛剛對該成員套用 timeout 的人。
+
+    回傳 (mod_txt, reason)；找不到 / 無 View Audit Log 權限 → (None, None)，安靜降級。
+    只在 ctx miss 時呼叫（命中 ctx 的快路徑不打 API），每次最多掃兩輪、每輪 8 筆；
+    第一輪沒找到先等 1.5 秒再試（audit log 可能稍晚才可見）。
+    也能標出用 Discord 原生 UI 套用 timeout 的管理員。"""
+    for attempt in range(2):
+        try:
+            now = discord.utils.utcnow()
+            async for entry in guild.audit_logs(
+                limit=8, action=discord.AuditLogAction.member_update
+            ):
+                target = getattr(entry, "target", None)
+                if target is None or getattr(target, "id", None) != member_id:
+                    continue
+                age = (now - entry.created_at).total_seconds()
+                if age < -5 or age > 30:
+                    continue
+                # 確認這筆是「套上 timeout」而非其他 member_update：
+                # changes.after 的 timed_out_until（discord.py 把 communication_disabled_until 對到這欄）
+                after_ch = getattr(getattr(entry, "changes", None), "after", None)
+                until = getattr(after_ch, "timed_out_until", None)
+                if until is None:
+                    until = getattr(after_ch, "communication_disabled_until", None)
+                if until is None and after_ch is not None and (
+                    hasattr(after_ch, "timed_out_until")
+                    or hasattr(after_ch, "communication_disabled_until")
+                ):
+                    continue  # 欄位存在但值是 None → 是解除 timeout 或其他變更，不是套用
+                user = getattr(entry, "user", None)
+                if user is None:
+                    continue
+                return f"<@{user.id}>", (entry.reason or "—")
+        except discord.Forbidden:
+            logger.debug("[log] audit fallback: missing View Audit Log permission")
+            return None, None
+        except Exception as e:
+            logger.debug(f"[log] audit fallback failed: {e}")
+            return None, None
+        if attempt == 0:
+            await asyncio.sleep(1.5)  # audit log 可能稍晚才可見，重試一次
+    return None, None
+
+
 @bot.event
 async def on_member_update(before: discord.Member, after: discord.Member):
     """📜 Log rules：Mute / Unmute（timeout 狀態變化；/mute 的人單由 _log_mute_ctx 標注）"""
@@ -16408,6 +16457,12 @@ async def on_member_update(before: discord.Member, after: discord.Member):
                 mod_txt = "Unknown"
                 time_str = _mute_duration_human(a_until, now_dt)
                 reason = "—"
+                # 備援：ctx 漏失（race 或用 Discord 原生 UI 禁言）→ 查 audit log 補開單人
+                fb_mod, fb_reason = await _log_audit_timeout_actor(after.guild, after.id)
+                if fb_mod:
+                    mod_txt = fb_mod
+                    if fb_reason:
+                        reason = fb_reason
 
             def build():
                 return _log_view_mute(safe, time_str, reason, mod_txt)
