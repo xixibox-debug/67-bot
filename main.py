@@ -503,12 +503,17 @@ def _push_settings_guild(table, cols, pk, gid) -> None:
             else:
                 turso_execute(f"INSERT OR REPLACE INTO {table} ({col_list}) VALUES ({placeholders})", r)
         # 2) Turso 有、本地沒有 → 逐列刪掉（官網端已刪掉的規則）
-        for key in remote_map:
-            if key not in local_map:
-                turso_execute(
-                    f"DELETE FROM {table} WHERE " + " AND ".join(f"{c} = ?" for c in pk),
-                    list(key),
-                )
+        #    例外：feature_toggles 只 upsert 不刪除。開關列只會被 set_feature_enabled /
+        #    官網 writeFeatureToggle 以 enabled 0/1 upsert、從不真的刪列；本地缺某列通常只是
+        #    官網剛存、bot 還沒 pull 到（競態），刪掉會直接抹掉官網開關（例：feature='log'），
+        #    與 guild_bot_profile 被整表同步蓋掉是同一型事故，故此表跳過刪除步驟。
+        if table != "feature_toggles":
+            for key in remote_map:
+                if key not in local_map:
+                    turso_execute(
+                        f"DELETE FROM {table} WHERE " + " AND ".join(f"{c} = ?" for c in pk),
+                        list(key),
+                    )
     except Exception as e:
         logger.warning(f"[Turso] push_settings {table} guild {gid} failed: {e}")
     finally:
@@ -1975,7 +1980,9 @@ _autoreplyr_meta_primed = None
 _coinpay_meta_primed = None
 _logrules_meta_primed = None
 
-_FASTPULL_SCOPES = ("auto_mute", "auto_reaction", "auto_reply_rules", "coin_payments", "log_rules")
+# 注意順序：log_rules 必須排在 coin_payments 之前 — log_rule_extra 付款處理要先看到
+# rule 已 pull 進本地，否則會把「尚未同步」誤判成「rule 已刪除」而取消付款單。
+_FASTPULL_SCOPES = ("auto_mute", "auto_reaction", "auto_reply_rules", "log_rules", "coin_payments")
 _FASTPULL_ONLY = {
     "auto_mute": ("mutes", "feature_toggles"),
     "auto_reaction": ("auto_reactions",),
@@ -2046,9 +2053,16 @@ def check_dashboard_fast_changes() -> None:
             try:
                 ok_rules = _pull_log_rules_from_turso()
                 ok_ft = pull_settings_from_turso(only_tables=("feature_toggles",))
-                if ok_rules or ok_ft:
+                if ok_rules and ok_ft:
                     logger.info("[Turso] log_rules dashboard change → pull (+ feature_toggles)")
                     states[scope] = cur
+                else:
+                    # 只成功一半不要標 primed：下一輪 fastpull（3 秒後）會自動重試。
+                    # 舊寫法用 or 標記已同步 → rules 到了但 feature_toggles 拉失敗（如 pull lock
+                    # 被佔用）就永遠不再重拉，大開關停在舊值、Log 全被 is_feature_enabled 擋下。
+                    logger.warning(
+                        f"[Turso] log_rules pull partial (rules={ok_rules}, feature_toggles={ok_ft}) → retry next round"
+                    )
             except Exception as e:
                 logger.warning(f"[Turso] log_rules pull: {e}")
             continue
@@ -2501,22 +2515,33 @@ def _process_log_rule_payment(pid, gid: str, note: str) -> None:
         rule_id = int(str(note or "").strip() or 0)
     except Exception:
         rule_id = 0
-    rule = None
-    conn = None
-    try:
-        conn = db_connect()
-        cur = conn.cursor()
-        cur.execute("SELECT id, guild_id, paid_until FROM log_rules WHERE id = ?", (rule_id,))
-        rule = cur.fetchone()
-    except Exception as e:
-        logger.warning(f"[Paid] log_rule lookup {rule_id}: {e}")
-        rule = None
-    finally:
+    def _lookup():
+        conn = None
         try:
-            if conn is not None:
-                conn.close()
+            conn = db_connect()
+            cur = conn.cursor()
+            cur.execute("SELECT id, guild_id, paid_until FROM log_rules WHERE id = ?", (rule_id,))
+            return cur.fetchone()
+        except Exception as e:
+            logger.warning(f"[Paid] log_rule lookup {rule_id}: {e}")
+            return None
+        finally:
+            try:
+                if conn is not None:
+                    conn.close()
+            except Exception:
+                pass
+
+    rule = _lookup()
+    if rule is None:
+        # rule 可能只是還沒 pull 進本地（付款處理比 log_rules pull 先跑、或 pull 還在路上）
+        # → 先強制拉一次再查一次；仍然查不到才當作已被刪除而作廢付款單，
+        # 避免把「尚未同步」誤判成「rule 已刪除」。
+        try:
+            _pull_log_rules_from_turso()
         except Exception:
             pass
+        rule = _lookup()
     now = int(time.time())
     if rule is None or str(rule[1]) != str(gid):
         # rule 已被刪除（官網取消）→ 付款單作廢
@@ -2704,15 +2729,24 @@ def _log_rules_for(gid, kind: str):
 
 async def _dispatch_log(guild: discord.Guild, kind: str, build_view, log_tag: str) -> None:
     if not is_feature_enabled(guild.id, "log"):
+        logger.debug(f"[log] {log_tag} skipped guild={guild.id}: feature 'log' disabled")
         return
     rules = _log_rules_for(guild.id, kind)
     if not rules:
+        logger.debug(f"[log] {log_tag} skipped guild={guild.id}: no matching rule for kind={kind}")
         return
     for _rid, ch_id in rules:
         ch = None
         if str(ch_id).isdigit():
             ch = guild.get_channel(int(ch_id))
+            if ch is None:
+                # 快取沒有 → fetch fallback（比照 welcome / auto_ban 的寫法），不要靜默跳過
+                try:
+                    ch = await guild.fetch_channel(int(ch_id))
+                except Exception:
+                    ch = None
         if ch is None or not isinstance(ch, (discord.TextChannel, discord.Thread)):
+            logger.warning(f"[log] {log_tag} channel not found guild={guild.id} channel={ch_id}")
             continue
         try:
             await ch.send(view=build_view(), allowed_mentions=discord.AllowedMentions.none())

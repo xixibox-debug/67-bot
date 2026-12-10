@@ -197,7 +197,6 @@ export async function onRequestPost(context) {
 
     if (action === "save") {
       const en = body.enabled === true || body.enabled === 1 || body.enabled === "1" ? 1 : 0;
-      await writeFeatureToggle(env, gid, LOG_FEATURE, en);
 
       const incoming = Array.isArray(body.rules) ? body.rules : [];
       const existing = await readRules(env, gid);
@@ -210,6 +209,20 @@ export async function onRequestPost(context) {
           message: "Cannot verify guild channels (bot token missing or Discord fetch failed)",
         }, 500);
       }
+
+      // 先全體驗證、再寫入：任一條 rule 的 channel 不合法就整批拒絕（400），
+      // 此時尚未寫入任何資料。舊寫法先寫開關、再在迴圈中途 return 400，
+      // 先前已寫入的 toggle/rules 又沒走到 touchSyncMeta → bot 永遠不會同步到。
+      for (const raw of incoming) {
+        const kinds = normalizeKinds(raw.kinds);
+        if (!kinds.length) continue;
+        const channel_id = String(raw.channel_id || "").trim();
+        if (!/^\d{5,20}$/.test(channel_id) || !channels.includes(channel_id)) {
+          return json({ error: "invalid_channel", message: "Invalid channel: " + channel_id }, 400);
+        }
+      }
+
+      await writeFeatureToggle(env, gid, LOG_FEATURE, en);
 
       let payment_status = "ok";
       let rank = 0;
