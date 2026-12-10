@@ -3798,14 +3798,16 @@ def render_table_png(
 
 
 def _fmt_thought_secs(sec) -> str:
-    """思考時長 → '-# **Thought for Xs**'；不到 1 秒或無資料回空字串（不顯示）。"""
+    """思考時長 → '-# **Thought for Xs**'；不到 1 秒或無資料回空字串（不顯示）。
+    顯示秒數一律量化為 5 的倍數（最小 5）。"""
     try:
         sec = float(sec)
     except (TypeError, ValueError):
         return ""
     if sec < 1:
         return ""
-    m, s = divmod(int(sec), 60)
+    total = max(5, (int(sec) // 5) * 5)
+    m, s = divmod(total, 60)
     dur = f"{m}m {s}s" if m else f"{s}s"
     return f"-# **Thought for {dur}**"
 
@@ -4580,12 +4582,12 @@ AI_LOADING_EMOJI = {
 AI_PROGRESS_LABEL = {
     "connecting": "Connecting to model",
     "thinking": "Thinking",
-    "writing": "Writing",
+    "writing": "Generating",
 }
 
 def _fmt_elapsed(sec: float) -> str:
-    """秒數 → 1m50s / 45s 格式。"""
-    s = max(0, int(sec))
+    """秒數 → 1m50s / 45s 格式。顯示值一律量化為 5 的倍數（最小 5）。"""
+    s = max(5, (max(0, int(sec)) // 5) * 5)
     m, s = divmod(s, 60)
     return f"{m}m{s}s" if m else f"{s}s"
 
@@ -17517,7 +17519,8 @@ async def on_message(message: discord.Message):
                                 pass
                             progress_msg = None
                         sent = await message.reply(
-                            view=view, allowed_mentions=SAFE_MENTIONS
+                            view=view, allowed_mentions=SAFE_MENTIONS,
+                            mention_author=False,
                         )
                         _cache_bot_message(sent, ai_reply, source="ai")
                         if followup_labels:
@@ -17553,6 +17556,7 @@ async def on_message(message: discord.Message):
                             content=ai_reply,
                             embeds=tool_embeds[:10],
                             allowed_mentions=SAFE_MENTIONS,
+                            mention_author=False,
                         )
                         _cache_bot_message(sent, ai_reply, source="ai")
                         if followup_labels:
@@ -17593,6 +17597,7 @@ async def on_message(message: discord.Message):
                         send_kw = {
                             "view": view,
                             "allowed_mentions": SAFE_MENTIONS,
+                            "mention_author": False,
                         }
                         if table_files:
                             send_kw["files"] = table_files
