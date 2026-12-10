@@ -7896,7 +7896,13 @@ class SixSevenBot(commands.Bot):
             async with aiohttp.ClientSession() as session:
                 async with session.post(
                     url,
-                    json={"secret": secret, "guilds": len(self.guilds)},
+                    json={
+                        "secret": secret,
+                        "guilds": len(self.guilds),
+                        # discord.py: bot.latency 是秒 → 轉 ms（跟 /ping 的 WebSocket 同一套）
+                        "latency_ms": int(round(max(0.0, float(self.latency or 0)) * 1000)),
+                        "ws_latency_ms": int(round(max(0.0, float(self.latency or 0)) * 1000)),
+                    },
                     timeout=aiohttp.ClientTimeout(total=10),
                 ) as resp:
                     if resp.status >= 400:
