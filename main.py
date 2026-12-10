@@ -11210,6 +11210,9 @@ async def unmute(
 ):
     zh = _is_zh_locale(interaction)
     reason_show = _mute_reason_display(reason, zh)
+    # ⚡ 先 defer 搶下 3 秒回應窗：user.timeout() 是 Discord API 呼叫，慢了會讓
+    # interaction token 失效（10062 Unknown interaction），成功訊息永遠送不出去。
+    await interaction.response.defer()
     try:
         await user.timeout(None, reason=reason)
         view = ui.LayoutView()
@@ -11243,15 +11246,15 @@ async def unmute(
                     accent_colour=0x00CB6A,
                 ),
             )
-        await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
+        await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
     except discord.Forbidden:
-        await interaction.response.send_message(
+        await interaction.followup.send(
             view=_mod_err_view(zh, "bot_perm"),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
         )
     except Exception as e:
-        await interaction.response.send_message(
+        await interaction.followup.send(
             view=_mod_err_view(zh, "sys", error=str(e)),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
@@ -11265,11 +11268,15 @@ async def unmute_error(interaction: discord.Interaction, error: app_commands.App
         view = _mod_err_view(zh, "user_perm")
     else:
         view = _mod_err_view(zh, "sys", error=str(error))
-    if interaction.response.is_done():
-        await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
-    else:
-        await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
-        
+    # interaction 可能已失效（10062）→ 送不出去就只記 log，不要再往上炸
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+        else:
+            await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    except Exception as e:
+        logger.warning(f"[unmute] error handler could not respond: {e} (original: {error})")
+
 KICK_THUMB = "https://cdn.discordapp.com/attachments/1522938944042565716/1553433649607614464/warn_yellow_1.png"
 
 @bot.tree.command(
@@ -11319,6 +11326,9 @@ async def kick(
         )
 
     reason_show = _mute_reason_display(reason, zh)
+    # ⚡ 先 defer 搶下 3 秒回應窗：user.kick() 是 Discord API 呼叫，慢了會讓
+    # interaction token 失效（10062 Unknown interaction），成功訊息永遠送不出去。
+    await interaction.response.defer()
     try:
         await user.kick(reason=reason)
         await send_goodbye_message(user, interaction.guild)
@@ -11354,15 +11364,15 @@ async def kick(
                     accent_colour=0xCBB100,
                 ),
             )
-        await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
+        await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
     except discord.Forbidden:
-        await interaction.response.send_message(
+        await interaction.followup.send(
             view=_mod_err_view(zh, "kick_bot_perm"),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
         )
     except Exception as e:
-        await interaction.response.send_message(
+        await interaction.followup.send(
             view=_mod_err_view(zh, "sys", error=str(e)),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
@@ -11377,10 +11387,14 @@ async def kick_error(interaction: discord.Interaction, error: app_commands.AppCo
         if isinstance(error, app_commands.MissingPermissions)
         else _mod_err_view(zh, "sys", error=str(error))
     )
-    if interaction.response.is_done():
-        await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
-    else:
-        await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    # interaction 可能已失效（10062）→ 送不出去就只記 log，不要再往上炸
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+        else:
+            await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    except Exception as e:
+        logger.warning(f"[kick] error handler could not respond: {e} (original: {error})")
 
 BAN_THUMB = "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893658173510/warn_yellow.png"
 UNBAN_THUMB = "https://cdn.discordapp.com/attachments/1522938944042565716/1553431893985198190/unmute_green_1.png"
@@ -11425,9 +11439,13 @@ async def ban(
     preserve_messages: bool = False,
 ):
     zh = _is_zh_locale(interaction)
+    # ⚡ 先 defer 搶下 3 秒回應窗：resolve_ban_target 對非成員會 await bot.fetch_user()、
+    # 後面還有 guild.ban()，都是 Discord API 呼叫，慢了會讓 interaction token 失效
+    # （10062 Unknown interaction），連前置檢查的錯誤訊息都送不出去。
+    await interaction.response.defer()
     target, is_member = await resolve_ban_target(interaction, user)
     if target is None:
-        return await interaction.response.send_message(
+        return await interaction.followup.send(
             view=_mod_err_view(
                 zh,
                 "sys",
@@ -11440,13 +11458,13 @@ async def ban(
         )
 
     if target.id == interaction.guild.owner_id:
-        return await interaction.response.send_message(
+        return await interaction.followup.send(
             view=_mod_err_view(zh, "sys", error="Cannot ban the server owner"),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
         )
     if target.id == bot.user.id:
-        return await interaction.response.send_message(
+        return await interaction.followup.send(
             view=_mod_err_view(zh, "sys", error="Cannot ban myself"),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
@@ -11455,7 +11473,7 @@ async def ban(
     safe = target
     ban_delta, ban_err = parse_ban_duration(time)
     if ban_err:
-        return await interaction.response.send_message(
+        return await interaction.followup.send(
             view=_mod_err_view(zh, "sys", error=ban_err),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
@@ -11465,7 +11483,7 @@ async def ban(
     if is_member:
         bot_member = interaction.guild.me
         if target.top_role >= bot_member.top_role:
-            return await interaction.response.send_message(
+            return await interaction.followup.send(
                 view=_mod_err_view(zh, "ban_bot_perm"),
                 ephemeral=True,
                 allowed_mentions=SAFE_MENTIONS,
@@ -11536,15 +11554,15 @@ async def ban(
                     accent_colour=0xCBB100,
                 ),
             )
-        await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
+        await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
     except discord.Forbidden:
-        await interaction.response.send_message(
+        await interaction.followup.send(
             view=_mod_err_view(zh, "ban_bot_perm"),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
         )
     except Exception as e:
-        await interaction.response.send_message(
+        await interaction.followup.send(
             view=_mod_err_view(zh, "sys", error=str(e)),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
@@ -11559,10 +11577,14 @@ async def ban_error(interaction: discord.Interaction, error: app_commands.AppCom
         if isinstance(error, app_commands.MissingPermissions)
         else _mod_err_view(zh, "sys", error=str(error))
     )
-    if interaction.response.is_done():
-        await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
-    else:
-        await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    # interaction 可能已失效（10062）→ 送不出去就只記 log，不要再往上炸
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+        else:
+            await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    except Exception as e:
+        logger.warning(f"[ban] error handler could not respond: {e} (original: {error})")
 
 
 @bot.tree.command(
