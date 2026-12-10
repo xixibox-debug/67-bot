@@ -3818,18 +3818,37 @@ def build_ai_reply_view_and_files(
     *,
     max_tables: int = 3,
     think_text: str = "",
+    followup_labels: list | None = None,
+    followup_owner_id: int | None = None,
+    think_secs=None,
 ) -> tuple:
-    """同一則 LayoutView：思考時長 → 文字 → 表圖 → 文字 → … → 浮水印。回傳 (view, files)。"""
+    """同一則 LayoutView：思考時長 → 文字 → 表圖 → 文字 → … → 浮水印。回傳 (view, files)。
+    有 followup_labels 時改用指定架構（單一 LayoutView）：
+    Thought for → 本文 → "_ _" → "Quick Follow-up" → 按鈕列 → 浮水印 Container。"""
     import io as _io
 
     segments = parse_md_segments(ai_reply)
-    view = ui.LayoutView(timeout=None)
+    has_fu = bool(followup_labels)
+    if has_fu:
+        view = AIFollowupLayoutView(followup_owner_id or 0)
+    else:
+        view = ui.LayoutView(timeout=None)
     files: list = []
     text_budget = AI_REPLY_MAX_CHARS
     table_i = 0
 
     # 🎯 回覆本文上方：思考時長小字（有才加）
-    if think_text:
+    if has_fu:
+        # 指定格式 '-# ****Thought for {seconds} seconds****'：秒數沿用 _fmt_thought_secs
+        # 的量化規則（5 的倍數、最小 5），以整數總秒數呈現；<1 秒比照舊行為不顯示。
+        try:
+            _ts = float(think_secs)
+        except (TypeError, ValueError):
+            _ts = 0.0
+        if _ts >= 1:
+            _q = max(5, (int(_ts) // 5) * 5)
+            view.add_item(ui.TextDisplay(f"-# ****Thought for {_q} seconds****"))
+    elif think_text:
         view.add_item(ui.TextDisplay(think_text))
 
     for seg in segments:
@@ -3882,7 +3901,23 @@ def build_ai_reply_view_and_files(
                     fb += "| " + " | ".join(r) + " |\n"
                 view.add_item(ui.TextDisplay(fb[:500]))
 
-    view.add_item(ui.TextDisplay("\u200b"))
+    if has_fu:
+        view.add_item(ui.TextDisplay("_ _"))
+        view.add_item(ui.TextDisplay("Quick Follow-up"))
+        _fu_row = ui.ActionRow()
+        for _i, _lab in enumerate(followup_labels[:3]):
+            _btn = AIFollowupButton(_lab, _i)
+            _btn.emoji = discord.PartialEmoji(name="go", id=1549253771576746044)
+            _btn.custom_id = "n " + "".join(
+                random.choices(
+                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+                    k=20,
+                )
+            )
+            _fu_row.add_item(_btn)
+        view.add_item(_fu_row)
+    else:
+        view.add_item(ui.TextDisplay("\u200b"))
     view.add_item(ui.Container(ui.TextDisplay(wm_text)))
     return view, files
 
@@ -6182,6 +6217,28 @@ class AIFollowupButton(ui.Button):
                 await interaction.followup.send("❌ Follow-up failed.", ephemeral=True)
             except Exception:
                 pass
+
+
+class AIFollowupLayoutView(ui.LayoutView):
+    """有追問時的 AI 回答 LayoutView：承載 owner 檢查與來源訊息 id，
+    讓併入本 view 的 AIFollowupButton 沿用既有 callback 邏輯
+    （callback 透過 self.view.source_message_id 找原回答訊息）。
+    timeout 比照 AIFollowupView 的 300 秒。"""
+
+    def __init__(self, owner_id: int):
+        super().__init__(timeout=300)
+        self.owner_id = int(owner_id)
+        self.source_message_id: int | None = None
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "❌ Only the original asker can use these.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
 
 def get_guild_ai_persona(guild_id) -> str:
     """Customize Profile 專用；未付費或未開啟則空字串。"""
@@ -17593,6 +17650,9 @@ async def on_message(message: discord.Message):
                             ai_reply or "",
                             wm_text,
                             think_text=_fmt_thought_secs(think_secs),
+                            followup_labels=followup_labels,
+                            followup_owner_id=message.author.id,
+                            think_secs=think_secs,
                         )
                         send_kw = {
                             "view": view,
@@ -17621,17 +17681,10 @@ async def on_message(message: discord.Message):
                             source="ai",
                         )
                         if followup_labels:
+                            # 追問按鈕已併入回答本體的 LayoutView（同則訊息）；
+                            # 補上來源訊息 id 供按鈕 callback 取用。
                             try:
-                                fu_view = AIFollowupView(
-                                    message.author.id,
-                                    followup_labels,
-                                    sent.id,
-                                )
-                                await sent.reply(
-                                    content="Quick follow-ups:",
-                                    view=fu_view,
-                                    allowed_mentions=SAFE_MENTIONS,
-                                )
+                                view.source_message_id = sent.id
                             except Exception as fe:
                                 logger.warning(f"followup view: {fe}")
 
