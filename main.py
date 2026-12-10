@@ -3251,7 +3251,7 @@ if os.getenv("NVIDIA_API_KEY"):
 # ---------- AI 安全與提及 ----------
 # 🎯 SAFE_MENTIONS 不設 replied_user（預設 True）：冷卻/錯誤/嗆人回覆靠它帶提及（刻意保留 ping）
 SAFE_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False)
-# 🎯 67+AI 提及規則：進度（Connecting/Thinking/Generating）與 follow-up 不提及；最終生成的正式回答要提及提問者。
+# 🎯 67+AI 提及規則：進度（Connecting/Thinking/Generating）與獨立 follow-up 按鈕訊息不提及；最終生成的正式回答與 follow-up 回答要提及提問者。
 # 兩者都明確設定 replied_user，不靠 mention_author 與 allowed_mentions 的版本相依互動；users=False 避免回答內文的 @ 提及第三方。
 AI_NO_PING_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=False)
 AI_PING_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=True)
@@ -6148,6 +6148,34 @@ async def run_ask_user_tool(
         "timeout_seconds": timeout,
     }
 
+def _mark_ai_followup_clicked(view, clicked) -> list:
+    """Owner 點擊後：全部 follow-up 按鈕 disable，被點的那顆改 primary（藍），其餘維持 secondary。
+    只改 disabled/style，label/emoji/custom_id 與版面都不動；同時涵蓋 classic View 與 LayoutView 內 ActionRow。"""
+    buttons = []
+    stack = list(getattr(view, "children", None) or [])
+    while stack:
+        item = stack.pop(0)
+        if isinstance(item, ui.Button) and hasattr(item, "follow_label"):
+            buttons.append(item)
+        stack.extend(getattr(item, "children", None) or [])
+    for btn in buttons:
+        btn.disabled = True
+        btn.style = (
+            discord.ButtonStyle.primary
+            if btn is clicked
+            else discord.ButtonStyle.secondary
+        )
+    return buttons
+
+
+async def _edit_ai_followup_clicked_message(interaction: discord.Interaction, view) -> None:
+    """把 disable/藍色狀態寫回按鈕所在訊息；失敗只 log，不擋回答生成。"""
+    try:
+        await interaction.edit_original_response(view=view)
+    except Exception as e:
+        logger.warning(f"followup button state edit: {e}")
+
+
 class AIFollowupView(ui.View):
     """AI 追問按鈕：只有原提問者能按。"""
 
@@ -6179,8 +6207,13 @@ class AIFollowupButton(ui.Button):
         self.follow_label = label
 
     async def callback(self, interaction: discord.Interaction):
-        view: AIFollowupView = self.view
+        view = self.view  # AIFollowupView（tool 分支）或 AIFollowupLayoutView（general 分支）
         await interaction.response.defer()
+        # interaction_check 已擋非 owner；走到這裡就是 owner 點擊：
+        # 三顆全 disable、被點的變藍，view.stop() 讓它 one-shot；edit 背景跑不擋生成。
+        _mark_ai_followup_clicked(view, self)
+        view.stop()
+        asyncio.create_task(_edit_ai_followup_clicked_message(interaction, view))
         try:
             # 把追問當成「回覆該則 AI」的新問題，重用現有管線最省事：
             # 在頻道發一則由 bot 觸發的說明後，直接跑 completion 並 reply。
@@ -6195,6 +6228,21 @@ class AIFollowupButton(ui.Button):
                 from_msg = await channel.fetch_message(view.source_message_id)
             except Exception:
                 pass
+
+            # follow-up 回答要 ping 點擊者：from_msg 是 bot 的原回答（回覆提問者的訊息），
+            # 透過它的 reference 找回提問者原訊息，回答直接回覆那則即可帶提及且不改可見文字。
+            question_msg = None
+            _ref = getattr(from_msg, "reference", None) if from_msg is not None else None
+            _resolved = getattr(_ref, "resolved", None)
+            if getattr(getattr(_resolved, "author", None), "id", None) == author.id:
+                question_msg = _resolved
+            elif getattr(_ref, "message_id", None):
+                try:
+                    _candidate = await channel.fetch_message(_ref.message_id)
+                    if getattr(getattr(_candidate, "author", None), "id", None) == author.id:
+                        question_msg = _candidate
+                except Exception:
+                    pass
 
             ai_messages = [
                 {
@@ -6243,13 +6291,27 @@ class AIFollowupButton(ui.Button):
                 wm_text,
                 think_text=_fmt_thought_secs(_ts_fu),
             )
-            kw = {"view": v, "allowed_mentions": AI_NO_PING_MENTIONS}
-            if files:
-                kw["files"] = files
-            if from_msg is not None:
-                sent = await from_msg.reply(mention_author=False, **kw)
+            if question_msg is not None:
+                kw = {"view": v, "allowed_mentions": AI_PING_MENTIONS}
+                if files:
+                    kw["files"] = files
+                sent = await question_msg.reply(mention_author=True, **kw)
             else:
-                sent = await channel.send(**kw)
+                # 找不到提問者原訊息（被刪等）時的 fallback：回答是 Components V2 LayoutView，
+                # 不能用 content 帶提及，改在 view 尾端加一則提及 TextDisplay（可見多一行 @提問者）。
+                v.add_item(ui.TextDisplay(f"<@{author.id}>"))
+                kw = {
+                    "view": v,
+                    "allowed_mentions": discord.AllowedMentions(
+                        users=[author], roles=False, everyone=False, replied_user=False
+                    ),
+                }
+                if files:
+                    kw["files"] = files
+                if from_msg is not None:
+                    sent = await from_msg.reply(mention_author=False, **kw)
+                else:
+                    sent = await channel.send(**kw)
             _cache_bot_message(sent, (body or ai_reply)[:AI_REPLY_MAX_CHARS], source="ai")
         except Exception as e:
             logger.warning(f"followup button: {e}")
