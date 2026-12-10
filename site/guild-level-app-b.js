@@ -138,8 +138,11 @@ if (window.ComponentEditor67) {
       placeholders: ["{user.mention}", "{user.name}", "{user.username}", "{level}", "{server.name}", "{guild.name}", "{member.count}"],
       samples: { "{server.name}": guildName, "{guild.name}": guildName },
       helpText:
-        "Placeholders work in text fields: {user.mention}, {user.name}, " +
-        "{user.username}, {level}, {server.name}, {guild.name}, {member.count}.",
+        "Click text in the preview to edit it; type { for placeholders: " +
+        "{user.mention}, {user.name}, {user.username}, {level}, " +
+        "{server.name}, {guild.name}, {member.count}. " +
+        "Images can use User avatar ({user.avatar}) and containers " +
+        "can use Avatar 顏色 for the accent color.",
       onApply: function (value) {
         levelup.message_components = value;
         updateBar();

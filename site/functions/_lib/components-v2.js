@@ -21,6 +21,13 @@ const CV2_MAX_TEXT = 4000;
 const CV2_MAX_LABEL = 80;
 const CV2_MAX_DESC = 1024;
 
+// Dynamic avatar support (keep in sync with main.py): a media url may be
+// exactly "{user.avatar}" (the bot substitutes the member's display avatar
+// URL at render time), and a Container accent_color may be the string
+// "avatar" (the bot resolves it to the avatar average color at render time).
+const CV2_AVATAR_URL_TOKEN = "{user.avatar}";
+const CV2_AVATAR_ACCENT = "avatar";
+
 const T_ACTION_ROW = 1;
 const T_BUTTON = 2;
 const T_SECTION = 9;
@@ -57,6 +64,7 @@ function mediaUrl(node) {
   if (!isObj(node.media)) return null;
   const url = node.media.url;
   if (typeof url !== "string" || !url) return null;
+  if (url === CV2_AVATAR_URL_TOKEN) return url;
   if (
     url.startsWith("https://") ||
     url.startsWith("http://") ||
@@ -134,7 +142,12 @@ class Cv2Check {
       this.any(child);
     }
     if (node.accent_color !== undefined && node.accent_color !== null) {
-      if (!isInt(node.accent_color) || node.accent_color < 0 || node.accent_color > 0xffffff)
+      if (
+        node.accent_color !== CV2_AVATAR_ACCENT &&
+        (!isInt(node.accent_color) ||
+          node.accent_color < 0 ||
+          node.accent_color > 0xffffff)
+      )
         throw new Error("accent_color must be an integer 0..16777215");
     }
     if (node.spoiler !== undefined && typeof node.spoiler !== "boolean")

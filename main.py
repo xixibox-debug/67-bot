@@ -7915,12 +7915,22 @@ def recompute_current_week_status(gid: str, uid: str, streak: int):
     )
     conn.commit(); conn.close() 
 
+def _member_avatar_url(member) -> str:
+    """member 的 display avatar URL；取不到（無 member / 屬性異常）回 ""，不 raise。"""
+    try:
+        url = member.display_avatar.url if member else ""
+    except Exception:
+        return ""
+    return url if isinstance(url, str) else ""
+
+
 def parse_placeholders(text: str, member: discord.Member, guild: discord.Guild, inviter: discord.Member = None, extra: dict = None) -> str:
     if not text: return ""
     reps = {
         "{user.mention}": member.mention if member else "",
         "{user.name}": member.name if member else "",
         "{user.username}": member.name if member else "",
+        "{user.avatar}": _member_avatar_url(member),
         "{server.name}": guild.name if guild else "",
         "{guild.name}": guild.name if guild else "",
         "{member.count}": str(guild.member_count) if guild else "0",
@@ -7956,6 +7966,13 @@ CV2_MAX_COMPONENTS = 40      # Discord 每則訊息 component 總數上限（含
 CV2_MAX_TEXT = 4000          # TextDisplay content 上限（替換 placeholder 之後）
 CV2_MAX_LABEL = 80           # 按鈕 label 上限
 CV2_MAX_DESC = 1024          # media description 上限
+# 動態頭像支援（與官網 validator 同步）：media url 可為恰好 "{user.avatar}"
+# （渲染時換成 member 的 display avatar URL，須為 https）；Container
+# accent_color 可為字串 "avatar"（渲染時換成頭像平均色，算法/ fallback
+# 與 welcome 相同，見 accent_colour_from_avatar）。
+_CV2_AVATAR_URL_TOKEN = "{user.avatar}"
+_CV2_AVATAR_ACCENT = "avatar"
+_CV2_AVATAR_ACCENT_FALLBACK = 0x54a7dd  # = accent_colour_from_avatar 的 default
 
 _CV2_T_ACTION_ROW = 1
 _CV2_T_BUTTON = 2
@@ -7979,12 +7996,18 @@ def _cv2_is_int(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-def _cv2_media_url(node) -> str | None:
+def _cv2_media_url(node, avatar_url: str | None = None) -> str | None:
     media = node.get("media")
     if not isinstance(media, dict):
         return None
     url = media.get("url")
     if not isinstance(url, str) or not url:
+        return None
+    if url == _CV2_AVATAR_URL_TOKEN:
+        # 動態頭像：替換後必須是 https（Discord CDN 即是）；取不到頭像或
+        # 結果不合法回 None，由呼叫端 raise → renderer 回 None 走 fallback。
+        if isinstance(avatar_url, str) and avatar_url.startswith("https://"):
+            return avatar_url
         return None
     if url.startswith(("https://", "http://", "attachment://")):
         return url
@@ -7994,8 +8017,12 @@ def _cv2_media_url(node) -> str | None:
 class _Cv2Builder:
     """把 raw component dict 樹組成 discord.py 物件；不合法就 raise ValueError。"""
 
-    def __init__(self, sub):
+    def __init__(self, sub, avatar_url=None, avatar_accent=None):
         self._sub = sub  # text -> 已做 placeholder 替換的 text
+        self._avatar_url = avatar_url  # "{user.avatar}" media url 的替換值
+        # accent_color="avatar" 的解析值（send_announce 先 await 算好傳入；
+        # None / 不合法時用 welcome fallback 色，不讓整個渲染失敗）
+        self._avatar_accent = avatar_accent
         self.count = 0
 
     def _take(self, node) -> dict:
@@ -8073,9 +8100,15 @@ class _Cv2Builder:
         kwargs = {}
         accent = node.get("accent_color")
         if accent is not None:
-            if not _cv2_is_int(accent) or not (0 <= accent <= 0xFFFFFF):
+            if accent == _CV2_AVATAR_ACCENT:
+                resolved = self._avatar_accent
+                if not _cv2_is_int(resolved) or not (0 <= resolved <= 0xFFFFFF):
+                    resolved = _CV2_AVATAR_ACCENT_FALLBACK
+                kwargs["accent_color"] = resolved
+            elif not _cv2_is_int(accent) or not (0 <= accent <= 0xFFFFFF):
                 raise ValueError("accent_color invalid")
-            kwargs["accent_color"] = accent
+            else:
+                kwargs["accent_color"] = accent
         spoiler = node.get("spoiler", False)
         if not isinstance(spoiler, bool):
             raise ValueError("container spoiler is not a bool")
@@ -8105,7 +8138,7 @@ class _Cv2Builder:
 
     def _thumbnail(self, node):
         node = self._take(node)
-        url = _cv2_media_url(node)
+        url = _cv2_media_url(node, self._avatar_url)
         if url is None:
             raise ValueError("thumbnail media url invalid")
         spoiler = node.get("spoiler", False)
@@ -8121,7 +8154,7 @@ class _Cv2Builder:
         for it in items:
             if not isinstance(it, dict):
                 raise ValueError("gallery item is not an object")
-            url = _cv2_media_url(it)
+            url = _cv2_media_url(it, self._avatar_url)
             if url is None:
                 raise ValueError("gallery item media url invalid")
             spoiler = it.get("spoiler", False)
@@ -8196,6 +8229,7 @@ def build_custom_announce_view(
     guild: discord.Guild,
     *,
     extra: dict | None = None,
+    avatar_accent: int | None = None,
 ) -> ui.LayoutView | None:
     """
     把存的 Components V2 JSON 定義組成 LayoutView（placeholder 在這裡替換一次）。
@@ -8219,7 +8253,11 @@ def build_custom_announce_view(
         return parse_placeholders(text, member, guild, extra=extra)
 
     try:
-        builder = _Cv2Builder(_sub)
+        builder = _Cv2Builder(
+            _sub,
+            avatar_url=_member_avatar_url(member) or None,
+            avatar_accent=avatar_accent,
+        )
         view = ui.LayoutView(timeout=None)
         for node in data:
             if not isinstance(node, dict) or node.get("type") not in _CV2_TOP_TYPES:
@@ -8338,6 +8376,26 @@ def edited_simple_announce_definition(
     return json.dumps([node], ensure_ascii=False)
 
 
+def _cv2_uses_avatar_accent(components_json) -> bool:
+    """定義裡是否有 Container accent_color="avatar"（決定要不要先算頭像色）。"""
+    data = _parse_announce_definition(components_json)
+    if data is None:
+        return False
+    stack = list(data)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if (
+                node.get("type") == _CV2_T_CONTAINER
+                and node.get("accent_color") == _CV2_AVATAR_ACCENT
+            ):
+                return True
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return False
+
+
 async def send_announce(
     target: discord.abc.Messageable,
     *,
@@ -8366,8 +8424,23 @@ async def send_announce(
     candidates = [effective_definition]
     if effective_definition != default_definition:
         candidates.append(default_definition)
+    # accent_color="avatar" 需要非同步下載頭像算平均色（welcome 同一套
+    # accent_colour_from_avatar，含 fallback 0x54a7dd）；先在這裡算好再
+    # 傳給同步 renderer。算色失敗只退 fallback 色，不讓整個公告失敗。
+    avatar_accent = None
+    if member is not None and any(
+        _cv2_uses_avatar_accent(d) for d in candidates
+    ):
+        try:
+            avatar_accent = await accent_colour_from_avatar(member)
+        except Exception:
+            avatar_accent = None
+        if not _cv2_is_int(avatar_accent) or not (0 <= avatar_accent <= 0xFFFFFF):
+            avatar_accent = None
     for definition in candidates:
-        view = build_custom_announce_view(definition, member, guild, extra=extra)
+        view = build_custom_announce_view(
+            definition, member, guild, extra=extra, avatar_accent=avatar_accent
+        )
         if view is None:
             logger.warning("[announce-cv2] definition unrenderable, trying fallback")
             continue
