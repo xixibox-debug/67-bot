@@ -2735,6 +2735,9 @@ async def _dispatch_log(guild: discord.Guild, kind: str, build_view, log_tag: st
     if not rules:
         logger.debug(f"[log] {log_tag} skipped guild={guild.id}: no matching rule for kind={kind}")
         return
+    if kind in ("delete", "edit") and not _log_rate_allow(guild.id):
+        logger.debug(f"[log] {log_tag} rate-limited guild={guild.id} kind={kind}")
+        return
     for _rid, ch_id in rules:
         ch = None
         if str(ch_id).isdigit():
@@ -2948,6 +2951,75 @@ def _log_msgcache_prune_maybe() -> None:
         return
     _log_msgcache_last_prune = now
     _log_msgcache_prune()
+
+
+# ---- Bot 主動刪訊息的 Log 抑制登記 ----
+# delete 事件看不出「是誰刪的」：bot 自己刪使用者訊息前（counting 清理、auto-ban、
+# /clear 等）先 mark，事件 handler 命中就跳過 log。只存 message_id + 到期時間，
+# TTL 60 秒、上限 1000 筆，RAM 可忽略。
+_LOG_SUPPRESS_TTL_SEC = 60.0
+_LOG_SUPPRESS_MAX = 1000
+_log_suppress_deletes: dict = {}  # message_id(int) -> expires_at(float)
+
+
+def _log_suppress_sweep(now: float) -> None:
+    for _mid in [m for m, e in _log_suppress_deletes.items() if e < now]:
+        del _log_suppress_deletes[_mid]
+
+
+def _log_suppress_mark(message_id) -> None:
+    """bot 即將刪除這則（使用者）訊息前呼叫：TTL 內對應的 delete log 會被跳過。"""
+    try:
+        now = time.time()
+        if len(_log_suppress_deletes) >= _LOG_SUPPRESS_MAX:
+            _log_suppress_sweep(now)
+            if len(_log_suppress_deletes) >= _LOG_SUPPRESS_MAX:
+                _log_suppress_deletes.clear()  # 硬上限：寧可漏抑制也不要吃 RAM
+        _log_suppress_deletes[int(message_id)] = now + _LOG_SUPPRESS_TTL_SEC
+    except Exception:
+        pass
+
+
+def _log_suppress_consume(message_id) -> bool:
+    """delete 事件 handler 用：有登記且未過期 → True（並消耗掉登記）。"""
+    try:
+        exp = _log_suppress_deletes.pop(int(message_id), None)
+    except Exception:
+        return False
+    return exp is not None and exp >= time.time()
+
+
+# ---- Log 防刷：delete/edit 每服速率限制 ----
+_LOG_RATE_MAX = 10  # 每個視窗最多送幾張 delete/edit 卡
+_LOG_RATE_WINDOW_SEC = 30.0  # 視窗秒數
+_log_rate_state: dict = {}  # guild_id(int) -> {"start": float, "sent": int, "dropped": int}
+
+
+def _log_rate_allow(gid: int) -> bool:
+    """delete/edit log 的 per-guild 固定視窗限流。超額回 False 並累計 dropped；
+    視窗翻頁時把上一窗被壓掉的數量用一則 warning 總結（每窗最多一則，不發額外卡）。"""
+    now = time.time()
+    st = _log_rate_state.get(gid)
+    if st is None or now - st["start"] >= _LOG_RATE_WINDOW_SEC:
+        if st is not None and st["dropped"]:
+            logger.warning(
+                f"[log] anti-flood guild={gid}: suppressed {st['dropped']} delete/edit "
+                f"log card(s) in the previous {_LOG_RATE_WINDOW_SEC:.0f}s window"
+            )
+        st = {"start": now, "sent": 0, "dropped": 0}
+        _log_rate_state[gid] = st
+        if len(_log_rate_state) > 256:  # 順手清掉已過期的 guild 狀態，避免 dict 無限長
+            for _k in [
+                k
+                for k, v in _log_rate_state.items()
+                if now - v["start"] >= _LOG_RATE_WINDOW_SEC and not v["dropped"]
+            ]:
+                del _log_rate_state[_k]
+    if st["sent"] < _LOG_RATE_MAX:
+        st["sent"] += 1
+        return True
+    st["dropped"] += 1
+    return False
 
 
 class _LogCachedAuthor:
@@ -4978,6 +5050,7 @@ async def handle_counting_message(message: discord.Message) -> bool:
         number = _parse_count_int(content)
         if number is None:
             if not is_admin:
+                _log_suppress_mark(message.id)  # bot 清理的訊息不進 delete log
                 try:
                     await message.delete()
                 except discord.Forbidden:
@@ -12122,6 +12195,8 @@ async def clear_cmd(
                 to_delete.append(msg)
         if not to_delete:
             return 0
+        for _m in to_delete:
+            _log_suppress_mark(_m.id)  # /clear 是 bot 刪的，不進 delete log
         deleted = 0
         for i in range(0, len(to_delete), 100):
             chunk = to_delete[i : i + 100]
@@ -16184,7 +16259,9 @@ async def on_message_delete(message):
             logger.info(f"⚡ 已成功發送取消訊號至訊息 ID {message.id} 的 AI 任務。")
     # 📜 Log rules：Delete message（bot 自己的訊息不記）
     try:
-        if message.guild is not None and not message.author.bot:
+        if _log_suppress_consume(message.id):
+            _log_msgcache_delete_row(message.id)  # bot 主動刪的：不記 log，只清快取列
+        elif message.guild is not None and not message.author.bot:
             safe = message.author
             content = _log_fmt_content(message.content)
             _channel_id = message.channel.id
@@ -16234,6 +16311,9 @@ async def on_raw_message_delete(payload):
             return  # 已由 on_message_delete 處理，避免重複記錄
         if payload.guild_id is None:
             return
+        if _log_suppress_consume(payload.message_id):
+            _log_msgcache_delete_row(payload.message_id)  # bot 主動刪的：不記 log
+            return
         row = _log_msgcache_get(payload.message_id)
         if row is None:
             logger.debug(f"[log] raw delete no cache row msg={payload.message_id}")
@@ -16251,6 +16331,9 @@ async def on_raw_bulk_message_delete(payload):
         if payload.guild_id is None:
             return
         for _mid in payload.message_ids:
+            if _log_suppress_consume(_mid):
+                _log_msgcache_delete_row(_mid)  # bot 主動刪的：不記 log
+                continue
             row = _log_msgcache_get(_mid)
             if row is None:
                 continue
@@ -16365,6 +16448,7 @@ async def on_message(message: discord.Message):
                         logger.error(f"[auto-ban] ban 失敗: {e}")
 
                     # 可選：刪觸發訊息（失敗略過）
+                    _log_suppress_mark(message.id)  # bot 刪的，不進 delete log
                     try:
                         await message.delete()
                     except Exception:
@@ -16405,6 +16489,7 @@ async def on_message(message: discord.Message):
 
         # 處於禁言期：任何訊息都刪除，管理員除外
         if not is_admin and _dotdotdot_timeout_until.get(tkey, 0) > now:
+            _log_suppress_mark(message.id)  # bot 刪的，不進 delete log
             try:
                 await message.delete()
             except Exception:
@@ -16461,6 +16546,7 @@ async def on_message(message: discord.Message):
 
         # 發送其他東西：非管理員直接刪除
         if not is_admin:
+            _log_suppress_mark(message.id)  # bot 刪的，不進 delete log
             try:
                 await message.delete()
             except Exception:
