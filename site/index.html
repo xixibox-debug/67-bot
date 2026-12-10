@@ -138,23 +138,38 @@
       border-top: 1px solid var(--line);
       border-bottom: 1px solid var(--line);
       background: rgba(18, 4, 7, .55);
-      padding: 12px 0; overflow: hidden;
+      padding: 12px 0;
+      overflow: hidden;
       width: 100%;
+      position: relative;
     }
     .marquee-track {
-      display: flex; width: max-content;
-      animation: marquee 32s linear infinite;
+      display: flex;
+      width: max-content;
+      will-change: transform;
+      transform: translate3d(0, 0, 0);
+      animation: marquee-x 28s linear infinite;
     }
     @media (min-width: 900px) {
-      .marquee-track { animation-duration: 40s; }
+      .marquee-track { animation-duration: 32s; }
       .marquee-wrap { padding: 14px 0; }
     }
-    .marquee-track:hover { animation-play-state: paused; }
-    .marquee-set { display: flex; align-items: center; gap: 8px; padding-right: 8px; }
+    .marquee-set {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-right: 8px;
+      flex-shrink: 0;
+    }
     .chip {
-      display: inline-flex; padding: 5px 12px; border-radius: 999px;
-      background: #1d080d; border: 1px solid var(--line);
-      font-family: Ubuntu, monospace; font-size: .8rem; color: #e8eaed;
+      display: inline-flex;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: #1d080d;
+      border: 1px solid var(--line);
+      font-family: Ubuntu, monospace;
+      font-size: .8rem;
+      color: #e8eaed;
       white-space: nowrap;
     }
     @media (min-width: 900px) {
@@ -163,12 +178,9 @@
     }
     .chip.hi { color: var(--primary); }
     .chip.accent { color: #f7b0b8; }
-    @keyframes marquee {
-      0% { transform: translateX(0); }
-      100% { transform: translateX(-50%); }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .marquee-track { animation: none; }
+    @keyframes marquee-x {
+      from { transform: translate3d(0, 0, 0); }
+      to { transform: translate3d(-50%, 0, 0); }
     }
 
     /* —— Status —— */
@@ -457,8 +469,15 @@
       }).join("");
     }
     var shuffled = shuffle(CMDS);
-    document.getElementById("marqueeA").innerHTML = chipHtml(shuffled);
-    document.getElementById("marqueeB").innerHTML = chipHtml(shuffled);
+    var htmlChips = chipHtml(shuffled);
+    var track = document.querySelector(".marquee-track");
+    document.getElementById("marqueeA").innerHTML = htmlChips;
+    document.getElementById("marqueeB").innerHTML = htmlChips;
+    if (track) {
+      track.style.animation = "none";
+      void track.offsetWidth;
+      track.style.animation = "";
+    }
 
     document.getElementById("heroScroll").addEventListener("click", function () {
       var el = document.getElementById("after-hero");
@@ -481,49 +500,41 @@
     async function loadStats() {
       try {
         var res = await fetch("/api/status", { cache: "no-store" });
-        if (!res.ok) return;
-        var st = await res.json();
+        if (!res.ok) throw new Error("status " + res.status);
+        var d = await res.json();
+        var online = !!d.online;
         var live = document.getElementById("statusLive");
         var liveText = document.getElementById("statusLiveText");
-        if (st.online) {
-          live.classList.remove("is-down");
-          liveText.textContent = window.matchMedia("(max-width: 899px)").matches
-            ? "Online"
-            : "All Systems Operational";
-        } else {
-          live.classList.add("is-down");
-          liveText.textContent = window.matchMedia("(max-width: 899px)").matches
-            ? "Offline"
-            : "Degraded / Offline";
-        }
-        var servers = st.servers != null ? st.servers : st.guilds;
-        if (servers != null) setText("statServers", fmtNum(servers));
-        if (st.members != null) setText("statMembers", fmtNum(st.members));
-        if (st.latency_ms != null) setText("statLatency", Math.round(st.latency_ms) + " ms");
-        if (st.streak) setText("statStreak", st.streak);
-        if (st.uptime_24h != null) setText("up24", fmtPct(st.uptime_24h));
-        if (st.uptime_7d != null) setText("up7", fmtPct(st.uptime_7d));
-        if (st.uptime_30d != null) setText("up30", fmtPct(st.uptime_30d));
-        if (st.uptime_90d != null) setText("up90", fmtPct(st.uptime_90d));
-      } catch (e) {}
+        if (live) live.classList.toggle("is-down", !online);
+        if (liveText) liveText.textContent = online ? "Online" : "Offline";
+        setText("statServers", fmtNum(d.servers != null ? d.servers : d.guilds));
+        setText("statMembers", fmtNum(d.members));
+        setText("statLatency", d.latency_ms != null ? Math.round(d.latency_ms) + " ms" : "—");
+        setText("statStreak", d.streak || "—");
+        setText("up24", fmtPct(d.uptime_24h));
+        setText("up7", fmtPct(d.uptime_7d));
+        setText("up30", fmtPct(d.uptime_30d));
+        setText("up90", fmtPct(d.uptime_90d));
+      } catch (e) {
+        var live2 = document.getElementById("statusLive");
+        var liveText2 = document.getElementById("statusLiveText");
+        if (live2) live2.classList.add("is-down");
+        if (liveText2) liveText2.textContent = "Unavailable";
+      }
     }
+    loadStats();
+    setInterval(loadStats, 30000);
 
     (async function () {
-      var me = {};
       try {
-        if (window.Nav67 && Nav67.mount) me = (await Nav67.mount()) || {};
-        else me = await fetch("/api/me", { cache: "no-store", credentials: "include" }).then(function (r) { return r.json(); });
+        if (window.Nav67 && Nav67.mount) {
+          var me = await Nav67.mount();
+          if (me && me.loggedIn) {
+            var btn = document.getElementById("dashBtnHero");
+            if (btn) btn.href = "/dashboard";
+          }
+        }
       } catch (e) {}
-      var dash = document.getElementById("dashBtnHero");
-      var heroAdd = document.getElementById("heroAdd");
-      if (me && me.loggedIn) {
-        if (dash) dash.href = "/dashboard";
-        if (heroAdd) heroAdd.style.display = "none";
-      } else {
-        if (dash) dash.href = "/api/me?go=login";
-        if (heroAdd) heroAdd.style.display = "";
-      }
-      await loadStats();
     })();
   </script>
 </body>
