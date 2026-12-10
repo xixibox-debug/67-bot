@@ -2715,7 +2715,7 @@ async def _dispatch_log(guild: discord.Guild, kind: str, build_view, log_tag: st
         if ch is None or not isinstance(ch, (discord.TextChannel, discord.Thread)):
             continue
         try:
-            await ch.send(build_view(), allowed_mentions=discord.AllowedMentions.none())
+            await ch.send(view=build_view(), allowed_mentions=discord.AllowedMentions.none())
         except discord.Forbidden:
             logger.warning(f"[log] {log_tag} forbidden in {guild.id}/{ch_id}")
         except Exception as e:
@@ -11097,13 +11097,17 @@ async def mute(
         )
 
     reason_show = _mute_reason_display(reason, zh)
+    # ⚡ 先 defer 搶下 3 秒回應窗：user.timeout() 是 Discord API 呼叫，慢了會讓
+    # interaction token 失效（10062 Unknown interaction），成功訊息永遠送不出去。
+    await interaction.response.defer()
     try:
         await user.timeout(delta, reason=reason)
         # 📜 Log：記錄開單人（on_member_update 發 Mute 卡時標 Responsible Moderator）
+        # 注意：參數 time 是字串、遮蔽了 time 模組，deadline 改用 asyncio loop time（同 monotonic 時鐘）
         try:
             _log_mute_ctx[(interaction.guild_id, user.id)] = (
                 interaction.user.id,
-                time.monotonic() + 20,
+                asyncio.get_running_loop().time() + 20,
                 time,
                 reason_show,
             )
@@ -11140,15 +11144,15 @@ async def mute(
                     accent_colour=0xCBB100,
                 ),
             )
-        await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
+        await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
     except discord.Forbidden:
-        await interaction.response.send_message(
+        await interaction.followup.send(
             view=_mod_err_view(zh, "bot_perm"),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
         )
     except Exception as e:
-        await interaction.response.send_message(
+        await interaction.followup.send(
             view=_mod_err_view(zh, "sys", error=str(e)),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
@@ -11162,10 +11166,14 @@ async def mute_error(interaction: discord.Interaction, error: app_commands.AppCo
         view = _mod_err_view(zh, "user_perm")
     else:
         view = _mod_err_view(zh, "sys", error=str(error))
-    if interaction.response.is_done():
-        await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
-    else:
-        await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    # interaction 可能已失效（10062）→ 送不出去就只記 log，不要再往上炸
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+        else:
+            await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    except Exception as e:
+        logger.warning(f"[mute] error handler could not respond: {e} (original: {error})")
 
 
 @bot.tree.command(
