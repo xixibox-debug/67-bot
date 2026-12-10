@@ -39,7 +39,7 @@
       "purpose": "maskable"
     },
     {
-      "src": "/icons/icon-monochrome-512.png",
+      "src": "/icons/icon-monochrome-512-v2.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "monochrome"
