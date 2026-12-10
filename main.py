@@ -11611,10 +11611,14 @@ async def unban(
     reason: Optional[str] = "None",
 ):
     zh = _is_zh_locale(interaction)
+    # ⚡ 先 defer 搶下 3 秒回應窗：bot.fetch_user() 與 guild.unban() 都是 Discord API
+    # 呼叫，慢了會讓 interaction token 失效（10062 Unknown interaction），
+    # 連無效 ID 的前置錯誤訊息都送不出去。
+    await interaction.response.defer()
     try:
         target = await bot.fetch_user(int(user_id))
     except (ValueError, discord.NotFound):
-        return await interaction.response.send_message(
+        return await interaction.followup.send(
             view=_mod_err_view(
                 zh,
                 "sys",
@@ -11674,9 +11678,9 @@ async def unban(
                     accent_colour=0x00CB6A,
                 ),
             )
-        await interaction.response.send_message(view=view, allowed_mentions=SAFE_MENTIONS)
+        await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
     except discord.NotFound:
-        await interaction.response.send_message(
+        await interaction.followup.send(
             view=_mod_err_view(
                 zh,
                 "sys",
@@ -11686,13 +11690,13 @@ async def unban(
             allowed_mentions=SAFE_MENTIONS,
         )
     except discord.Forbidden:
-        await interaction.response.send_message(
+        await interaction.followup.send(
             view=_mod_err_view(zh, "ban_bot_perm"),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
         )
     except Exception as e:
-        await interaction.response.send_message(
+        await interaction.followup.send(
             view=_mod_err_view(zh, "sys", error=str(e)),
             ephemeral=True,
             allowed_mentions=SAFE_MENTIONS,
@@ -11707,10 +11711,14 @@ async def unban_error(interaction: discord.Interaction, error: app_commands.AppC
         if isinstance(error, app_commands.MissingPermissions)
         else _mod_err_view(zh, "sys", error=str(error))
     )
-    if interaction.response.is_done():
-        await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
-    else:
-        await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    # interaction 可能已失效（10062）→ 送不出去就只記 log，不要再往上炸
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+        else:
+            await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    except Exception as e:
+        logger.warning(f"[unban] error handler could not respond: {e} (original: {error})")
 
 
 @unban.error
@@ -11721,10 +11729,14 @@ async def unban_error(interaction: discord.Interaction, error: app_commands.AppC
         if isinstance(error, app_commands.MissingPermissions)
         else _mod_err_view(zh, "sys", error=str(error))
     )
-    if interaction.response.is_done():
-        await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
-    else:
-        await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    # interaction 可能已失效（10062）→ 送不出去就只記 log，不要再往上炸
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+        else:
+            await interaction.response.send_message(view=view, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+    except Exception as e:
+        logger.warning(f"[unban] error handler could not respond: {e} (original: {error})")
 
 @bot.tree.command(
     name="clear",
