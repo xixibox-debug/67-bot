@@ -3251,8 +3251,10 @@ if os.getenv("NVIDIA_API_KEY"):
 # ---------- AI 安全與提及 ----------
 # 🎯 SAFE_MENTIONS 不設 replied_user（預設 True）：冷卻/錯誤/嗆人回覆靠它帶提及（刻意保留 ping）
 SAFE_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False)
-# 🎯 AI_NO_PING_MENTIONS 明確 replied_user=False：67+AI 進度/正式回答/follow-up 不提及（不靠 mention_author 與 allowed_mentions 的版本相依互動）
+# 🎯 67+AI 提及規則：進度（Connecting/Thinking/Generating）與 follow-up 不提及；最終生成的正式回答要提及提問者。
+# 兩者都明確設定 replied_user，不靠 mention_author 與 allowed_mentions 的版本相依互動；users=False 避免回答內文的 @ 提及第三方。
 AI_NO_PING_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=False)
+AI_PING_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=True)
 
 class MentionResolver:
     """進模型前：把 Discord 提及轉成可讀文字，避免模型瞎猜"""
@@ -18162,8 +18164,8 @@ async def on_message(message: discord.Message):
                                 pass
                             progress_msg = None
                         sent = await message.reply(
-                            view=view, allowed_mentions=AI_NO_PING_MENTIONS,
-                            mention_author=False,
+                            view=view, allowed_mentions=AI_PING_MENTIONS,
+                            mention_author=True,
                         )
                         _cache_bot_message(sent, ai_reply, source="ai")
                         if followup_labels:
@@ -18199,8 +18201,8 @@ async def on_message(message: discord.Message):
                         sent = await message.reply(
                             content=ai_reply,
                             embeds=tool_embeds[:10],
-                            allowed_mentions=AI_NO_PING_MENTIONS,
-                            mention_author=False,
+                            allowed_mentions=AI_PING_MENTIONS,
+                            mention_author=True,
                         )
                         _cache_bot_message(sent, ai_reply, source="ai")
                         if followup_labels:
@@ -18244,8 +18246,8 @@ async def on_message(message: discord.Message):
                         )
                         send_kw = {
                             "view": view,
-                            "allowed_mentions": AI_NO_PING_MENTIONS,
-                            "mention_author": False,
+                            "allowed_mentions": AI_PING_MENTIONS,
+                            "mention_author": True,
                         }
                         if table_files:
                             send_kw["files"] = table_files
