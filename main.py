@@ -117,7 +117,9 @@ TURSO_SETTINGS_TABLES = (
     "auto_reactions",
     "auto_replies",
     "announcements",
-    "guild_bot_profile",
+    # "guild_bot_profile",  # 改走 push/pull_guild_bot_profile_from_turso 專用同步（有 updated_at 比較）；
+    # 放在這裡會讓任何 /settings 寫入或啟動時的整表 row-diff push，把本地（可能較舊）的 profile 整列
+    # 推上 Turso，蓋掉官網剛存的 level_bg_url / level_board_bg_url → 兩個 bg 存檔後 bot 端永遠套不到
     "warn_settings",
     "warns",
     "server_stats",
@@ -1607,10 +1609,10 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
                 updated_at = excluded.updated_at,
                 updated_by = excluded.updated_by,
                 ai_persona = excluded.ai_persona,
-                level_bg_url = excluded.level_bg_url,
+                level_bg_url = CASE WHEN excluded.level_bg_url = '' THEN guild_bot_profile.level_bg_url ELSE excluded.level_bg_url END,
                 level_watermark = excluded.level_watermark,
                 level_accent = excluded.level_accent,
-                level_board_bg_url = excluded.level_board_bg_url
+                level_board_bg_url = CASE WHEN excluded.level_board_bg_url = '' THEN guild_bot_profile.level_board_bg_url ELSE excluded.level_board_bg_url END
             """,
             (
                 str(row[0]),

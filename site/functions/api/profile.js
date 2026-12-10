@@ -295,6 +295,7 @@ export async function onRequestGet(context) {
       level_watermark: 1,
       level_accent: "",
       level_board_bg_url: "",
+      board_bg_url: "",
       fonts: PROFILE_FONTS,
       effects: PROFILE_EFFECTS,
       defaults: {
@@ -452,6 +453,7 @@ export async function onRequestGet(context) {
         level_watermark,
         level_accent,
         level_board_bg_url,
+        board_bg_url: level_board_bg_url,
         fonts: PROFILE_FONTS,
         effects: PROFILE_EFFECTS,
         defaults: {
@@ -592,7 +594,9 @@ export async function onRequestPost(context) {
     const level_board_bg_url =
       body.level_board_bg_url != null
         ? String(body.level_board_bg_url).trim().slice(0, 500)
-        : prev?.level_board_bg_url ?? "";
+        : body.board_bg_url != null
+          ? String(body.board_bg_url).trim().slice(0, 500)
+          : prev?.level_board_bg_url ?? "";
     if (level_board_bg_url && !level_board_bg_url.startsWith("data:") && !isHttpUrl(level_board_bg_url)) {
       return new Response(
         JSON.stringify({
