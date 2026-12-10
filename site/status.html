@@ -15,15 +15,10 @@
     :root {
       --nav: #f7b0b8; --nav-text: #2a1f20; --bg0: #1a0508;
       --btn: #5865F2; --btn-hover: #6e63ff;
-      --card: #1d080d; --card-low: #120407; --line: #4a212b;
+      --card: #1d080d; --line: #4a212b;
       --text: #fff; --muted: rgba(255,255,255,.72);
-      --ok: #23A55A; --bad: #f23f43; --warn: #F0B232;
-      --primary: #BEC2FF;
-      /* Time message style radii */
-      --r-card: 16px;
-      --r-chip: 10px;
-      --r-btn: 12px;
-      --r-input: 12px;
+      --ok: #23A55A; --bad: #f23f43;
+      --r-card: 16px; --r-chip: 10px; --r-btn: 12px; --r-input: 12px;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html { scroll-behavior: smooth; }
@@ -31,243 +26,130 @@
       min-height: 100%; min-height: 100dvh;
       font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
       background: radial-gradient(120% 90% at 50% 20%, #3a1018 0%, var(--bg0) 55%, #0a0204 100%);
-      background-attachment: fixed;
-      background-color: #0a0204;
+      background-attachment: fixed; background-color: #0a0204;
     }
-    h1, h2, .font-display { font-family: Chillax, system-ui, sans-serif; }
+    h1, h2 { font-family: Chillax, system-ui, sans-serif; }
     a { color: inherit; text-decoration: none; }
     .material-symbols-outlined {
       font-family: "Material Symbols Outlined"; font-size: 20px; line-height: 1;
       display: inline-block; color: inherit; vertical-align: middle;
     }
-
-    .wrap {
-      max-width: 860px; margin: 0 auto;
-      padding: 28px 16px 64px;
-    }
-    @media (min-width: 900px) {
-      .wrap { padding: 48px 24px 80px; }
-    }
-
-    .page-head { margin-bottom: 20px; }
-    .page-head h1 {
-      font-size: clamp(1.9rem, 6vw, 3rem);
-      font-weight: 700; color: #fff; letter-spacing: -0.03em;
-    }
-    .page-head p {
-      margin-top: 6px; color: var(--muted); font-size: .95rem;
-    }
-    @media (min-width: 900px) {
-      .page-head p { font-size: 1.05rem; }
-    }
-
+    .wrap { max-width: 800px; margin: 0 auto; padding: 28px 18px 64px; }
+    .page-head { margin-bottom: 18px; }
+    .page-head h1 { font-size: 1.75rem; font-weight: 600; color: #fff; margin-bottom: 6px; }
+    .page-head p { color: var(--muted); font-size: .95rem; }
     .card {
-      background: rgba(29, 8, 13, .92);
-      border: 1px solid var(--line);
-      border-radius: var(--r-card);
-      overflow: hidden;
-      margin-bottom: 14px;
+      background: rgba(29, 8, 13, .92); border: 1px solid var(--line);
+      border-radius: var(--r-card); overflow: hidden; margin-bottom: 14px;
     }
-    @media (min-width: 900px) {
-      .card { margin-bottom: 18px; }
-    }
-
-    /* —— Status summary —— */
-    .status-top {
-      padding: 16px;
-      display: flex; flex-direction: column; gap: 8px;
-    }
+    .status-top { padding: 16px; display: flex; flex-direction: column; gap: 8px; }
     @media (min-width: 900px) {
       .status-top {
-        padding: 20px 22px;
-        flex-direction: row; align-items: center; justify-content: space-between;
-        gap: 16px;
+        padding: 18px 20px; flex-direction: row; align-items: center;
+        justify-content: space-between; gap: 16px;
       }
     }
-    .status-live {
-      display: inline-flex; align-items: center; gap: 10px;
-    }
+    .status-live { display: inline-flex; align-items: center; gap: 10px; }
     .status-live .dot {
       width: 11px; height: 11px; border-radius: 50%; background: var(--muted);
-      box-shadow: 0 0 0 4px rgba(255,255,255,.05);
-      flex-shrink: 0;
+      box-shadow: 0 0 0 4px rgba(255,255,255,.05); flex-shrink: 0;
     }
     .status-live .dot.online { background: var(--ok); }
     .status-live .dot.offline { background: var(--bad); }
     .status-live .label {
-      font-family: Chillax, system-ui, sans-serif;
-      font-weight: 700; font-size: 1.2rem; color: #fff;
-    }
-    @media (min-width: 900px) {
-      .status-live .label { font-size: 1.35rem; }
+      font-family: Chillax, system-ui, sans-serif; font-weight: 700;
+      font-size: 1.2rem; color: #fff;
     }
     .status-meta {
-      font-family: Ubuntu, monospace;
-      font-size: .82rem; color: var(--muted);
-      line-height: 1.45;
+      font-family: Ubuntu, monospace; font-size: .82rem; color: var(--muted); line-height: 1.45;
     }
     .status-meta strong { color: #fff; font-weight: 700; }
-
     .status-metrics {
-      border-top: 1px solid var(--line);
-      background: rgba(18, 4, 7, .55);
-      padding: 14px 16px;
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px 16px;
+      border-top: 1px solid var(--line); background: rgba(18, 4, 7, .55);
+      padding: 14px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px;
     }
     @media (min-width: 900px) {
-      .status-metrics {
-        grid-template-columns: repeat(4, 1fr);
-        padding: 14px 22px;
-        gap: 12px 20px;
-      }
+      .status-metrics { grid-template-columns: repeat(4, 1fr); padding: 14px 20px; }
     }
-    .metric {
-      display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
-    }
+    .metric { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
     .metric .k { font-size: .8rem; color: var(--muted); }
     .metric .v {
-      font-family: Ubuntu, monospace;
-      font-size: .85rem; font-weight: 600;
-      font-variant-numeric: tabular-nums;
-      color: #fff;
+      font-family: Ubuntu, monospace; font-size: .85rem; font-weight: 600;
+      font-variant-numeric: tabular-nums; color: #fff;
     }
     .metric .v.ok { color: var(--ok); }
-
-    /* —— Announcements / admin —— */
     .card-pad { padding: 16px; }
-    @media (min-width: 900px) {
-      .card-pad { padding: 20px 22px; }
-    }
+    @media (min-width: 900px) { .card-pad { padding: 18px 20px; } }
     .card-title {
-      font-family: Chillax, system-ui, sans-serif;
-      font-weight: 700; font-size: 1.05rem; color: #fff;
-      margin-bottom: 8px;
+      font-family: Chillax, system-ui, sans-serif; font-weight: 700;
+      font-size: 1.05rem; color: #fff; margin-bottom: 8px;
     }
     .empty { color: var(--muted); font-size: .9rem; }
-
-    .ann-item {
-      padding: 12px 0;
-      border-top: 1px solid var(--line);
-    }
+    .ann-item { padding: 12px 0; border-top: 1px solid var(--line); }
     .ann-item:first-child { border-top: none; padding-top: 0; }
     .ann-item .t { font-weight: 600; color: #fff; margin-bottom: 4px; }
     .ann-item .b { color: var(--muted); font-size: .9rem; white-space: pre-wrap; }
     .ann-item .s { color: var(--muted); font-size: .8rem; margin-top: 4px; font-family: Ubuntu, monospace; }
     .ann-actions { display: none; gap: 6px; margin-top: 8px; }
     body.is-admin .ann-actions { display: flex; }
-
     .admin-panel { display: none; }
     body.is-admin .admin-panel { display: block; }
-    .admin-panel label {
-      display: block; font-size: .82rem; color: var(--muted);
-      margin: 10px 0 4px;
-    }
-    .admin-panel input,
-    .admin-panel textarea,
-    .admin-panel select {
-      width: 100%;
-      background: rgba(18, 4, 7, .85);
-      border: 1px solid var(--line);
-      border-radius: var(--r-input);
-      color: var(--text);
-      padding: 10px 12px;
-      font-family: inherit;
-      font-size: .92rem;
+    .admin-panel label { display: block; font-size: .82rem; color: var(--muted); margin: 10px 0 4px; }
+    .admin-panel input, .admin-panel textarea, .admin-panel select {
+      width: 100%; background: rgba(18, 4, 7, .85); border: 1px solid var(--line);
+      border-radius: var(--r-input); color: var(--text); padding: 10px 12px;
+      font-family: inherit; font-size: .92rem;
     }
     .admin-panel textarea { min-height: 84px; resize: vertical; }
-    .admin-row {
-      display: flex; flex-wrap: wrap; gap: 10px;
-      margin-top: 12px; align-items: end;
-    }
+    .admin-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: end; }
     .admin-row .field { flex: 1; min-width: 140px; }
     .btn {
-      display: inline-flex; align-items: center; justify-content: center;
-      border: none; border-radius: var(--r-btn);
-      padding: 10px 16px;
-      font-family: inherit; font-weight: 600; font-size: .9rem;
-      cursor: pointer; background: var(--btn); color: #fff;
+      display: inline-flex; align-items: center; justify-content: center; border: none;
+      border-radius: var(--r-btn); padding: 10px 16px; font-family: inherit;
+      font-weight: 600; font-size: .9rem; cursor: pointer; background: var(--btn); color: #fff;
     }
     .btn:hover { background: var(--btn-hover); }
     .btn-xs {
-      border: none; border-radius: 8px; padding: 4px 8px;
-      font-size: .75rem; cursor: pointer;
-      background: rgba(50, 18, 25, .9); color: var(--text);
-      font-family: inherit;
+      border: none; border-radius: 8px; padding: 4px 8px; font-size: .75rem; cursor: pointer;
+      background: rgba(50, 18, 25, .9); color: var(--text); font-family: inherit;
     }
     .btn-xs.danger { background: #3a1520; color: #ff8fa3; }
     .admin-msg { font-size: .85rem; color: var(--muted); margin-top: 8px; min-height: 1.2em; }
-
-    /* —— Events —— */
-    .section-head {
-      margin: 22px 0 12px;
-    }
-    .section-head h2 {
-      font-size: clamp(1.25rem, 3vw, 1.5rem);
-      font-weight: 700; color: #fff;
-    }
-
+    .section-head { margin: 22px 0 12px; }
+    .section-head h2 { font-size: 1.05rem; font-weight: 600; color: #fff; }
     .events {
-      border-radius: var(--r-card);
-      background: rgba(29, 8, 13, .92);
-      border: 1px solid var(--line);
-      overflow: hidden;
+      border-radius: var(--r-card); background: rgba(29, 8, 13, .92);
+      border: 1px solid var(--line); overflow: hidden;
     }
     .event {
-      padding: 14px 16px;
-      border-top: 1px solid var(--line);
+      padding: 14px 16px; border-top: 1px solid var(--line);
       display: flex; flex-direction: column; gap: 6px;
     }
     .event:first-child { border-top: none; }
     @media (min-width: 900px) {
       .event {
         flex-direction: row; align-items: center; justify-content: space-between;
-        gap: 16px; padding: 14px 20px;
+        gap: 16px; padding: 14px 18px;
       }
     }
-    .event-main {
-      display: flex; flex-direction: column; gap: 4px; min-width: 0;
-    }
+    .event-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
     @media (min-width: 900px) {
-      .event-main {
-        flex-direction: row; align-items: center; gap: 18px;
-      }
+      .event-main { flex-direction: row; align-items: center; gap: 18px; }
     }
-    .event-title {
-      font-weight: 700; color: #fff; font-size: .95rem;
-    }
-    @media (min-width: 900px) {
-      .event-title { width: 11.5rem; flex-shrink: 0; }
-    }
+    .event-title { font-weight: 700; color: #fff; font-size: .95rem; }
+    @media (min-width: 900px) { .event-title { width: 11.5rem; flex-shrink: 0; } }
     .event-range {
-      font-family: Ubuntu, monospace;
-      font-size: .8rem; color: var(--muted);
+      font-family: Ubuntu, monospace; font-size: .8rem; color: var(--muted);
       font-variant-numeric: tabular-nums;
     }
     .event-dur {
-      align-self: flex-start;
-      font-family: Ubuntu, monospace;
-      font-size: .8rem; font-weight: 600;
-      padding: 4px 10px;
-      border-radius: var(--r-chip);
-      background: rgba(50, 18, 25, .95);
-      color: #fff;
-      font-variant-numeric: tabular-nums;
+      align-self: flex-start; font-family: Ubuntu, monospace; font-size: .8rem; font-weight: 600;
+      padding: 4px 10px; border-radius: var(--r-chip); background: rgba(50, 18, 25, .95);
+      color: #fff; font-variant-numeric: tabular-nums;
     }
-    @media (min-width: 900px) {
-      .event-dur { align-self: center; flex-shrink: 0; }
-    }
-    .event-actions {
-      display: none; gap: 6px; flex-wrap: wrap;
-    }
+    @media (min-width: 900px) { .event-dur { align-self: center; flex-shrink: 0; } }
+    .event-actions { display: none; gap: 6px; flex-wrap: wrap; }
     body.is-admin .event-actions { display: flex; }
-    @media (min-width: 900px) {
-      body.is-admin .event {
-        /* title | range | dur | actions */
-      }
-    }
-
     .err { color: var(--bad); font-size: .9rem; }
   </style>
 </head>
@@ -284,15 +166,15 @@
       <div class="status-top">
         <div class="status-live">
           <span class="dot" id="statusDot" aria-hidden="true"></span>
-          <span class="label" id="statusLabel">Checking…</span>
+          <span class="label" id="statusLabel">Checking...</span>
         </div>
-        <div class="status-meta" id="statusMeta">Fetching status…</div>
+        <div class="status-meta" id="statusMeta">Fetching status...</div>
       </div>
       <div class="status-metrics">
-        <div class="metric"><span class="k">24h</span><span class="v ok" id="up24">—</span></div>
-        <div class="metric"><span class="k">7d</span><span class="v ok" id="up7">—</span></div>
-        <div class="metric"><span class="k">30d</span><span class="v ok" id="up30">—</span></div>
-        <div class="metric"><span class="k">Latency</span><span class="v" id="lat">—</span></div>
+        <div class="metric"><span class="k">24h</span><span class="v ok" id="up24">-</span></div>
+        <div class="metric"><span class="k">7d</span><span class="v ok" id="up7">-</span></div>
+        <div class="metric"><span class="k">30d</span><span class="v ok" id="up30">-</span></div>
+        <div class="metric"><span class="k">Latency</span><span class="v" id="lat">-</span></div>
       </div>
     </section>
 
@@ -332,7 +214,7 @@
       <h2>Recent events</h2>
     </div>
     <section class="events" id="eventsList" aria-label="Recent events">
-      <div class="event"><div class="empty">Loading…</div></div>
+      <div class="event"><div class="empty">Loading...</div></div>
     </section>
   </div>
 
@@ -358,17 +240,16 @@
       return Math.floor(m / 60) + "h " + (m % 60) + "m";
     }
     function fmtPct(n) {
-      if (n == null || isNaN(Number(n))) return "—";
+      if (n == null || isNaN(Number(n))) return "-";
       return Number(n).toFixed(2) + "%";
     }
     function escapeHtml(s) {
-      return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
-        if (c === "&") return "&";
-        if (c === "<") return "<";
-        if (c === ">") return ">";
-        if (c === '"') return """;
-        return "&#39;";
-      });
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&")
+        .replace(/</g, "<")
+        .replace(/>/g, ">")
+        .replace(/"/g, """)
+        .replace(/'/g, "&#39;");
     }
     function defaultEventTitle(type) {
       if (type === "update") return "Restart / update";
@@ -383,7 +264,8 @@
 
     async function adminApi(body) {
       var res = await fetch("/api/status-admin", {
-        method: "POST", credentials: "include",
+        method: "POST",
+        credentials: "include",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
@@ -418,7 +300,7 @@
     if (annBtn) {
       annBtn.addEventListener("click", async function () {
         var msg = document.getElementById("adminMsg");
-        msg.textContent = "Posting…";
+        msg.textContent = "Posting...";
         var r = await adminApi({
           action: "post_announcement",
           title: document.getElementById("annTitle").value,
@@ -446,7 +328,7 @@
           fetch("/api/health", { cache: "no-store", credentials: "include" }).then(function (r) { return r.json(); }),
           fetch("/api/status", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
         ]);
-        health = pair[0];
+        health = pair[0] || {};
         status = pair[1];
       } catch (e) {
         console.error(e);
@@ -477,24 +359,22 @@
       }
 
       var lastSeen = (status && status.last_seen) || health.last_seen;
-      var guilds = (status && (status.servers != null ? status.servers : status.guilds));
+      var guilds = status && (status.servers != null ? status.servers : status.guilds);
       if (guilds == null) guilds = health.guilds;
       var parts = ["Last heartbeat: " + fmtTime(lastSeen)];
       if (guilds != null) parts.push("Guilds: <strong>" + escapeHtml(String(guilds)) + "</strong>");
       meta.innerHTML = parts.join(" · ");
 
-      // Metrics from /api/status when available
       if (status) {
         setText("up24", fmtPct(status.uptime_24h));
         setText("up7", fmtPct(status.uptime_7d));
         setText("up30", fmtPct(status.uptime_30d));
         if (status.latency_ms != null) setText("lat", Math.round(status.latency_ms) + " ms");
-        else setText("lat", "—");
+        else setText("lat", "-");
       } else {
-        setText("up24", "—"); setText("up7", "—"); setText("up30", "—"); setText("lat", "—");
+        setText("up24", "-"); setText("up7", "-"); setText("up30", "-"); setText("lat", "-");
       }
 
-      // Announcements
       var anns = Array.isArray(health.announcements) ? health.announcements : [];
       if (!anns.length) {
         annList.innerHTML = '<div class="empty">None.</div>';
@@ -503,14 +383,14 @@
           var sub = fmtTime(a.at) + (a.expires_at ? " · clears " + fmtTime(a.expires_at) : "");
           return (
             '<div class="ann-item">' +
-              '<div class="t">' + escapeHtml(a.title || "Announcement") + '</div>' +
-              '<div class="b">' + escapeHtml(a.text || "") + '</div>' +
-              '<div class="s">' + sub + '</div>' +
+              '<div class="t">' + escapeHtml(a.title || "Announcement") + "</div>" +
+              '<div class="b">' + escapeHtml(a.text || "") + "</div>" +
+              '<div class="s">' + sub + "</div>" +
               '<div class="ann-actions">' +
                 '<button type="button" class="btn-xs" data-edit-ann="' + escapeHtml(a.id) + '" data-title="' + escapeHtml(a.title || "") + '" data-text="' + escapeHtml(a.text || "") + '">Edit</button>' +
                 '<button type="button" class="btn-xs danger" data-del-ann="' + escapeHtml(a.id) + '">Delete</button>' +
-              '</div>' +
-            '</div>'
+              "</div>" +
+            "</div>"
           );
         }).join("");
         annList.querySelectorAll("[data-del-ann]").forEach(function (btn) {
@@ -523,7 +403,6 @@
         });
       }
 
-      // Events (prefer status.events, else health.events)
       var events = [];
       if (status && Array.isArray(status.events) && status.events.length) events = status.events;
       else if (Array.isArray(health.events)) events = health.events;
@@ -542,17 +421,17 @@
           ? '<div class="event-actions">' +
               '<button type="button" class="btn-xs" data-edit-ev="' + e.at + '">Edit title</button>' +
               '<button type="button" class="btn-xs danger" data-del-ev="' + e.at + '">Delete</button>' +
-            '</div>'
+            "</div>"
           : "";
         return (
           '<div class="event">' +
             '<div class="event-main">' +
-              '<span class="event-title">' + escapeHtml(title) + '</span>' +
-              '<span class="event-range">' + escapeHtml(range) + '</span>' +
-            '</div>' +
-            (dur ? '<span class="event-dur">' + escapeHtml(dur) + '</span>' : '') +
+              '<span class="event-title">' + escapeHtml(title) + "</span>" +
+              '<span class="event-range">' + escapeHtml(range) + "</span>" +
+            "</div>" +
+            (dur ? '<span class="event-dur">' + escapeHtml(dur) + "</span>" : "") +
             actions +
-          '</div>'
+          "</div>"
         );
       }).join("");
 
@@ -563,6 +442,10 @@
         btn.addEventListener("click", function () { deleteEvent(btn.getAttribute("data-del-ev")); });
       });
     }
+
+    // Load status immediately; nav / admin in parallel
+    loadAll();
+    setInterval(loadAll, 30000);
 
     (async function () {
       try {
@@ -577,8 +460,6 @@
       } catch (e) {
         setAdmin(false);
       }
-      await loadAll();
-      setInterval(loadAll, 30000);
     })();
   </script>
 </body>
