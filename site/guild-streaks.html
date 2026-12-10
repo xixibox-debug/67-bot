@@ -12,6 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
   <link rel="stylesheet" href="/shared-nav.css" />
   <link rel="stylesheet" href="/tap-reset.css" />
+  <link rel="stylesheet" href="/component-editor.css?v=1" />
   <style>
     :root{--nav:#f7b0b8;--bg0:#1a0508;--btn:#5b4dff;--text:#e8eaed;--muted:#9aa0a6;--card:#16181d;--line:#2a2d36;--kb:0px}
     *{box-sizing:border-box;margin:0;padding:0}
@@ -236,8 +237,9 @@
         </div>
         <div class="field">
           <label class="field-label" for="f-components">Custom Components V2 (optional)</label>
+          <div id="cv2Editor"></div>
           <textarea id="f-components" rows="6" spellcheck="false" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace" placeholder='[{"type":17,"components":[{"type":10,"content":"{user.mention}, Streak up! 🔥{streak}"}]}]'></textarea>
-          <p class="hint">Paste a Discord Components V2 components array as JSON — for example exported from a visual builder like Discoflow. When set, it replaces the plain-text message above. Placeholders work in text fields: {user.mention}, {user.name}, {streak}, {server.name}. Allowed: containers, text displays, sections, separators, media galleries and link buttons only (no interactive buttons). Leave empty to use the text message.</p>
+          <p class="hint">Build the layout visually, or switch to JSON to paste a Discord Components V2 components array — for example exported from a visual builder like Discoflow. When set, it replaces the plain-text message above. Placeholders work in text fields: {user.mention}, {user.name}, {user.username}, {streak}, {streaks}, {server.name}, {guild.name}, {member.count}. Allowed: containers, text displays, sections, separators, media galleries and link buttons only (no interactive buttons). Leave empty to use the text message.</p>
           <button type="button" class="btn ghost" id="btnClearComponents">Clear custom components</button>
         </div>
       </section>
@@ -307,6 +309,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="/shared-nav.js"></script>
+  <script src="/component-editor.js?v=1"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const guildId = params.get("id") || "";
@@ -512,6 +515,7 @@
             : "";
       document.getElementById("f-message").value = msg || "";
       document.getElementById("f-components").value = settings.notify_components || "";
+      if (cv2Editor) cv2Editor.setValue(settings.notify_components || "");
       document.getElementById("f-nick-th").value = settings.nick_threshold ?? 3;
       document.getElementById("f-nick-emoji").value = settings.nick_emoji || "🔥";
       var tzEl = document.getElementById("f-tz");
@@ -715,7 +719,18 @@
       });
     });
 
+    var cv2Editor = null;
+    if (window.ComponentEditor67) {
+      cv2Editor = ComponentEditor67.mount(document.getElementById("cv2Editor"), {
+        textarea: document.getElementById("f-components"),
+        kind: "streaks",
+        placeholders: ["{user.mention}", "{user.name}", "{user.username}", "{streak}", "{streaks}", "{server.name}", "{guild.name}", "{member.count}"],
+        samples: { "{server.name}": guildName, "{guild.name}": guildName },
+      });
+    }
+
     document.getElementById("btnClearComponents").onclick = function () {
+      if (cv2Editor) cv2Editor.clear();
       document.getElementById("f-components").value = "";
       readFormToState();
       updateBar();

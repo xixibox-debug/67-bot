@@ -12,6 +12,7 @@ let levelup = {
   enabled: 1,
 };
 let roles = [];
+let cv2Editor = null;
 let saved = null;
 let channels = [];
 let guildRoles = [];
@@ -119,6 +120,7 @@ function syncFormFromState() {
   );
   document.getElementById("f-message").value = levelup.message || "";
   document.getElementById("f-components").value = levelup.message_components || "";
+  if (cv2Editor) cv2Editor.setValue(levelup.message_components || "");
   document.getElementById("f-xp").value = levelup.admin_xp_per_level || 500;
   paintMode();
   paintEnabled();

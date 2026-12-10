@@ -127,7 +127,17 @@ document.getElementById("btnImport").onclick = async function () {
   });
 });
 
+if (window.ComponentEditor67) {
+  cv2Editor = ComponentEditor67.mount(document.getElementById("cv2Editor"), {
+    textarea: document.getElementById("f-components"),
+    kind: "level",
+    placeholders: ["{user.mention}", "{user.name}", "{user.username}", "{level}", "{server.name}", "{guild.name}", "{member.count}"],
+    samples: { "{server.name}": guildName, "{guild.name}": guildName },
+  });
+}
+
 document.getElementById("btnClearComponents").onclick = function () {
+  if (cv2Editor) cv2Editor.clear();
   document.getElementById("f-components").value = "";
   readFormToState();
   updateBar();
