@@ -33,8 +33,20 @@
 .cv2e-grid{display:grid;grid-template-columns:1fr;gap:12px;margin-bottom:12px}
 @media(min-width:560px){.cv2e-grid{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}}
 .cv2e-tree,.cv2e-props{background:#101216;border:1px solid var(--line,#2a2d36);border-radius:10px;padding:10px;min-width:0}
+.cv2e-tree{position:relative}
+.cv2e-drag-handle{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;width:20px;height:28px;color:#6b7280;font-size:17px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.cv2e-drag-handle:hover{color:#c9ced6}
+.cv2e-tree-row:hover .cv2e-drag-handle{color:#9aa0a6}
+.cv2e-dragging{user-select:none;-webkit-user-select:none}
+.cv2e-dragging .cv2e-tree-row{cursor:grabbing}
+.cv2e-tree-row.cv2e-drag-source{opacity:.35}
+.cv2e-tree-row.cv2e-drop-into{background:#1d2440;outline:1px solid #5b4dff}
+.cv2e-drag-ghost{position:fixed;z-index:500;pointer-events:none;background:#23263a;outline:1px solid #5b4dff;border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,.5);opacity:.95}
+.cv2e-drag-ghost .cv2e-tree-actions{display:none}
+.cv2e-drop-line{position:absolute;right:10px;height:2px;background:#5b4dff;border-radius:2px;pointer-events:none;z-index:2}
+.cv2e-drop-line::before{content:"";position:absolute;left:-4px;top:-3px;width:8px;height:8px;border-radius:50%;background:#5b4dff}
 .cv2e-panel-title{font-size:.78rem;font-weight:700;color:var(--muted,#9aa0a6);text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px}
-.cv2e-tree-row{display:flex;align-items:center;gap:2px;border-radius:8px;padding-top:2px;padding-bottom:2px;padding-right:4px}
+.cv2e-tree-row{-webkit-touch-callout:none;display:flex;align-items:center;gap:2px;border-radius:8px;padding-top:2px;padding-bottom:2px;padding-right:4px}
 .cv2e-tree-row:hover{background:#171a20}
 .cv2e-tree-row.selected{background:#23263a;outline:1px solid #3d4270}
 .cv2e-tree-label{flex:1;min-width:0;text-align:left;border:none;background:transparent;color:#dbdee1;font:inherit;font-size:.86rem;padding:6px 4px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

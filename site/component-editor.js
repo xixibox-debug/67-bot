@@ -563,6 +563,183 @@
     return { def: next, path: [insertAt] };
   }
 
+  /* ---------------- drag-and-drop reordering ----------------
+   * A drop target is { listPath, index }: insert the dragged node into
+   * the list addressed by listPath ([] = top level, [i] = children of
+   * the container at top-level i) at position index, where index is in
+   * PRE-removal coordinates (0..list length, as the user sees the tree
+   * before the drop). moveNodeTo converts to post-removal coordinates,
+   * including removing a container left empty by dragging its last
+   * child out (same rule as delete/move-out). Nesting rules reuse
+   * allowedInList, so drag can never produce a definition the palette
+   * could not: containers only at the top level, everything else at
+   * the top level or inside a container. Whole nodes move, so inner
+   * limits (section 1-3 texts, gallery 1-10 items, action row 1-5
+   * buttons, total count) are unaffected by a drop. */
+
+  function sameListPath(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  function dropList(def, listPath) {
+    if (!listPath || listPath.length === 0) return def;
+    if (listPath.length !== 1) return null;
+    var parent = def[listPath[0]];
+    if (!isObj(parent) || parent.type !== T_CONTAINER || !Array.isArray(parent.components))
+      return null;
+    return parent.components;
+  }
+
+  function isNoopDrop(fromPath, target) {
+    if (!fromPath || !target) return false;
+    if (!sameListPath(fromPath.slice(0, -1), target.listPath)) return false;
+    var idx = fromPath[fromPath.length - 1];
+    return target.index === idx || target.index === idx + 1;
+  }
+
+  function canDrop(def, fromPath, target) {
+    if (!Array.isArray(def) || !fromPath || !target || !Array.isArray(target.listPath))
+      return false;
+    var node = getNode(def, fromPath);
+    if (!node) return false;
+    // Never into itself or its own descendant: dragging the container
+    // at [i] into the list [i] (its children).
+    if (fromPath.length === 1 && target.listPath.length === 1 &&
+        target.listPath[0] === fromPath[0])
+      return false;
+    var list = dropList(def, target.listPath);
+    if (!list) return false;
+    if (!isInt(target.index) || target.index < 0 || target.index > list.length)
+      return false;
+    if (!allowedInList(target.listPath, node.type)) return false;
+    if (isNoopDrop(fromPath, target)) return false;
+    return true;
+  }
+
+  function moveNodeTo(def, fromPath, target) {
+    if (!canDrop(def, fromPath, target))
+      return { def: def, path: fromPath, error: "That component cannot go there" };
+    var next = clone(def);
+    var node = getNode(next, fromPath);
+    var srcIdx = fromPath[fromPath.length - 1];
+    var listPath = target.listPath.slice();
+    var index = target.index;
+    var sameList = sameListPath(fromPath.slice(0, -1), listPath);
+    var removedTop = -1;
+    if (fromPath.length === 1) {
+      next.splice(srcIdx, 1);
+      removedTop = srcIdx;
+    } else {
+      var container = next[fromPath[0]];
+      container.components.splice(srcIdx, 1);
+      if (container.components.length === 0 && !sameList) {
+        next.splice(fromPath[0], 1);
+        removedTop = fromPath[0];
+      }
+    }
+    if (sameList) {
+      if (srcIdx < index) index -= 1;
+    } else if (removedTop >= 0) {
+      if (listPath.length === 1 && removedTop < listPath[0]) listPath[0] -= 1;
+      if (listPath.length === 0 && removedTop < index) index -= 1;
+    }
+    var list = dropList(next, listPath);
+    if (!list) return { def: def, path: fromPath, error: "That component cannot go there" };
+    if (index < 0) index = 0;
+    if (index > list.length) index = list.length;
+    list.splice(index, 0, node);
+    return { def: next, path: listPath.concat([index]) };
+  }
+
+  /**
+   * Pure geometry: given the tree rows in visual order
+   * ({ path, top, bottom, left } in tree-box coordinates, left = the
+   * row's indent) and a pointer position in the same coordinates,
+   * return the drop target the indicator should show, or null when
+   * the pointer is over a no-op / invalid spot with no sensible
+   * fallback. Candidates are tried in order; the first canDrop wins,
+   * except a no-op primary candidate suppresses fallbacks (hovering
+   * the dragged row itself shows no indicator rather than jumping to
+   * a neighbouring target).
+   */
+  function dropTargetForPointer(def, fromPath, rows, pointer) {
+    if (!rows || !rows.length || !pointer) return null;
+    function pick(candidates) {
+      for (var i = 0; i < candidates.length; i++) {
+        var c = candidates[i];
+        if (isNoopDrop(fromPath, c)) return null;
+        if (canDrop(def, fromPath, c)) return c;
+      }
+      return null;
+    }
+    function intoEnd(i) {
+      var list = dropList(def, [i]);
+      return { listPath: [i], index: list ? list.length : 0 };
+    }
+    var first = rows[0];
+    var last = rows[rows.length - 1];
+    if (pointer.y < first.top) return pick([{ listPath: [], index: 0 }]);
+    if (pointer.y > last.bottom) {
+      var cands = [];
+      if (last.path.length === 2 && pointer.x >= last.left - 4)
+        cands.push(intoEnd(last.path[0]));
+      cands.push({ listPath: [], index: def.length });
+      if (last.path.length === 2) cands.push(intoEnd(last.path[0]));
+      return pick(cands);
+    }
+    var row = null;
+    for (var r = 0; r < rows.length; r++) {
+      if (pointer.y >= rows[r].top && pointer.y <= rows[r].bottom) { row = rows[r]; break; }
+    }
+    if (!row) {
+      // In a gap between rows: snap to the nearest row edge.
+      for (var g = 0; g < rows.length - 1; g++) {
+        if (pointer.y > rows[g].bottom && pointer.y < rows[g + 1].top) {
+          row = pointer.y - rows[g].bottom <= rows[g + 1].top - pointer.y
+            ? rows[g] : rows[g + 1];
+          break;
+        }
+      }
+      if (!row) return null;
+    }
+    var node = getNode(def, row.path);
+    if (!node) return null;
+    var h = Math.max(1, row.bottom - row.top);
+    var f = (pointer.y - row.top) / h;
+    if (row.path.length === 1 && node.type === T_CONTAINER) {
+      var i = row.path[0];
+      if (f < 0.35)
+        return pick([
+          { listPath: [], index: i },
+          intoEnd(i),
+        ]);
+      return pick([
+        intoEnd(i),
+        { listPath: [], index: i + 1 },
+        { listPath: [], index: i },
+      ]);
+    }
+    if (row.path.length === 2) {
+      var ci = row.path[0];
+      var cj = row.path[1];
+      // Pointer in the top-level gutter (left of the child indent)
+      // prefers dropping out of the container at the top level.
+      var gutter = pointer.x < row.left - 4;
+      if (f < 0.5) {
+        return pick(gutter
+          ? [{ listPath: [], index: ci }, { listPath: [ci], index: cj }]
+          : [{ listPath: [ci], index: cj }, { listPath: [], index: ci }]);
+      }
+      return pick(gutter
+        ? [{ listPath: [], index: ci + 1 }, { listPath: [ci], index: cj + 1 }]
+        : [{ listPath: [ci], index: cj + 1 }, { listPath: [], index: ci + 1 }]);
+    }
+    var ti = row.path[0];
+    return pick([{ listPath: [], index: f < 0.5 ? ti : ti + 1 }]);
+  }
+
   function nodeLabel(node) {
     if (!isObj(node)) return "Component";
     var name = TYPE_NAMES[node.type] || "Component";
@@ -1144,18 +1321,311 @@
       previewBody.innerHTML = renderPreviewHtml(state.def, samples);
     }
 
+    /* ----- drag-and-drop reordering (Pointer Events: mouse + touch) -----
+     * Pickup: mouse drags from the row after a 5px movement threshold;
+     * touch drags immediately from the handle (touch-action:none) or
+     * after a 400ms long-press on the row, so taps still select and
+     * ordinary swipes still scroll the modal. While dragging, a ghost
+     * follows the pointer, the source row dims, and an insertion line
+     * (+ container highlight when dropping inside one) shows exactly
+     * where the node will land; invalid/no-op spots show no indicator.
+     * Esc / pointercancel aborts with the definition unchanged. The
+     * up/down/in/out buttons remain as the accessible fallback. */
+    var suppressClickUntil = 0;
+    var drag = null;
+
+    function attachDrag(row, handle, path) {
+      row.addEventListener("pointerdown", function (ev) {
+        if (drag) return;
+        if (ev.button !== undefined && ev.button !== null && ev.button !== 0) return;
+        var t = ev.target;
+        if (t && t.closest && t.closest(".cv2e-tree-actions")) return;
+        var isHandle = t === handle || (handle.contains && handle.contains(t));
+        var isTouch = !!ev.pointerType && ev.pointerType !== "mouse";
+        drag = {
+          pointerId: ev.pointerId,
+          path: path.slice(),
+          row: row,
+          startX: ev.clientX || 0,
+          startY: ev.clientY || 0,
+          lastX: ev.clientX || 0,
+          lastY: ev.clientY || 0,
+          active: false,
+          target: null,
+          ghost: null,
+          indicator: null,
+          timer: null,
+          scrollEl: null,
+          raf: null,
+        };
+        document.addEventListener("pointermove", onDragMove);
+        document.addEventListener("pointerup", onDragUp);
+        document.addEventListener("pointercancel", onDragCancel);
+        if (isTouch && !isHandle) {
+          drag.timer = setTimeout(function () {
+            if (drag && !drag.active) activateDrag();
+          }, 400);
+        }
+      });
+      row.addEventListener("contextmenu", function (ev) {
+        if (drag && drag.row === row) ev.preventDefault();
+      });
+    }
+
+    function activateDrag() {
+      if (!drag || drag.active) return;
+      drag.active = true;
+      if (drag.timer) { clearTimeout(drag.timer); drag.timer = null; }
+      var row = drag.row;
+      row.classList.add("cv2e-drag-source");
+      treeBox.classList.add("cv2e-dragging");
+      var rect = row.getBoundingClientRect ? row.getBoundingClientRect() : null;
+      var ghost = row.cloneNode
+        ? row.cloneNode(true)
+        : el("div", "cv2e-tree-row", nodeLabel(getNode(state.def, drag.path)));
+      ghost.classList.add("cv2e-drag-ghost");
+      ghost.classList.remove("selected");
+      ghost.classList.remove("cv2e-drag-source");
+      if (rect) {
+        ghost.style.width = rect.width + "px";
+        drag.grabDX = drag.lastX - rect.left;
+        drag.grabDY = drag.lastY - rect.top;
+      } else {
+        drag.grabDX = 10;
+        drag.grabDY = 10;
+      }
+      document.body.appendChild(ghost);
+      drag.ghost = ghost;
+      drag.indicator = el("div", "cv2e-drop-line");
+      drag.indicator.hidden = true;
+      treeBox.appendChild(drag.indicator);
+      document.addEventListener("keydown", onDragKey, true);
+      document.addEventListener("touchmove", onDragTouchMove, { passive: false });
+      drag.scrollEl = findScrollParent(treeBox);
+      positionGhost();
+      updateDropTarget();
+      startAutoScroll();
+    }
+
+    function findScrollParent(node) {
+      var cur = node && node.parentNode;
+      while (cur && cur !== document.body) {
+        var oy = "";
+        try {
+          oy = (typeof getComputedStyle === "function"
+            ? getComputedStyle(cur).overflowY : "") || "";
+        } catch (e) { oy = ""; }
+        if ((oy === "auto" || oy === "scroll") &&
+            cur.scrollHeight > cur.clientHeight)
+          return cur;
+        cur = cur.parentNode;
+      }
+      return document.scrollingElement || document.documentElement || null;
+    }
+
+    function positionGhost() {
+      if (!drag || !drag.ghost) return;
+      drag.ghost.style.left = drag.lastX - (drag.grabDX || 0) + "px";
+      drag.ghost.style.top = drag.lastY - (drag.grabDY || 0) + "px";
+    }
+
+    function treeRowsGeometry() {
+      var treeRect = treeBox.getBoundingClientRect
+        ? treeBox.getBoundingClientRect() : { top: 0, left: 0 };
+      var rows = [];
+      var els = treeBox.querySelectorAll(".cv2e-tree-row");
+      for (var i = 0; i < els.length; i++) {
+        var path = (els[i].getAttribute("data-path") || "")
+          .split(",").filter(function (s) { return s !== ""; })
+          .map(function (s) { return Number(s); });
+        if (!path.length) continue;
+        var top = els[i].offsetTop || 0;
+        var height = els[i].offsetHeight || 32;
+        rows.push({
+          path: path,
+          top: top,
+          bottom: top + height,
+          left: 6 + (path.length - 1) * 16,
+          el: els[i],
+        });
+      }
+      return {
+        rows: rows,
+        pointer: {
+          x: drag.lastX - treeRect.left,
+          y: drag.lastY - treeRect.top + (treeBox.scrollTop || 0),
+        },
+      };
+    }
+
+    function updateDropTarget() {
+      if (!drag || !drag.active) return;
+      var geo = treeRowsGeometry();
+      drag.target = dropTargetForPointer(state.def, drag.path, geo.rows, geo.pointer);
+      renderIndicator(geo.rows);
+    }
+
+    function renderIndicator(rows) {
+      var ind = drag.indicator;
+      rows.forEach(function (r) { r.el.classList.remove("cv2e-drop-into"); });
+      if (!drag.target || !ind) {
+        if (ind) ind.hidden = true;
+        return;
+      }
+      var target = drag.target;
+      function rowFor(path) {
+        for (var i = 0; i < rows.length; i++)
+          if (samePath(rows[i].path, path)) return rows[i];
+        return null;
+      }
+      var y = null;
+      var left = 6;
+      if (target.listPath.length === 0) {
+        if (target.index < state.def.length) {
+          var anchor = rowFor([target.index]);
+          if (anchor) y = anchor.top;
+        } else if (rows.length) {
+          y = rows[rows.length - 1].bottom;
+        }
+      } else {
+        var ci = target.listPath[0];
+        left = 22;
+        var container = state.def[ci];
+        var childCount = container && Array.isArray(container.components)
+          ? container.components.length : 0;
+        if (target.index < childCount) {
+          var child = rowFor([ci, target.index]);
+          if (child) y = child.top;
+        } else {
+          var lastChild = rowFor([ci, childCount - 1]);
+          if (lastChild) y = lastChild.bottom;
+        }
+        rows.forEach(function (r) {
+          if (r.path[0] === ci) r.el.classList.add("cv2e-drop-into");
+        });
+      }
+      if (y === null) { ind.hidden = true; return; }
+      ind.hidden = false;
+      ind.style.top = y - 1 + "px";
+      ind.style.left = left + "px";
+    }
+
+    function startAutoScroll() {
+      if (typeof requestAnimationFrame !== "function") return;
+      var step = function () {
+        if (!drag || !drag.active) return;
+        var sc = drag.scrollEl;
+        if (sc && sc.getBoundingClientRect) {
+          var rect = sc.getBoundingClientRect();
+          var edge = 48;
+          var dy = 0;
+          if (drag.lastY < rect.top + edge)
+            dy = -Math.ceil((rect.top + edge - drag.lastY) / 4);
+          else if (drag.lastY > rect.bottom - edge)
+            dy = Math.ceil((drag.lastY - (rect.bottom - edge)) / 4);
+          if (dy) {
+            sc.scrollTop += dy;
+            updateDropTarget();
+          }
+        }
+        drag.raf = requestAnimationFrame(step);
+      };
+      drag.raf = requestAnimationFrame(step);
+    }
+
+    function onDragMove(ev) {
+      if (!drag || (ev.pointerId !== undefined && drag.pointerId !== undefined &&
+          ev.pointerId !== drag.pointerId)) return;
+      drag.lastX = ev.clientX || 0;
+      drag.lastY = ev.clientY || 0;
+      if (!drag.active) {
+        var dx = drag.lastX - drag.startX;
+        var dy = drag.lastY - drag.startY;
+        var dist = Math.sqrt(dx * dx + dy * dy);
+        if (drag.timer) {
+          // Touch long-press pending: movement means the user is
+          // scrolling, not picking up.
+          if (dist > 8) endDrag(false);
+          return;
+        }
+        if (dist > 5) activateDrag();
+        return;
+      }
+      if (ev.preventDefault) ev.preventDefault();
+      positionGhost();
+      updateDropTarget();
+    }
+
+    function onDragTouchMove(ev) {
+      if (drag && drag.active && ev.preventDefault) ev.preventDefault();
+    }
+
+    function onDragKey(ev) {
+      if (drag && drag.active && ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        endDrag(false);
+      }
+    }
+
+    function onDragUp(ev) {
+      if (!drag || (ev.pointerId !== undefined && drag.pointerId !== undefined &&
+          ev.pointerId !== drag.pointerId)) return;
+      endDrag(true);
+    }
+    function onDragCancel() {
+      endDrag(false);
+    }
+
+    function endDrag(commitDrop) {
+      if (!drag) return;
+      var wasActive = drag.active;
+      var path = drag.path;
+      var target = drag.target;
+      if (drag.timer) clearTimeout(drag.timer);
+      if (drag.raf && typeof cancelAnimationFrame === "function")
+        cancelAnimationFrame(drag.raf);
+      document.removeEventListener("pointermove", onDragMove);
+      document.removeEventListener("pointerup", onDragUp);
+      document.removeEventListener("pointercancel", onDragCancel);
+      document.removeEventListener("keydown", onDragKey, true);
+      document.removeEventListener("touchmove", onDragTouchMove);
+      if (drag.ghost && drag.ghost.parentNode)
+        drag.ghost.parentNode.removeChild(drag.ghost);
+      if (drag.indicator && drag.indicator.parentNode)
+        drag.indicator.parentNode.removeChild(drag.indicator);
+      if (drag.row) drag.row.classList.remove("cv2e-drag-source");
+      treeBox.classList.remove("cv2e-dragging");
+      var els = treeBox.querySelectorAll(".cv2e-tree-row");
+      for (var i = 0; i < els.length; i++)
+        els[i].classList.remove("cv2e-drop-into");
+      drag = null;
+      if (wasActive) {
+        suppressClickUntil = Date.now() + 350;
+        if (commitDrop && target)
+          applyOp(moveNodeTo(state.def, path, target));
+      }
+    }
+
     function treeRow(node, path, depth) {
       var row = el("div", "cv2e-tree-row");
       row.style.paddingLeft = 6 + depth * 16 + "px";
+      row.setAttribute("data-path", path.join(","));
       if (samePath(path, state.selected)) row.classList.add("selected");
+      var handle = el("span", "cv2e-drag-handle material-symbols-outlined", "drag_indicator");
+      handle.title = "Drag to reorder";
+      handle.setAttribute("aria-hidden", "true");
+      row.appendChild(handle);
       var label = el("button", "cv2e-tree-label", nodeLabel(node));
       label.type = "button";
       label.addEventListener("click", function () {
+        if (Date.now() < suppressClickUntil) return;
         state.selected = path;
         renderTree();
         renderProps();
       });
       row.appendChild(label);
+      attachDrag(row, handle, path);
       var actions = el("span", "cv2e-tree-actions");
       actions.appendChild(iconBtn("arrow_upward", "Move up", function () {
         applyOp(moveComponent(state.def, path, -1));
@@ -1944,6 +2414,11 @@
     moveComponent: moveComponent,
     moveIntoContainer: moveIntoContainer,
     moveOutOfContainer: moveOutOfContainer,
+    allowedInList: allowedInList,
+    canDrop: canDrop,
+    isNoopDrop: isNoopDrop,
+    moveNodeTo: moveNodeTo,
+    dropTargetForPointer: dropTargetForPointer,
     nodeLabel: nodeLabel,
     substitutePlaceholders: substitutePlaceholders,
     renderMarkdown: renderMarkdown,
