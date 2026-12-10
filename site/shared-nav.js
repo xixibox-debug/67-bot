@@ -3,7 +3,7 @@
  */
 (function () {
   var INVITE =
-    "https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&scope=bot%20applications.commands";
+    "https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=1103743020151&scope=bot%20applications.commands";
   var SUPPORT = "https://discord.gg/tUACC3a3yy";
   var loggedIn = false;
   var menu = null;

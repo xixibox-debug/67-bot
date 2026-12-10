@@ -8085,7 +8085,7 @@ async def sync_automod_rules(
 # 🤖 4. BOT CORE CLASS (機器人核心類別)
 # =================================================================
 # 🎯 把你重新產生的最新邀請連結貼在這裡，警告訊息會直接附上這個連結
-INVITE_URL = "https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=8&integration_type=0&scope=bot+applications.commands"
+INVITE_URL = "https://discord.com/oauth2/authorize?client_id=1509040704406556682&permissions=1103743020151&integration_type=0&scope=bot+applications.commands"
 
 
 class SixSevenTree(app_commands.CommandTree):
