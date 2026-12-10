@@ -244,12 +244,9 @@
       return Number(n).toFixed(2) + "%";
     }
     function escapeHtml(s) {
-      return String(s == null ? "" : s)
-        .replace(/&/g, "&" + "amp;")
-        .replace(/</g, "&" + "lt;")
-        .replace(/>/g, "&" + "gt;")
-        .replace(/"/g, "&" + "quot;")
-        .replace(/'/g, "&#" + "39;");
+      var d = document.createElement("div");
+      d.textContent = s == null ? "" : String(s);
+      return d.innerHTML;
     }
     function defaultEventTitle(type) {
       if (type === "update") return "Restart / update";
