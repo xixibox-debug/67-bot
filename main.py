@@ -3812,8 +3812,8 @@ def render_table_png(
     return buf.getvalue()
 
 
-def _fmt_thought_secs(sec) -> str:
-    """思考時長 → '-# **Thought for Xs**'；不到 1 秒或無資料回空字串（不顯示）。
+def _fmt_thought_dur(sec) -> str:
+    """思考時長量化文字（如 '15s' / '1m 5s'）；不到 1 秒或無資料回空字串。
     顯示秒數一律量化為 5 的倍數（最小 5）。"""
     try:
         sec = float(sec)
@@ -3823,8 +3823,13 @@ def _fmt_thought_secs(sec) -> str:
         return ""
     total = max(5, (int(sec) // 5) * 5)
     m, s = divmod(total, 60)
-    dur = f"{m}m {s}s" if m else f"{s}s"
-    return f"-# **Thought for {dur}**"
+    return f"{m}m {s}s" if m else f"{s}s"
+
+
+def _fmt_thought_secs(sec) -> str:
+    """思考時長 → '-# **Thought for Xs**'；不到 1 秒或無資料回空字串（不顯示）。"""
+    dur = _fmt_thought_dur(sec)
+    return f"-# **Thought for {dur}**" if dur else ""
 
 
 def build_ai_reply_view_and_files(
@@ -6286,10 +6291,24 @@ class AIFollowupButton(ui.Button):
                 "-# <:67_plus_AI:1553035960961466368> **67+AI** (follow-up)｜"
                 "[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
             )
+            # follow-up 回答的 Thought 行帶 Jump Back 連結跳回含按鈕的原回答：
+            # '[Jump Back](url)｜****Thought for {dur}****'（無 -#；dur 沿用量化文字）。
+            # 來源訊息 id 不明或思考 <1 秒（原本就不顯示 Thought 行）時維持舊行為。
+            _src_id = getattr(view, "source_message_id", None)
+            _chan_id = getattr(channel, "id", None)
+            _dur = _fmt_thought_dur(_ts_fu)
+            if _dur and _src_id and _chan_id:
+                _jump_url = (
+                    "https://discord.com/channels/"
+                    f"{guild.id if guild else '@me'}/{_chan_id}/{_src_id}"
+                )
+                _think_line = f"[Jump Back]({_jump_url})｜****Thought for {_dur}****"
+            else:
+                _think_line = _fmt_thought_secs(_ts_fu)
             v, files = build_ai_reply_view_and_files(
                 body or ai_reply,
                 wm_text,
-                think_text=_fmt_thought_secs(_ts_fu),
+                think_text=_think_line,
             )
             if question_msg is not None:
                 kw = {"view": v, "allowed_mentions": AI_PING_MENTIONS}
