@@ -245,11 +245,11 @@
     }
     function escapeHtml(s) {
       return String(s == null ? "" : s)
-        .replace(/&/g, "&")
-        .replace(/</g, "<")
-        .replace(/>/g, ">")
-        .replace(/"/g, """)
-        .replace(/'/g, "&#39;");
+        .replace(/&/g, "&" + "amp;")
+        .replace(/</g, "&" + "lt;")
+        .replace(/>/g, "&" + "gt;")
+        .replace(/"/g, "&" + "quot;")
+        .replace(/'/g, "&#" + "39;");
     }
     function defaultEventTitle(type) {
       if (type === "update") return "Restart / update";
@@ -415,7 +415,7 @@
       list.innerHTML = events.map(function (e) {
         var type = e.type || "info";
         var title = e.title || defaultEventTitle(type);
-        var range = fmtTime(e.from) + " → " + fmtTime(e.to);
+        var range = fmtTime(e.from) + " -> " + fmtTime(e.to);
         var dur = e.duration_sec != null ? fmtDuration(e.duration_sec) : "";
         var actions = e.at
           ? '<div class="event-actions">' +
@@ -443,7 +443,6 @@
       });
     }
 
-    // Load status immediately; nav / admin in parallel
     loadAll();
     setInterval(loadAll, 30000);
 
