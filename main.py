@@ -4626,9 +4626,23 @@ def _fmt_elapsed(sec: float) -> str:
     m, s = divmod(s, 60)
     return f"{m}m{s}s" if m else f"{s}s"
 
-def _ai_progress_view(phase: str, tool: str = "", elapsed: float | None = None) -> ui.LayoutView:
+def _ai_progress_view(phase: str, tool: str = "", elapsed: float | None = None,
+                      first_token: float | None = None) -> ui.LayoutView:
     """進度訊息的 Components V2 view：無配色 Container + 一行粗體狀態文字。
-    Thinking / Writing 附上經過時間（如 ｜1m50s）。"""
+    Thinking 附上經過時間（如 ｜1m50s）；Generating 用專屬版面（主行 + 分隔線 + First token）。"""
+    if phase == "writing":
+        # 🎯 Generating 專屬版面：Container 內三列（OSLF 指定架構）
+        #    主行：loading_3 動畫 + Generating + 經過時間；小字行：First token 耗時（固定值，不跟著跳）
+        _t = _fmt_elapsed(elapsed if elapsed is not None else 0)
+        _ft = _fmt_elapsed(first_token if first_token is not None
+                           else (elapsed if elapsed is not None else 0))
+        view = ui.LayoutView(timeout=None)
+        view.add_item(ui.Container(
+            ui.TextDisplay(f"**<a:67_plus_ai_loading_3:1573969487135506542> Generating**｜{_t}"),
+            ui.Separator(),
+            ui.TextDisplay(f"-# ↑ First token in **{_ft}**"),
+        ))
+        return view
     if phase == "tool":
         txt = f"**🔧 {tool or 'Tool'}…**"
     else:
@@ -4674,6 +4688,7 @@ async def _stream_once(
     if status_slot is not None and status_slot.get("phase") != "thinking":
         status_slot["phase"] = "thinking"
         status_slot["t0"] = time.monotonic()
+        status_slot.pop("first_token", None)  # 計時重來 → First token 也重新量測
 
     parts, tools = [], {}
     got_progress = False
@@ -4731,6 +4746,12 @@ async def _stream_once(
                     got_progress = True
                     if first_visible_at is None:
                         first_visible_at = loop.time() - start
+                        # 🎯 First token 抵達：以進度計時同一基準（status_slot 的 t0）記錄一次，之後固定不動
+                        if status_slot is not None:
+                            _ft_t0 = status_slot.get("t0")
+                            status_slot["first_token"] = (
+                                time.monotonic() - _ft_t0
+                            ) if _ft_t0 else first_visible_at
                     if status_slot is not None:
                         status_slot["phase"] = "writing"
                         status_slot["chars"] = len("".join(parts))
@@ -4878,6 +4899,7 @@ async def run_agent_completion(
                 if status_slot is not None and status_slot.get("phase") != "thinking":
                     status_slot["phase"] = "thinking"
                     status_slot["t0"] = time.monotonic()
+                    status_slot.pop("first_token", None)  # 計時重來 → First token 也重新量測
                 try:
                     resp = await asyncio.wait_for(
                         client.chat.completions.create(**kw2), timeout=45
@@ -4885,9 +4907,10 @@ async def run_agent_completion(
                 except (TimeoutError, asyncio.TimeoutError):
                     raise TimeoutError("非串流請求逾時（45s 沒回應）")
                 _think = time.monotonic() - _t0
-                # 🎯 回覆抵達（first token）→ Writing
+                # 🎯 回覆抵達（first token）→ Writing；_think 即此請求的 First token 耗時
                 if status_slot is not None:
                     status_slot["phase"] = "writing"
+                    status_slot["first_token"] = _think
                 msg = resp.choices[0].message
                 calls = [
                     {
@@ -16929,7 +16952,8 @@ async def on_message(message: discord.Message):
                         el = time.monotonic() - ai_status.get("t0", time.monotonic())
                         try:
                             await progress_msg.edit(
-                                view=_ai_progress_view(phase, ai_status.get("tool") or "", elapsed=el)
+                                view=_ai_progress_view(phase, ai_status.get("tool") or "", elapsed=el,
+                                                       first_token=ai_status.get("first_token"))
                             )
                         except Exception:
                             pass
