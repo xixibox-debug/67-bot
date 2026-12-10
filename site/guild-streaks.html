@@ -234,6 +234,12 @@
             </div>
           </div>
         </div>
+        <div class="field">
+          <label class="field-label" for="f-components">Custom Components V2 (optional)</label>
+          <textarea id="f-components" rows="6" spellcheck="false" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace" placeholder='[{"type":17,"components":[{"type":10,"content":"{user.mention}, Streak up! 🔥{streak}"}]}]'></textarea>
+          <p class="hint">Paste a Discord Components V2 components array as JSON — for example exported from a visual builder like Discoflow. When set, it replaces the plain-text message above. Placeholders work in text fields: {user.mention}, {user.name}, {streak}, {server.name}. Allowed: containers, text displays, sections, separators, media galleries and link buttons only (no interactive buttons). Leave empty to use the text message.</p>
+          <button type="button" class="btn ghost" id="btnClearComponents">Clear custom components</button>
+        </div>
       </section>
 
       <section class="card" aria-labelledby="secNick">
@@ -314,6 +320,7 @@
       messages_needed: 20,
       notify_channel_id: "",
       notify_message: "",
+      notify_components: "",
       nick_threshold: 3,
       nick_emoji: "🔥",
       timezone_offset: 0,
@@ -504,6 +511,7 @@
             ? settings.notify_message.text
             : "";
       document.getElementById("f-message").value = msg || "";
+      document.getElementById("f-components").value = settings.notify_components || "";
       document.getElementById("f-nick-th").value = settings.nick_threshold ?? 3;
       document.getElementById("f-nick-emoji").value = settings.nick_emoji || "🔥";
       var tzEl = document.getElementById("f-tz");
@@ -526,6 +534,7 @@
       settings.messages_needed =
         parseInt(document.getElementById("f-msgneeded").value, 10) || 20;
       settings.notify_message = document.getElementById("f-message").value.slice(0, 500);
+      settings.notify_components = document.getElementById("f-components").value;
       settings.nick_threshold =
         parseInt(document.getElementById("f-nick-th").value, 10);
       if (!Number.isFinite(settings.nick_threshold)) settings.nick_threshold = 3;
@@ -691,7 +700,7 @@
       setEnabled(!!this.checked);
     });
 
-    ["f-msgneeded", "f-message", "f-nick-th", "f-nick-emoji", "f-tz"].forEach(function (id) {
+    ["f-msgneeded", "f-message", "f-components", "f-nick-th", "f-nick-emoji", "f-tz"].forEach(function (id) {
       var el = document.getElementById(id);
       if (!el) return;
       el.addEventListener("input", function () {
@@ -705,6 +714,12 @@
         updateBar();
       });
     });
+
+    document.getElementById("btnClearComponents").onclick = function () {
+      document.getElementById("f-components").value = "";
+      readFormToState();
+      updateBar();
+    };
 
     document.getElementById("btnReset").onclick = function () {
       if (!saved) return;
@@ -741,7 +756,12 @@
         var data = await res.json().catch(function () {
           return {};
         });
-        if (!res.ok) throw new Error(data.error || data.message || res.statusText);
+        if (!res.ok)
+          throw new Error(
+            data.error === "invalid_components" && data.message
+              ? data.message
+              : data.error || data.message || res.statusText
+          );
         if (data.settings) settings = Object.assign(settings, data.settings);
         if (Array.isArray(data.roles)) roles = data.roles;
         saved = snap();

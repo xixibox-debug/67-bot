@@ -1,5 +1,6 @@
 import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
+import { validateComponentsV2 } from "../_lib/components-v2.js";
 import {
   tursoConfigured,
   tursoExecute,
@@ -32,6 +33,10 @@ function normalizeLevelup(raw) {
   return {
     channel_id: String(o.channel_id || "").trim(),
     message: String(o.message || "").slice(0, 500),
+    // Custom Components V2 definition (JSON string), passed through verbatim;
+    // structural validation happens in onRequestPost via validateComponentsV2.
+    message_components:
+      typeof o.message_components === "string" ? o.message_components : "",
     reply_mode: Number(o.reply_mode) === 1 ? 1 : 0,
     admin_xp_per_level: Math.max(
       1,
@@ -71,7 +76,7 @@ async function readLevelFromTurso(env, guildId) {
   await ensureLevelSchema(env);
   const up = await tursoExecute(
     env,
-    "SELECT channel_id, message, reply_mode, admin_xp_per_level, enabled FROM levelup WHERE guild_id = ?",
+    "SELECT channel_id, message, reply_mode, admin_xp_per_level, enabled, message_components FROM levelup WHERE guild_id = ?",
     [guildId]
   );
   let levelup = normalizeLevelup({});
@@ -92,9 +97,12 @@ async function readLevelFromTurso(env, guildId) {
 
 async function writeLevelToTurso(env, guildId, levelup, roles, source) {
   await ensureLevelSchema(env);
-  const stmts = [
-    {
-      sql: `INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level, enabled)
+  // message_components === null means "field absent from the request":
+  // leave the stored definition untouched instead of wiping it.
+  const keepComponents = levelup.message_components === null;
+  const levelupStmt = keepComponents
+    ? {
+        sql: `INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level, enabled)
             VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id) DO UPDATE SET
               channel_id = excluded.channel_id,
@@ -102,15 +110,37 @@ async function writeLevelToTurso(env, guildId, levelup, roles, source) {
               reply_mode = excluded.reply_mode,
               admin_xp_per_level = excluded.admin_xp_per_level,
               enabled = excluded.enabled`,
-      args: [
-        guildId,
-        levelup.channel_id,
-        levelup.message,
-        levelup.reply_mode,
-        levelup.admin_xp_per_level,
-        levelup.enabled,
-      ],
-    },
+        args: [
+          guildId,
+          levelup.channel_id,
+          levelup.message,
+          levelup.reply_mode,
+          levelup.admin_xp_per_level,
+          levelup.enabled,
+        ],
+      }
+    : {
+        sql: `INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level, enabled, message_components)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id) DO UPDATE SET
+              channel_id = excluded.channel_id,
+              message = excluded.message,
+              reply_mode = excluded.reply_mode,
+              admin_xp_per_level = excluded.admin_xp_per_level,
+              enabled = excluded.enabled,
+              message_components = excluded.message_components`,
+        args: [
+          guildId,
+          levelup.channel_id,
+          levelup.message,
+          levelup.reply_mode,
+          levelup.admin_xp_per_level,
+          levelup.enabled,
+          levelup.message_components || "",
+        ],
+      };
+  const stmts = [
+    levelupStmt,
     {
       sql: "DELETE FROM level_roles WHERE guild_id = ?",
       args: [guildId],
@@ -193,6 +223,21 @@ export async function onRequestPost(context) {
   const levelup = normalizeLevelup(body.levelup || body);
   const roles = normalizeRoles(body.roles || body.level_roles || []);
 
+  // Custom Components V2 definition: only touch the stored value when the
+  // field is actually present in the request (absent = preserve, so saving
+  // unrelated settings can never wipe it). Invalid definitions are rejected
+  // with 400 before anything is written.
+  const rawLevelup = body.levelup || body;
+  if (Object.prototype.hasOwnProperty.call(rawLevelup, "message_components")) {
+    const v = validateComponentsV2(rawLevelup.message_components);
+    if (!v.ok) {
+      return json({ error: "invalid_components", message: v.error }, 400);
+    }
+    levelup.message_components = v.value;
+  } else {
+    levelup.message_components = null; // preserve marker for writeLevelToTurso
+  }
+
   if (!tursoConfigured(env)) {
     return json(
       {
@@ -211,10 +256,15 @@ export async function onRequestPost(context) {
       roles,
       "dashboard"
     );
+    const outLevelup = { ...levelup };
+    if (outLevelup.message_components === null) {
+      // Preserved server-side; don't clobber the client's copy with the marker.
+      delete outLevelup.message_components;
+    }
     return json({
       ok: true,
       guild_id: guildId,
-      levelup,
+      levelup: outLevelup,
       roles,
       source: "turso",
       updated_at,

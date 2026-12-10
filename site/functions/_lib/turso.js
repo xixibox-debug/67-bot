@@ -108,7 +108,8 @@ export async function ensureLevelSchema(env) {
         message TEXT,
         reply_mode INTEGER DEFAULT 0,
         admin_xp_per_level INTEGER DEFAULT 500,
-        enabled INTEGER DEFAULT 0
+        enabled INTEGER DEFAULT 0,
+        message_components TEXT
       )`,
     },
     {
@@ -132,6 +133,9 @@ export async function ensureLevelSchema(env) {
   try {
     await tursoExecute(env, "ALTER TABLE levelup ADD COLUMN enabled INTEGER DEFAULT 0");
   } catch (_) {}
+  try {
+    await tursoExecute(env, "ALTER TABLE levelup ADD COLUMN message_components TEXT");
+  } catch (_) {}
 }
 
 export async function ensureStreaksSchema(env) {
@@ -144,6 +148,7 @@ export async function ensureStreaksSchema(env) {
         nick_threshold INTEGER DEFAULT 3,
         nick_emoji TEXT DEFAULT '🔥',
         notify_message TEXT,
+        notify_components TEXT,
         enabled INTEGER DEFAULT 0,
         timezone_offset INTEGER DEFAULT 0
       )`,
@@ -168,6 +173,9 @@ export async function ensureStreaksSchema(env) {
   ]);
   try {
     await tursoExecute(env, "ALTER TABLE streaks_settings ADD COLUMN notify_message TEXT");
+  } catch (_) {}
+  try {
+    await tursoExecute(env, "ALTER TABLE streaks_settings ADD COLUMN notify_components TEXT");
   } catch (_) {}
   try {
     await tursoExecute(env, "ALTER TABLE streaks_settings ADD COLUMN enabled INTEGER DEFAULT 0");

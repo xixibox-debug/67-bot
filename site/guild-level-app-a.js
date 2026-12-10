@@ -6,6 +6,7 @@ const guildIcon = params.get("icon") || "";
 let levelup = {
   channel_id: "",
   message: "",
+  message_components: "",
   reply_mode: 0,
   admin_xp_per_level: 500,
   enabled: 1,
@@ -117,6 +118,7 @@ function syncFormFromState() {
     levelup.channel_id
   );
   document.getElementById("f-message").value = levelup.message || "";
+  document.getElementById("f-components").value = levelup.message_components || "";
   document.getElementById("f-xp").value = levelup.admin_xp_per_level || 500;
   paintMode();
   paintEnabled();
@@ -127,6 +129,7 @@ function readFormToState() {
   levelup = {
     channel_id: document.getElementById("f-channel").value.trim(),
     message: document.getElementById("f-message").value.slice(0, 500),
+    message_components: document.getElementById("f-components").value,
     reply_mode: Number(levelup.reply_mode) === 1 ? 1 : 0,
     admin_xp_per_level:
       parseInt(document.getElementById("f-xp").value, 10) || 500,

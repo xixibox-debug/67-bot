@@ -270,7 +270,8 @@ def turso_ensure_schema():
             guild_id TEXT, role_id TEXT, PRIMARY KEY (guild_id, role_id))""",
         """CREATE TABLE IF NOT EXISTS levelup (
             guild_id TEXT PRIMARY KEY, channel_id TEXT, message TEXT,
-            reply_mode INTEGER DEFAULT 0, admin_xp_per_level INTEGER DEFAULT 500)""",
+            reply_mode INTEGER DEFAULT 0, admin_xp_per_level INTEGER DEFAULT 500,
+            message_components TEXT)""",
         """CREATE TABLE IF NOT EXISTS announcements (
             id INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT, message TEXT, channel_id TEXT)""",
         """CREATE TABLE IF NOT EXISTS levels (
@@ -310,6 +311,7 @@ def turso_ensure_schema():
             nick_threshold INTEGER DEFAULT 3,
             nick_emoji TEXT DEFAULT '🔥',
             notify_message TEXT,
+            notify_components TEXT,
             timezone_offset INTEGER DEFAULT 0)""",
         """CREATE TABLE IF NOT EXISTS streaks_data (
             guild_id TEXT, user_id TEXT, current_streak INTEGER DEFAULT 0,
@@ -400,6 +402,9 @@ def turso_ensure_schema():
             "ALTER TABLE announcements ADD COLUMN tz INTEGER DEFAULT 0",
             # 🎯 官網（site/functions/_lib/turso.js）用的欄名，保持一致才能收到後台的大榜單背景
             "ALTER TABLE guild_bot_profile ADD COLUMN level_board_bg_url TEXT DEFAULT ''",
+            # 🎯 自訂 Components V2 公告 JSON（官網 guild-level / guild-streaks 頁設定）
+            "ALTER TABLE levelup ADD COLUMN message_components TEXT",
+            "ALTER TABLE streaks_settings ADD COLUMN notify_components TEXT",
         ):
             try:
                 turso_execute(_alter)
@@ -896,20 +901,21 @@ def pull_level_settings_from_turso(guild_id: str | None = None) -> int:
         for gid in gids:
             # levelup
             up = _turso_query_all(
-                "SELECT channel_id, message, reply_mode, admin_xp_per_level FROM levelup WHERE guild_id = ?",
+                "SELECT channel_id, message, reply_mode, admin_xp_per_level, message_components FROM levelup WHERE guild_id = ?",
                 [gid],
             )
             if up:
                 u = up[0]
                 cur.execute(
                     """
-                    INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level, message_components)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     ON CONFLICT(guild_id) DO UPDATE SET
                         channel_id = excluded.channel_id,
                         message = excluded.message,
                         reply_mode = excluded.reply_mode,
-                        admin_xp_per_level = excluded.admin_xp_per_level
+                        admin_xp_per_level = excluded.admin_xp_per_level,
+                        message_components = excluded.message_components
                     """,
                     (
                         gid,
@@ -917,6 +923,7 @@ def pull_level_settings_from_turso(guild_id: str | None = None) -> int:
                         u.get("message") or "Level up to {level}!",
                         int(u.get("reply_mode") or 0),
                         int(u.get("admin_xp_per_level") or 500),
+                        u.get("message_components"),
                     ),
                 )
 
@@ -994,7 +1001,7 @@ def push_level_guild_to_turso(guild_id: str) -> None:
         conn = sqlite3.connect(DB_PATH)
         cur = conn.cursor()
         cur.execute(
-            "SELECT channel_id, message, reply_mode, admin_xp_per_level FROM levelup WHERE guild_id=?",
+            "SELECT channel_id, message, reply_mode, admin_xp_per_level, message_components FROM levelup WHERE guild_id=?",
             (gid,),
         )
         row = cur.fetchone()
@@ -1006,14 +1013,15 @@ def push_level_guild_to_turso(guild_id: str) -> None:
         conn.close()
 
         if row:
-            channel_id, message, reply_mode, admin_xp = row
+            channel_id, message, reply_mode, admin_xp, msg_components = row
             turso_execute(
-                """INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level)
-                   VALUES (?, ?, ?, ?, ?)
+                """INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level, message_components)
+                   VALUES (?, ?, ?, ?, ?, ?)
                    ON CONFLICT(guild_id) DO UPDATE SET
                      channel_id=excluded.channel_id, message=excluded.message,
-                     reply_mode=excluded.reply_mode, admin_xp_per_level=excluded.admin_xp_per_level""",
-                [gid, channel_id or "", message or "", int(reply_mode or 0), int(admin_xp or 500)],
+                     reply_mode=excluded.reply_mode, admin_xp_per_level=excluded.admin_xp_per_level,
+                     message_components=excluded.message_components""",
+                [gid, channel_id or "", message or "", int(reply_mode or 0), int(admin_xp or 500), msg_components],
             )
         turso_execute("DELETE FROM level_roles WHERE guild_id = ?", [gid])
         for lvl, rid in roles:
@@ -1057,7 +1065,7 @@ def pull_level_from_turso(since_ms: int | None = None) -> int:
                 continue  # 自己推的不重複拉
             # levelup
             up_rows = turso_query(
-                "SELECT channel_id, message, reply_mode, admin_xp_per_level FROM levelup WHERE guild_id=?",
+                "SELECT channel_id, message, reply_mode, admin_xp_per_level, message_components FROM levelup WHERE guild_id=?",
                 [gid],
             )
             conn = sqlite3.connect(DB_PATH)
@@ -1065,18 +1073,21 @@ def pull_level_from_turso(since_ms: int | None = None) -> int:
             if up_rows:
                 u = up_rows[0]
                 if hasattr(u, "keys"):
-                    channel_id, message, reply_mode, admin_xp = (
-                        u["channel_id"], u["message"], u["reply_mode"], u["admin_xp_per_level"]
+                    channel_id, message, reply_mode, admin_xp, msg_components = (
+                        u["channel_id"], u["message"], u["reply_mode"], u["admin_xp_per_level"],
+                        u["message_components"],
                     )
                 else:
                     channel_id, message, reply_mode, admin_xp = u[0], u[1], u[2], u[3]
+                    msg_components = u[4] if len(u) > 4 else None
                 cur.execute(
-                    """INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level)
-                       VALUES (?, ?, ?, ?, ?)
+                    """INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level, message_components)
+                       VALUES (?, ?, ?, ?, ?, ?)
                        ON CONFLICT(guild_id) DO UPDATE SET
                          channel_id=excluded.channel_id, message=excluded.message,
-                         reply_mode=excluded.reply_mode, admin_xp_per_level=excluded.admin_xp_per_level""",
-                    (str(gid), channel_id or "", message or "", int(reply_mode or 0), int(admin_xp or 500)),
+                         reply_mode=excluded.reply_mode, admin_xp_per_level=excluded.admin_xp_per_level,
+                         message_components=excluded.message_components""",
+                    (str(gid), channel_id or "", message or "", int(reply_mode or 0), int(admin_xp or 500), msg_components),
                 )
             # roles 整服覆蓋；🎯 先查遠端、查成功才覆蓋（turso_query 失敗回 []，
             # 舊寫法先 DELETE 再查，查詢失敗會把本地 roles 清空；且 rr 是 list，
@@ -5381,6 +5392,7 @@ def init_db():
     cursor.execute("CREATE TABLE IF NOT EXISTS levelup (guild_id TEXT PRIMARY KEY, channel_id TEXT, message TEXT)")
     ensure_column(cursor, "levelup", "reply_mode", "INTEGER DEFAULT 0")  # 🎯 0=發到頻道, 1=在該訊息下回覆
     ensure_column(cursor, "levelup", "admin_xp_per_level", "INTEGER DEFAULT 500")  # 🎯 管理員優待：每等固定要多少 XP
+    ensure_column(cursor, "levelup", "message_components", "TEXT")  # 🎯 官網自訂 Components V2 公告（JSON）；空/NULL = 用純文字模板
     cursor.execute("CREATE TABLE IF NOT EXISTS announcements (id INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT, message TEXT, channel_id TEXT)")
     # 🎯 官網每條排程存 UTC time + tz 偏移（tz 只用於顯示/來回同步不被丟）
     ensure_column(cursor, "announcements", "tz", "INTEGER DEFAULT 0")
@@ -5591,6 +5603,7 @@ def init_db():
     """)
     
     ensure_column(cursor, "streaks_settings", "notify_message", "TEXT")
+    ensure_column(cursor, "streaks_settings", "notify_components", "TEXT")  # 🎯 官網自訂 Components V2 公告（JSON）；空/NULL = 用純文字模板
     ensure_column(cursor, "streaks_settings", "timezone_offset", "INTEGER DEFAULT 0")
 
     cursor.execute("""
@@ -7843,6 +7856,292 @@ DEFAULT_LEVEL_UP_TEMPLATE = "Level up to {level}!"
 DEFAULT_STREAK_UP_TEMPLATE = "{user.mention}, Streak up! 🔥{streak}"
 
 
+# ---------- 自訂 Components V2 公告（Dashboard 貼 JSON 定義） ----------
+# 儲存格式：Discord Components V2 raw component 物件的 JSON 陣列（與 Discoflow 等
+# 視覺編輯器匯出的 components 形狀相同），渲染後成為 LayoutView 的頂層子項。
+# 任何不合法（壞 JSON / 不在白名單 / 超過 Discord 上限）一律回 None，
+# 呼叫端 fallback 回原本的純文字模板行為。官網 API 端有同一套規則的 JS 版驗證
+# （site/functions/_lib/components-v2.js），兩邊規則需保持一致。
+CV2_MAX_BYTES = 32768        # 儲存 JSON 大小上限（bytes，與官網 API 一致）
+CV2_MAX_COMPONENTS = 40      # Discord 每則訊息 component 總數上限（含巢狀）
+CV2_MAX_TEXT = 4000          # TextDisplay content 上限（替換 placeholder 之後）
+CV2_MAX_LABEL = 80           # 按鈕 label 上限
+CV2_MAX_DESC = 1024          # media description 上限
+
+_CV2_T_ACTION_ROW = 1
+_CV2_T_BUTTON = 2
+_CV2_T_SECTION = 9
+_CV2_T_TEXT = 10
+_CV2_T_THUMBNAIL = 11
+_CV2_T_GALLERY = 12
+_CV2_T_SEPARATOR = 14
+_CV2_T_CONTAINER = 17
+_CV2_TOP_TYPES = (
+    _CV2_T_CONTAINER, _CV2_T_TEXT, _CV2_T_SEPARATOR,
+    _CV2_T_SECTION, _CV2_T_GALLERY, _CV2_T_ACTION_ROW,
+)
+_CV2_CONTAINER_TYPES = (
+    _CV2_T_TEXT, _CV2_T_SEPARATOR, _CV2_T_SECTION,
+    _CV2_T_GALLERY, _CV2_T_ACTION_ROW,
+)
+
+
+def _cv2_is_int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _cv2_media_url(node) -> str | None:
+    media = node.get("media")
+    if not isinstance(media, dict):
+        return None
+    url = media.get("url")
+    if not isinstance(url, str) or not url:
+        return None
+    if url.startswith(("https://", "http://", "attachment://")):
+        return url
+    return None
+
+
+class _Cv2Builder:
+    """把 raw component dict 樹組成 discord.py 物件；不合法就 raise ValueError。"""
+
+    def __init__(self, sub):
+        self._sub = sub  # text -> 已做 placeholder 替換的 text
+        self.count = 0
+
+    def _take(self, node) -> dict:
+        if not isinstance(node, dict):
+            raise ValueError("component is not an object")
+        self.count += 1
+        if self.count > CV2_MAX_COMPONENTS:
+            raise ValueError("too many components")
+        if not _cv2_is_int(node.get("type")):
+            raise ValueError("component type missing")
+        return node
+
+    def _text(self, node) -> str:
+        content = node.get("content")
+        if not isinstance(content, str):
+            raise ValueError("TextDisplay content missing")
+        out = self._sub(content)
+        if len(out) > CV2_MAX_TEXT:
+            raise ValueError("TextDisplay content too long")
+        return out or "—"
+
+    def _desc(self, node) -> str | None:
+        d = node.get("description")
+        if d is None:
+            return None
+        if not isinstance(d, str):
+            raise ValueError("description is not a string")
+        out = self._sub(d)
+        if len(out) > CV2_MAX_DESC:
+            raise ValueError("description too long")
+        return out
+
+    def build_any(self, node):
+        node = self._take(node)
+        t = node["type"]
+        if t == _CV2_T_TEXT:
+            return ui.TextDisplay(self._text(node))
+        if t == _CV2_T_SEPARATOR:
+            return self._separator(node)
+        if t == _CV2_T_CONTAINER:
+            return self._container(node)
+        if t == _CV2_T_SECTION:
+            return self._section(node)
+        if t == _CV2_T_GALLERY:
+            return self._gallery(node)
+        if t == _CV2_T_ACTION_ROW:
+            return self._action_row(node)
+        raise ValueError(f"component type {t} not allowed here")
+
+    def _separator(self, node):
+        divider = node.get("divider", True)
+        if not isinstance(divider, bool):
+            raise ValueError("separator divider is not a bool")
+        spacing = node.get("spacing", 1)
+        if not _cv2_is_int(spacing) or spacing not in (1, 2):
+            raise ValueError("separator spacing invalid")
+        return ui.Separator(
+            visible=divider,
+            spacing=(
+                discord.SeparatorSpacing.small
+                if spacing == 1
+                else discord.SeparatorSpacing.large
+            ),
+        )
+
+    def _container(self, node):
+        children = node.get("components")
+        if not isinstance(children, list) or not children:
+            raise ValueError("container needs components")
+        items = []
+        for child in children:
+            if not isinstance(child, dict) or child.get("type") not in _CV2_CONTAINER_TYPES:
+                raise ValueError("component type not allowed in container")
+            items.append(self.build_any(child))
+        kwargs = {}
+        accent = node.get("accent_color")
+        if accent is not None:
+            if not _cv2_is_int(accent) or not (0 <= accent <= 0xFFFFFF):
+                raise ValueError("accent_color invalid")
+            kwargs["accent_color"] = accent
+        spoiler = node.get("spoiler", False)
+        if not isinstance(spoiler, bool):
+            raise ValueError("container spoiler is not a bool")
+        kwargs["spoiler"] = spoiler
+        return ui.Container(*items, **kwargs)
+
+    def _section(self, node):
+        children = node.get("components")
+        if not isinstance(children, list) or not (1 <= len(children) <= 3):
+            raise ValueError("section needs 1-3 TextDisplays")
+        texts = []
+        for child in children:
+            if not isinstance(child, dict) or child.get("type") != _CV2_T_TEXT:
+                raise ValueError("section children must be TextDisplay")
+            texts.append(self.build_any(child))
+        accessory = node.get("accessory")
+        if not isinstance(accessory, dict):
+            raise ValueError("section accessory missing")
+        at = accessory.get("type")
+        if at == _CV2_T_THUMBNAIL:
+            acc = self._thumbnail(accessory)
+        elif at == _CV2_T_BUTTON:
+            acc = self._button(accessory)
+        else:
+            raise ValueError("section accessory must be Thumbnail or link Button")
+        return ui.Section(*texts, accessory=acc)
+
+    def _thumbnail(self, node):
+        node = self._take(node)
+        url = _cv2_media_url(node)
+        if url is None:
+            raise ValueError("thumbnail media url invalid")
+        spoiler = node.get("spoiler", False)
+        if not isinstance(spoiler, bool):
+            raise ValueError("thumbnail spoiler is not a bool")
+        return ui.Thumbnail(url, description=self._desc(node), spoiler=spoiler)
+
+    def _gallery(self, node):
+        items = node.get("items")
+        if not isinstance(items, list) or not (1 <= len(items) <= 10):
+            raise ValueError("media gallery needs 1-10 items")
+        built = []
+        for it in items:
+            if not isinstance(it, dict):
+                raise ValueError("gallery item is not an object")
+            url = _cv2_media_url(it)
+            if url is None:
+                raise ValueError("gallery item media url invalid")
+            spoiler = it.get("spoiler", False)
+            if not isinstance(spoiler, bool):
+                raise ValueError("gallery item spoiler is not a bool")
+            built.append(
+                discord.MediaGalleryItem(url, description=self._desc(it), spoiler=spoiler)
+            )
+        return ui.MediaGallery(*built)
+
+    def _button(self, node):
+        node = self._take(node)
+        if node.get("custom_id") is not None:
+            raise ValueError("interactive buttons are not allowed")
+        if node.get("style") != 5:
+            raise ValueError("only link buttons are allowed")
+        url = node.get("url")
+        if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+            raise ValueError("link button url invalid")
+        label = node.get("label")
+        if label is not None:
+            if not isinstance(label, str):
+                raise ValueError("button label is not a string")
+            label = self._sub(label) or None
+            if label is not None and len(label) > CV2_MAX_LABEL:
+                raise ValueError("button label too long")
+        emoji = None
+        raw_emoji = node.get("emoji")
+        if raw_emoji is not None:
+            if (
+                not isinstance(raw_emoji, dict)
+                or not isinstance(raw_emoji.get("name"), str)
+                or not raw_emoji.get("name")
+            ):
+                raise ValueError("button emoji invalid")
+            eid = raw_emoji.get("id")
+            if eid is not None and not (isinstance(eid, str) and eid.isdigit()):
+                raise ValueError("button emoji id invalid")
+            emoji = discord.PartialEmoji(
+                name=raw_emoji["name"],
+                animated=bool(raw_emoji.get("animated", False)),
+                id=int(eid) if eid else None,
+            )
+        if label is None and emoji is None:
+            raise ValueError("link button needs a label or an emoji")
+        disabled = node.get("disabled", False)
+        if not isinstance(disabled, bool):
+            raise ValueError("button disabled is not a bool")
+        return ui.Button(
+            style=discord.ButtonStyle.link,
+            label=label,
+            url=url,
+            emoji=emoji,
+            disabled=disabled,
+        )
+
+    def _action_row(self, node):
+        children = node.get("components")
+        if not isinstance(children, list) or not (1 <= len(children) <= 5):
+            raise ValueError("action row needs 1-5 buttons")
+        buttons = []
+        for child in children:
+            if not isinstance(child, dict) or child.get("type") != _CV2_T_BUTTON:
+                raise ValueError("action row children must be buttons")
+            buttons.append(self._button(child))
+        return ui.ActionRow(*buttons)
+
+
+def build_custom_announce_view(
+    components_json,
+    member: discord.Member,
+    guild: discord.Guild,
+    *,
+    extra: dict | None = None,
+) -> ui.LayoutView | None:
+    """
+    把 Dashboard 存的 Components V2 JSON 定義組成 LayoutView。
+    任何問題（壞 JSON / 不合法結構 / 超限）回 None，呼叫端 fallback 純文字模板。
+    """
+    if not components_json or not isinstance(components_json, str):
+        return None
+    raw = components_json.strip()
+    if not raw:
+        return None
+    if len(raw.encode("utf-8")) > CV2_MAX_BYTES:
+        return None
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return None
+    if not isinstance(data, list) or not data:
+        return None
+
+    def _sub(text: str) -> str:
+        return parse_placeholders(text, member, guild, extra=extra)
+
+    try:
+        builder = _Cv2Builder(_sub)
+        view = ui.LayoutView(timeout=None)
+        for node in data:
+            if not isinstance(node, dict) or node.get("type") not in _CV2_TOP_TYPES:
+                return None
+            view.add_item(builder.build_any(node))
+        return view
+    except Exception as e:
+        logger.warning(f"[announce-cv2] invalid components definition: {e}")
+        return None
+
+
 def build_text_announce_view(
     body: str,
     *,
@@ -7871,7 +8170,27 @@ async def send_text_announce(
     *,
     reply_to: discord.Message | None = None,
     accent_color: int | None = None,
+    components_json: str | None = None,
+    member: discord.Member = None,
+    guild: discord.Guild = None,
+    extra: dict | None = None,
 ):
+    # 自訂 Components V2（Dashboard 設定）：有定義且渲染成功就送 V2 版；
+    # 渲染失敗或送出失敗，一律 fallback 回下面的純文字路徑（行為與未設定時相同）。
+    if components_json and isinstance(components_json, str) and components_json.strip():
+        view = build_custom_announce_view(components_json, member, guild, extra=extra)
+        if view is not None:
+            # 自訂文字裡的 @everyone/@here 與身分組 mention 不給 ping；
+            # 使用者 mention 保留可 ping（與純文字版的預設行為一致）
+            mentions = discord.AllowedMentions(everyone=False, users=True, roles=False)
+            try:
+                if reply_to is not None:
+                    await reply_to.reply(view=view, allowed_mentions=mentions)
+                else:
+                    await target.send(view=view, allowed_mentions=mentions)
+                return
+            except Exception as e:
+                logger.warning(f"[announce-cv2] send failed, fallback to text: {e}")
     # 純文字；accent_color 保留參數以免呼叫端改簽名，暫不使用
     text = (body or "").strip() or "—"
     if reply_to is not None:
@@ -9034,7 +9353,13 @@ class LevelMessageModal(ui.Modal, title="Set Level Up Message"):
         row = cursor.fetchone()
         cid = row[0] if row else None
         reply_mode = row[1] if row else 0
-        cursor.execute("INSERT OR REPLACE INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, ?)", (str(interaction.guild_id), cid, self.level_msg.value, reply_mode))
+        # 🎯 用 ON CONFLICT 只更新這三欄；REPLACE 會整列重建，把 admin_xp_per_level / message_components 洗掉
+        cursor.execute(
+            "INSERT INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(guild_id) DO UPDATE SET channel_id = excluded.channel_id, "
+            "message = excluded.message, reply_mode = excluded.reply_mode",
+            (str(interaction.guild_id), cid, self.level_msg.value, reply_mode),
+        )
         conn.commit(); conn.close()
         schedule_settings_sync(interaction.guild_id)
         schedule_level_push(interaction.guild_id)
@@ -9148,7 +9473,13 @@ class LevelSettingsView(ui.View):
         cursor.execute("SELECT message FROM levelup WHERE guild_id = ?", (str(interaction.guild_id),))
         row = cursor.fetchone(); msg = row[0] if row else "Level up to {level}!"
         # 🎯 選了頻道 = 自動切回「頻道模式」，跟回覆模式互斥
-        cursor.execute("INSERT OR REPLACE INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, 0)", (str(interaction.guild_id), str(cid), msg))
+        # 🎯 同 LevelMessageModal：ON CONFLICT 只更新目標欄位，避免洗掉其他欄位
+        cursor.execute(
+            "INSERT INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, 0) "
+            "ON CONFLICT(guild_id) DO UPDATE SET channel_id = excluded.channel_id, "
+            "message = excluded.message, reply_mode = excluded.reply_mode",
+            (str(interaction.guild_id), str(cid), msg),
+        )
         conn.commit(); conn.close()
         schedule_settings_sync(interaction.guild_id)
         schedule_level_push(interaction.guild_id)
@@ -9167,7 +9498,13 @@ class LevelSettingsView(ui.View):
         msg = row[1] if row else "Level up to {level}!"
         cur_mode = row[2] if row else 0
         new_mode = 0 if cur_mode else 1
-        cursor.execute("INSERT OR REPLACE INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, ?)", (str(interaction.guild_id), cid, msg, new_mode))
+        # 🎯 同 LevelMessageModal：ON CONFLICT 只更新目標欄位，避免洗掉其他欄位
+        cursor.execute(
+            "INSERT INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(guild_id) DO UPDATE SET channel_id = excluded.channel_id, "
+            "message = excluded.message, reply_mode = excluded.reply_mode",
+            (str(interaction.guild_id), cid, msg, new_mode),
+        )
         conn.commit(); conn.close()
         schedule_settings_sync(interaction.guild_id)
         schedule_level_push(interaction.guild_id)
@@ -14855,13 +15192,13 @@ async def set_streaks_cmd(
         conn = sqlite3.connect(DB_PATH)
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT notify_channel_id, notify_message FROM streaks_settings WHERE guild_id = ?",
+            "SELECT notify_channel_id, notify_message, notify_components FROM streaks_settings WHERE guild_id = ?",
             (gid,),
         )
         nrow = cursor.fetchone()
         conn.close()
         if nrow and nrow[0]:
-            cid, tpl = nrow[0], nrow[1]
+            cid, tpl, n_components = nrow[0], nrow[1], nrow[2]
             channel = interaction.guild.get_channel(int(cid))
             if channel is None:
                 try:
@@ -14878,7 +15215,14 @@ async def set_streaks_cmd(
                 body = body.replace("{streak}", str(streaks)).replace(
                     "{streaks}", str(streaks)
                 )
-                await send_text_announce(channel, body)
+                await send_text_announce(
+                    channel,
+                    body,
+                    components_json=n_components,
+                    member=user,
+                    guild=interaction.guild,
+                    extra={"streak": streaks, "level": streaks, "streaks": streaks},
+                )
     except Exception as e:
         logger.error(f"[/set streaks notify]: {e}")
 
@@ -14949,7 +15293,7 @@ async def set_level_cmd(
     await check_level_roles(user, level, from_level=None)
 
     cursor.execute(
-        "SELECT channel_id, message FROM levelup WHERE guild_id = ?",
+        "SELECT channel_id, message, message_components FROM levelup WHERE guild_id = ?",
         (str(interaction.guild.id),),
     )
     lrow = cursor.fetchone()
@@ -14963,7 +15307,14 @@ async def set_level_cmd(
                 txt = parse_placeholders(
                     template, user, interaction.guild, extra={"level": level}
                 )
-                await send_text_announce(chan, txt)
+                await send_text_announce(
+                    chan,
+                    txt,
+                    components_json=lrow[2],
+                    member=user,
+                    guild=interaction.guild,
+                    extra={"level": level},
+                )
         except Exception as e:
             logger.error(f"[set level 發送升等訊息出錯]: {e}")
 
@@ -17815,12 +18166,12 @@ async def on_message(message: discord.Message):
             await check_level_roles(message.author, new_lvl, from_level=lvl)
 
             cursor.execute(
-                "SELECT channel_id, message, reply_mode FROM levelup WHERE guild_id = ?",
+                "SELECT channel_id, message, reply_mode, message_components FROM levelup WHERE guild_id = ?",
                 (gid,),
             )
             lvl_row = cursor.fetchone()
             if lvl_row:
-                cid, msg_template, reply_mode = lvl_row
+                cid, msg_template, reply_mode, msg_components = lvl_row
                 try:
                     template = (msg_template or "").strip() or DEFAULT_LEVEL_UP_TEMPLATE
                     announce_msg = parse_placeholders(
@@ -17834,13 +18185,24 @@ async def on_message(message: discord.Message):
                             message.channel,
                             announce_msg,
                             reply_to=message,
+                            components_json=msg_components,
+                            member=message.author,
+                            guild=message.guild,
+                            extra={"level": new_lvl},
                         )
                     elif cid:
                         channel = message.guild.get_channel(int(cid)) or await message.guild.fetch_channel(
                             int(cid)
                         )
                         if channel:
-                            await send_text_announce(channel, announce_msg)
+                            await send_text_announce(
+                                channel,
+                                announce_msg,
+                                components_json=msg_components,
+                                member=message.author,
+                                guild=message.guild,
+                                extra={"level": new_lvl},
+                            )
                 except Exception as e:
                     logger.error(f"[發送升等訊息失敗]: {e}")
 
@@ -17849,14 +18211,14 @@ async def on_message(message: discord.Message):
     # =================================================================
     if is_feature_enabled(gid, "streaks"):
         cursor.execute(
-            "SELECT messages_needed, notify_channel_id, notify_message FROM streaks_settings WHERE guild_id = ?",
+            "SELECT messages_needed, notify_channel_id, notify_message, notify_components FROM streaks_settings WHERE guild_id = ?",
             (gid,),
         )
         s_row = cursor.fetchone()
         if s_row:
-            s_msgneeded, s_channel_id, s_notify_tpl = s_row[0], s_row[1], s_row[2]
+            s_msgneeded, s_channel_id, s_notify_tpl, s_components = s_row[0], s_row[1], s_row[2], s_row[3]
         else:
-            s_msgneeded, s_channel_id, s_notify_tpl = 20, None, None
+            s_msgneeded, s_channel_id, s_notify_tpl, s_components = 20, None, None, None
 
         s_tz = get_guild_streak_tz(gid)
         s_now = datetime.datetime.now(s_tz)
@@ -17907,7 +18269,14 @@ async def on_message(message: discord.Message):
                         )
                         # 若 parse 不支援 {streak}，可再：
                         body = body.replace("{streak}", str(cur_streak)).replace("{streaks}", str(cur_streak))
-                        await send_text_announce(notify_channel, body)                
+                        await send_text_announce(
+                            notify_channel,
+                            body,
+                            components_json=s_components,
+                            member=message.author,
+                            guild=message.guild,
+                            extra={"streak": cur_streak, "level": cur_streak, "streaks": cur_streak},
+                        )                
                 except Exception as e:
                     logger.error(f"[Streak 通知發送失敗]: {e}")
 

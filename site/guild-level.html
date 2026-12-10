@@ -96,6 +96,10 @@
         </div>
         <label class="field-label" for="f-message">Level-up message</label>
         <textarea id="f-message" maxlength="500" placeholder="{user} reached level {level}"></textarea>
+        <label class="field-label" for="f-components">Custom Components V2 (optional)</label>
+        <textarea id="f-components" rows="6" spellcheck="false" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace" placeholder='[{"type":17,"components":[{"type":10,"content":"Level up to {level}!"}]}]'></textarea>
+        <p class="hint">Paste a Discord Components V2 components array as JSON — for example exported from a visual builder like Discoflow. When set, it replaces the plain-text message above. Placeholders work in text fields: {user.mention}, {user.name}, {level}, {server.name}. Allowed: containers, text displays, sections, separators, media galleries and link buttons only (no interactive buttons). Leave empty to use the text message.</p>
+        <button type="button" class="btn ghost" id="btnClearComponents">Clear custom components</button>
         <label class="field-label" for="f-xp">XP per level (admin curve)</label>
         <input type="number" id="f-xp" min="1" max="100000" value="500" />
       </div>
@@ -160,11 +164,11 @@
   (async function () {
     try {
       var parts = await Promise.all([
-        fetch("/guild-level-app-a.js?v=6", { cache: "no-store" }).then(function (r) {
+        fetch("/guild-level-app-a.js?v=7", { cache: "no-store" }).then(function (r) {
           if (!r.ok) throw new Error("a " + r.status);
           return r.text();
         }),
-        fetch("/guild-level-app-b.js?v=6", { cache: "no-store" }).then(function (r) {
+        fetch("/guild-level-app-b.js?v=7", { cache: "no-store" }).then(function (r) {
           if (!r.ok) throw new Error("b " + r.status);
           return r.text();
         })

@@ -114,7 +114,7 @@ document.getElementById("btnImport").onclick = async function () {
   }
 };
 
-["f-message", "f-xp"].forEach(function (id) {
+["f-message", "f-components", "f-xp"].forEach(function (id) {
   var el = document.getElementById(id);
   if (!el) return;
   el.addEventListener("input", function () {
@@ -126,6 +126,12 @@ document.getElementById("btnImport").onclick = async function () {
     updateBar();
   });
 });
+
+document.getElementById("btnClearComponents").onclick = function () {
+  document.getElementById("f-components").value = "";
+  readFormToState();
+  updateBar();
+};
 
 var sysSw = document.getElementById("sysEnabled");
 if (sysSw) {
@@ -273,6 +279,7 @@ document.getElementById("btnSave").onclick = async function () {
       {
         channel_id: "",
         message: "",
+        message_components: "",
         reply_mode: 0,
         admin_xp_per_level: 500,
         enabled: 1,

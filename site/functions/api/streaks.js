@@ -1,5 +1,6 @@
 import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
+import { validateComponentsV2 } from "../_lib/components-v2.js";
 import {
   tursoConfigured,
   tursoExecute,
@@ -48,6 +49,11 @@ function normalizeSettings(raw) {
   }
   notify_message = notify_message.slice(0, 500);
 
+  // Custom Components V2 definition (JSON string). Passed through verbatim;
+  // structural validation happens in onRequestPost via validateComponentsV2.
+  const notify_components =
+    typeof o.notify_components === "string" ? o.notify_components : "";
+
   let nick_threshold = parseInt(o.nick_threshold, 10);
   if (!Number.isFinite(nick_threshold) || nick_threshold < 0) nick_threshold = 3;
   if (nick_threshold > 10000) nick_threshold = 10000;
@@ -65,6 +71,7 @@ function normalizeSettings(raw) {
     messages_needed,
     notify_channel_id,
     notify_message,
+    notify_components,
     nick_threshold,
     nick_emoji,
     timezone_offset,
@@ -102,7 +109,7 @@ async function readStreaksFromTurso(env, guildId) {
   const up = await tursoExecute(
     env,
     `SELECT messages_needed, notify_channel_id, nick_threshold, nick_emoji,
-            notify_message, enabled, timezone_offset FROM streaks_settings WHERE guild_id = ?`,
+            notify_message, notify_components, enabled, timezone_offset FROM streaks_settings WHERE guild_id = ?`,
     [guildId]
   );
   let settings = normalizeSettings({});
@@ -123,31 +130,62 @@ async function readStreaksFromTurso(env, guildId) {
 
 async function writeStreaksToTurso(env, guildId, settings, roles, source) {
   await ensureStreaksSchema(env);
+  // notify_components === null means "field absent from the request":
+  // leave the stored definition untouched instead of wiping it.
+  const keepComponents = settings.notify_components === null;
+  const settingsStmt = keepComponents
+    ? {
+        sql: `INSERT INTO streaks_settings (
+                guild_id, messages_needed, notify_channel_id, nick_threshold,
+                nick_emoji, notify_message, enabled, timezone_offset
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(guild_id) DO UPDATE SET
+                messages_needed = excluded.messages_needed,
+                notify_channel_id = excluded.notify_channel_id,
+                nick_threshold = excluded.nick_threshold,
+                nick_emoji = excluded.nick_emoji,
+                notify_message = excluded.notify_message,
+                enabled = excluded.enabled,
+                timezone_offset = excluded.timezone_offset`,
+        args: [
+          guildId,
+          settings.messages_needed,
+          settings.notify_channel_id,
+          settings.nick_threshold,
+          settings.nick_emoji,
+          settings.notify_message,
+          settings.enabled,
+          settings.timezone_offset,
+        ],
+      }
+    : {
+        sql: `INSERT INTO streaks_settings (
+                guild_id, messages_needed, notify_channel_id, nick_threshold,
+                nick_emoji, notify_message, notify_components, enabled, timezone_offset
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(guild_id) DO UPDATE SET
+                messages_needed = excluded.messages_needed,
+                notify_channel_id = excluded.notify_channel_id,
+                nick_threshold = excluded.nick_threshold,
+                nick_emoji = excluded.nick_emoji,
+                notify_message = excluded.notify_message,
+                notify_components = excluded.notify_components,
+                enabled = excluded.enabled,
+                timezone_offset = excluded.timezone_offset`,
+        args: [
+          guildId,
+          settings.messages_needed,
+          settings.notify_channel_id,
+          settings.nick_threshold,
+          settings.nick_emoji,
+          settings.notify_message,
+          settings.notify_components || "",
+          settings.enabled,
+          settings.timezone_offset,
+        ],
+      };
   const stmts = [
-    {
-      sql: `INSERT INTO streaks_settings (
-              guild_id, messages_needed, notify_channel_id, nick_threshold,
-              nick_emoji, notify_message, enabled, timezone_offset
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(guild_id) DO UPDATE SET
-              messages_needed = excluded.messages_needed,
-              notify_channel_id = excluded.notify_channel_id,
-              nick_threshold = excluded.nick_threshold,
-              nick_emoji = excluded.nick_emoji,
-              notify_message = excluded.notify_message,
-              enabled = excluded.enabled,
-              timezone_offset = excluded.timezone_offset`,
-      args: [
-        guildId,
-        settings.messages_needed,
-        settings.notify_channel_id,
-        settings.nick_threshold,
-        settings.nick_emoji,
-        settings.notify_message,
-        settings.enabled,
-        settings.timezone_offset,
-      ],
-    },
+    settingsStmt,
     {
       sql: "DELETE FROM streaks_roles WHERE guild_id = ?",
       args: [guildId],
@@ -230,6 +268,21 @@ export async function onRequestPost(context) {
   const settings = normalizeSettings(body.settings || body);
   const roles = normalizeRoles(body.roles || body.streaks_roles || []);
 
+  // Custom Components V2 definition: only touch the stored value when the
+  // field is actually present in the request (absent = preserve, so saving
+  // unrelated settings can never wipe it). Invalid definitions are rejected
+  // with 400 before anything is written.
+  const rawSettings = body.settings || body;
+  if (Object.prototype.hasOwnProperty.call(rawSettings, "notify_components")) {
+    const v = validateComponentsV2(rawSettings.notify_components);
+    if (!v.ok) {
+      return json({ error: "invalid_components", message: v.error }, 400);
+    }
+    settings.notify_components = v.value;
+  } else {
+    settings.notify_components = null; // preserve marker for writeStreaksToTurso
+  }
+
   if (!tursoConfigured(env)) {
     return json(
       {
@@ -248,10 +301,15 @@ export async function onRequestPost(context) {
       roles,
       "dashboard"
     );
+    const outSettings = { ...settings };
+    if (outSettings.notify_components === null) {
+      // Preserved server-side; don't clobber the client's copy with the marker.
+      delete outSettings.notify_components;
+    }
     return json({
       ok: true,
       guild_id: guildId,
-      settings,
+      settings: outSettings,
       roles,
       source: "turso",
       updated_at,
