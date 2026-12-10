@@ -2756,6 +2756,245 @@ async def _dispatch_log(guild: discord.Guild, kind: str, build_view, log_tag: st
             logger.warning(f"[log] {log_tag} send failed {guild.id}/{ch_id}: {e}")
 
 
+# =================================================================
+# 📜 Log 訊息快取（本機 SQLite log_message_cache；不上 Turso、不進 RAM）
+# 目的：discord.py 記憶體快取漏掉的訊息（太舊／重啟前）被刪改時，raw 事件只給
+# message_id，沒有作者與原文。這裡在訊息發出時先把原文存進本機 DB，raw 事件
+# 再用 message_id 單筆查回來，走同一條 _dispatch_log + 同一個 builder 送卡。
+# RAM 設計：不建任何 in-memory 訊息 dict；查詢一律單筆 SELECT by PK。
+# 只快取「Log 總開關 on 且至少一條 enabled delete/edit rule」的伺服器。
+# =================================================================
+_LOG_MSGCACHE_TTL_SEC = 7 * 86400  # 保留 7 天
+_LOG_MSGCACHE_CONTENT_MAX = 2000  # 內容長度上限（builder 顯示時另會截 500）
+_LOG_MSGCACHE_ELIGIBLE_TTL = 60.0  # eligibility 檢查結果快取秒數（只存 bool）
+_log_msgcache_eligible_cache: dict = {}  # guild_id(int) -> (checked_at, bool)
+_log_msgcache_schema_ready = False
+_log_msgcache_last_prune = 0.0
+
+
+def _log_msgcache_ensure_schema(conn) -> None:
+    global _log_msgcache_schema_ready
+    if _log_msgcache_schema_ready:
+        return
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS log_message_cache ("
+        "message_id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, "
+        "channel_id TEXT NOT NULL, author_id TEXT NOT NULL, "
+        "author_name TEXT DEFAULT '', content TEXT DEFAULT '', "
+        "created_at INTEGER DEFAULT 0, cached_at INTEGER DEFAULT 0)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_log_msgcache_cached_at "
+        "ON log_message_cache (cached_at)"
+    )
+    conn.commit()
+    _log_msgcache_schema_ready = True
+
+
+def _log_msgcache_eligible(gid: int) -> bool:
+    """該服要不要快取訊息：Log 總開關 on + 至少一條 enabled 的 delete/edit rule。
+    結果快取 60 秒（每服一個 bool），避免每則訊息都打 DB。"""
+    now = time.time()
+    hit = _log_msgcache_eligible_cache.get(gid)
+    if hit is not None and now - hit[0] < _LOG_MSGCACHE_ELIGIBLE_TTL:
+        return hit[1]
+    ok = False
+    try:
+        if is_feature_enabled(gid, "log"):
+            conn = db_connect()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT kinds FROM log_rules WHERE guild_id = ? AND enabled = 1",
+                    (str(gid),),
+                )
+                for (kinds,) in cur.fetchall():
+                    ks = {k.strip() for k in str(kinds or "").split(",") if k.strip()}
+                    if "delete" in ks or "edit" in ks:
+                        ok = True
+                        break
+            finally:
+                conn.close()
+    except Exception as e:
+        logger.debug(f"[log-cache] eligibility {gid}: {e}")
+    if len(_log_msgcache_eligible_cache) > 512:
+        _log_msgcache_eligible_cache.clear()
+    _log_msgcache_eligible_cache[gid] = (now, ok)
+    return ok
+
+
+def _log_msgcache_store(message) -> None:
+    """on_message 用：單筆 INSERT OR REPLACE。失敗只 debug，絕不影響主訊息流程。"""
+    try:
+        if message.guild is None or message.author is None or message.author.bot:
+            return
+        if not _log_msgcache_eligible(message.guild.id):
+            return
+        conn = db_connect()
+        try:
+            _log_msgcache_ensure_schema(conn)
+            conn.execute(
+                "INSERT OR REPLACE INTO log_message_cache "
+                "(message_id, guild_id, channel_id, author_id, author_name, content, created_at, cached_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    int(message.id),
+                    str(message.guild.id),
+                    str(message.channel.id),
+                    str(message.author.id),
+                    str(getattr(message.author, "name", "") or ""),
+                    (message.content or "")[:_LOG_MSGCACHE_CONTENT_MAX],
+                    int(message.created_at.timestamp())
+                    if getattr(message, "created_at", None)
+                    else 0,
+                    int(time.time()),
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.debug(f"[log-cache] store {getattr(message, 'id', '?')}: {e}")
+
+
+def _log_msgcache_get(message_id: int):
+    """單筆 SELECT by PK；回傳 dict 或 None（不整批載入）。"""
+    try:
+        conn = db_connect()
+        try:
+            _log_msgcache_ensure_schema(conn)
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT guild_id, channel_id, author_id, author_name, content, created_at "
+                "FROM log_message_cache WHERE message_id = ?",
+                (int(message_id),),
+            )
+            row = cur.fetchone()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.debug(f"[log-cache] get {message_id}: {e}")
+        return None
+    if not row:
+        return None
+    return {
+        "guild_id": row[0],
+        "channel_id": row[1],
+        "author_id": row[2],
+        "author_name": row[3],
+        "content": row[4] or "",
+        "created_at": row[5] or 0,
+    }
+
+
+def _log_msgcache_update_content(message_id: int, content) -> None:
+    try:
+        conn = db_connect()
+        try:
+            _log_msgcache_ensure_schema(conn)
+            conn.execute(
+                "UPDATE log_message_cache SET content = ?, cached_at = ? WHERE message_id = ?",
+                ((content or "")[:_LOG_MSGCACHE_CONTENT_MAX], int(time.time()), int(message_id)),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.debug(f"[log-cache] update {message_id}: {e}")
+
+
+def _log_msgcache_delete_row(message_id: int) -> None:
+    try:
+        conn = db_connect()
+        try:
+            _log_msgcache_ensure_schema(conn)
+            conn.execute(
+                "DELETE FROM log_message_cache WHERE message_id = ?", (int(message_id),)
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.debug(f"[log-cache] delete row {message_id}: {e}")
+
+
+def _log_msgcache_prune() -> None:
+    """刪 cached_at 超過 7 天的列：走 cached_at index、每批 1000 列分段刪，避免長鎖。"""
+    cutoff = int(time.time()) - _LOG_MSGCACHE_TTL_SEC
+    try:
+        conn = db_connect()
+        try:
+            _log_msgcache_ensure_schema(conn)
+            while True:
+                cur = conn.execute(
+                    "DELETE FROM log_message_cache WHERE rowid IN "
+                    "(SELECT rowid FROM log_message_cache WHERE cached_at < ? LIMIT 1000)",
+                    (cutoff,),
+                )
+                conn.commit()
+                if cur.rowcount < 1000:
+                    break
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.debug(f"[log-cache] prune: {e}")
+
+
+def _log_msgcache_prune_maybe() -> None:
+    """每小時最多 prune 一次（給週期 loop 呼叫）。"""
+    global _log_msgcache_last_prune
+    now = time.time()
+    if now - _log_msgcache_last_prune < 3600:
+        return
+    _log_msgcache_last_prune = now
+    _log_msgcache_prune()
+
+
+class _LogCachedAuthor:
+    """raw 事件用的作者替身：_log_view_delete / _log_view_edit 只讀 .mention 與 .name。"""
+
+    __slots__ = ("id", "name")
+
+    def __init__(self, author_id, name):
+        try:
+            self.id = int(author_id)
+        except Exception:
+            self.id = 0
+        self.name = name or "Unknown"
+
+    @property
+    def mention(self):
+        return f"<@{self.id}>"
+
+
+async def _log_msgcache_resolve_guild(guild_id):
+    if not guild_id:
+        return None
+    guild = bot.get_guild(int(guild_id))
+    if guild is None:
+        try:
+            guild = await bot.fetch_guild(int(guild_id))
+        except Exception:
+            guild = None
+    return guild
+
+
+async def _log_dispatch_cached_delete(row, message_id: int) -> None:
+    """用快取列組出和即時 Delete 完全相同的卡，走同一條 _dispatch_log。"""
+    guild = await _log_msgcache_resolve_guild(row["guild_id"])
+    if guild is None:
+        logger.debug(f"[log] raw delete skipped: guild {row['guild_id']} not resolvable")
+        return
+    safe = _LogCachedAuthor(row["author_id"], row["author_name"])
+    content = _log_fmt_content(row["content"])
+    _channel_id = int(row["channel_id"])
+
+    def build():
+        return _log_view_delete(safe, _channel_id, content)
+
+    await _dispatch_log(guild, "delete", build, "delete(raw)")
+
+
 def _log_view_delete(safe, channel_id, content: str) -> ui.LayoutView:
     view = ui.LayoutView()
     view.add_item(
@@ -5099,6 +5338,20 @@ def init_db():
             created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
         )
     """)
+    # 📜 Log 訊息快取（本機 SQLite only，不上 Turso）：補 discord.py 記憶體快取漏掉的刪改
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS log_message_cache (
+            message_id INTEGER PRIMARY KEY,
+            guild_id TEXT NOT NULL,
+            channel_id TEXT NOT NULL,
+            author_id TEXT NOT NULL,
+            author_name TEXT DEFAULT '',
+            content TEXT DEFAULT '',
+            created_at INTEGER DEFAULT 0,
+            cached_at INTEGER DEFAULT 0
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_log_msgcache_cached_at ON log_message_cache (cached_at)")
     # 舊 schema（extra）→ coins；沒有舊值時由成員 server_coins 總和遷移（每日領取 +1 全屬於伺服器）
     cursor.execute("PRAGMA table_info(servercoin_pool)")
     scp_cols = {c[1] for c in cursor.fetchall()}
@@ -7857,6 +8110,7 @@ class SixSevenBot(commands.Bot):
         self.streaks_daily_reset.start()  # 🔥 依各服時區的天重置：斷掉的連擊歸零（不等發言）
         self.temp_ban_release.start()  # ⏳ 臨時停權到期自動解禁（Dyno duration 邏輯）
         self.update_server_stats_task.start()
+        asyncio.create_task(asyncio.to_thread(_log_msgcache_prune))  # 📜 Log 訊息快取：啟動先清 7 天前舊列
 #         self.add_view(MusicControlView())  # 🎯 讓控制面板按鈕重啟後依然有效
         await self.tree.set_translator(EcoTranslator())
         await self.tree.sync()
@@ -8192,6 +8446,10 @@ class SixSevenBot(commands.Bot):
     @tasks.loop(minutes=5)
     async def update_server_stats_task(self):
         await self.wait_until_ready()
+        try:
+            await asyncio.to_thread(_log_msgcache_prune_maybe)  # 📜 Log 快取 prune（內部節流，每小時最多一次）
+        except Exception:
+            pass
         for guild in self.guilds:
             try:
                 await update_server_stats(guild)
@@ -15935,6 +16193,7 @@ async def on_message_delete(message):
                 return _log_view_delete(safe, _channel_id, content)
 
             await _dispatch_log(message.guild, "delete", build, "delete")
+            _log_msgcache_delete_row(message.id)  # 已記錄，清掉快取列保持表精簡
     except Exception as e:
         logger.warning(f"[log] on_message_delete dispatch: {e}")
 
@@ -15956,8 +16215,89 @@ async def on_message_edit(before: discord.Message, after: discord.Message):
             return _log_view_edit(safe, _channel_id, old_c, new_c)
 
         await _dispatch_log(before.guild, "edit", build, "edit")
+        _log_msgcache_update_content(after.id, after.content)  # 快取同步成新內容，之後被刪才不會記到舊版
     except Exception as e:
         logger.warning(f"[log] on_message_edit dispatch: {e}")
+
+
+@bot.listen("on_message")
+async def _log_msgcache_on_message(message):
+    """📜 Log 訊息快取寫入（listen，不覆蓋主 on_message）；失敗不影響主流程。"""
+    _log_msgcache_store(message)
+
+
+@bot.event
+async def on_raw_message_delete(payload):
+    """📜 Log rules：Delete（discord.py 快取沒有的訊息，改查本機 log_message_cache）"""
+    try:
+        if payload.cached_message is not None:
+            return  # 已由 on_message_delete 處理，避免重複記錄
+        if payload.guild_id is None:
+            return
+        row = _log_msgcache_get(payload.message_id)
+        if row is None:
+            logger.debug(f"[log] raw delete no cache row msg={payload.message_id}")
+            return
+        await _log_dispatch_cached_delete(row, payload.message_id)
+        _log_msgcache_delete_row(payload.message_id)
+    except Exception as e:
+        logger.warning(f"[log] on_raw_message_delete: {e}")
+
+
+@bot.event
+async def on_raw_bulk_message_delete(payload):
+    """📜 Log rules：Bulk delete（逐筆查本機快取；原本沒有 bulk handler，這條順便補上）"""
+    try:
+        if payload.guild_id is None:
+            return
+        for _mid in payload.message_ids:
+            row = _log_msgcache_get(_mid)
+            if row is None:
+                continue
+            await _log_dispatch_cached_delete(row, _mid)
+            _log_msgcache_delete_row(_mid)
+    except Exception as e:
+        logger.warning(f"[log] on_raw_bulk_message_delete: {e}")
+
+
+@bot.event
+async def on_raw_message_edit(payload):
+    """📜 Log rules：Edit（discord.py 快取沒有的訊息，before 改查本機快取）"""
+    try:
+        if payload.cached_message is not None:
+            return  # 已由 on_message_edit 處理，避免重複記錄
+        if payload.guild_id is None:
+            return
+        data = payload.data or {}
+        new_raw = data.get("content")
+        if new_raw is None:
+            return  # 不是內容變更（例如只更新 embed），無從比對
+        row = _log_msgcache_get(payload.message_id)
+        if row is None:
+            logger.debug(f"[log] raw edit no cache row msg={payload.message_id}")
+            return
+        if (row["content"] or "") == (new_raw or ""):
+            return
+        guild = await _log_msgcache_resolve_guild(payload.guild_id)
+        if guild is None:
+            logger.debug(f"[log] raw edit skipped: guild {payload.guild_id} not resolvable")
+            return
+        author_data = data.get("author") or {}
+        safe = _LogCachedAuthor(
+            author_data.get("id", row["author_id"]),
+            author_data.get("username") or row["author_name"],
+        )
+        old_c = _log_fmt_content(row["content"])
+        new_c = _log_fmt_content(new_raw)
+        _channel_id = int(row["channel_id"])
+
+        def build():
+            return _log_view_edit(safe, _channel_id, old_c, new_c)
+
+        await _dispatch_log(guild, "edit", build, "edit(raw)")
+        _log_msgcache_update_content(payload.message_id, new_raw)
+    except Exception as e:
+        logger.warning(f"[log] on_raw_message_edit: {e}")
 
 
 @bot.event
