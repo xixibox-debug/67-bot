@@ -1638,10 +1638,81 @@
     return null;
   }
 
+  /* ---------------- animation helpers ----------------
+   * All motion is transform/opacity (plus the toolbar/menu height
+   * expand, which is what pushes following content smoothly).
+   * Everything is enhancement-only: no WAAPI, a DOM shim, or
+   * prefers-reduced-motion simply means no animation, never an
+   * error. CSS keyframe animations are disabled under the same
+   * media query in component-editor.css. */
+  var ANIM_MS = 220;
+  var ANIM_EASE = "cubic-bezier(.2,.8,.25,1)";
+  function prefersReducedMotion() {
+    try {
+      var mm = global.matchMedia ||
+        (typeof matchMedia === "function" ? matchMedia : null);
+      return !!(mm &&
+        mm.call(global, "(prefers-reduced-motion: reduce)").matches);
+    } catch (e) { return false; }
+  }
+  function canAnimate(elm) {
+    return !!elm && typeof elm.animate === "function" &&
+      !prefersReducedMotion();
+  }
+  function animateEl(elm, frames, opts) {
+    if (!canAnimate(elm)) return null;
+    try {
+      var o = { duration: ANIM_MS, easing: ANIM_EASE, fill: "backwards" };
+      if (opts) for (var k in opts) o[k] = opts[k];
+      return elm.animate(frames, o);
+    } catch (e) { return null; }
+  }
+  /* Fade/slide an element out, then run done() (removal). State
+   * bookkeeping is cleared by the caller BEFORE this runs, so a
+   * rapid reopen creates a fresh element and the deferred removal
+   * only ever removes this one. */
+  function animateOut(elm, frames, duration, done) {
+    var called = false;
+    function finish() {
+      if (called) return;
+      called = true;
+      done();
+    }
+    if (!canAnimate(elm)) { finish(); return; }
+    elm.classList.add("cv2c-closing");
+    var a = animateEl(elm, frames,
+      { duration: duration || 160, fill: "forwards" });
+    if (!a) { finish(); return; }
+    a.onfinish = finish;
+    setTimeout(finish, (duration || 160) + 90);
+  }
+  /* Insert elm directly after ref in normal flow (the selection
+   * toolbar / add menu rows). Falls back to append in DOM shims
+   * without insertBefore. */
+  function insertAfter(parent, elm, ref) {
+    if (!parent) return;
+    if (typeof parent.insertBefore === "function")
+      parent.insertBefore(elm, ref ? ref.nextSibling || null : null);
+    else parent.appendChild(elm);
+  }
+  /* Content signature stamped on rendered nodes so FLIP can match
+   * the same component across a re-render even though transforms
+   * deep-clone the definition (new object identities). */
+  function nodeSig(node) {
+    try {
+      var str = JSON.stringify(node);
+      var h = 5381;
+      for (var i = 0; i < str.length; i++)
+        h = (((h << 5) + h) + str.charCodeAt(i)) >>> 0;
+      return h.toString(36) + "." + str.length;
+    } catch (e) { return ""; }
+  }
+
   /**
    * Mount the canvas editor into rootEl (inside the message-field
    * modal). The Discord-style preview IS the editor: click text to
-   * edit in place, click a component to select it (floating toolbar),
+   * edit in place, click a component to select it (in-flow toolbar
+   * row below it),
    * drag components to reorder / convert (image onto text becomes a
    * section thumbnail, etc.). Edits are staged in this instance and
    * reported through opts.onChange; nothing reaches the page until
@@ -1684,12 +1755,27 @@
     /* toolbar: mode toggle, undo/redo, counter, status */
     var toolbar = el("div", "cv2e-toolbar");
     var modeWrap = el("div", "cv2e-mode");
+    var modeThumb = el("span", "cv2e-mode-thumb");
+    modeThumb.setAttribute("aria-hidden", "true");
     var btnVisual = el("button", "cv2e-mode-btn", "Visual");
     var btnJson = el("button", "cv2e-mode-btn", "JSON");
     btnVisual.type = "button";
     btnJson.type = "button";
+    modeWrap.appendChild(modeThumb);
     modeWrap.appendChild(btnVisual);
     modeWrap.appendChild(btnJson);
+    /* Sliding indicator behind the active mode button. Only takes
+     * over the .on background once real layout is measurable, so
+     * the plain highlighted button remains the fallback. */
+    function syncModeThumb() {
+      var active = state.mode === "visual" ? btnVisual : btnJson;
+      if (typeof active.offsetLeft !== "number" || !active.offsetWidth)
+        return;
+      modeThumb.style.width = active.offsetWidth + "px";
+      modeThumb.style.transform =
+        "translateX(" + active.offsetLeft + "px)";
+      modeWrap.classList.add("cv2e-mode-sliding");
+    }
     var btnUndo = iconBtn("undo", "Undo (Ctrl+Z)", function () { doUndo(); });
     btnUndo.classList.add("cv2c-undo");
     var btnRedo = iconBtn("redo", "Redo (Ctrl+Shift+Z)", function () { doRedo(); });
@@ -1870,6 +1956,9 @@
       }
       btnVisual.classList.toggle("on", state.mode === "visual");
       btnJson.classList.toggle("on", state.mode === "json");
+      syncModeThumb();
+      if (typeof requestAnimationFrame === "function")
+        requestAnimationFrame(syncModeThumb);
       btnVisual.setAttribute("aria-pressed", state.mode === "visual" ? "true" : "false");
       btnJson.setAttribute("aria-pressed", state.mode === "json" ? "true" : "false");
       var visual = state.mode === "visual";
@@ -1917,12 +2006,273 @@
       notifyChange();
     }
 
+    /* ---------------- FLIP layout animation ----------------
+     * renderCanvas rebuilds the canvas DOM on every change. To
+     * animate instead of jump, capture structural node rects before
+     * the rebuild, then invert+play with WAAPI transforms after it.
+     * Matching old->new, in order: per-object uid (WeakMap; hits on
+     * selection-only renders and undo/redo, which reuse definition
+     * objects), content signature (hits across the deep clones every
+     * transform makes: move, drag-convert, duplicate), then same
+     * path+type (content edited in place: no movement). Unmatched
+     * new nodes fade+slide in; unmatched old nodes fade out as a
+     * pointer-events-none ghost clone. The text node being edited
+     * (and its ancestors) never animates, so caret/IME are safe;
+     * typing itself never re-renders the canvas. Running animations
+     * are finished before any geometry is measured (next render,
+     * drag pickup, drop-target computation), so transforms never
+     * contaminate layout measurements. */
+    var nodeUids = typeof WeakMap === "function" ? new WeakMap() : null;
+    var uidSeq = 0;
+    function uidFor(node) {
+      if (!nodeUids || !isObj(node)) return "";
+      var u = nodeUids.get(node);
+      if (!u) { u = "u" + (++uidSeq); nodeUids.set(node, u); }
+      return u;
+    }
+    var flipAnims = [];
+    var flipPrimed = false; // first render never animates in
+    function trackAnim(a) {
+      if (a) flipAnims.push(a);
+      return a;
+    }
+    function settleAnimations() {
+      var list = flipAnims;
+      flipAnims = [];
+      list.forEach(function (a) {
+        try { if (a.finish) a.finish(); } catch (e) { /* settled */ }
+      });
+    }
+    function flipEntries() {
+      var els = canvasBody.querySelectorAll(".cv2c-node");
+      var out = [];
+      for (var i = 0; i < els.length; i++) {
+        if (els[i].getAttribute("data-structural") !== "1") continue;
+        if (closestClass(els[i], "cv2c-exit-ghost")) continue;
+        if (closestClass(els[i], "cv2c-exit-ghost")) continue;
+        out.push({
+          el: els[i],
+          uid: els[i].getAttribute("data-uid") || "",
+          sig: els[i].getAttribute("data-sig") || "",
+          path: els[i].getAttribute("data-path") || "",
+          key: pathKey(JSON.parse(
+            els[i].getAttribute("data-path") || "[]")),
+          type: els[i].getAttribute("data-type") || "",
+          rect: els[i].getBoundingClientRect
+            ? els[i].getBoundingClientRect() : null,
+          used: false,
+        });
+      }
+      return out;
+    }
+    function rectUsable(r) {
+      return !!r && (r.width > 0 || r.height > 0);
+    }
+    function editingRelated(pathKeyStr) {
+      if (!state.editing) return false;
+      var editKey = pathKey(state.editing);
+      return pathKeyStr === editKey ||
+        editKey.indexOf(pathKeyStr + ".") === 0 ||
+        pathKeyStr.indexOf(editKey + ".") === 0;
+    }
+    function playFlip(oldEntries, oldBarKey, barInfo) {
+      try {
+        var newEntries = flipEntries();
+        var bar = barInfo && barInfo.bar;
+        /* The toolbar row expands by height when it appears or
+         * moves (not when a re-render keeps it under the same
+         * component, e.g. property-popover keystrokes). Nodes below
+         * the new row are pushed by that growth, so their FLIP
+         * invert is computed against the row-collapsed layout;
+         * with the same duration/easing the two compose into one
+         * smooth shift instead of double-counting the row height. */
+        var barRect = null, barSpace = 0, barHeight = 0;
+        var barMargins = null;
+        if (bar && canAnimate(bar) && bar.offsetHeight > 0 &&
+            barInfo.key !== oldBarKey) {
+          barRect = bar.getBoundingClientRect
+            ? bar.getBoundingClientRect() : null;
+          if (rectUsable(barRect)) {
+            barHeight = bar.offsetHeight;
+            barMargins = { top: "8px", bottom: "4px",
+                           padTop: "4px", padBottom: "4px" };
+            if (typeof getComputedStyle === "function") {
+              var cs = getComputedStyle(bar);
+              if (cs) {
+                barMargins.top = cs.marginTop || barMargins.top;
+                barMargins.bottom = cs.marginBottom || barMargins.bottom;
+                barMargins.padTop = cs.paddingTop || barMargins.padTop;
+                barMargins.padBottom =
+                  cs.paddingBottom || barMargins.padBottom;
+              }
+            }
+            barSpace = barHeight +
+              (parseFloat(barMargins.top) || 0) +
+              (parseFloat(barMargins.bottom) || 0);
+          } else {
+            barRect = null;
+          }
+        }
+        function matchPass(pred) {
+          newEntries.forEach(function (ne) {
+            if (ne.matched) return;
+            for (var i = 0; i < oldEntries.length; i++) {
+              var oe = oldEntries[i];
+              if (!oe.used && pred(oe, ne)) {
+                oe.used = true;
+                ne.matched = oe;
+                return;
+              }
+            }
+          });
+        }
+        matchPass(function (oe, ne) {
+          return !!ne.uid && oe.uid === ne.uid;
+        });
+        matchPass(function (oe, ne) {
+          return !!ne.sig && oe.sig === ne.sig;
+        });
+        matchPass(function (oe, ne) {
+          return oe.path === ne.path && oe.type === ne.type;
+        });
+        /* Same path, different type = converted in place (text ->
+         * section, section -> gallery...): fade the new node in,
+         * but do not ghost the old one over it. */
+        newEntries.forEach(function (ne) {
+          if (ne.matched) return;
+          for (var i = 0; i < oldEntries.length; i++) {
+            var oe = oldEntries[i];
+            if (!oe.used && oe.path === ne.path) {
+              oe.used = true;
+              oe.converted = true;
+              ne.converted = true;
+              return;
+            }
+          }
+        });
+        /* Structural entries nest at most one level (container
+         * children). A child's invert is relative to its container's
+         * transform, which already carries it; likewise an entering
+         * or exiting container covers its children, so they do not
+         * animate again on top of it. */
+        function ancestorOf(entries, key) {
+          var dot = key.indexOf(".");
+          if (dot < 0) return null;
+          var parentKey = key.slice(0, dot);
+          for (var i = 0; i < entries.length; i++)
+            if (entries[i].key === parentKey) return entries[i];
+          return null;
+        }
+        newEntries.forEach(function (ne) {
+          if (!ne.matched || !rectUsable(ne.rect) ||
+              !rectUsable(ne.matched.rect)) return;
+          var oe = ne.matched;
+          var startTop = ne.rect.top -
+            (barSpace && ne.rect.top >= barRect.top ? barSpace : 0);
+          ne.invert = {
+            dx: oe.rect.left - ne.rect.left,
+            dy: oe.rect.top - startTop,
+          };
+        });
+        newEntries.forEach(function (ne) {
+          if (editingRelated(ne.key) || !rectUsable(ne.rect)) return;
+          if (ne.matched) {
+            if (!ne.invert) return;
+            var anc = ancestorOf(newEntries, ne.key);
+            var base = anc && anc.invert && !editingRelated(anc.key)
+              ? anc.invert : { dx: 0, dy: 0 };
+            var dx = ne.invert.dx - base.dx;
+            var dy = ne.invert.dy - base.dy;
+            if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5)
+              trackAnim(animateEl(ne.el, [
+                { transform: "translate(" + dx + "px," + dy + "px)" },
+                { transform: "translate(0px,0px)" },
+              ]));
+          } else {
+            var ancEnter = ancestorOf(newEntries, ne.key);
+            if (ancEnter && !ancEnter.matched) return;
+            trackAnim(animateEl(ne.el, [
+              { opacity: "0", transform: "translateY(8px)" },
+              { opacity: "1", transform: "translateY(0px)" },
+            ], { duration: 200 }));
+          }
+        });
+        /* Exit ghosts for removed components (capped; they are
+         * excluded from node lookup and drop geometry). */
+        var ghosts = 0;
+        var base = canvasBody.getBoundingClientRect
+          ? canvasBody.getBoundingClientRect() : null;
+        oldEntries.forEach(function (oe) {
+          if (oe.used || ghosts >= 8 || !base ||
+              !rectUsable(oe.rect) || editingRelated(oe.key) ||
+              !oe.el.cloneNode)
+            return;
+          var ancExit = ancestorOf(oldEntries, oe.key);
+          if (ancExit && (!ancExit.used || ancExit.converted)) return;
+          ghosts++;
+          var ghost = oe.el.cloneNode(true);
+          var junk = ghost.querySelectorAll
+            ? ghost.querySelectorAll(
+                ".cv2c-sel-toolbar,.cv2c-add-menu,.cv2c-autocomplete")
+            : [];
+          for (var i = 0; i < junk.length; i++)
+            if (junk[i].parentNode)
+              junk[i].parentNode.removeChild(junk[i]);
+          ghost.classList.add("cv2c-exit-ghost");
+          ghost.classList.remove("cv2c-selected");
+          ghost.classList.remove("cv2c-drop-merge");
+          ghost.setAttribute("aria-hidden", "true");
+          ghost.style.left = (oe.rect.left - base.left) + "px";
+          ghost.style.top = (oe.rect.top - base.top) + "px";
+          ghost.style.width = oe.rect.width + "px";
+          canvasBody.appendChild(ghost);
+          var removed = false;
+          function removeGhost() {
+            if (removed) return;
+            removed = true;
+            if (ghost.parentNode)
+              ghost.parentNode.removeChild(ghost);
+          }
+          var ga = trackAnim(animateEl(ghost, [
+            { opacity: "1", transform: "translateY(0px) scale(1)" },
+            { opacity: "0", transform: "translateY(-4px) scale(.98)" },
+          ], { duration: 180, fill: "forwards" }));
+          if (ga) {
+            ga.onfinish = removeGhost;
+            setTimeout(removeGhost, 280);
+          } else removeGhost();
+        });
+        if (barSpace && bar) {
+          bar.style.overflow = "hidden";
+          var ba = trackAnim(animateEl(bar, [
+            { height: "0px", marginTop: "0px", marginBottom: "0px",
+              paddingTop: "0px", paddingBottom: "0px", opacity: "0" },
+            { height: barHeight + "px",
+              marginTop: barMargins.top, marginBottom: barMargins.bottom,
+              paddingTop: barMargins.padTop,
+              paddingBottom: barMargins.padBottom, opacity: "1" },
+          ]));
+          var clearOverflow = function () { bar.style.overflow = ""; };
+          if (ba) {
+            ba.onfinish = clearOverflow;
+            setTimeout(clearOverflow, ANIM_MS + 120);
+          } else clearOverflow();
+        }
+      } catch (e) { /* animation is enhancement only */ }
+    }
+
     /* ---------------- canvas rendering ---------------- */
 
-    function nodeEl(path, cls, label) {
+    function nodeEl(path, cls, label, nodeObj) {
       var e = el("div", "cv2c-node " + (cls || ""));
       e.setAttribute("data-path", JSON.stringify(path));
       e.setAttribute("data-structural", isStructuralPath(path) ? "1" : "0");
+      if (isObj(nodeObj)) {
+        e.setAttribute("data-uid", uidFor(nodeObj));
+        e.setAttribute("data-sig", nodeSig(nodeObj));
+        if (nodeObj.type != null)
+          e.setAttribute("data-type", String(nodeObj.type));
+      }
       e.setAttribute("aria-label", label || "Component");
       if (samePath(state.selected, path)) e.classList.add("cv2c-selected");
       attachNodePointer(e, path);
@@ -1942,7 +2292,7 @@
       return img;
     }
     function renderTextNode(node, path) {
-      var wrap = nodeEl(path, "cv2c-text-node", "Text");
+      var wrap = nodeEl(path, "cv2c-text-node", "Text", node);
       var editing = samePath(state.editing, path);
       var body = el("div", "cv2e-text cv2c-text-body");
       body.setAttribute("data-text-path", JSON.stringify(path));
@@ -1963,7 +2313,7 @@
       return wrap;
     }
     function renderButton(node, path) {
-      var wrap = nodeEl(path, "cv2c-button-node", "Link button");
+      var wrap = nodeEl(path, "cv2c-button-node", "Link button", node);
       var btn = el("div", "cv2e-btn cv2c-btn");
       btn.setAttribute("role", "button");
       var emoji = emojiHtml(node.emoji);
@@ -1983,7 +2333,7 @@
         case T_TEXT:
           return renderTextNode(node, path);
         case T_SEPARATOR: {
-          var sep = nodeEl(path, "cv2c-sep-node", "Separator");
+          var sep = nodeEl(path, "cv2c-sep-node", "Separator", node);
           var inner = el("div", "cv2e-sep" + (node.spacing === 2 ? " cv2e-sep-large" : ""));
           if (node.divider !== false) inner.appendChild(el("div", "cv2e-sep-line"));
           sep.appendChild(inner);
@@ -1997,7 +2347,7 @@
               ? "#" + node.accent_color.toString(16).padStart(6, "0")
               : null;
           var box = nodeEl(path, "cv2e-container cv2c-container-node" +
-            (node.spoiler ? " cv2e-spoiler-img" : ""), "Container");
+            (node.spoiler ? " cv2e-spoiler-img" : ""), "Container", node);
           if (accent) box.style.borderLeftColor = accent;
           (node.components || []).forEach(function (child, j) {
             box.appendChild(renderNode(child, path.concat([j])));
@@ -2005,7 +2355,7 @@
           return box;
         }
         case T_SECTION: {
-          var sec = nodeEl(path, "cv2e-section cv2c-section-node", "Section");
+          var sec = nodeEl(path, "cv2e-section cv2c-section-node", "Section", node);
           var texts = el("div", "cv2e-section-text");
           (node.components || []).forEach(function (child, k) {
             texts.appendChild(renderTextNode(child, path.concat(["t", k])));
@@ -2014,7 +2364,7 @@
           var accWrap = nodeEl(path.concat(["a"]),
             "cv2e-section-acc cv2c-accessory-node",
             node.accessory && node.accessory.type === T_BUTTON
-              ? "Link button" : "Thumbnail");
+              ? "Link button" : "Thumbnail", node.accessory);
           if (isObj(node.accessory) && node.accessory.type === T_THUMBNAIL) {
             accWrap.appendChild(mediaImg(node.accessory.media &&
               node.accessory.media.url, "cv2e-thumb",
@@ -2029,14 +2379,14 @@
           return sec;
         }
         case T_GALLERY: {
-          var gal = nodeEl(path, "cv2c-gallery-node", "Media gallery");
+          var gal = nodeEl(path, "cv2c-gallery-node", "Media gallery", node);
           var items = node.items || [];
           var grid = el("div", "cv2e-gallery");
           var cols = items.length <= 1 ? 1
             : items.length === 2 || items.length === 4 ? 2 : 3;
           grid.style.gridTemplateColumns = "repeat(" + cols + ",1fr)";
           items.forEach(function (it, k) {
-            var cell = nodeEl(path.concat(["i", k]), "cv2c-gallery-item", "Image");
+            var cell = nodeEl(path.concat(["i", k]), "cv2c-gallery-item", "Image", it);
             cell.appendChild(mediaImg(it && it.media && it.media.url,
               "cv2e-gallery-cell", it && it.description, it && it.spoiler));
             grid.appendChild(cell);
@@ -2045,7 +2395,7 @@
           return gal;
         }
         case T_ACTION_ROW: {
-          var row = nodeEl(path, "cv2c-row-node", "Link buttons");
+          var row = nodeEl(path, "cv2c-row-node", "Link buttons", node);
           var rowInner = el("div", "cv2e-row");
           (node.components || []).forEach(function (child, k) {
             rowInner.appendChild(renderButton(child, path.concat(["b", k])));
@@ -2054,11 +2404,17 @@
           return row;
         }
         default:
-          return nodeEl(path, "", "Component");
+          return nodeEl(path, "", "Component", node);
       }
     }
 
     function renderCanvas() {
+      settleAnimations();
+      var animate = flipPrimed && !prefersReducedMotion();
+      var oldEntries = animate ? flipEntries() : [];
+      var oldBar = canvasBody.querySelector(".cv2c-sel-toolbar");
+      var oldBarKey = oldBar
+        ? oldBar.getAttribute("data-bar-key") : null;
       canvasBody.innerHTML = "";
       if (!state.def.length) {
         canvasBody.appendChild(el("div", "cv2e-preview-empty",
@@ -2067,14 +2423,17 @@
       state.def.forEach(function (node, i) {
         canvasBody.appendChild(renderNode(node, [i]));
       });
-      renderSelectionToolbar();
+      var barInfo = renderSelectionToolbar();
+      if (animate) playFlip(oldEntries, oldBarKey, barInfo);
+      flipPrimed = true;
       if (state.autocomplete) positionAutocomplete();
     }
     function findNodeEl(path) {
       var els = canvasBody.querySelectorAll(".cv2c-node");
       var key = JSON.stringify(path);
       for (var i = 0; i < els.length; i++)
-        if (els[i].getAttribute("data-path") === key) return els[i];
+        if (els[i].getAttribute("data-path") === key &&
+            !closestClass(els[i], "cv2c-exit-ghost")) return els[i];
       return null;
     }
     function findTextEl(path) {
@@ -2085,17 +2444,54 @@
       return null;
     }
 
-    /* Floating selection toolbar at the selected component's
-     * top-right (above it, so it never occludes the next component). */
+    /* In-flow selection toolbar row, inserted directly below the
+     * selected component in normal flow (Discoflow-style): it pushes
+     * following content down and never overlays any component, at
+     * any viewport width. It is not a component: no effect on the
+     * definition, count, or JSON. The green segment on its top edge
+     * marks the selected component's horizontal extent.
+     *
+     * Insertion anchor: the selected node's own element when it is
+     * a flow child (top-level / container child), or a section text
+     * (inside the section's text column). Sub-nodes that live in a
+     * row/grid (section accessory, gallery item, row button) anchor
+     * to their structural ancestor element, so the row lands below
+     * the whole section/gallery/row instead of squeezing into the
+     * row or grid. Inside a container the row stays inside it. */
     function renderSelectionToolbar() {
       var old = canvasBody.querySelectorAll(".cv2c-sel-toolbar");
       for (var i = 0; i < old.length; i++)
         if (old[i].parentNode) old[i].parentNode.removeChild(old[i]);
-      if (!state.selected || state.mode !== "visual") return;
+      if (!state.selected || state.mode !== "visual") return null;
       var host = findNodeEl(state.selected);
-      if (!host) return;
+      if (!host || !host.parentNode) return null;
+      var anchor = host;
+      var anchorPath = state.selected;
+      var parent = host.parentNode;
+      var inSectionText = parent.classList &&
+        parent.classList.contains("cv2e-section-text");
+      if (host.getAttribute("data-structural") !== "1" &&
+          !inSectionText) {
+        var cur = parent;
+        while (cur && cur !== canvasBody) {
+          if (cur.classList && cur.classList.contains("cv2c-node") &&
+              cur.getAttribute("data-structural") === "1") {
+            anchor = cur;
+            try {
+              anchorPath = JSON.parse(cur.getAttribute("data-path"));
+            } catch (e) { anchorPath = state.selected; }
+            break;
+          }
+          cur = cur.parentNode;
+        }
+      }
       var bar = el("div", "cv2c-sel-toolbar");
       bar.setAttribute("role", "toolbar");
+      bar.setAttribute("data-bar-key",
+        pathKey(state.selected) + "|" + pathKey(anchorPath));
+      var extent = el("div", "cv2c-sel-toolbar-extent");
+      extent.setAttribute("aria-hidden", "true");
+      bar.appendChild(extent);
       var addBtn = iconBtn("add", "Add component", function () {
         toggleAddMenu(addBtn);
       }, true);
@@ -2122,18 +2518,53 @@
       }, true);
       propsBtn.classList.add("cv2c-props-btn");
       bar.appendChild(propsBtn);
-      host.appendChild(bar);
+      insertAfter(anchor.parentNode, bar, anchor);
+      /* Green extent segment: span the selected node's width within
+       * the row (full width when layout is not measurable). */
+      try {
+        var hr = host.getBoundingClientRect
+          ? host.getBoundingClientRect() : null;
+        var br = bar.getBoundingClientRect
+          ? bar.getBoundingClientRect() : null;
+        if (rectUsable(hr) && rectUsable(br)) {
+          var left = Math.max(0, hr.left - br.left);
+          var width = Math.min(hr.width, br.width - left);
+          if (width > 0) {
+            extent.style.left = left + "px";
+            extent.style.width = width + "px";
+          }
+        }
+      } catch (e) { /* extent defaults to full width */ }
+      return { bar: bar, key: bar.getAttribute("data-bar-key") };
     }
 
     /* ---------------- add menu ---------------- */
-    function closeAddMenu() {
-      if (state.addMenu && state.addMenu.parentNode)
-        state.addMenu.parentNode.removeChild(state.addMenu);
+    function closeAddMenu(animateClose) {
+      var menu = state.addMenu;
       state.addMenu = null;
+      if (!menu) return;
+      function remove() {
+        if (menu.parentNode) menu.parentNode.removeChild(menu);
+      }
+      if (animateClose && menu.parentNode && menu.offsetHeight > 0) {
+        menu.style.overflow = "hidden";
+        animateOut(menu, [
+          { height: menu.offsetHeight + "px", opacity: "1",
+            marginTop: "6px", marginBottom: "8px",
+            paddingTop: "5px", paddingBottom: "5px" },
+          { height: "0px", opacity: "0",
+            marginTop: "0px", marginBottom: "0px",
+            paddingTop: "0px", paddingBottom: "0px" },
+        ], 160, remove);
+      } else remove();
     }
     function toggleAddMenu(anchorBtn) {
-      if (state.addMenu) { closeAddMenu(); return; }
-      var menu = el("div", "cv2c-add-menu");
+      if (state.addMenu) { closeAddMenu(true); return; }
+      var stale = canvasBody.querySelectorAll(".cv2c-add-menu");
+      for (var si = 0; si < stale.length; si++)
+        if (stale[si].parentNode)
+          stale[si].parentNode.removeChild(stale[si]);
+      var menu = el("div", "cv2c-add-menu cv2c-anim-in");
       menu.setAttribute("role", "menu");
       var kinds = addMenuKinds(state.def, state.selected);
       ADD_KINDS.forEach(function (k) {
@@ -2163,17 +2594,56 @@
         }
         menu.appendChild(item);
       });
-      var host = findNodeEl(state.selected);
-      (host || canvasBody).appendChild(menu);
+      /* In-flow row directly below the selection toolbar, so the
+       * menu also pushes content instead of covering it. */
+      var bar = canvasBody.querySelector(".cv2c-sel-toolbar");
+      if (bar && bar.parentNode) insertAfter(bar.parentNode, menu, bar);
+      else canvasBody.appendChild(menu);
       state.addMenu = menu;
+      if (canAnimate(menu) && menu.offsetHeight > 0) {
+        var menuHeight = menu.offsetHeight;
+        menu.style.overflow = "hidden";
+        var ma = animateEl(menu, [
+          { height: "0px", opacity: "0", marginTop: "0px",
+            marginBottom: "0px", paddingTop: "0px",
+            paddingBottom: "0px" },
+          { height: menuHeight + "px", opacity: "1",
+            marginTop: "6px", marginBottom: "8px",
+            paddingTop: "5px", paddingBottom: "5px" },
+        ], { duration: 180 });
+        var clearMenuOverflow = function () {
+          menu.style.overflow = "";
+        };
+        if (ma) {
+          ma.onfinish = clearMenuOverflow;
+          setTimeout(clearMenuOverflow, 320);
+        } else clearMenuOverflow();
+      }
     }
 
     /* ---------------- properties popover ---------------- */
-    function closePopover() {
-      if (state.popover && state.popover.el.parentNode)
-        state.popover.el.parentNode.removeChild(state.popover.el);
+    function closePopover(animateClose) {
+      var pop = state.popover;
       state.popover = null;
       state.coalesceKey = null;
+      if (!pop || !pop.el.parentNode) return;
+      var box = pop.el;
+      function remove() {
+        if (box.parentNode) box.parentNode.removeChild(box);
+      }
+      if (!animateClose) { remove(); return; }
+      var sheet = false;
+      try {
+        var mm = global.matchMedia ||
+          (typeof matchMedia === "function" ? matchMedia : null);
+        sheet = !!(mm && mm.call(global, "(max-width: 640px)").matches);
+      } catch (e) { sheet = false; }
+      animateOut(box, sheet
+        ? [{ opacity: "1", transform: "translateY(0px)" },
+           { opacity: "0", transform: "translateY(28px)" }]
+        : [{ opacity: "1", transform: "translateY(0px) scale(1)" },
+           { opacity: "0", transform: "translateY(-4px) scale(.96)" }],
+        160, remove);
     }
     function fieldRow(labelText, control) {
       var wrap = el("div", "cv2e-field");
@@ -2266,15 +2736,20 @@
       if (!cls) return;
       var prev = state.popover;
       closePopover();
+      var stalePops = canvasWrap.querySelectorAll(".cv2c-popover");
+      for (var spi = 0; spi < stalePops.length; spi++)
+        if (stalePops[spi].parentNode)
+          stalePops[spi].parentNode.removeChild(stalePops[spi]);
+      settleAnimations();
       var pop = { path: path.slice(), lastFixedUrl: prev && prev.lastFixedUrl };
-      var box = el("div", "cv2c-popover");
+      var box = el("div", "cv2c-popover cv2c-anim-in");
       box.setAttribute("role", "dialog");
       box.setAttribute("aria-label", "Properties");
       var head = el("div", "cv2c-popover-head");
       head.appendChild(el("span", "cv2c-popover-title",
         (TYPE_NAMES[cls.type] || "Component") + " properties"));
       var closeBtn = iconBtn("close", "Close properties", function () {
-        closePopover();
+        closePopover(true);
       });
       head.appendChild(closeBtn);
       box.appendChild(head);
@@ -2425,8 +2900,13 @@
       var hr = host.getBoundingClientRect();
       var wr = canvasWrap.getBoundingClientRect();
       box.style.top = hr.bottom - wr.top + 8 + "px";
-      box.style.left = Math.max(0, Math.min(hr.left - wr.left,
-        wr.width - 300)) + "px";
+      var leftPx = Math.max(0, Math.min(hr.left - wr.left,
+        wr.width - 300));
+      box.style.left = leftPx + "px";
+      /* Enter animation grows from the anchor component. */
+      var originX = Math.max(12, Math.min(308,
+        hr.left - wr.left - leftPx + hr.width / 2));
+      box.style.transformOrigin = originX + "px 0px";
     }
 
     /* ---------------- inline text editing ---------------- */
@@ -2617,7 +3097,7 @@
       var items = trig ? placeholderMatches(placeholders, trig.partial) : [];
       if (!trig || !items.length) { closeAutocomplete(); return; }
       closeAutocomplete();
-      var menu = el("div", "cv2c-autocomplete");
+      var menu = el("div", "cv2c-autocomplete cv2c-anim-in");
       menu.setAttribute("role", "listbox");
       items.forEach(function (token, i) {
         var item = el("button", "cv2c-autocomplete-item" +
@@ -2770,6 +3250,7 @@
       if (state.editing) finishEditing();
       closeAddMenu();
       closePopover();
+      settleAnimations(); // true layout before ghost/drop geometry
       var host = findNodeEl(drag.path) || drag.el;
       drag.el = host;
       host.classList.add("cv2c-drag-source");
@@ -2782,7 +3263,9 @@
       ghost.classList.remove("cv2c-selected");
       ghost.classList.remove("cv2c-drag-source");
       var bars = ghost.querySelectorAll
-        ? ghost.querySelectorAll(".cv2c-sel-toolbar") : [];
+        ? ghost.querySelectorAll(
+            ".cv2c-sel-toolbar,.cv2c-add-menu,.cv2c-autocomplete")
+        : [];
       for (var i = 0; i < bars.length; i++)
         if (bars[i].parentNode) bars[i].parentNode.removeChild(bars[i]);
       if (rect) {
@@ -2811,6 +3294,7 @@
       drag.ghost.style.top = drag.lastY - (drag.grabDY || 0) + "px";
     }
     function canvasRects() {
+      settleAnimations();
       var base = canvasBody.getBoundingClientRect
         ? canvasBody.getBoundingClientRect()
         : { top: 0, left: 0 };
@@ -2853,14 +3337,15 @@
       }
       ind.hidden = false;
       var g = result.indicator;
+      var indCls = "cv2c-drop-indicator " +
+        (g.kind === "h" ? "cv2c-drop-h" : "cv2c-drop-v");
+      if (ind.className !== indCls) ind.className = indCls;
       if (g.kind === "h") {
-        ind.className = "cv2c-drop-indicator cv2c-drop-h";
         ind.style.top = g.y + "px";
         ind.style.left = g.left + "px";
         ind.style.width = Math.max(0, g.right - g.left) + "px";
         ind.style.height = "";
       } else {
-        ind.className = "cv2c-drop-indicator cv2c-drop-v";
         ind.style.left = g.x + "px";
         ind.style.top = g.top + "px";
         ind.style.height = Math.max(0, g.bottom - g.top) + "px";
@@ -3066,11 +3551,11 @@
         } else if (state.addMenu) {
           ev.preventDefault();
           ev.stopPropagation();
-          closeAddMenu();
+          closeAddMenu(true);
         } else if (state.popover) {
           ev.preventDefault();
           ev.stopPropagation();
-          closePopover();
+          closePopover(true);
         } else if (state.editing) {
           ev.preventDefault();
           ev.stopPropagation();
@@ -3083,10 +3568,10 @@
       if (destroyed) return;
       if (state.popover && !closestClass(ev.target, "cv2c-popover") &&
           !closestClass(ev.target, "cv2c-sel-toolbar"))
-        closePopover();
+        closePopover(true);
       if (state.addMenu && !closestClass(ev.target, "cv2c-add-menu") &&
           !closestClass(ev.target, "cv2c-sel-toolbar"))
-        closeAddMenu();
+        closeAddMenu(true);
     }
     document.addEventListener("pointerdown", onDocPointerDown, true);
 
@@ -3140,6 +3625,7 @@
       },
       // Exposed for tests / debugging.
       _state: state,
+      _settleAnimations: settleAnimations,
     };
   }
 
@@ -3269,6 +3755,18 @@
     var editor = null;
     var open = false;
     var prevBodyOverflow = "";
+    var pendingClose = null; // { editor, timer } while fading out
+
+    function finalizeClose() {
+      if (!pendingClose) return;
+      var pc = pendingClose;
+      pendingClose = null;
+      if (pc.timer) clearTimeout(pc.timer);
+      backdrop.hidden = true;
+      backdrop.classList.remove("cv2m-closing");
+      if (pc.editor && pc.editor.destroy) pc.editor.destroy();
+      editorRoot.innerHTML = "";
+    }
 
     function refreshApply(validation) {
       var v = validation || (editor ? editor.getValidation() : null);
@@ -3329,6 +3827,7 @@
 
     function openModal() {
       if (open) return;
+      finalizeClose(); // reopening mid fade-out: settle instantly
       open = true;
       editorRoot.innerHTML = "";
       editor = mount(editorRoot, {
@@ -3342,7 +3841,8 @@
       });
       editor.setValue(value);
       refreshApply();
-      backdrop.hidden = false;
+      backdrop.classList.remove("cv2m-closing");
+      backdrop.hidden = false; // CSS fade+slide-in runs on unhide
       prevBodyOverflow = document.body.style.overflow || "";
       document.body.style.overflow = "hidden";
       document.addEventListener("keydown", onKeydown, true);
@@ -3352,13 +3852,17 @@
     function close() {
       if (!open) return;
       open = false;
-      backdrop.hidden = true;
-      if (editor && editor.destroy) editor.destroy();
-      editor = null;
-      editorRoot.innerHTML = "";
       document.body.style.overflow = prevBodyOverflow;
       document.removeEventListener("keydown", onKeydown, true);
       editBtn.focus();
+      /* Fade+slide out, then hide/destroy. isOpen() is already
+       * false and reopening finalizes this instantly, so the
+       * deferred teardown is invisible to callers. */
+      pendingClose = { editor: editor, timer: null };
+      editor = null;
+      if (prefersReducedMotion()) { finalizeClose(); return; }
+      backdrop.classList.add("cv2m-closing");
+      pendingClose.timer = setTimeout(finalizeClose, 190);
     }
 
     function apply() {
@@ -3473,6 +3977,12 @@
     defaultDefinition: defaultDefinition,
     mount: mount,
     mountMessageField: mountMessageField,
+    _anim: {
+      prefersReducedMotion: prefersReducedMotion,
+      canAnimate: canAnimate,
+      animateEl: animateEl,
+      ANIM_MS: ANIM_MS,
+    },
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
