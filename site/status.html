@@ -122,34 +122,70 @@
       border: 1px solid var(--line); overflow: hidden;
     }
     .event {
-      padding: 14px 16px; border-top: 1px solid var(--line);
-      display: flex; flex-direction: column; gap: 6px;
+      padding: 14px 16px;
+      border-top: 1px solid var(--line);
     }
     .event:first-child { border-top: none; }
-    @media (min-width: 900px) {
-      .event {
-        flex-direction: row; align-items: center; justify-content: space-between;
-        gap: 16px; padding: 14px 18px;
-      }
+    .event-top {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      grid-template-rows: auto auto;
+      column-gap: 12px;
+      row-gap: 6px;
+      align-items: center;
     }
-    .event-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-    @media (min-width: 900px) {
-      .event-main { flex-direction: row; align-items: center; gap: 18px; }
-    }
-    .event-title { font-weight: 700; color: #fff; font-size: .95rem; }
-    @media (min-width: 900px) { .event-title { width: 11.5rem; flex-shrink: 0; } }
-    .event-range {
-      font-family: Ubuntu, monospace; font-size: .8rem; color: var(--muted);
-      font-variant-numeric: tabular-nums;
+    .event-title {
+      grid-column: 1;
+      grid-row: 1;
+      font-weight: 700;
+      color: #fff;
+      font-size: .95rem;
+      min-width: 0;
     }
     .event-dur {
-      align-self: flex-start; font-family: Ubuntu, monospace; font-size: .8rem; font-weight: 600;
-      padding: 4px 10px; border-radius: var(--r-chip); background: rgba(50, 18, 25, .95);
-      color: #fff; font-variant-numeric: tabular-nums;
+      grid-column: 2;
+      grid-row: 1;
+      justify-self: end;
+      align-self: center;
+      font-family: Ubuntu, monospace;
+      font-size: .8rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: rgba(50, 18, 25, .95);
+      color: #fff;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.2;
+      white-space: nowrap;
     }
-    @media (min-width: 900px) { .event-dur { align-self: center; flex-shrink: 0; } }
-    .event-actions { display: none; gap: 6px; flex-wrap: wrap; }
+    .event-range {
+      grid-column: 1 / 2;
+      grid-row: 2;
+      font-family: Ubuntu, monospace;
+      font-size: .8rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      min-width: 0;
+    }
+    .event-actions {
+      display: none;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
     body.is-admin .event-actions { display: flex; }
+    @media (min-width: 900px) {
+      .event { padding: 14px 18px; }
+      .event-top {
+        grid-template-columns: 11.5rem 1fr auto;
+        grid-template-rows: auto;
+        column-gap: 18px;
+        align-items: center;
+      }
+      .event-title { grid-column: 1; grid-row: 1; }
+      .event-range { grid-column: 2; grid-row: 1; }
+      .event-dur { grid-column: 3; grid-row: 1; }
+    }
     .err { color: var(--bad); font-size: .9rem; }
   </style>
 </head>
@@ -422,11 +458,11 @@
           : "";
         return (
           '<div class="event">' +
-            '<div class="event-main">' +
+            '<div class="event-top">' +
               '<span class="event-title">' + escapeHtml(title) + "</span>" +
               '<span class="event-range">' + escapeHtml(range) + "</span>" +
+              (dur ? '<span class="event-dur">' + escapeHtml(dur) + "</span>" : "") +
             "</div>" +
-            (dur ? '<span class="event-dur">' + escapeHtml(dur) + "</span>" : "") +
             actions +
           "</div>"
         );
