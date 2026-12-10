@@ -3249,8 +3249,10 @@ if os.getenv("NVIDIA_API_KEY"):
 
 
 # ---------- AI 安全與提及 ----------
-# 🎯 正式回覆帶提及（replied_user 預設 True）；只有 67+AI 進度那則另外帶 mention_author=False
+# 🎯 SAFE_MENTIONS 不設 replied_user（預設 True）：冷卻/錯誤/嗆人回覆靠它帶提及（刻意保留 ping）
 SAFE_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False)
+# 🎯 AI_NO_PING_MENTIONS 明確 replied_user=False：67+AI 進度/正式回答/follow-up 不提及（不靠 mention_author 與 allowed_mentions 的版本相依互動）
+AI_NO_PING_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=False)
 
 class MentionResolver:
     """進模型前：把 Discord 提及轉成可讀文字，避免模型瞎猜"""
@@ -6239,11 +6241,11 @@ class AIFollowupButton(ui.Button):
                 wm_text,
                 think_text=_fmt_thought_secs(_ts_fu),
             )
-            kw = {"view": v, "allowed_mentions": SAFE_MENTIONS}
+            kw = {"view": v, "allowed_mentions": AI_NO_PING_MENTIONS}
             if files:
                 kw["files"] = files
             if from_msg is not None:
-                sent = await from_msg.reply(**kw)
+                sent = await from_msg.reply(mention_author=False, **kw)
             else:
                 sent = await channel.send(**kw)
             _cache_bot_message(sent, (body or ai_reply)[:AI_REPLY_MAX_CHARS], source="ai")
@@ -17501,7 +17503,7 @@ async def on_message(message: discord.Message):
                         view=_ai_progress_view(ai_status.get("phase") or "connecting",
                                                ai_status.get("tool") or ""),
                         mention_author=False,
-                        allowed_mentions=SAFE_MENTIONS,
+                        allowed_mentions=AI_NO_PING_MENTIONS,
                     )
                     # 🎯 串流進度：每 5 秒依 ai_status 即時更新那一則（Thinking/Writing 附經過時間）
                     # 🎯 硬上限 15 分鐘：模型鬼打牆時秒數不會一直加（finally 仍會清掉這一則）
@@ -18160,7 +18162,7 @@ async def on_message(message: discord.Message):
                                 pass
                             progress_msg = None
                         sent = await message.reply(
-                            view=view, allowed_mentions=SAFE_MENTIONS,
+                            view=view, allowed_mentions=AI_NO_PING_MENTIONS,
                             mention_author=False,
                         )
                         _cache_bot_message(sent, ai_reply, source="ai")
@@ -18174,7 +18176,8 @@ async def on_message(message: discord.Message):
                                 await sent.reply(
                                     content="Quick follow-ups:",
                                     view=fu_view,
-                                    allowed_mentions=SAFE_MENTIONS,
+                                    allowed_mentions=AI_NO_PING_MENTIONS,
+                                    mention_author=False,
                                 )
                             except Exception as fe:
                                 logger.warning(f"followup view: {fe}")
@@ -18196,7 +18199,7 @@ async def on_message(message: discord.Message):
                         sent = await message.reply(
                             content=ai_reply,
                             embeds=tool_embeds[:10],
-                            allowed_mentions=SAFE_MENTIONS,
+                            allowed_mentions=AI_NO_PING_MENTIONS,
                             mention_author=False,
                         )
                         _cache_bot_message(sent, ai_reply, source="ai")
@@ -18210,7 +18213,8 @@ async def on_message(message: discord.Message):
                                 await sent.reply(
                                     content="Quick follow-ups:",
                                     view=fu_view,
-                                    allowed_mentions=SAFE_MENTIONS,
+                                    allowed_mentions=AI_NO_PING_MENTIONS,
+                                    mention_author=False,
                                 )
                             except Exception as fe:
                                 logger.warning(f"followup view: {fe}")
@@ -18240,7 +18244,7 @@ async def on_message(message: discord.Message):
                         )
                         send_kw = {
                             "view": view,
-                            "allowed_mentions": SAFE_MENTIONS,
+                            "allowed_mentions": AI_NO_PING_MENTIONS,
                             "mention_author": False,
                         }
                         if table_files:
