@@ -3,16 +3,16 @@ const guildId = params.get("id") || "";
 const guildName = params.get("name") || "Server";
 const guildIcon = params.get("icon") || "";
 
+const DEFAULT_LEVEL_UP = "Level up to {level}!";
 let levelup = {
   channel_id: "",
-  message: "",
-  message_components: "",
+  message_components: JSON.stringify([{ type: 10, content: DEFAULT_LEVEL_UP }]),
   reply_mode: 0,
   admin_xp_per_level: 500,
   enabled: 1,
 };
 let roles = [];
-let cv2Editor = null;
+let cv2Field = null;
 let saved = null;
 let channels = [];
 let guildRoles = [];
@@ -101,7 +101,7 @@ function paintMode() {
   if (hint) {
     hint.textContent = reply
       ? "Reply mode: reply to the message that caused the level-up (any channel)."
-      : "Message mode: post the level-up text in the channel below.";
+      : "Message mode: post the level-up message in the channel below.";
   }
 }
 
@@ -118,9 +118,7 @@ function syncFormFromState() {
   document.getElementById("channelLabel").textContent = channelName(
     levelup.channel_id
   );
-  document.getElementById("f-message").value = levelup.message || "";
-  document.getElementById("f-components").value = levelup.message_components || "";
-  if (cv2Editor) cv2Editor.setValue(levelup.message_components || "");
+  if (cv2Field) cv2Field.setValue(levelup.message_components);
   document.getElementById("f-xp").value = levelup.admin_xp_per_level || 500;
   paintMode();
   paintEnabled();
@@ -130,13 +128,25 @@ function syncFormFromState() {
 function readFormToState() {
   levelup = {
     channel_id: document.getElementById("f-channel").value.trim(),
-    message: document.getElementById("f-message").value.slice(0, 500),
-    message_components: document.getElementById("f-components").value,
+    message_components: cv2Field
+      ? cv2Field.getValue()
+      : levelup.message_components,
     reply_mode: Number(levelup.reply_mode) === 1 ? 1 : 0,
     admin_xp_per_level:
       parseInt(document.getElementById("f-xp").value, 10) || 500,
     enabled: Number(levelup.enabled) === 0 ? 0 : 1,
   };
+}
+
+/** Strip legacy/migration fields; normalize to the field's canonical
+ * definition so snapshots and save payloads only carry the effective one. */
+function normalizeLevelup() {
+  delete levelup.message;
+  delete levelup.message_components_migrated;
+  if (cv2Field) {
+    cv2Field.setValue(levelup.message_components);
+    levelup.message_components = cv2Field.getValue();
+  }
 }
 
 function setMode(mode) {

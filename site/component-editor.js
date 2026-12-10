@@ -1,10 +1,14 @@
 /**
  * ComponentEditor67 - visual Components V2 editor for the 67 dashboard.
  *
- * Phase 2: Discoflow-style visual editing for the streaks-up / level-up
- * announcement definitions stored by Phase 1 (JSON array of raw Discord
- * Components V2 component objects). Frontend only: the definition format,
- * the API and the bot renderer are unchanged.
+ * Discoflow-style visual editing for the streaks-up / level-up
+ * announcement definitions (JSON array of raw Discord Components V2
+ * component objects). Each announcement is ONE always-V2 message: the
+ * definition can never be empty and there is no plain-text fallback.
+ * Pages mount a compact message field (mountMessageField: live preview
+ * + Edit button); the full editor opens in a modal and edits are staged
+ * until Apply commits them to the page state (persistence still happens
+ * only through the page's normal Save).
  *
  * The validation logic below is a faithful copy of
  * site/functions/_lib/components-v2.js (which mirrors the bot renderer in
@@ -307,24 +311,28 @@
     });
   };
 
+  var EMPTY_ERROR = "components must be a non-empty JSON array";
+
   /**
    * Validate a definition given as a raw string (like the server) or as an
-   * already-parsed array (editor state; empty array = cleared, which the
-   * editor treats as valid-but-empty and serializes to "").
+   * already-parsed array (editor state). The message is always V2, so an
+   * empty definition (null, "", "[]", []) is invalid — there is no
+   * cleared/plain-text state to fall back to.
    * Returns { ok, error, errors, value, count } where value is the
-   * canonical JSON string to store ("" = cleared).
+   * canonical JSON string to store.
    */
   function validateDefinition(raw) {
     if (raw === null || raw === undefined)
-      return { ok: true, error: null, errors: [], value: "", count: 0 };
+      return { ok: false, error: EMPTY_ERROR, errors: [EMPTY_ERROR], value: null, count: 0 };
     var data;
     if (Array.isArray(raw)) {
       data = raw;
       if (data.length === 0)
-        return { ok: true, error: null, errors: [], value: "", count: 0 };
+        return { ok: false, error: EMPTY_ERROR, errors: [EMPTY_ERROR], value: null, count: 0 };
     } else if (typeof raw === "string") {
       var trimmed = raw.trim();
-      if (!trimmed) return { ok: true, error: null, errors: [], value: "", count: 0 };
+      if (!trimmed)
+        return { ok: false, error: EMPTY_ERROR, errors: [EMPTY_ERROR], value: null, count: 0 };
       var bytes =
         typeof TextEncoder !== "undefined"
           ? new TextEncoder().encode(trimmed).length
@@ -351,8 +359,8 @@
       if (!Array.isArray(data) || data.length === 0)
         return {
           ok: false,
-          error: "components must be a non-empty JSON array",
-          errors: ["components must be a non-empty JSON array"],
+          error: EMPTY_ERROR,
+          errors: [EMPTY_ERROR],
           value: null,
           count: 0,
         };
@@ -388,12 +396,27 @@
   function parseDefinition(raw) {
     var v = validateDefinition(raw);
     if (!v.ok) return { ok: false, error: v.error, errors: v.errors, def: null };
-    if (!v.value) return { ok: true, error: null, errors: [], def: [] };
     return { ok: true, error: null, errors: [], def: JSON.parse(v.value) };
   }
   function serializeDefinition(def) {
-    if (!Array.isArray(def) || def.length === 0) return "";
-    return JSON.stringify(def);
+    return JSON.stringify(Array.isArray(def) ? def : []);
+  }
+
+  /* The feature defaults: a single top-level TextDisplay. Reset-to-default
+   * in the modal loads this as a staged edit. */
+  var DEFAULT_TEXTS = {
+    streaks: "{user.mention}, Streak up! 🔥{streak}",
+    level: "Level up to {level}!",
+  };
+  function defaultTextFor(kind) {
+    return DEFAULT_TEXTS[kind] || DEFAULT_TEXTS.streaks;
+  }
+  function defaultDefinition(kindOrText) {
+    var text =
+      kindOrText && DEFAULT_TEXTS[kindOrText]
+        ? DEFAULT_TEXTS[kindOrText]
+        : kindOrText || DEFAULT_TEXTS.streaks;
+    return [{ type: T_TEXT, content: text }];
   }
 
   /* ---------------- tree operations ----------------
@@ -837,7 +860,7 @@
 
   function renderPreviewHtml(def, samples) {
     if (!Array.isArray(def) || def.length === 0)
-      return '<div class="cv2e-preview-empty">Nothing to preview yet — add a component or pick a template.</div>';
+      return '<div class="cv2e-preview-empty">The message can\'t be empty — add a component, pick a template, or reset to default.</div>';
     return def
       .map(function (node) { return previewNode(node, samples); })
       .join("");
@@ -852,7 +875,6 @@
       ? "{user.mention} reached **level {level}** in {server.name}!"
       : "{user.mention} reached a **{streak}**-day streak in {server.name}!";
     return [
-      { id: "blank", label: "Blank", def: [] },
       {
         id: "basic",
         label: "Basic card",
@@ -922,21 +944,25 @@
   }
 
   /**
-   * Mount the editor into rootEl. The page's existing JSON textarea stays
-   * the save-flow source of truth: visual edits write the canonical JSON
-   * into it and dispatch "input" so the page's dirty tracking and save
-   * flow work unchanged. In JSON mode the textarea itself is shown.
+   * Mount the full editor into rootEl (inside the message-field modal).
+   * Edits are staged in this instance: visual edits write the canonical
+   * JSON into the JSON textarea (created here when not supplied, and
+   * shown only in JSON mode) and report through opts.onChange; nothing
+   * reaches the page until the modal's Apply reads getValidation().
    *
-   * opts: { textarea, kind: "streaks"|"level", placeholders: [tokens],
-   *         samples: {token: sampleValue} }
-   * Returns { setValue(str), getValue(), clear() }.
+   * opts: { textarea, kind: "streaks"|"level", defaultText,
+   *         placeholders: [tokens], samples: {token: sampleValue},
+   *         onChange(validation) }
+   * Returns { setValue(str), getValue(), getValidation(),
+   *           resetToDefault() }.
    */
   function mount(rootEl, opts) {
     opts = opts || {};
-    var textarea = opts.textarea;
+    var textarea = opts.textarea || el("textarea", "cv2e-input cv2e-json");
     var placeholders = opts.placeholders || [];
     var samples = opts.samples || {};
     var templates = starterTemplates(opts.kind);
+    var defaultText = opts.defaultText || defaultTextFor(opts.kind);
 
     var state = {
       mode: "visual",
@@ -969,14 +995,35 @@
     errorBox.hidden = true;
     rootEl.appendChild(errorBox);
 
-    /* empty state / templates */
-    var emptyBox = el("div", "cv2e-empty");
-    emptyBox.appendChild(
-      el("p", "cv2e-empty-text",
-        "No custom layout yet — the plain-text message above is used. " +
-        "Start from a template or add components below.")
+    /* JSON mode textarea (lives inside the editor/modal only) */
+    var jsonWrap = el("div", "cv2e-json-wrap");
+    textarea.classList.add("cv2e-input");
+    textarea.classList.add("cv2e-json");
+    textarea.rows = 14;
+    textarea.spellcheck = false;
+    textarea.setAttribute("aria-label", "Message components JSON");
+    textarea.setAttribute(
+      "placeholder",
+      '[{"type":10,"content":"' + defaultText + '"}]'
     );
+    jsonWrap.appendChild(textarea);
+    jsonWrap.appendChild(
+      el("p", "cv2e-hint",
+        "Paste a Discord Components V2 components array — for example " +
+        "exported from a visual builder like Discoflow. Allowed: " +
+        "containers, text displays, sections, separators, media " +
+        "galleries and link buttons only (no interactive buttons).")
+    );
+    rootEl.appendChild(jsonWrap);
+
+    /* templates (always available; there is no Blank/cleared state) */
+    var emptyBox = el("div", "cv2e-templates");
+    var emptyText = el("p", "cv2e-empty-text",
+      "The message can't be empty — pick a template, add a component " +
+      "below, or reset to default.");
+    emptyBox.appendChild(emptyText);
     var tplRow = el("div", "cv2e-tpl-row");
+    tplRow.appendChild(el("span", "cv2e-palette-label", "Templates:"));
     templates.forEach(function (tpl) {
       var b = el("button", "cv2e-tpl-btn", tpl.label);
       b.type = "button";
@@ -1044,7 +1091,22 @@
     }
 
     function currentValidation() {
+      // A JSON-mode parse failure (incl. empty text) blocks Apply even
+      // though the last valid visual definition is still previewed.
+      if (state.jsonError)
+        return {
+          ok: false,
+          error: state.jsonError,
+          errors: [state.jsonError],
+          value: null,
+          count: countComponents(state.def),
+        };
+      if (state.mode === "json") return validateDefinition(textarea.value);
       return validateDefinition(state.def);
+    }
+
+    function notifyChange() {
+      if (typeof opts.onChange === "function") opts.onChange(currentValidation());
     }
 
     function renderStatus() {
@@ -1061,18 +1123,21 @@
           errorBox.appendChild(el("div", "cv2e-error", msg));
         });
       } else {
-        status.textContent = state.def.length ? "✓ Valid" : "";
+        status.textContent = "✓ Valid";
         status.className = "cv2e-status cv2e-status-ok";
         errorBox.hidden = true;
         errorBox.innerHTML = "";
       }
       btnVisual.classList.toggle("on", state.mode === "visual");
       btnJson.classList.toggle("on", state.mode === "json");
+      btnVisual.setAttribute("aria-pressed", state.mode === "visual" ? "true" : "false");
+      btnJson.setAttribute("aria-pressed", state.mode === "json" ? "true" : "false");
       var visual = state.mode === "visual";
-      emptyBox.hidden = !visual || state.def.length > 0;
+      emptyBox.hidden = !visual;
+      emptyText.hidden = state.def.length > 0;
       palette.hidden = !visual;
       grid.hidden = !visual || state.def.length === 0;
-      if (textarea) textarea.style.display = visual ? "none" : "";
+      jsonWrap.hidden = visual;
     }
 
     function renderPreview() {
@@ -1467,14 +1532,10 @@
       renderPreview();
     }
 
-    /** Push editor state into the page textarea (save-flow source of truth). */
+    /** Keep the (modal-internal) JSON textarea mirroring visual edits. */
     function syncTextarea() {
-      if (!textarea) return;
       var json = serializeDefinition(state.def);
-      if (textarea.value !== json) {
-        textarea.value = json;
-        textarea.dispatchEvent(new Event("input", { bubbles: true }));
-      }
+      if (textarea.value !== json) textarea.value = json;
     }
 
     function commit(structural) {
@@ -1489,6 +1550,7 @@
         // Keep tree labels fresh without stealing focus from the props panel.
         renderTree();
       }
+      notifyChange();
     }
 
     function applyOp(result) {
@@ -1506,10 +1568,11 @@
       if (mode === state.mode) return;
       if (mode === "visual") {
         // Parse whatever is in the textarea; never discard invalid input.
-        var parsed = parseDefinition(textarea ? textarea.value : "");
+        var parsed = parseDefinition(textarea.value);
         if (!parsed.ok) {
           state.jsonError = parsed.error;
           renderStatus();
+          notifyChange();
           return; // stay in JSON mode with the text intact
         }
         state.def = parsed.def;
@@ -1517,37 +1580,34 @@
         state.jsonError = null;
         state.mode = "visual";
         renderAll();
+        notifyChange();
       } else {
         state.mode = "json";
         state.jsonError = null;
-        if (textarea) {
-          textarea.value = state.def.length
-            ? JSON.stringify(state.def, null, 2)
-            : "";
-        }
+        textarea.value = JSON.stringify(state.def, null, 2);
         renderStatus();
         renderPreview();
+        notifyChange();
       }
     }
     btnVisual.addEventListener("click", function () { setMode("visual"); });
     btnJson.addEventListener("click", function () { setMode("json"); });
 
-    if (textarea) {
-      textarea.addEventListener("input", function () {
-        if (state.mode !== "json") return; // our own sync writes
-        var parsed = parseDefinition(textarea.value);
-        if (parsed.ok) {
-          state.def = parsed.def;
-          state.jsonError = null;
-          if (!getNode(state.def, state.selected))
-            state.selected = state.def.length ? [0] : null;
-        } else {
-          state.jsonError = parsed.error;
-        }
-        renderStatus();
-        renderPreview();
-      });
-    }
+    textarea.addEventListener("input", function () {
+      if (state.mode !== "json") return; // our own sync writes
+      var parsed = parseDefinition(textarea.value);
+      if (parsed.ok) {
+        state.def = parsed.def;
+        state.jsonError = null;
+        if (!getNode(state.def, state.selected))
+          state.selected = state.def.length ? [0] : null;
+      } else {
+        state.jsonError = parsed.error;
+      }
+      renderStatus();
+      renderPreview();
+      notifyChange();
+    });
 
     renderAll();
 
@@ -1558,27 +1618,300 @@
           state.def = parsed.def;
           state.jsonError = null;
           state.selected = state.def.length ? [0] : null;
-          if (state.mode === "json" && textarea)
-            textarea.value = state.def.length
+          textarea.value =
+            state.mode === "json"
               ? JSON.stringify(state.def, null, 2)
-              : "";
+              : serializeDefinition(state.def);
         } else {
-          // Saved value we cannot parse: show it in JSON mode untouched.
+          // Value we cannot parse (incl. empty): show it in JSON mode
+          // untouched; validation blocks Apply until it is fixed.
           state.def = [];
           state.selected = null;
           state.jsonError = parsed.error;
           state.mode = "json";
+          textarea.value = str || "";
         }
         renderAll();
+        notifyChange();
       },
       getValue: function () {
-        return serializeDefinition(state.def);
+        var v = currentValidation();
+        return v.ok ? v.value : serializeDefinition(state.def);
       },
-      clear: function () {
-        state.def = [];
-        state.selected = null;
-        state.jsonError = null;
+      getValidation: currentValidation,
+      resetToDefault: function () {
+        state.def = defaultDefinition(defaultText);
+        state.selected = [0];
+        state.mode = "visual";
         commit(true);
+      },
+    };
+  }
+
+  /* ---------------- compact message field + modal ---------------- */
+
+  var fieldSeq = 0;
+
+  function previewShell(samples) {
+    var wrap = el("div", "cv2e-preview-wrap");
+    wrap.appendChild(el("div", "cv2e-preview-label", "Preview · sample values"));
+    var msg = el("div", "cv2e-preview-msg");
+    var avatar = el("img", "cv2e-preview-avatar");
+    avatar.src = "/67-logo.png";
+    avatar.alt = "";
+    var main = el("div", "cv2e-preview-main");
+    var head = el("div", "cv2e-preview-head");
+    head.innerHTML = '67 <span class="cv2e-app">APP</span> <time>Today</time>';
+    var body = el("div", "cv2e-preview-body");
+    main.appendChild(head);
+    main.appendChild(body);
+    msg.appendChild(avatar);
+    msg.appendChild(main);
+    wrap.appendChild(msg);
+    return { wrap: wrap, body: body };
+  }
+
+  /**
+   * Mount the page-level message field: label, non-editable live preview
+   * of the current effective definition, and an Edit button opening the
+   * full editor in a modal. Modal edits are staged in a fresh editor
+   * instance per open; Apply commits to this field and calls
+   * opts.onApply(value) so the page can mark itself dirty (persistence
+   * still happens only via the page's normal Save). Cancel / X /
+   * backdrop / Esc discard without touching the field value.
+   *
+   * opts: { label, kind: "streaks"|"level", defaultText, placeholders,
+   *         samples, helpText, value, onApply(value) }
+   * Returns { setValue(str), getValue(), open(), close(), isOpen(),
+   *           elements }.
+   */
+  function mountMessageField(rootEl, opts) {
+    opts = opts || {};
+    var label = opts.label || "Message";
+    var samples = opts.samples || {};
+    var defaultText = opts.defaultText || defaultTextFor(opts.kind);
+    var titleId = "cv2m-title-" + ++fieldSeq;
+
+    /* Canonical page-level value; invalid/empty input falls back to the
+     * feature default so the page always holds a saveable definition. */
+    function canonical(str) {
+      var v = validateDefinition(str || "");
+      return v.ok ? v.value : JSON.stringify(defaultDefinition(defaultText));
+    }
+    var value = canonical(opts.value);
+
+    rootEl.classList.add("cv2m-field");
+    rootEl.innerHTML = "";
+    var headRow = el("div", "cv2m-head");
+    headRow.appendChild(el("span", "cv2m-label", label));
+    var editBtn = el("button", "cv2m-edit-btn", "Edit message");
+    editBtn.type = "button";
+    headRow.appendChild(editBtn);
+    rootEl.appendChild(headRow);
+    var preview = previewShell(samples);
+    preview.wrap.classList.add("cv2m-preview");
+    rootEl.appendChild(preview.wrap);
+
+    function renderPagePreview() {
+      var parsed = parseDefinition(value);
+      preview.body.innerHTML = renderPreviewHtml(
+        parsed.ok ? parsed.def : defaultDefinition(defaultText),
+        samples
+      );
+    }
+    renderPagePreview();
+
+    /* modal DOM (appended to body: above unsaved bar / pickers, and
+     * unaffected by the page card's disabled greying) */
+    var backdrop = el("div", "cv2m-backdrop");
+    backdrop.hidden = true;
+    var dialog = el("div", "cv2m-dialog");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-labelledby", titleId);
+    backdrop.appendChild(dialog);
+
+    var modalHead = el("div", "cv2m-modal-head");
+    var titleWrap = el("div", "cv2m-title-wrap");
+    var title = el("h2", "cv2m-title", "Edit " + label.toLowerCase());
+    title.id = titleId;
+    titleWrap.appendChild(title);
+    titleWrap.appendChild(
+      el("p", "cv2m-subtitle",
+        "Changes are staged here — Apply puts them on the page, then " +
+        "Save Changes stores them.")
+    );
+    var closeBtn = el("button", "cv2m-close-btn", "×");
+    closeBtn.type = "button";
+    closeBtn.setAttribute("aria-label", "Close without applying");
+    modalHead.appendChild(titleWrap);
+    modalHead.appendChild(closeBtn);
+    dialog.appendChild(modalHead);
+
+    var modalBody = el("div", "cv2m-modal-body");
+    if (opts.helpText) modalBody.appendChild(el("p", "cv2m-help", opts.helpText));
+    var editorRoot = el("div", "cv2m-editor-root");
+    modalBody.appendChild(editorRoot);
+    dialog.appendChild(modalBody);
+
+    var modalFoot = el("div", "cv2m-modal-foot");
+    var resetBtn = el("button", "cv2m-btn cv2m-btn-ghost", "Reset to default");
+    resetBtn.type = "button";
+    var footError = el("p", "cv2m-foot-error");
+    footError.setAttribute("role", "alert");
+    footError.hidden = true;
+    var cancelBtn = el("button", "cv2m-btn cv2m-btn-ghost cv2m-btn-cancel", "Cancel");
+    cancelBtn.type = "button";
+    var applyBtn = el("button", "cv2m-btn cv2m-btn-apply", "Apply");
+    applyBtn.type = "button";
+    modalFoot.appendChild(resetBtn);
+    modalFoot.appendChild(footError);
+    modalFoot.appendChild(cancelBtn);
+    modalFoot.appendChild(applyBtn);
+    dialog.appendChild(modalFoot);
+    document.body.appendChild(backdrop);
+
+    var editor = null;
+    var open = false;
+    var prevBodyOverflow = "";
+
+    function refreshApply(validation) {
+      var v = validation || (editor ? editor.getValidation() : null);
+      var ok = !!(v && v.ok);
+      applyBtn.disabled = !ok;
+      if (ok) {
+        footError.hidden = true;
+        footError.textContent = "";
+      } else {
+        footError.hidden = false;
+        footError.textContent =
+          "Can't apply yet: " + ((v && v.error) || "the message is invalid") + ".";
+      }
+      return ok;
+    }
+
+    function focusables() {
+      var nodes = dialog.querySelectorAll(
+        'button, input, textarea, select, a[href], [tabindex]'
+      );
+      var out = [];
+      nodes.forEach(function (n) {
+        if (n.disabled || n.type === "hidden") return;
+        var cur = n;
+        var visible = true;
+        while (cur && cur !== backdrop) {
+          if (cur.hidden || (cur.style && cur.style.display === "none")) {
+            visible = false;
+            break;
+          }
+          cur = cur.parentNode;
+        }
+        if (visible) out.push(n);
+      });
+      return out;
+    }
+
+    function onKeydown(ev) {
+      if (!open) return;
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        close();
+      } else if (ev.key === "Tab") {
+        var items = focusables();
+        if (!items.length) return;
+        var first = items[0];
+        var last = items[items.length - 1];
+        if (ev.shiftKey && document.activeElement === first) {
+          ev.preventDefault();
+          last.focus();
+        } else if (!ev.shiftKey && document.activeElement === last) {
+          ev.preventDefault();
+          first.focus();
+        }
+      }
+    }
+
+    function openModal() {
+      if (open) return;
+      open = true;
+      editorRoot.innerHTML = "";
+      editor = mount(editorRoot, {
+        kind: opts.kind,
+        defaultText: defaultText,
+        placeholders: opts.placeholders || [],
+        samples: samples,
+        onChange: function (validation) {
+          if (open) refreshApply(validation);
+        },
+      });
+      editor.setValue(value);
+      refreshApply();
+      backdrop.hidden = false;
+      prevBodyOverflow = document.body.style.overflow || "";
+      document.body.style.overflow = "hidden";
+      document.addEventListener("keydown", onKeydown, true);
+      closeBtn.focus();
+    }
+
+    function close() {
+      if (!open) return;
+      open = false;
+      backdrop.hidden = true;
+      editor = null;
+      editorRoot.innerHTML = "";
+      document.body.style.overflow = prevBodyOverflow;
+      document.removeEventListener("keydown", onKeydown, true);
+      editBtn.focus();
+    }
+
+    function apply() {
+      if (!open || !editor) return false;
+      var v = editor.getValidation();
+      if (!refreshApply(v)) return false; // blocked; inline error shown
+      value = v.value;
+      renderPagePreview();
+      close();
+      if (typeof opts.onApply === "function") opts.onApply(value);
+      return true;
+    }
+
+    editBtn.addEventListener("click", openModal);
+    closeBtn.addEventListener("click", close);
+    cancelBtn.addEventListener("click", close);
+    applyBtn.addEventListener("click", apply);
+    resetBtn.addEventListener("click", function () {
+      if (editor) editor.resetToDefault();
+    });
+    backdrop.addEventListener("click", function (ev) {
+      if (ev.target === backdrop) close();
+    });
+
+    return {
+      setValue: function (str) {
+        value = canonical(str);
+        renderPagePreview();
+      },
+      getValue: function () {
+        return value;
+      },
+      open: openModal,
+      close: close,
+      apply: apply,
+      isOpen: function () {
+        return open;
+      },
+      elements: {
+        editButton: editBtn,
+        previewBody: preview.body,
+        backdrop: backdrop,
+        dialog: dialog,
+        editorRoot: editorRoot,
+        closeButton: closeBtn,
+        cancelButton: cancelBtn,
+        applyButton: applyBtn,
+        resetButton: resetBtn,
+        footError: footError,
       },
     };
   }
@@ -1616,7 +1949,11 @@
     renderMarkdown: renderMarkdown,
     renderPreviewHtml: renderPreviewHtml,
     starterTemplates: starterTemplates,
+    DEFAULT_TEXTS: DEFAULT_TEXTS,
+    defaultTextFor: defaultTextFor,
+    defaultDefinition: defaultDefinition,
     mount: mount,
+    mountMessageField: mountMessageField,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

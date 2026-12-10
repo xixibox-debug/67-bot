@@ -114,7 +114,7 @@ document.getElementById("btnImport").onclick = async function () {
   }
 };
 
-["f-message", "f-components", "f-xp"].forEach(function (id) {
+["f-xp"].forEach(function (id) {
   var el = document.getElementById(id);
   if (!el) return;
   el.addEventListener("input", function () {
@@ -128,20 +128,25 @@ document.getElementById("btnImport").onclick = async function () {
 });
 
 if (window.ComponentEditor67) {
-  cv2Editor = ComponentEditor67.mount(document.getElementById("cv2Editor"), {
-    textarea: document.getElementById("f-components"),
-    kind: "level",
-    placeholders: ["{user.mention}", "{user.name}", "{user.username}", "{level}", "{server.name}", "{guild.name}", "{member.count}"],
-    samples: { "{server.name}": guildName, "{guild.name}": guildName },
-  });
+  cv2Field = ComponentEditor67.mountMessageField(
+    document.getElementById("cv2MessageField"),
+    {
+      label: "Level-up message",
+      kind: "level",
+      defaultText: DEFAULT_LEVEL_UP,
+      value: levelup.message_components,
+      placeholders: ["{user.mention}", "{user.name}", "{user.username}", "{level}", "{server.name}", "{guild.name}", "{member.count}"],
+      samples: { "{server.name}": guildName, "{guild.name}": guildName },
+      helpText:
+        "Placeholders work in text fields: {user.mention}, {user.name}, " +
+        "{user.username}, {level}, {server.name}, {guild.name}, {member.count}.",
+      onApply: function (value) {
+        levelup.message_components = value;
+        updateBar();
+      },
+    }
+  );
 }
-
-document.getElementById("btnClearComponents").onclick = function () {
-  if (cv2Editor) cv2Editor.clear();
-  document.getElementById("f-components").value = "";
-  readFormToState();
-  updateBar();
-};
 
 var sysSw = document.getElementById("sysEnabled");
 if (sysSw) {
@@ -222,6 +227,7 @@ document.getElementById("btnSave").onclick = async function () {
     else {
       levelup = data.levelup || levelup;
       roles = data.roles || roles;
+      normalizeLevelup();
       saved = snap();
       syncFormFromState();
       toast("Saved");
@@ -288,8 +294,9 @@ document.getElementById("btnSave").onclick = async function () {
     levelup = Object.assign(
       {
         channel_id: "",
-        message: "",
-        message_components: "",
+        message_components: JSON.stringify([
+          { type: 10, content: DEFAULT_LEVEL_UP },
+        ]),
         reply_mode: 0,
         admin_xp_per_level: 500,
         enabled: 1,
@@ -306,6 +313,7 @@ document.getElementById("btnSave").onclick = async function () {
     );
     channels = gr.channels || [];
     guildRoles = gr.roles || [];
+    normalizeLevelup();
     saved = snap();
     document.getElementById("loadingBox").hidden = true;
     document.getElementById("mainContent").hidden = false;

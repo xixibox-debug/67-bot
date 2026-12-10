@@ -6,6 +6,13 @@
  * same whitelist, same limits. Keep the two implementations in sync.
  * The stored format is a JSON array of raw Discord Components V2 component
  * objects (the shape visual builders like Discoflow export).
+ *
+ * There is exactly one V2 message per feature: the definition columns are
+ * the source of truth. The legacy plain-text columns
+ * (streaks_settings.notify_message / levelup.message) survive only as
+ * schema/rollback/migration source — the dashboard API never writes them,
+ * and an absent/invalid saved definition resolves to the default layout
+ * wrapping the legacy text (or the feature default) instead of "off".
  */
 
 export const CV2_MAX_BYTES = 32768;
@@ -223,15 +230,20 @@ class Cv2Check {
 /**
  * Validate a raw components definition from the dashboard.
  * Returns { ok: true, value } — value is the canonical JSON string to store
- * ("" = cleared, use the plain-text template) — or { ok: false, error }.
- * Accepts null/undefined/"" (clear) or a JSON string holding an array.
+ * — or { ok: false, error }. A definition is required: null/undefined,
+ * empty/whitespace strings, non-strings, and "[]" are all invalid (there is
+ * no "cleared / plain-text template" state anymore). Callers that want to
+ * preserve the stored definition must omit the field entirely instead of
+ * sending an empty value.
  */
 export function validateComponentsV2(raw) {
-  if (raw === null || raw === undefined) return { ok: true, value: "" };
+  if (raw === null || raw === undefined)
+    return { ok: false, error: "components must be a non-empty JSON array" };
   if (typeof raw !== "string")
     return { ok: false, error: "components must be a JSON string" };
   const trimmed = raw.trim();
-  if (!trimmed) return { ok: true, value: "" };
+  if (!trimmed)
+    return { ok: false, error: "components must be a non-empty JSON array" };
   if (new TextEncoder().encode(trimmed).length > CV2_MAX_BYTES)
     return { ok: false, error: "components JSON too large (max 32768 bytes)" };
   let data;
@@ -253,4 +265,38 @@ export function validateComponentsV2(raw) {
     return { ok: false, error: e.message };
   }
   return { ok: true, value: JSON.stringify(data) };
+}
+
+/** Feature default texts, wrapped in the default layout when a guild has
+ * neither a saved definition nor legacy custom text. Keep in sync with the
+ * bot defaults in main.py (DEFAULT_STREAK_UP_TEMPLATE /
+ * DEFAULT_LEVEL_UP_TEMPLATE). */
+export const STREAKS_DEFAULT_TEXT = "{user.mention}, Streak up! 🔥{streak}";
+export const LEVEL_DEFAULT_TEXT = "Level up to {level}!";
+
+/** The default layout: one top-level TextDisplay holding the given text. */
+export function defaultComponentsV2(text) {
+  return JSON.stringify([{ type: T_TEXT, content: String(text) }]);
+}
+
+/**
+ * Resolve the effective definition for a feature.
+ *
+ * - Saved definition present and valid → its canonical JSON, migrated=false.
+ * - Saved definition absent/invalid → the default layout wrapping the
+ *   legacy custom text (stripped), or the feature default text when the
+ *   legacy text is empty; migrated=true. The legacy text is capped at the
+ *   TextDisplay limit so the effective definition is always valid/saveable.
+ *
+ * Pure: resolving never persists anything. Callers decide whether a
+ * migrated value gets stored (only an explicit dashboard save does).
+ */
+export function resolveEffectiveComponentsV2(saved, legacyText, featureDefaultText) {
+  if (typeof saved === "string" && saved.trim()) {
+    const v = validateComponentsV2(saved);
+    if (v.ok) return { value: v.value, migrated: false };
+  }
+  const legacy = typeof legacyText === "string" ? legacyText.trim() : "";
+  const text = (legacy || featureDefaultText).slice(0, CV2_MAX_TEXT);
+  return { value: defaultComponentsV2(text), migrated: true };
 }

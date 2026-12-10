@@ -5392,7 +5392,7 @@ def init_db():
     cursor.execute("CREATE TABLE IF NOT EXISTS levelup (guild_id TEXT PRIMARY KEY, channel_id TEXT, message TEXT)")
     ensure_column(cursor, "levelup", "reply_mode", "INTEGER DEFAULT 0")  # 🎯 0=發到頻道, 1=在該訊息下回覆
     ensure_column(cursor, "levelup", "admin_xp_per_level", "INTEGER DEFAULT 500")  # 🎯 管理員優待：每等固定要多少 XP
-    ensure_column(cursor, "levelup", "message_components", "TEXT")  # 🎯 官網自訂 Components V2 公告（JSON）；空/NULL = 用純文字模板
+    ensure_column(cursor, "levelup", "message_components", "TEXT")  # 🎯 Level-up 公告定義（Components V2 JSON，唯一真相）；空/NULL/不合法 = 預設 layout 包 legacy message/預設模板
     cursor.execute("CREATE TABLE IF NOT EXISTS announcements (id INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT, message TEXT, channel_id TEXT)")
     # 🎯 官網每條排程存 UTC time + tz 偏移（tz 只用於顯示/來回同步不被丟）
     ensure_column(cursor, "announcements", "tz", "INTEGER DEFAULT 0")
@@ -5603,7 +5603,7 @@ def init_db():
     """)
     
     ensure_column(cursor, "streaks_settings", "notify_message", "TEXT")
-    ensure_column(cursor, "streaks_settings", "notify_components", "TEXT")  # 🎯 官網自訂 Components V2 公告（JSON）；空/NULL = 用純文字模板
+    ensure_column(cursor, "streaks_settings", "notify_components", "TEXT")  # 🎯 Streaks-up 公告定義（Components V2 JSON，唯一真相）；空/NULL/不合法 = 預設 layout 包 legacy notify_message/預設模板
     ensure_column(cursor, "streaks_settings", "timezone_offset", "INTEGER DEFAULT 0")
 
     cursor.execute("""
@@ -7851,17 +7851,21 @@ def parse_placeholders(text: str, member: discord.Member, guild: discord.Guild, 
         text = text.replace(p, v)
     return text
 
-# 僅在「DB 尚無模板」時寫入用，真正發送時一律讀 DB，不在 send 路徑寫死文案
+# Streaks-up / level-up 各只有一則訊息，永遠是 Components V2：
+# 定義欄（streaks_settings.notify_components / levelup.message_components）是唯一真相；
+# legacy 純文字欄（notify_message / message）只保留在 schema 與 sync transport 供
+# rollback / 遷移讀取，bot 的設定流程不再寫它。沒有有效定義時，用下面的功能預設
+# 模板（或 legacy 自訂文字）包成預設 layout（單一頂層 TextDisplay）發送。
 DEFAULT_LEVEL_UP_TEMPLATE = "Level up to {level}!"
 DEFAULT_STREAK_UP_TEMPLATE = "{user.mention}, Streak up! 🔥{streak}"
 
 
-# ---------- 自訂 Components V2 公告（Dashboard 貼 JSON 定義） ----------
+# ---------- Components V2 公告（streaks-up / level-up 共用） ----------
 # 儲存格式：Discord Components V2 raw component 物件的 JSON 陣列（與 Discoflow 等
 # 視覺編輯器匯出的 components 形狀相同），渲染後成為 LayoutView 的頂層子項。
-# 任何不合法（壞 JSON / 不在白名單 / 超過 Discord 上限）一律回 None，
-# 呼叫端 fallback 回原本的純文字模板行為。官網 API 端有同一套規則的 JS 版驗證
-# （site/functions/_lib/components-v2.js），兩邊規則需保持一致。
+# 任何不合法（壞 JSON / 不在白名單 / 超過 Discord 上限）渲染回 None，
+# 呼叫端 fallback 回預設 layout 的 V2（不是純文字）。官網 API 端有同一套規則的
+# JS 版驗證（site/functions/_lib/components-v2.js），兩邊規則需保持一致。
 CV2_MAX_BYTES = 32768        # 儲存 JSON 大小上限（bytes，與官網 API 一致）
 CV2_MAX_COMPONENTS = 40      # Discord 每則訊息 component 總數上限（含巢狀）
 CV2_MAX_TEXT = 4000          # TextDisplay content 上限（替換 placeholder 之後）
@@ -8109,8 +8113,8 @@ def build_custom_announce_view(
     extra: dict | None = None,
 ) -> ui.LayoutView | None:
     """
-    把 Dashboard 存的 Components V2 JSON 定義組成 LayoutView。
-    任何問題（壞 JSON / 不合法結構 / 超限）回 None，呼叫端 fallback 純文字模板。
+    把存的 Components V2 JSON 定義組成 LayoutView（placeholder 在這裡替換一次）。
+    任何問題（壞 JSON / 不合法結構 / 超限）回 None，呼叫端 fallback 預設 layout。
     """
     if not components_json or not isinstance(components_json, str):
         return None
@@ -8142,61 +8146,164 @@ def build_custom_announce_view(
         return None
 
 
-def build_text_announce_view(
-    body: str,
-    *,
-    accent_color: int | None = None,
-) -> ui.LayoutView:
-    """
-    Components V2 公告殼：內容由呼叫端傳入（已 parse 過）。
-    之後 Dashboard 可改成多段 TextDisplay / Section，仍走這個入口。
-    """
-    view = ui.LayoutView(timeout=None)
-    kwargs = {}
-    if accent_color is not None:
-        kwargs["accent_color"] = accent_color
-    view.add_item(
-        ui.Container(
-            ui.TextDisplay(body or "—"),
-            **kwargs,
-        )
+def announce_default_definition(template: str) -> str:
+    """預設 layout：單一頂層 TextDisplay，內容是尚未替換 placeholder 的模板。"""
+    return json.dumps(
+        [{"type": _CV2_T_TEXT, "content": template}], ensure_ascii=False
     )
-    return view
 
 
-async def send_text_announce(
+def _announce_fallback_template(legacy_text, default_template: str) -> str:
+    """沒有有效定義時要包進預設 layout 的文字：legacy 自訂文字優先，空則功能預設。"""
+    text = legacy_text.strip() if isinstance(legacy_text, str) else ""
+    return text or default_template
+
+
+def _parse_announce_definition(components_json) -> list | None:
+    """只做 JSON 形狀解析（非空陣列、大小上限）；結構合法性由 renderer 判定。"""
+    if not isinstance(components_json, str) or not components_json.strip():
+        return None
+    raw = components_json.strip()
+    if len(raw.encode("utf-8")) > CV2_MAX_BYTES:
+        return None
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return None
+    if not isinstance(data, list) or not data:
+        return None
+    return data
+
+
+def announce_simple_text(definition) -> str | None:
+    """
+    簡單形狀 = 恰好一個頂層 TextDisplay（content 是字串）；回傳其文字。
+    其他任何形狀（多個元件、Container 包裝、content 非字串…）回 None = 複雜 layout。
+    definition 可傳 JSON 字串或已 parse 的 list。
+    """
+    data = (
+        _parse_announce_definition(definition)
+        if isinstance(definition, str)
+        else definition
+    )
+    if not isinstance(data, list) or len(data) != 1:
+        return None
+    node = data[0]
+    if not isinstance(node, dict) or node.get("type") != _CV2_T_TEXT:
+        return None
+    content = node.get("content")
+    return content if isinstance(content, str) else None
+
+
+def resolve_announce_definition(
+    components_json,
+    legacy_text,
+    default_template: str,
+    member: discord.Member = None,
+    guild: discord.Guild = None,
+    extra: dict | None = None,
+) -> str:
+    """
+    有效定義解析（streaks-up / level-up 共用）：
+    存的定義存在且可渲染（以本次 member/guild/extra 替換 placeholder 後仍合法）
+    就用它；否則用預設 layout 包 legacy 自訂文字（strip 後為空則功能預設模板）。
+    回傳的永遠是定義 JSON 字串，placeholder 只在渲染時替換一次。
+    """
+    if isinstance(components_json, str) and components_json.strip():
+        if (
+            build_custom_announce_view(
+                components_json, member, guild, extra=extra
+            )
+            is not None
+        ):
+            return components_json.strip()
+    return announce_default_definition(
+        _announce_fallback_template(legacy_text, default_template)
+    )
+
+
+def effective_announce_simple_text(
+    components_json, legacy_text, default_template: str
+) -> str | None:
+    """
+    有效定義若是簡單形狀回傳其文字（modal 預填 / 設定面板顯示用）；
+    有效定義是複雜 layout 回 None（只能去 Dashboard 編輯，不可覆寫）。
+    存的定義不合法/不存在時，有效定義是 legacy/預設的簡單形狀，所以回傳該文字。
+    """
+    return announce_simple_text(
+        resolve_announce_definition(components_json, legacy_text, default_template)
+    )
+
+
+def edited_simple_announce_definition(
+    components_json, legacy_text, default_template: str, new_text: str
+) -> str | None:
+    """
+    把簡單形狀有效定義的文字換成 new_text 後回傳新定義 JSON；
+    原節點的其他 key 原樣保留。有效定義是複雜 layout 時回 None，呼叫端不得覆寫。
+    """
+    effective = resolve_announce_definition(
+        components_json, legacy_text, default_template
+    )
+    data = _parse_announce_definition(effective)
+    if announce_simple_text(data) is None:
+        return None
+    node = dict(data[0])
+    node["content"] = new_text
+    return json.dumps([node], ensure_ascii=False)
+
+
+async def send_announce(
     target: discord.abc.Messageable,
-    body: str,
     *,
-    reply_to: discord.Message | None = None,
-    accent_color: int | None = None,
     components_json: str | None = None,
+    legacy_text: str | None = None,
+    default_template: str,
+    reply_to: discord.Message | None = None,
     member: discord.Member = None,
     guild: discord.Guild = None,
     extra: dict | None = None,
 ):
-    # 自訂 Components V2（Dashboard 設定）：有定義且渲染成功就送 V2 版；
-    # 渲染失敗或送出失敗，一律 fallback 回下面的純文字路徑（行為與未設定時相同）。
-    if components_json and isinstance(components_json, str) and components_json.strip():
-        view = build_custom_announce_view(components_json, member, guild, extra=extra)
-        if view is not None:
-            # 自訂文字裡的 @everyone/@here 與身分組 mention 不給 ping；
-            # 使用者 mention 保留可 ping（與純文字版的預設行為一致）
-            mentions = discord.AllowedMentions(everyone=False, users=True, roles=False)
-            try:
-                if reply_to is not None:
-                    await reply_to.reply(view=view, allowed_mentions=mentions)
-                else:
-                    await target.send(view=view, allowed_mentions=mentions)
-                return
-            except Exception as e:
-                logger.warning(f"[announce-cv2] send failed, fallback to text: {e}")
-    # 純文字；accent_color 保留參數以免呼叫端改簽名，暫不使用
-    text = (body or "").strip() or "—"
+    """
+    Streaks-up / level-up 公告發送：永遠 Components V2。
+    存的定義不合法/不可渲染 → 預設 layout 的 V2（包 legacy/預設模板）；
+    有效定義送出失敗 → 再試預設 layout V2；連預設 layout 都失敗才退純文字
+    （最後手段，模板只替換一次 placeholder）。
+    """
+    # 公告文字裡的 @everyone/@here 與身分組 mention 不給 ping；使用者 mention 保留
+    mentions = discord.AllowedMentions(everyone=False, users=True, roles=False)
+    fallback_template = _announce_fallback_template(legacy_text, default_template)
+    default_definition = announce_default_definition(fallback_template)
+    effective_definition = resolve_announce_definition(
+        components_json, legacy_text, default_template,
+        member=member, guild=guild, extra=extra,
+    )
+    candidates = [effective_definition]
+    if effective_definition != default_definition:
+        candidates.append(default_definition)
+    for definition in candidates:
+        view = build_custom_announce_view(definition, member, guild, extra=extra)
+        if view is None:
+            logger.warning("[announce-cv2] definition unrenderable, trying fallback")
+            continue
+        try:
+            if reply_to is not None:
+                await reply_to.reply(view=view, allowed_mentions=mentions)
+            else:
+                await target.send(view=view, allowed_mentions=mentions)
+            return
+        except Exception as e:
+            logger.warning(f"[announce-cv2] V2 send failed, trying fallback: {e}")
+    # 最後手段：純文字。模板在這裡才替換一次（上面的 V2 路徑沒有先替換過）。
+    logger.warning("[announce-cv2] all V2 sends failed, falling back to plain text")
+    text = parse_placeholders(fallback_template, member, guild, extra=extra) or "—"
+    if len(text) > 2000:
+        text = text[:2000]
     if reply_to is not None:
-        await reply_to.reply(text)
+        await reply_to.reply(text, allowed_mentions=mentions)
     else:
-        await target.send(text)
+        await target.send(text, allowed_mentions=mentions)
+
 
 def parse_ban_duration(duration_str):
     """Dyno 那套 duration：5m/3h/1d/2w → timedelta；空白、0、none、permanent → None（永久停權）。"""
@@ -9389,20 +9496,58 @@ class WelcomeConfigView(ui.View):
         await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
 
 
+def _level_custom_layout_note(guild_id) -> str:
+    """複雜 layout 不能用 modal 編輯（會覆寫掉自訂版面），導去 Dashboard。"""
+    return (
+        "🎨 This level-up message uses a custom layout, so it can't be edited here. "
+        f"Please edit it on the dashboard: https://67.bot.cd/guild-level.html?id={guild_id}"
+    )
+
+
 class LevelMessageModal(ui.Modal, title="Set Level Up Message"):
-    level_msg = ui.TextInput(label="Enter Level Up Message *", placeholder="Congrats {user.mention}! Level {level}!", required=True, style=discord.TextStyle.long)
+    def __init__(self, initial_text: str = ""):
+        super().__init__()
+        # 預填有效定義的簡單文字（呼叫端已確認是簡單形狀；複雜 layout 不開 modal）
+        self.level_msg = ui.TextInput(
+            label="Enter Level Up Message *",
+            placeholder="Congrats {user.mention}! Level {level}!",
+            default=initial_text or None,
+            required=True,
+            style=discord.TextStyle.long,
+            max_length=4000,
+        )
+        self.add_item(self.level_msg)
+
     async def on_submit(self, interaction: discord.Interaction):
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-        cursor.execute("SELECT channel_id, reply_mode FROM levelup WHERE guild_id = ?", (str(interaction.guild_id),))
+        cursor.execute(
+            "SELECT channel_id, reply_mode, message, message_components "
+            "FROM levelup WHERE guild_id = ?",
+            (str(interaction.guild_id),),
+        )
         row = cursor.fetchone()
         cid = row[0] if row else None
         reply_mode = row[1] if row else 0
-        # 🎯 用 ON CONFLICT 只更新這三欄；REPLACE 會整列重建，把 admin_xp_per_level / message_components 洗掉
+        legacy_msg = row[2] if row else None
+        components = row[3] if row else None
+        # 🎯 只寫定義欄 message_components（唯一真相），不再寫 legacy message；
+        # 送出當下再確認一次有效定義仍是簡單形狀，避免 modal 開著時 Dashboard
+        # 改成複雜 layout 被這裡覆寫掉。原節點的其他 key 由 helper 保留。
+        new_definition = edited_simple_announce_definition(
+            components, legacy_msg, DEFAULT_LEVEL_UP_TEMPLATE, self.level_msg.value
+        )
+        if new_definition is None:
+            conn.close()
+            return await interaction.response.send_message(
+                _level_custom_layout_note(interaction.guild_id), ephemeral=True
+            )
+        # 🎯 ON CONFLICT 只更新定義欄；REPLACE 會整列重建，洗掉其他欄位
         cursor.execute(
-            "INSERT INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(guild_id) DO UPDATE SET channel_id = excluded.channel_id, "
-            "message = excluded.message, reply_mode = excluded.reply_mode",
-            (str(interaction.guild_id), cid, self.level_msg.value, reply_mode),
+            "INSERT INTO levelup (guild_id, channel_id, reply_mode, message_components) "
+            "VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(guild_id) DO UPDATE SET "
+            "message_components = excluded.message_components",
+            (str(interaction.guild_id), cid, reply_mode, new_definition),
         )
         conn.commit(); conn.close()
         schedule_settings_sync(interaction.guild_id)
@@ -9473,20 +9618,32 @@ class LevelSettingsView(ui.View):
             embed.description = "Status: **off**"
         else:
             conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-            cursor.execute("SELECT channel_id, message, reply_mode FROM levelup WHERE guild_id = ?", (str(self.guild_id),))
+            cursor.execute("SELECT channel_id, message, reply_mode, message_components FROM levelup WHERE guild_id = ?", (str(self.guild_id),))
             row = cursor.fetchone()
             cursor.execute("SELECT level, role_id FROM level_roles WHERE guild_id = ? ORDER BY level ASC", (str(self.guild_id),))
             role_rows = cursor.fetchall(); conn.close()
 
-            cid, msg, reply_mode = row if row else (None, "Level up to {level}!", 0)
+            cid, legacy_msg, reply_mode, components = row if row else (None, None, 0, None)
             dest_text = "Reply under the message that triggered it" if reply_mode else (f"<#{cid}>" if cid else "Not set")
             roles_text = "\n".join(f"{lvl} → <@&{rid}>" for lvl, rid in role_rows) if role_rows else "Not set"
+            # 🎯 顯示有效定義：簡單形狀顯示文字，複雜 layout 顯示 Dashboard 提示
+            simple_text = effective_announce_simple_text(
+                components, legacy_msg, DEFAULT_LEVEL_UP_TEMPLATE
+            )
+            msg_text = (
+                f"```\n{simple_text}\n```"
+                if simple_text is not None
+                else (
+                    "🎨 Custom layout — edit it on the dashboard: "
+                    f"https://67.bot.cd/guild-level.html?id={self.guild_id}"
+                )
+            )
 
             embed.description = (
                 f"Status: **on**\n"
                 f"Notification channel: {dest_text}\n\n"
                 f"**Role award:**\n{roles_text}\n\n"
-                f"**Level up message:**\n```\n{msg}\n```\n\n"
+                f"**Level up message:**\n{msg_text}\n\n"
                 f"Admin XP per level: **{get_admin_xp_per_level(self.guild_id)}**\n\n"
                 f"📌 Supported dynamic parameter annotations (automatically replaced by the system when filling in):\n"
                 f"• {{user.name}} / {{user.username}} - Display member name\n"
@@ -9514,15 +9671,13 @@ class LevelSettingsView(ui.View):
     async def select_level_channel(self, interaction: discord.Interaction, select: ui.ChannelSelect):
         cid = select.values[0].id
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-        cursor.execute("SELECT message FROM levelup WHERE guild_id = ?", (str(interaction.guild_id),))
-        row = cursor.fetchone(); msg = row[0] if row else "Level up to {level}!"
         # 🎯 選了頻道 = 自動切回「頻道模式」，跟回覆模式互斥
-        # 🎯 同 LevelMessageModal：ON CONFLICT 只更新目標欄位，避免洗掉其他欄位
+        # 🎯 ON CONFLICT 只更新目標欄位，避免洗掉定義欄等其他欄位；不寫 legacy message
         cursor.execute(
-            "INSERT INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, 0) "
+            "INSERT INTO levelup (guild_id, channel_id, reply_mode) VALUES (?, ?, 0) "
             "ON CONFLICT(guild_id) DO UPDATE SET channel_id = excluded.channel_id, "
-            "message = excluded.message, reply_mode = excluded.reply_mode",
-            (str(interaction.guild_id), str(cid), msg),
+            "reply_mode = excluded.reply_mode",
+            (str(interaction.guild_id), str(cid)),
         )
         conn.commit(); conn.close()
         schedule_settings_sync(interaction.guild_id)
@@ -9536,18 +9691,16 @@ class LevelSettingsView(ui.View):
     @ui.button(label="🔀 Switch to Reply Mode", style=discord.ButtonStyle.secondary, row=2)
     async def toggle_dest(self, interaction: discord.Interaction, button: ui.Button):
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-        cursor.execute("SELECT channel_id, message, reply_mode FROM levelup WHERE guild_id = ?", (str(interaction.guild_id),))
+        cursor.execute("SELECT channel_id, reply_mode FROM levelup WHERE guild_id = ?", (str(interaction.guild_id),))
         row = cursor.fetchone()
         cid = row[0] if row else None
-        msg = row[1] if row else "Level up to {level}!"
-        cur_mode = row[2] if row else 0
+        cur_mode = row[1] if row else 0
         new_mode = 0 if cur_mode else 1
-        # 🎯 同 LevelMessageModal：ON CONFLICT 只更新目標欄位，避免洗掉其他欄位
+        # 🎯 ON CONFLICT 只更新 reply_mode，避免洗掉定義欄等其他欄位；不寫 legacy message
         cursor.execute(
-            "INSERT INTO levelup (guild_id, channel_id, message, reply_mode) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(guild_id) DO UPDATE SET channel_id = excluded.channel_id, "
-            "message = excluded.message, reply_mode = excluded.reply_mode",
-            (str(interaction.guild_id), cid, msg, new_mode),
+            "INSERT INTO levelup (guild_id, channel_id, reply_mode) VALUES (?, ?, ?) "
+            "ON CONFLICT(guild_id) DO UPDATE SET reply_mode = excluded.reply_mode",
+            (str(interaction.guild_id), cid, new_mode),
         )
         conn.commit(); conn.close()
         schedule_settings_sync(interaction.guild_id)
@@ -9573,7 +9726,22 @@ class LevelSettingsView(ui.View):
 
     @ui.button(label="Modify Level Message", style=discord.ButtonStyle.success, row=2)
     async def mod_text(self, interaction: discord.Interaction, button: ui.Button):
-        await interaction.response.send_modal(LevelMessageModal())
+        conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+        cursor.execute(
+            "SELECT message, message_components FROM levelup WHERE guild_id = ?",
+            (str(interaction.guild_id),),
+        )
+        row = cursor.fetchone(); conn.close()
+        legacy_msg, components = row if row else (None, None)
+        simple_text = effective_announce_simple_text(
+            components, legacy_msg, DEFAULT_LEVEL_UP_TEMPLATE
+        )
+        # 🎯 複雜 layout（或簡單文字長到 modal 塞不下）不開 modal，避免覆寫自訂版面
+        if simple_text is None or len(simple_text) > 4000:
+            return await interaction.response.send_message(
+                _level_custom_layout_note(interaction.guild_id), ephemeral=True
+            )
+        await interaction.response.send_modal(LevelMessageModal(simple_text))
 
 
 class LevelRoleModal(ui.Modal, title="Set give role to select level"):
@@ -15250,19 +15418,11 @@ async def set_streaks_cmd(
                 except Exception:
                     channel = None
             if channel:
-                body = parse_placeholders(
-                    (tpl or "").strip() or DEFAULT_STREAK_UP_TEMPLATE,
-                    user,
-                    interaction.guild,
-                    extra={"streak": streaks, "level": streaks},
-                )
-                body = body.replace("{streak}", str(streaks)).replace(
-                    "{streaks}", str(streaks)
-                )
-                await send_text_announce(
+                await send_announce(
                     channel,
-                    body,
                     components_json=n_components,
+                    legacy_text=tpl,
+                    default_template=DEFAULT_STREAK_UP_TEMPLATE,
                     member=user,
                     guild=interaction.guild,
                     extra={"streak": streaks, "level": streaks, "streaks": streaks},
@@ -15347,14 +15507,11 @@ async def set_level_cmd(
         try:
             chan = bot.get_channel(int(lrow[0])) or await bot.fetch_channel(int(lrow[0]))
             if chan:
-                template = (lrow[1] or "").strip() or DEFAULT_LEVEL_UP_TEMPLATE
-                txt = parse_placeholders(
-                    template, user, interaction.guild, extra={"level": level}
-                )
-                await send_text_announce(
+                await send_announce(
                     chan,
-                    txt,
                     components_json=lrow[2],
+                    legacy_text=lrow[1],
+                    default_template=DEFAULT_LEVEL_UP_TEMPLATE,
                     member=user,
                     guild=interaction.guild,
                     extra={"level": level},
@@ -18225,19 +18382,13 @@ async def on_message(message: discord.Message):
             if lvl_row:
                 cid, msg_template, reply_mode, msg_components = lvl_row
                 try:
-                    template = (msg_template or "").strip() or DEFAULT_LEVEL_UP_TEMPLATE
-                    announce_msg = parse_placeholders(
-                        template,
-                        message.author,
-                        message.guild,
-                        extra={"level": new_lvl},
-                    )
                     if reply_mode:
-                        await send_text_announce(
+                        await send_announce(
                             message.channel,
-                            announce_msg,
                             reply_to=message,
                             components_json=msg_components,
+                            legacy_text=msg_template,
+                            default_template=DEFAULT_LEVEL_UP_TEMPLATE,
                             member=message.author,
                             guild=message.guild,
                             extra={"level": new_lvl},
@@ -18247,10 +18398,11 @@ async def on_message(message: discord.Message):
                             int(cid)
                         )
                         if channel:
-                            await send_text_announce(
+                            await send_announce(
                                 channel,
-                                announce_msg,
                                 components_json=msg_components,
+                                legacy_text=msg_template,
+                                default_template=DEFAULT_LEVEL_UP_TEMPLATE,
                                 member=message.author,
                                 guild=message.guild,
                                 extra={"level": new_lvl},
@@ -18312,23 +18464,16 @@ async def on_message(message: discord.Message):
                 try:
                     notify_channel = message.guild.get_channel(int(s_channel_id)) or await message.guild.fetch_channel(int(s_channel_id))
                     if notify_channel:
-                        tpl = (s_notify_tpl or "").strip() or DEFAULT_STREAK_UP_TEMPLATE
-                        body = parse_placeholders(
-                            tpl,
-                            message.author,
-                            message.guild,
-                            extra={"streak": cur_streak, "level": cur_streak},  # streak 為主；level 可選相容
-                        )
-                        # 若 parse 不支援 {streak}，可再：
-                        body = body.replace("{streak}", str(cur_streak)).replace("{streaks}", str(cur_streak))
-                        await send_text_announce(
+                        await send_announce(
                             notify_channel,
-                            body,
                             components_json=s_components,
+                            legacy_text=s_notify_tpl,
+                            default_template=DEFAULT_STREAK_UP_TEMPLATE,
                             member=message.author,
                             guild=message.guild,
+                            # streak 為主；level / streaks 為相容 placeholder
                             extra={"streak": cur_streak, "level": cur_streak, "streaks": cur_streak},
-                        )                
+                        )
                 except Exception as e:
                     logger.error(f"[Streak 通知發送失敗]: {e}")
 

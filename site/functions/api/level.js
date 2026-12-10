@@ -1,6 +1,10 @@
 import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
-import { validateComponentsV2 } from "../_lib/components-v2.js";
+import {
+  validateComponentsV2,
+  resolveEffectiveComponentsV2,
+  LEVEL_DEFAULT_TEXT,
+} from "../_lib/components-v2.js";
 import {
   tursoConfigured,
   tursoExecute,
@@ -25,6 +29,11 @@ function json(data, status = 200) {
   });
 }
 
+// Non-message settings only. The Components V2 definition
+// (message_components) is handled separately, and the legacy message column
+// is never read from the client nor written back — it survives only as a
+// migration source when resolving the effective definition. A legacy
+// message field in a request body is therefore ignored.
 function normalizeLevelup(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
   let enabled = 0;
@@ -32,11 +41,6 @@ function normalizeLevelup(raw) {
   else if (o.enabled === false || o.enabled === 0 || o.enabled === "0") enabled = 0;
   return {
     channel_id: String(o.channel_id || "").trim(),
-    message: String(o.message || "").slice(0, 500),
-    // Custom Components V2 definition (JSON string), passed through verbatim;
-    // structural validation happens in onRequestPost via validateComponentsV2.
-    message_components:
-      typeof o.message_components === "string" ? o.message_components : "",
     reply_mode: Number(o.reply_mode) === 1 ? 1 : 0,
     admin_xp_per_level: Math.max(
       1,
@@ -44,6 +48,30 @@ function normalizeLevelup(raw) {
     ),
     enabled,
   };
+}
+
+// API response shape for levelup: base fields plus the effective V2
+// definition and whether it was migrated (computed because the saved
+// definition was absent/invalid). The legacy message is omitted.
+function levelupResponse(levelup, effective) {
+  return {
+    channel_id: levelup.channel_id,
+    message_components: effective.value,
+    message_components_migrated: effective.migrated,
+    reply_mode: levelup.reply_mode,
+    admin_xp_per_level: levelup.admin_xp_per_level,
+    enabled: levelup.enabled,
+  };
+}
+
+function effectiveFromRow(row) {
+  return resolveEffectiveComponentsV2(
+    row ? row.message_components : null,
+    // Internal only: legacy plain-text template from the stored row, used
+    // purely to seed the migrated default layout; never exposed or written.
+    row && typeof row.message === "string" ? row.message : "",
+    LEVEL_DEFAULT_TEXT
+  );
 }
 
 function normalizeRoles(list) {
@@ -74,15 +102,16 @@ function rowToObj(columns, row) {
 
 async function readLevelFromTurso(env, guildId) {
   await ensureLevelSchema(env);
+  // message is selected read-only, purely as the migration source for the
+  // effective definition; it is never returned or written by this API.
   const up = await tursoExecute(
     env,
     "SELECT channel_id, message, reply_mode, admin_xp_per_level, enabled, message_components FROM levelup WHERE guild_id = ?",
     [guildId]
   );
-  let levelup = normalizeLevelup({});
-  if (up.rows && up.rows[0]) {
-    levelup = normalizeLevelup(rowToObj(up.columns, up.rows[0]));
-  }
+  const row =
+    up.rows && up.rows[0] ? rowToObj(up.columns, up.rows[0]) : null;
+  const levelup = normalizeLevelup(row || {});
   levelup.enabled = await readFeatureToggle(env, guildId, "level");
   const rr = await tursoExecute(
     env,
@@ -92,39 +121,53 @@ async function readLevelFromTurso(env, guildId) {
   const roles = normalizeRoles(
     (rr.rows || []).map((row) => rowToObj(rr.columns, row))
   );
-  return { levelup, roles };
+  return { levelup: levelupResponse(levelup, effectiveFromRow(row)), roles };
 }
 
-async function writeLevelToTurso(env, guildId, levelup, roles, source) {
+// Effective definition of the pre-existing stored row, without persisting
+// anything. Used when a POST omits message_components (preserve semantics):
+// the response still reports the effective definition + migrated flag.
+async function readStoredEffective(env, guildId) {
   await ensureLevelSchema(env);
-  // message_components === null means "field absent from the request":
-  // leave the stored definition untouched instead of wiping it.
-  const keepComponents = levelup.message_components === null;
+  const up = await tursoExecute(
+    env,
+    "SELECT message, message_components FROM levelup WHERE guild_id = ?",
+    [guildId]
+  );
+  const row =
+    up.rows && up.rows[0] ? rowToObj(up.columns, up.rows[0]) : null;
+  return effectiveFromRow(row);
+}
+
+// components === null means "field absent from the request": leave the
+// stored definition untouched instead of wiping it. The legacy message
+// column is omitted from both the INSERT column list and the ON CONFLICT
+// update in either branch — this API never writes it.
+async function writeLevelToTurso(env, guildId, levelup, components, roles, source) {
+  await ensureLevelSchema(env);
+  const keepComponents = components === null;
   const levelupStmt = keepComponents
     ? {
-        sql: `INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level, enabled)
-            VALUES (?, ?, ?, ?, ?, ?)
+        sql: `INSERT INTO levelup (guild_id, channel_id, reply_mode, admin_xp_per_level, enabled)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(guild_id) DO UPDATE SET
               channel_id = excluded.channel_id,
-              message = excluded.message,
               reply_mode = excluded.reply_mode,
               admin_xp_per_level = excluded.admin_xp_per_level,
               enabled = excluded.enabled`,
         args: [
           guildId,
           levelup.channel_id,
-          levelup.message,
           levelup.reply_mode,
           levelup.admin_xp_per_level,
           levelup.enabled,
         ],
       }
     : {
-        sql: `INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level, enabled, message_components)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+        sql: `INSERT INTO levelup (guild_id, channel_id, reply_mode, admin_xp_per_level, enabled, message_components)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id) DO UPDATE SET
               channel_id = excluded.channel_id,
-              message = excluded.message,
               reply_mode = excluded.reply_mode,
               admin_xp_per_level = excluded.admin_xp_per_level,
               enabled = excluded.enabled,
@@ -132,11 +175,10 @@ async function writeLevelToTurso(env, guildId, levelup, roles, source) {
         args: [
           guildId,
           levelup.channel_id,
-          levelup.message,
           levelup.reply_mode,
           levelup.admin_xp_per_level,
           levelup.enabled,
-          levelup.message_components || "",
+          components,
         ],
       };
   const stmts = [
@@ -177,7 +219,7 @@ export async function onRequestGet(context) {
     return json({
       ok: true,
       guild_id: guildId,
-      levelup: normalizeLevelup({}),
+      levelup: levelupResponse(normalizeLevelup({}), effectiveFromRow(null)),
       roles: [],
       warning: "turso_not_configured",
       source: "empty",
@@ -223,19 +265,23 @@ export async function onRequestPost(context) {
   const levelup = normalizeLevelup(body.levelup || body);
   const roles = normalizeRoles(body.roles || body.level_roles || []);
 
-  // Custom Components V2 definition: only touch the stored value when the
-  // field is actually present in the request (absent = preserve, so saving
-  // unrelated settings can never wipe it). Invalid definitions are rejected
-  // with 400 before anything is written.
+  // Custom Components V2 definition (the one level-up message): only touch
+  // the stored value when the field is actually present in the request
+  // (absent = preserve exactly, so saving unrelated settings can never wipe
+  // it, and the migration is not persisted merely because the field was
+  // absent). A present definition is required to be valid — empty/null/
+  // whitespace/[]/non-string/invalid are rejected with 400 before anything
+  // is written. A legacy message field, if sent, is ignored.
   const rawLevelup = body.levelup || body;
+  let components = null; // preserve marker for writeLevelToTurso
+  let effective = null;
   if (Object.prototype.hasOwnProperty.call(rawLevelup, "message_components")) {
     const v = validateComponentsV2(rawLevelup.message_components);
     if (!v.ok) {
       return json({ error: "invalid_components", message: v.error }, 400);
     }
-    levelup.message_components = v.value;
-  } else {
-    levelup.message_components = null; // preserve marker for writeLevelToTurso
+    components = v.value;
+    effective = { value: v.value, migrated: false };
   }
 
   if (!tursoConfigured(env)) {
@@ -249,22 +295,23 @@ export async function onRequestPost(context) {
   }
 
   try {
+    if (effective === null) {
+      // Field absent: report the pre-existing row's effective definition
+      // without persisting any migration.
+      effective = await readStoredEffective(env, guildId);
+    }
     const updated_at = await writeLevelToTurso(
       env,
       guildId,
       levelup,
+      components,
       roles,
       "dashboard"
     );
-    const outLevelup = { ...levelup };
-    if (outLevelup.message_components === null) {
-      // Preserved server-side; don't clobber the client's copy with the marker.
-      delete outLevelup.message_components;
-    }
     return json({
       ok: true,
       guild_id: guildId,
-      levelup: outLevelup,
+      levelup: levelupResponse(levelup, effective),
       roles,
       source: "turso",
       updated_at,

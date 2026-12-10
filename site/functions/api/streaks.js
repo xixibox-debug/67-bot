@@ -1,6 +1,10 @@
 import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
-import { validateComponentsV2 } from "../_lib/components-v2.js";
+import {
+  validateComponentsV2,
+  resolveEffectiveComponentsV2,
+  STREAKS_DEFAULT_TEXT,
+} from "../_lib/components-v2.js";
 import {
   tursoConfigured,
   tursoExecute,
@@ -25,6 +29,11 @@ function json(data, status = 200) {
   });
 }
 
+// Non-message settings only. The Components V2 definition
+// (notify_components) is handled separately, and the legacy notify_message
+// column is never read from the client nor written back — it survives only
+// as a migration source when resolving the effective definition. A legacy
+// notify_message field in a request body is therefore ignored.
 function normalizeSettings(raw) {
   const o = raw && typeof raw === "object" ? raw : {};
   let enabled = 0;
@@ -37,22 +46,6 @@ function normalizeSettings(raw) {
 
   let notify_channel_id = String(o.notify_channel_id || "").trim();
   if (notify_channel_id && !/^\d{5,20}$/.test(notify_channel_id)) notify_channel_id = "";
-
-  let notify_message = "";
-  if (typeof o.notify_message === "string") notify_message = o.notify_message;
-  else if (o.notify_message && typeof o.notify_message === "object") {
-    if (typeof o.notify_message.text === "string") notify_message = o.notify_message.text;
-    else if (typeof o.notify_message.message === "string") notify_message = o.notify_message.message;
-  } else if (o.notify_message != null) {
-    notify_message = String(o.notify_message);
-    if (notify_message === "[object Object]") notify_message = "";
-  }
-  notify_message = notify_message.slice(0, 500);
-
-  // Custom Components V2 definition (JSON string). Passed through verbatim;
-  // structural validation happens in onRequestPost via validateComponentsV2.
-  const notify_components =
-    typeof o.notify_components === "string" ? o.notify_components : "";
 
   let nick_threshold = parseInt(o.nick_threshold, 10);
   if (!Number.isFinite(nick_threshold) || nick_threshold < 0) nick_threshold = 3;
@@ -70,12 +63,52 @@ function normalizeSettings(raw) {
     enabled,
     messages_needed,
     notify_channel_id,
-    notify_message,
-    notify_components,
     nick_threshold,
     nick_emoji,
     timezone_offset,
   };
+}
+
+// API response shape for settings: base fields plus the effective V2
+// definition and whether it was migrated (computed because the saved
+// definition was absent/invalid). The legacy notify_message is omitted.
+function settingsResponse(settings, effective) {
+  return {
+    enabled: settings.enabled,
+    messages_needed: settings.messages_needed,
+    notify_channel_id: settings.notify_channel_id,
+    notify_components: effective.value,
+    notify_components_migrated: effective.migrated,
+    nick_threshold: settings.nick_threshold,
+    nick_emoji: settings.nick_emoji,
+    timezone_offset: settings.timezone_offset,
+  };
+}
+
+// Internal only: pull the legacy plain-text template out of a stored row so
+// it can seed the migrated default layout. Never exposed in API responses.
+function legacyNotifyMessage(row) {
+  if (!row || typeof row !== "object") return "";
+  const v = row.notify_message;
+  if (typeof v === "string") return v;
+  if (v && typeof v === "object") {
+    if (typeof v.text === "string") return v.text;
+    if (typeof v.message === "string") return v.message;
+    return "";
+  }
+  if (v != null) {
+    const s = String(v);
+    return s === "[object Object]" ? "" : s;
+  }
+  return "";
+}
+
+function effectiveFromRow(row) {
+  return resolveEffectiveComponentsV2(
+    row ? row.notify_components : null,
+    legacyNotifyMessage(row),
+    STREAKS_DEFAULT_TEXT
+  );
 }
 
 function normalizeRoles(list) {
@@ -106,16 +139,17 @@ function rowToObj(columns, row) {
 
 async function readStreaksFromTurso(env, guildId) {
   await ensureStreaksSchema(env);
+  // notify_message is selected read-only, purely as the migration source for
+  // the effective definition; it is never returned or written by this API.
   const up = await tursoExecute(
     env,
     `SELECT messages_needed, notify_channel_id, nick_threshold, nick_emoji,
             notify_message, notify_components, enabled, timezone_offset FROM streaks_settings WHERE guild_id = ?`,
     [guildId]
   );
-  let settings = normalizeSettings({});
-  if (up.rows && up.rows[0]) {
-    settings = normalizeSettings(rowToObj(up.columns, up.rows[0]));
-  }
+  const row =
+    up.rows && up.rows[0] ? rowToObj(up.columns, up.rows[0]) : null;
+  const settings = normalizeSettings(row || {});
   settings.enabled = await readFeatureToggle(env, guildId, "streaks");
   const rr = await tursoExecute(
     env,
@@ -125,26 +159,42 @@ async function readStreaksFromTurso(env, guildId) {
   const roles = normalizeRoles(
     (rr.rows || []).map((row) => rowToObj(rr.columns, row))
   );
-  return { settings, roles };
+  return { settings: settingsResponse(settings, effectiveFromRow(row)), roles };
 }
 
-async function writeStreaksToTurso(env, guildId, settings, roles, source) {
+// Effective definition of the pre-existing stored row, without persisting
+// anything. Used when a POST omits notify_components (preserve semantics):
+// the response still reports the effective definition + migrated flag.
+async function readStoredEffective(env, guildId) {
   await ensureStreaksSchema(env);
-  // notify_components === null means "field absent from the request":
-  // leave the stored definition untouched instead of wiping it.
-  const keepComponents = settings.notify_components === null;
+  const up = await tursoExecute(
+    env,
+    "SELECT notify_message, notify_components FROM streaks_settings WHERE guild_id = ?",
+    [guildId]
+  );
+  const row =
+    up.rows && up.rows[0] ? rowToObj(up.columns, up.rows[0]) : null;
+  return effectiveFromRow(row);
+}
+
+// components === null means "field absent from the request": leave the
+// stored definition untouched instead of wiping it. The legacy
+// notify_message column is omitted from both the INSERT column list and the
+// ON CONFLICT update in either branch — this API never writes it.
+async function writeStreaksToTurso(env, guildId, settings, components, roles, source) {
+  await ensureStreaksSchema(env);
+  const keepComponents = components === null;
   const settingsStmt = keepComponents
     ? {
         sql: `INSERT INTO streaks_settings (
                 guild_id, messages_needed, notify_channel_id, nick_threshold,
-                nick_emoji, notify_message, enabled, timezone_offset
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                nick_emoji, enabled, timezone_offset
+              ) VALUES (?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(guild_id) DO UPDATE SET
                 messages_needed = excluded.messages_needed,
                 notify_channel_id = excluded.notify_channel_id,
                 nick_threshold = excluded.nick_threshold,
                 nick_emoji = excluded.nick_emoji,
-                notify_message = excluded.notify_message,
                 enabled = excluded.enabled,
                 timezone_offset = excluded.timezone_offset`,
         args: [
@@ -153,7 +203,6 @@ async function writeStreaksToTurso(env, guildId, settings, roles, source) {
           settings.notify_channel_id,
           settings.nick_threshold,
           settings.nick_emoji,
-          settings.notify_message,
           settings.enabled,
           settings.timezone_offset,
         ],
@@ -161,14 +210,13 @@ async function writeStreaksToTurso(env, guildId, settings, roles, source) {
     : {
         sql: `INSERT INTO streaks_settings (
                 guild_id, messages_needed, notify_channel_id, nick_threshold,
-                nick_emoji, notify_message, notify_components, enabled, timezone_offset
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                nick_emoji, notify_components, enabled, timezone_offset
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
               ON CONFLICT(guild_id) DO UPDATE SET
                 messages_needed = excluded.messages_needed,
                 notify_channel_id = excluded.notify_channel_id,
                 nick_threshold = excluded.nick_threshold,
                 nick_emoji = excluded.nick_emoji,
-                notify_message = excluded.notify_message,
                 notify_components = excluded.notify_components,
                 enabled = excluded.enabled,
                 timezone_offset = excluded.timezone_offset`,
@@ -178,8 +226,7 @@ async function writeStreaksToTurso(env, guildId, settings, roles, source) {
           settings.notify_channel_id,
           settings.nick_threshold,
           settings.nick_emoji,
-          settings.notify_message,
-          settings.notify_components || "",
+          components,
           settings.enabled,
           settings.timezone_offset,
         ],
@@ -222,7 +269,10 @@ export async function onRequestGet(context) {
     return json({
       ok: true,
       guild_id: guildId,
-      settings: normalizeSettings({}),
+      settings: settingsResponse(
+        normalizeSettings({}),
+        effectiveFromRow(null)
+      ),
       roles: [],
       warning: "turso_not_configured",
       source: "empty",
@@ -268,19 +318,23 @@ export async function onRequestPost(context) {
   const settings = normalizeSettings(body.settings || body);
   const roles = normalizeRoles(body.roles || body.streaks_roles || []);
 
-  // Custom Components V2 definition: only touch the stored value when the
-  // field is actually present in the request (absent = preserve, so saving
-  // unrelated settings can never wipe it). Invalid definitions are rejected
-  // with 400 before anything is written.
+  // Custom Components V2 definition (the one streak-up message): only touch
+  // the stored value when the field is actually present in the request
+  // (absent = preserve exactly, so saving unrelated settings can never wipe
+  // it, and the migration is not persisted merely because the field was
+  // absent). A present definition is required to be valid — empty/null/
+  // whitespace/[]/non-string/invalid are rejected with 400 before anything
+  // is written. A legacy notify_message field, if sent, is ignored.
   const rawSettings = body.settings || body;
+  let components = null; // preserve marker for writeStreaksToTurso
+  let effective = null;
   if (Object.prototype.hasOwnProperty.call(rawSettings, "notify_components")) {
     const v = validateComponentsV2(rawSettings.notify_components);
     if (!v.ok) {
       return json({ error: "invalid_components", message: v.error }, 400);
     }
-    settings.notify_components = v.value;
-  } else {
-    settings.notify_components = null; // preserve marker for writeStreaksToTurso
+    components = v.value;
+    effective = { value: v.value, migrated: false };
   }
 
   if (!tursoConfigured(env)) {
@@ -294,22 +348,23 @@ export async function onRequestPost(context) {
   }
 
   try {
+    if (effective === null) {
+      // Field absent: report the pre-existing row's effective definition
+      // without persisting any migration.
+      effective = await readStoredEffective(env, guildId);
+    }
     const updated_at = await writeStreaksToTurso(
       env,
       guildId,
       settings,
+      components,
       roles,
       "dashboard"
     );
-    const outSettings = { ...settings };
-    if (outSettings.notify_components === null) {
-      // Preserved server-side; don't clobber the client's copy with the marker.
-      delete outSettings.notify_components;
-    }
     return json({
       ok: true,
       guild_id: guildId,
-      settings: outSettings,
+      settings: settingsResponse(settings, effective),
       roles,
       source: "turso",
       updated_at,
