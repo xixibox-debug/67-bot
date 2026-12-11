@@ -15608,11 +15608,13 @@ class DiceRollView(ui.LayoutView):
 # "Something went wrong" 就是空 TextDisplay 造成；discord.py 本地不檢查，to_components
 # 也看不出來，只有送到 Discord 才炸。dice 起始/結果卡同理，見下方）。
 # 起始卡（1 個 LayoutView，2 個元件）：Container（藍 0x16249E）內含標題 TextDisplay、
-# Separator、Section（預覽三軸＋拉桿按鈕；EN 賠率行在 Section 內、ZH 賠率行在
-# Section 後的獨立 TextDisplay；賠率行含下注金額 ${amount}）＋尾端空白 TextDisplay("_ _")。
-# 轉動卡：同結構（標題 / Separator / Section（三顆動態 slot emoji＋等待文字，
-# 拉桿按鈕停用））＋尾端空白 TextDisplay("_ _")；逐軸開獎時把動畫 emoji 一顆一顆換
-# 成實際結果（見 _slots_spinning_view 的 revealed 參數）。
+# Separator、Section（預覽三軸＋拉桿按鈕）、Separator、賠率行 TextDisplay（含下注
+# 金額 ${amount}）＋尾端空白 TextDisplay("_ _")。2026-12-11 使用者回報三軸行與
+# 賠率行看起來黏在一起：Separator 不能放進 Section，所以賠率行改到 Section 外、
+# 中間以 Separator 分隔（原 EN 賠率行在 Section 內，改版後 EN/ZH 結構一致）。
+# 轉動卡：同結構（標題 / Separator / Section（三顆動態 slot emoji，拉桿按鈕停
+# 用）/ Separator / 等待文字）＋尾端空白 TextDisplay("_ _")；逐軸開獎時把動畫
+# emoji 一顆一顆換成實際結果（見 _slots_spinning_view 的 revealed 參數）。
 # 結果卡（使用者指定 V2 卡片，見 _slots_result_view）：pair 黃 0xCBB100、
 # triple-7 綠 0x00CB6A、lose 紅 0xF44F4F；10x 三條卡使用者未給，依同格式衍生
 # （綠 0x00CB6A）。結果卡沒有 Play again 按鈕（使用者全數替換，不再續玩）。
@@ -15645,14 +15647,18 @@ def _slots_spinning_view(interaction: discord.Interaction, symbols=None,
     revealed=0 為全動畫；revealed=1/2/3 為逐軸開獎中間態（前 N 軸為實際結果）。"""
     btn = SlotsLeverButton()
     btn.disabled = True
+    # Section 只能放 1-3 個 TextDisplay＋一個 accessory，Separator 不能放進 Section；
+    # 等待文字改到 Section 外，中間以 Separator 分隔（2026-12-11 使用者回報：三軸
+    # 行與下方文字看起來黏在一起），其餘文字 / emoji / 顏色不變。
     card = ui.Container(
         ui.TextDisplay(L(interaction, "games_slots_header_blue")),
         ui.Separator(),
         ui.Section(
             ui.TextDisplay(_slots_reels_line(symbols or ("", "", ""), revealed)),
-            ui.TextDisplay(L(interaction, "games_slots_waiting")),
             accessory=btn,
         ),
+        ui.Separator(),
+        ui.TextDisplay(L(interaction, "games_slots_waiting")),
         accent_colour=SLOT_START_ACCENT,
     )
     view = ui.LayoutView(timeout=None)
@@ -15664,7 +15670,7 @@ def _slots_spinning_view(interaction: discord.Interaction, symbols=None,
 def _slots_result_view(interaction: discord.Interaction, symbols, mult: int,
                        amount: int, ret: int, new_bal: int) -> ui.LayoutView:
     """slots 結果卡（使用者指定 V2 卡片）：Section（實際三軸＋停用的拉桿按鈕）
-    ＋結果文字＋尾端空白 TextDisplay("_ _")。沒有 Play again 按鈕。
+    ＋ Separator ＋結果文字＋尾端空白 TextDisplay("_ _")。沒有 Play again 按鈕。
     mult 50 → triple-7 綠；10 → 三條綠（衍生卡，使用者未給）；2 → 雙連黃；0 → 輸紅。"""
     if mult == 50:
         header_key, body_key, accent = (
@@ -15686,6 +15692,8 @@ def _slots_result_view(interaction: discord.Interaction, symbols, mult: int,
         body = L(interaction, body_key, mult=mult, win=ret, balance=new_bal)
     btn = SlotsLeverButton()
     btn.disabled = True
+    # Section 與結果文字之間加 Separator（2026-12-11 使用者回報：三軸行與下方
+    # 文字看起來黏在一起）；文字 / emoji / 顏色不變。
     card = ui.Container(
         ui.TextDisplay(L(interaction, header_key)),
         ui.Separator(),
@@ -15693,6 +15701,7 @@ def _slots_result_view(interaction: discord.Interaction, symbols, mult: int,
             ui.TextDisplay("# " + "｜".join(symbols)),
             accessory=btn,
         ),
+        ui.Separator(),
         ui.TextDisplay(body),
         accent_colour=accent,
     )
@@ -15767,7 +15776,8 @@ class SlotsLeverButton(ui.Button):
 class SlotsLeverView(ui.LayoutView):
     """ /eco games slots 起始卡：靜態預覽三軸＋拉桿按鈕；只有原玩家能按；
     300s 無人拉 → 按鈕停用、不扣款（bet 在拉桿 callback 才扣）。
-    EN 賠率行在 Section 內、ZH 賠率行在 Section 後（使用者指定結構，勿改）。"""
+    Section 只放預覽三軸，賠率行在 Section 外、中間以 Separator 分隔
+    （2026-12-11 使用者回報三軸行與賠率行看起來黏在一起）。"""
 
     def __init__(self, interaction: discord.Interaction, amount: int):
         super().__init__(timeout=300)
@@ -15779,18 +15789,15 @@ class SlotsLeverView(ui.LayoutView):
         header = ui.TextDisplay(L(interaction, "games_slots_header_blue"))
         preview = ui.TextDisplay(L(interaction, "games_slots_preview"))
         payouts = ui.TextDisplay(L(interaction, "games_slots_payouts_v2", amount=amount))
-        if _is_zh_locale(interaction):
-            section = ui.Section(preview, accessory=self.lever_button)
-            start_card = ui.Container(
-                header, ui.Separator(), section, payouts,
-                accent_colour=SLOT_START_ACCENT,
-            )
-        else:
-            section = ui.Section(preview, payouts, accessory=self.lever_button)
-            start_card = ui.Container(
-                header, ui.Separator(), section,
-                accent_colour=SLOT_START_ACCENT,
-            )
+        # Separator 不能放進 Section：Section 只放預覽三軸，賠率行移到 Section
+        # 外，中間以 Separator 分隔（2026-12-11 使用者回報：三軸行與下方賠率
+        # 文字看起來黏在一起）。EN 原本賠率行在 Section 內，改版後 EN/ZH 結構
+        # 一致；文字 / emoji / 顏色不變。
+        section = ui.Section(preview, accessory=self.lever_button)
+        start_card = ui.Container(
+            header, ui.Separator(), section, ui.Separator(), payouts,
+            accent_colour=SLOT_START_ACCENT,
+        )
         self.add_item(start_card)
         self.add_item(ui.TextDisplay("_ _"))
 

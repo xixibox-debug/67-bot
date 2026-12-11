@@ -1687,6 +1687,39 @@ class EconGamesTestCase(unittest.TestCase):
         )
         self.assertEqual(line(syms, 3), "# 🍒｜🍋｜🔔")
 
+    def test_slots_separator_between_section_and_text(self):
+        """2026-12-11 user report: in the live slots cards the reels line and
+        the payout/result text below it looked merged (no visual gap). A
+        Separator cannot be a child of a Section, so every slots card is now
+        Section(reels only) + Separator + payout/result TextDisplay. Assert
+        that shape on every slots card variant, and that no Section holds
+        more than one TextDisplay."""
+        cards = []
+        for locale in ("en-US", "zh-TW", "zh-CN"):
+            cards.append(_make_slots_view(locale, 100).items[0])
+            inter = _FakeInteraction(locale)
+            cards.append(NS["_slots_spinning_view"](inter).items[0])
+            for revealed in (1, 2, 3):
+                cards.append(NS["_slots_spinning_view"](
+                    inter, ("🍒", "🍒", "🍋"), revealed).items[0])
+            for mult, syms in ((50, ("7️⃣", "7️⃣", "7️⃣")),
+                               (10, ("🍒", "🍒", "🍒")),
+                               (2, ("7️⃣", "7️⃣", "🍒")),
+                               (0, ("7️⃣", "🍒", "💰"))):
+                cards.append(NS["_slots_result_view"](
+                    inter, syms, mult, 100, 100 * mult, 999900).items[0])
+        self.assertTrue(cards)
+        for card in cards:
+            self.assertIsInstance(card, _Container)
+            for i, child in enumerate(card.args):
+                if isinstance(child, _Section):
+                    # Exactly one TextDisplay inside the Section (the reels line).
+                    self.assertEqual(len(child.args), 1)
+                    self.assertIsInstance(child.args[0], _TextDisplay)
+                    # A Separator, then the payout/result TextDisplay, follows.
+                    self.assertIsInstance(card.args[i + 1], _Separator)
+                    self.assertIsInstance(card.args[i + 2], _TextDisplay)
+
     def _slots_start_parts(self, locale_value):
         view = _make_slots_view(locale_value, 100)
         self.assertEqual(len(view.items), 2)
@@ -1700,17 +1733,21 @@ class EconGamesTestCase(unittest.TestCase):
 
     def test_slots_start_card_english_exact(self):
         _, card = self._slots_start_parts("en-US")
-        # EN: 3 children (header / Separator / Section); payouts INSIDE Section.
-        self.assertEqual(len(card.args), 3)
-        header, sep, section = card.args
+        # EN: 5 children (header / Separator / Section / Separator / payouts).
+        # Separator cannot go inside a Section, so the payouts line moved OUT
+        # of the Section (2026-12-11 user report: reels line and payout text
+        # looked merged); Section now holds only the preview line.
+        self.assertEqual(len(card.args), 5)
+        header, sep, section, sep2, payouts = card.args
         self.assertIsInstance(header, _TextDisplay)
         self.assertEqual(
             header.args[0], "**<:slot_blue:1580851497388736573> Eco｜Slot game**"
         )
         self.assertIsInstance(sep, _Separator)
         self.assertIsInstance(section, _Section)
-        self.assertEqual(len(section.args), 2)
-        preview, payouts = section.args
+        self.assertIsInstance(sep2, _Separator)
+        self.assertEqual(len(section.args), 1)
+        preview = section.args[0]
         self.assertIsInstance(preview, _TextDisplay)
         self.assertEqual(preview.args[0], "# 💰｜7️⃣｜🍒")
         self.assertIsInstance(payouts, _TextDisplay)
@@ -1727,16 +1764,18 @@ class EconGamesTestCase(unittest.TestCase):
 
     def test_slots_start_card_chinese_exact(self):
         _, card = self._slots_start_parts("zh-TW")
-        # ZH: 4 children (header / Separator / Section / payouts); payouts is a
-        # SEPARATE TextDisplay after the Section (user-specified structure).
-        self.assertEqual(len(card.args), 4)
-        header, sep, section, payouts = card.args
+        # ZH: 5 children (header / Separator / Section / Separator / payouts);
+        # payouts is a SEPARATE TextDisplay after the Section, now with a
+        # Separator between them (2026-12-11 user report: looked merged).
+        self.assertEqual(len(card.args), 5)
+        header, sep, section, sep2, payouts = card.args
         self.assertIsInstance(header, _TextDisplay)
         self.assertEqual(
             header.args[0], "**<:slot_blue:1580851497388736573> 金融｜拉霸機遊戲**"
         )
         self.assertIsInstance(sep, _Separator)
         self.assertIsInstance(section, _Section)
+        self.assertIsInstance(sep2, _Separator)
         self.assertEqual(len(section.args), 1)
         preview = section.args[0]
         self.assertIsInstance(preview, _TextDisplay)
@@ -1755,8 +1794,8 @@ class EconGamesTestCase(unittest.TestCase):
 
     def test_slots_start_card_zh_cn_is_traditional(self):
         _, card = self._slots_start_parts("zh-CN")
-        self.assertEqual(len(card.args), 4)
-        header, _, section, payouts = card.args
+        self.assertEqual(len(card.args), 5)
+        header, _, section, _, payouts = card.args
         self.assertEqual(
             header.args[0], "**<:slot_blue:1580851497388736573> 金融｜拉霸機遊戲**"
         )
@@ -1773,13 +1812,17 @@ class EconGamesTestCase(unittest.TestCase):
         card = view.items[0]
         self.assertIsInstance(card, _Container)
         self.assertEqual(card.kwargs.get("accent_colour"), 0x16249E)
-        self.assertEqual(len(card.args), 3)
-        header, sep, section = card.args
+        # 5 children (header / Separator / Section / Separator / waiting):
+        # the waiting line moved OUT of the Section with a Separator between
+        # (2026-12-11 user report: reels line and text below looked merged).
+        self.assertEqual(len(card.args), 5)
+        header, sep, section, sep2, waiting = card.args
         self.assertIsInstance(header, _TextDisplay)
         self.assertIsInstance(sep, _Separator)
         self.assertIsInstance(section, _Section)
-        self.assertEqual(len(section.args), 2)
-        reels, waiting = section.args
+        self.assertIsInstance(sep2, _Separator)
+        self.assertEqual(len(section.args), 1)
+        reels = section.args[0]
         self.assertIsInstance(reels, _TextDisplay)
         self.assertIsInstance(waiting, _TextDisplay)
         btn = section.accessory
@@ -1824,16 +1867,19 @@ class EconGamesTestCase(unittest.TestCase):
         """Result card (last edit) of a slots click: (card, header, reels, body).
 
         Structure per the user's cards: Container(header / Separator /
-        Section(reels, accessory=disabled lever) / body) + trailing "_ _".
+        Section(reels, accessory=disabled lever) / Separator / body) +
+        trailing "_ _". The Separator between Section and body was added
+        2026-12-11 (user report: reels line and result text looked merged).
         """
         self.assertEqual(len(view.items), 2)
         card = view.items[0]
         self.assertIsInstance(card, _Container)
-        self.assertEqual(len(card.args), 4)
-        header, sep, section, body = card.args
+        self.assertEqual(len(card.args), 5)
+        header, sep, section, sep2, body = card.args
         self.assertIsInstance(header, _TextDisplay)
         self.assertIsInstance(sep, _Separator)
         self.assertIsInstance(section, _Section)
+        self.assertIsInstance(sep2, _Separator)
         self.assertEqual(len(section.args), 1)
         reels = section.args[0]
         self.assertIsInstance(reels, _TextDisplay)

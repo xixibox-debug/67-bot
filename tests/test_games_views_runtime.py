@@ -275,6 +275,49 @@ class GamesViewsRuntimeTest(unittest.TestCase):
         self.assertEqual(card["accent_color"], 0xF44F4F)
         self.assertIn("boom", card["components"][0]["content"])
 
+    def test_slots_separator_between_section_and_text(self):
+        """2026-12-11 user report: in the live slots cards the reels line and
+        the payout/result text below it looked merged. A Separator cannot be
+        a child of a Section, so every slots card is now Section(reels only)
+        + Separator + payout/result TextDisplay. Assert that shape in the
+        real to_components() payloads (type 9 Section, 14 Separator,
+        10 TextDisplay), and that no Section holds more than one
+        TextDisplay. Dice/RPS views are out of scope for this change."""
+        slots_views = []
+        for locale in ("en-US", "zh-TW", "zh-CN"):
+            inter = _FakeInteraction(locale=locale)
+            slots_views.append((f"start {locale}",
+                                self.ns["SlotsLeverView"](inter, 100)))
+        inter = _FakeInteraction(locale="en-US")
+        slots_views.append(("spinning 0", self.ns["_slots_spinning_view"](inter)))
+        for revealed in (1, 2, 3):
+            slots_views.append((f"spinning {revealed}",
+                                self.ns["_slots_spinning_view"](
+                                    inter, ("🍒", "🍒", "🍋"), revealed)))
+        for mult, syms in ((50, ("7️⃣", "7️⃣", "7️⃣")), (10, ("🍒", "🍒", "🍒")),
+                           (2, ("7️⃣", "7️⃣", "🍒")), (0, ("7️⃣", "🍒", "💰"))):
+            slots_views.append((f"result {mult}x",
+                                self.ns["_slots_result_view"](
+                                    inter, syms, mult, 100, 100 * mult, 999900)))
+        self.assertTrue(slots_views)
+        for label, view in slots_views:
+            comps = view.to_components()
+            card = comps[0]
+            self.assertEqual(card["type"], 17, label)
+            children = card["components"]
+            for i, child in enumerate(children):
+                if child["type"] == 9:  # Section
+                    texts = [c for c in child["components"]
+                             if c["type"] == 10]
+                    self.assertEqual(len(texts), 1,
+                                     f"{label}: Section must hold exactly "
+                                     "one TextDisplay (the reels line)")
+                    self.assertEqual(children[i + 1]["type"], 14,
+                                     f"{label}: Separator must follow Section")
+                    self.assertEqual(children[i + 2]["type"], 10,
+                                     f"{label}: payout/result TextDisplay "
+                                     "must follow the Separator")
+
     def test_no_empty_text_display_literal_in_games_views(self):
         """Guard against re-introducing TextDisplay("") in the slots/dice
         view builders (the exact lines that caused the live failure)."""
