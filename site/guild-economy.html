@@ -210,12 +210,9 @@
       </div>
 
       <div class="card">
+        <label class="field-label" for="f-min-bet">Minimum bet</label>
         <input type="number" id="f-min-bet" min="1" step="1" inputmode="numeric" placeholder="10" />
-        <p class="hint">Smallest bet a player can place, in coins.</p>
-
-        <label class="field-label" for="f-max-bet">Maximum bet</label>
-        <input type="number" id="f-max-bet" min="1" step="1" inputmode="numeric" placeholder="1000" />
-        <p class="hint">Largest bet a player can place, in coins. Must be at least the minimum bet.</p>
+        <p class="hint">Smallest bet a player can place, in coins. The largest bet is always half of the player's balance, so a player needs at least twice the minimum bet in balance to play.</p>
 
         <label class="field-label" for="f-cooldown">Cooldown (seconds)</label>
         <input type="number" id="f-cooldown" min="0" max="3600" step="1" inputmode="numeric" placeholder="5" />
@@ -259,7 +256,6 @@
       eco_rob_enabled: true,
       eco_balance_enabled: true,
       min_bet: 10,
-      max_bet: 1000,
       cooldown_seconds: 5,
       daily_amount: 100,
       work_jobs: [
@@ -352,7 +348,6 @@
       document.getElementById("sw-eco-rob").checked = !!economyGames.eco_rob_enabled;
       document.getElementById("sw-eco-balance").checked = !!economyGames.eco_balance_enabled;
       document.getElementById("f-min-bet").value = economyGames.min_bet;
-      document.getElementById("f-max-bet").value = economyGames.max_bet;
       document.getElementById("f-cooldown").value = economyGames.cooldown_seconds;
       document.getElementById("f-daily-amount").value = economyGames.daily_amount;
       document.getElementById("f-rob-chance").value = economyGames.rob_success_chance;
@@ -374,10 +369,8 @@
       economyGames.eco_rob_enabled = document.getElementById("sw-eco-rob").checked;
       economyGames.eco_balance_enabled = document.getElementById("sw-eco-balance").checked;
       const minBet = parseInt(document.getElementById("f-min-bet").value, 10);
-      const maxBet = parseInt(document.getElementById("f-max-bet").value, 10);
       const cooldown = parseInt(document.getElementById("f-cooldown").value, 10);
       if (Number.isInteger(minBet)) economyGames.min_bet = minBet;
-      if (Number.isInteger(maxBet)) economyGames.max_bet = maxBet;
       if (Number.isInteger(cooldown)) economyGames.cooldown_seconds = cooldown;
       const daily = parseInt(document.getElementById("f-daily-amount").value, 10);
       if (Number.isInteger(daily)) economyGames.daily_amount = daily;
@@ -397,9 +390,6 @@
     function validateState() {
       if (!Number.isInteger(economyGames.min_bet) || economyGames.min_bet < 1) {
         return "Minimum bet must be at least 1";
-      }
-      if (!Number.isInteger(economyGames.max_bet) || economyGames.max_bet < economyGames.min_bet) {
-        return "Maximum bet must be at least the minimum bet";
       }
       if (
         !Number.isInteger(economyGames.cooldown_seconds) ||
@@ -463,7 +453,7 @@
         updateBar();
       });
     });
-    ["f-min-bet", "f-max-bet", "f-cooldown", "f-daily-amount", "f-rob-chance", "f-rob-percent", "f-rob-max", "f-rob-fixed", "f-rob-penalty"].forEach(function (id) {
+    ["f-min-bet", "f-cooldown", "f-daily-amount", "f-rob-chance", "f-rob-percent", "f-rob-max", "f-rob-fixed", "f-rob-penalty"].forEach(function (id) {
       document.getElementById(id).addEventListener("input", function () {
         readFormToState();
         updateBar();
@@ -503,6 +493,9 @@
           economyGames = JSON.parse(
             JSON.stringify(Object.assign({}, DEFAULTS, data.economy_games || {}))
           );
+          // No max_bet setting anymore (max bet is always half the balance):
+          // drop any legacy value so it is never sent back to the API.
+          delete economyGames.max_bet;
           saved = snap();
           syncFormFromState();
           toast("Saved");
@@ -555,6 +548,9 @@
         economyGames = JSON.parse(
           JSON.stringify(Object.assign({}, DEFAULTS, data.economy_games || {}))
         );
+        // No max_bet setting anymore (max bet is always half the balance):
+        // drop any legacy value so it is never sent back to the API.
+        delete economyGames.max_bet;
         saved = snap();
 
         document.getElementById("loadingBox").hidden = true;

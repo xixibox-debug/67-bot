@@ -335,7 +335,7 @@ def turso_ensure_schema():
             last_user_id TEXT, mute_duration TEXT DEFAULT '10m')""",
         # 🎰 經濟小遊戲 + /eco 各指令開關與數值設定（官網 Economy & Items 頁寫入，bot 只讀）。
         # 欄位名 = API 欄位名（與 site/functions/api/economy.js 共用，勿改名）。
-        # 缺列 = 全預設（遊戲全開、下注 10~1000、冷卻 5s、daily 100、rob 33%/20%/cap 500/fixed 50/fail 100）。
+        # 缺列 = 全預設（遊戲全開、下注下限 10、上限為餘額一半、冷卻 5s、daily 100、rob 33%/20%/cap 500/fixed 50/fail 100）。
         """CREATE TABLE IF NOT EXISTS economy_games (
             guild_id TEXT PRIMARY KEY,
             slots_enabled INTEGER DEFAULT 1,
@@ -14232,9 +14232,14 @@ ECO_TEXT = {
         "zh-CN": "❌ 最低下注為 ${min_bet}！",
     },
     "games_bet_above_max": {
-        "en-US": "❌ Maximum bet is ${max_bet}!",
-        "zh-TW": "❌ 最高下注為 ${max_bet}！",
-        "zh-CN": "❌ 最高下注為 ${max_bet}！",
+        "en-US": "❌ Maximum bet is ${max_bet} — half of your balance!",
+        "zh-TW": "❌ 最高下注為 ${max_bet}（你餘額的一半）！",
+        "zh-CN": "❌ 最高下注為 ${max_bet}（你餘額的一半）！",
+    },
+    "games_bet_too_poor": {
+        "en-US": "❌ You need at least ${needed} in balance to play (minimum bet is ${min_bet}, and the maximum bet is half your balance)!",
+        "zh-TW": "❌ 你的餘額至少需要 ${needed} 才能玩（最低下注為 ${min_bet}，最高下注為餘額的一半）！",
+        "zh-CN": "❌ 你的餘額至少需要 ${needed} 才能玩（最低下注為 ${min_bet}，最高下注為餘額的一半）！",
     },
     "games_insufficient": {
         "en-US": "❌ Insufficient funds! You only have ${balance}.",
@@ -14292,6 +14297,53 @@ ECO_TEXT = {
         "zh-CN": "🎲 你擲出 **{player}**——機器人擲出 **{bot}**",
     },
     "games_dice_title": {"en-US": "Dice", "zh-TW": "骰子", "zh-CN": "骰子"},
+    # 🎲 /eco dice 自擲流程 V2 卡片（使用者指定格式，勿改文字 / emoji / 顏色）：
+    # 起始卡（藍 0x16249E）→ 勝（綠 0x00CB6A）/ 負（紅 0xF44F4F）/ 和（藍 0x16249E，新增）。
+    "games_dice_header_blue": {
+        "en-US": "**<:dice_blue:1580782354413129798> Eco｜Dice game**",
+        "zh-TW": "**<:dice_blue:1580782354413129798> 金融｜骰子遊戲**",
+        "zh-CN": "**<:dice_blue:1580782354413129798> 金融｜骰子遊戲**",
+    },
+    "games_dice_header_green": {
+        "en-US": "**<:dice_green:1580782349115986022> Eco｜Dice game**",
+        "zh-TW": "**<:dice_green:1580782349115986022> 金融｜骰子遊戲**",
+        "zh-CN": "**<:dice_green:1580782349115986022> 金融｜骰子遊戲**",
+    },
+    "games_dice_header_red": {
+        "en-US": "**<:dice_red:1580782351959593030> Eco｜Dice game**",
+        "zh-TW": "**<:dice_red:1580782351959593030> 金融｜骰子遊戲**",
+        "zh-CN": "**<:dice_red:1580782351959593030> 金融｜骰子遊戲**",
+    },
+    "games_dice_bot_rolled": {
+        "en-US": "Bot rolled: **`{bot}`**",
+        "zh-TW": "機器人丟出：**`{bot}`**",
+        "zh-CN": "機器人丟出：**`{bot}`**",
+    },
+    "games_dice_rolls_v2": {
+        "en-US": "Bot rolled: **`{bot}`**\nYou rolled: **`{you}`**",
+        "zh-TW": "機器人丟出：**`{bot}`**\n你丟出：**`{you}`**",
+        "zh-CN": "機器人丟出：**`{bot}`**\n你丟出：**`{you}`**",
+    },
+    "games_dice_roll_button": {
+        "en-US": "Start rolling ",
+        "zh-TW": "骰出去",
+        "zh-CN": "骰出去",
+    },
+    "games_dice_win": {
+        "en-US": "**🎉 You won `${amount}`!**\n-# Balance: `${balance}`",
+        "zh-TW": "**🎉 你贏了 `${amount}`！**\n-# 餘額：`${balance}`",
+        "zh-CN": "**🎉 你贏了 `${amount}`！**\n-# 餘額：`${balance}`",
+    },
+    "games_dice_lose": {
+        "en-US": "**🥀 You lost `${amount}`!**\n-# Balance: `${balance}`",
+        "zh-TW": "**🥀 你輸掉 `${amount}`！**\n-# 餘額：`${balance}`",
+        "zh-CN": "**🥀 你輸掉 `${amount}`！**\n-# 餘額：`${balance}`",
+    },
+    "games_dice_draw": {
+        "en-US": "**🤝 Draw - bet refunded.**\n-# Balance: `${balance}`",
+        "zh-TW": "**🤝 和局 - 退回押注。**\n-# 餘額：`${balance}`",
+        "zh-CN": "**🤝 和局 - 退回押注。**\n-# 餘額：`${balance}`",
+    },
     "games_play_again": {"en-US": "🔄 Play again", "zh-TW": "🔄 再玩一次", "zh-CN": "🔄 再玩一次"},
     "games_already_resolved": {
         "en-US": "❌ This round is already resolved.",
@@ -14607,7 +14659,6 @@ ECON_GAMES_DEFAULTS = {
     "rps_enabled": 1,
     "dice_enabled": 1,
     "min_bet": 10,
-    "max_bet": 1000,
     "cooldown_seconds": 5,
     "eco_daily_enabled": 1,
     "eco_work_enabled": 1,
@@ -14651,7 +14702,8 @@ def _econ_games_normalize_settings(s: dict) -> dict:
     ):
         s[key] = 1 if _int(key, 1) != 0 else 0
     s["min_bet"] = max(1, _int("min_bet", 10))
-    s["max_bet"] = max(s["min_bet"], _int("max_bet", 1000))
+    # 上限不再是固定設定：有效上限 = floor(餘額 / 2)，見 validate_bet。
+    # 舊 max_bet 欄位仍在 DB（不讀不寫），不做遷移。
     s["cooldown_seconds"] = max(0, _int("cooldown_seconds", 5))
     s["daily_amount"] = max(0, _int("daily_amount", 100))
     s["rob_success_chance"] = max(0, min(100, _int("rob_success_chance", 33)))
@@ -14870,24 +14922,36 @@ def validate_bet_range(amount: int, min_bet: int, max_bet: int):
     return None
 
 
-def validate_bet(amount: int, min_bet: int, max_bet: int, balance: int):
-    """下注完整檢查：區間 + 餘額。None = 通過，否則為錯誤碼。"""
-    err = validate_bet_range(amount, min_bet, max_bet)
-    if err is not None:
-        return err
+def validate_bet(amount: int, min_bet: int, balance: int):
+    """下注完整檢查：區間 + 餘額。None = 通過，否則為錯誤碼。
+    上限不再是固定 max_bet：有效上限 = floor(balance / 2)，三款小遊戲共用。
+    balance < 2 * min_bet 時不存在合法下注 → "too_poor"（錯誤訊息須說明需 2 倍下限的餘額）。
+    amount > balance 理論上到不了（上限已 ≤ 餘額），"insufficient" 僅作防禦保留。"""
+    if amount <= 0:
+        return "nonpositive"
+    if balance // 2 < min_bet:
+        return "too_poor"
+    if amount < min_bet:
+        return "below_min"
+    if amount > balance // 2:
+        return "above_max"
     if amount > balance:
         return "insufficient"
     return None
 
 
 def _games_bet_error_text(interaction: discord.Interaction, code: str, settings: dict, balance: int = 0) -> str:
-    """下注錯誤碼 → 顯示文字（沿用 /eco pay 的 ephemeral 錯誤口吻）。"""
+    """下注錯誤碼 → 顯示文字（沿用 /eco pay 的 ephemeral 錯誤口吻）。
+    above_max 的 ${max_bet} 以當下餘額一半代入（上限隨餘額變動）。"""
     if code == "nonpositive":
         return L(interaction, "games_bet_positive")
     if code == "below_min":
         return L(interaction, "games_bet_below_min", min_bet=settings["min_bet"])
     if code == "above_max":
-        return L(interaction, "games_bet_above_max", max_bet=settings["max_bet"])
+        return L(interaction, "games_bet_above_max", max_bet=balance // 2)
+    if code == "too_poor":
+        return L(interaction, "games_bet_too_poor",
+                 needed=2 * settings["min_bet"], min_bet=settings["min_bet"])
     if code == "insufficient":
         return L(interaction, "games_insufficient", balance=balance)
     return L(interaction, "games_bet_positive")
@@ -14965,24 +15029,44 @@ def _get_econ_games_lock(guild_id: str, user_id: str) -> asyncio.Lock:
 
 
 async def _games_settle(guild_id: str, user_id: str, amount: int, ret: int,
-                        cooldown_seconds: int, *, claim_cooldown: bool = True):
+                        cooldown_seconds: int, *, claim_cooldown: bool = True,
+                        min_bet: int | None = None):
     """一局結算（呼叫端已抽好結果、算好總返還 ret，含本金；無稅）：
-    鎖內依序：claim 冷卻 → 重讀餘額 → 餘額不足拒絕 → 扣 bet、加 ret、eco_save_row 全六欄寫回。
-    回傳 (new_balance, error)，error 為 None 或 ("cooldown", 剩餘秒) / ("insufficient", 餘額)。
-    RPS 出拳時不重 claim 冷卻（冷卻已在 slash 入口設定），傳 claim_cooldown=False。"""
+    鎖內依序：重讀餘額 → 下注重驗（min_bet 給定時：下限＋餘額一半上限；
+    餘額在 slash 與結算之間變動時擋下）→ claim 冷卻 → 餘額不足拒絕 → 扣 bet、加 ret、eco_save_row 全六欄寫回。
+    回傳 (new_balance, error)，error 為 None 或 ("cooldown", 剩餘秒) /
+    ("insufficient", 餘額) / ("bet", 錯誤碼, 當下餘額)。
+    RPS 出拳時不重 claim 冷卻（冷卻已在 slash 入口設定），傳 claim_cooldown=False。
+    下注重驗失敗時不消耗冷卻（先驗後 claim）。"""
     gid, uid = str(guild_id), str(user_id)
     async with _get_econ_games_lock(gid, uid):
+        bal, ld, lw, lp, lr, sc = eco_get_row(gid, uid)
+        if min_bet is not None:
+            err = validate_bet(amount, min_bet, bal)
+            if err is not None:
+                return None, ("bet", err, bal)
         if claim_cooldown:
             rem = games_cooldown_claim(gid, uid, cooldown_seconds)
             if rem:
                 return None, ("cooldown", rem)
-        bal, ld, lw, lp, lr, sc = eco_get_row(gid, uid)
         if bal < amount:
             return None, ("insufficient", bal)
         new_bal = max(0, bal - amount + ret)
         eco_save_row(gid, uid, balance=new_bal, last_daily=ld, last_work=lw,
                      last_pay=lp, last_rob=lr, server_coins=sc)
         return new_bal, None
+
+
+async def _games_send_settle_error(interaction: discord.Interaction, serr: tuple, settings: dict) -> None:
+    """_games_settle 的錯誤元組 → ephemeral 錯誤訊息（followup，呼叫端已 defer）。"""
+    if serr[0] == "bet":
+        _, code, bal = serr
+        text = _games_bet_error_text(interaction, code, settings, bal)
+    elif serr[0] == "cooldown":
+        text = L(interaction, "games_cooldown", remaining=serr[1])
+    else:  # insufficient
+        text = L(interaction, "games_insufficient", balance=serr[1])
+    await interaction.followup.send(text, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
 
 
 # ---------- 小遊戲共用：slash 前置檢查 ----------
@@ -15003,7 +15087,7 @@ async def _games_slash_prelude(interaction: discord.Interaction, game: str, amou
         return None
     ensure_eco_user(gid, uid)
     bal, *_ = eco_get_row(gid, uid)
-    err = validate_bet(amount, settings["min_bet"], settings["max_bet"], bal)
+    err = validate_bet(amount, settings["min_bet"], bal)
     if err is not None:
         await interaction.followup.send(
             _games_bet_error_text(interaction, err, settings, bal),
@@ -15032,20 +15116,17 @@ class EconGamesPlayAgainButton(ui.Button):
         settings = econ_games_settings(gid)
         if not econ_command_enabled(settings, game):
             return await _games_send_disabled(interaction)
-        err = validate_bet_range(amount, settings["min_bet"], settings["max_bet"])
+        # Play again 先跑完整檢查鏈（開關/下注區間＋餘額一半上限/餘額）；
+        # 檢查失敗只送 ephemeral，舊按鈕保持可用（不 disable、不停 view）。
+        bal, *_ = eco_get_row(gid, uid)
+        err = validate_bet(amount, settings["min_bet"], bal)
         if err is not None:
             return await interaction.followup.send(
-                _games_bet_error_text(interaction, err, settings),
+                _games_bet_error_text(interaction, err, settings, bal),
                 ephemeral=True, allowed_mentions=SAFE_MENTIONS,
             )
         if game == "rps":
             # 再玩一次 = 全新出拳提示（不自動出拳）；餘額預檢＋冷卻 claim 在點擊時做。
-            bal, *_ = eco_get_row(gid, uid)
-            if bal < amount:
-                return await interaction.followup.send(
-                    L(interaction, "games_insufficient", balance=bal),
-                    ephemeral=True, allowed_mentions=SAFE_MENTIONS,
-                )
             rem = games_cooldown_claim(gid, uid, settings["cooldown_seconds"])
             if rem:
                 return await interaction.followup.send(
@@ -15055,29 +15136,25 @@ class EconGamesPlayAgainButton(ui.Button):
             await interaction.edit_original_response(view=RpsChoiceView(interaction, amount))
             view.stop()
             return
+        if game == "dice":
+            # 再玩一次 = 全新一局走自擲流程：機器人先擲骰，顯示起始卡；
+            # 不扣款、不 claim 冷卻（都在自擲按鈕 callback 的鎖內做）。
+            bot_roll = secrets.randbelow(6) + 1
+            new_view = DiceRollView(interaction, amount, bot_roll)
+            msg = await interaction.edit_original_response(view=new_view)
+            new_view.message = msg
+            view.stop()
+            return
         if game == "slots":
             symbols = slots_spin()
             mult = slots_multiplier(symbols)
             ret = amount * mult
             draw_text = " ｜ ".join(symbols)
             outcome = "win" if mult >= 2 else "lose"
-        else:  # dice
-            pr, br = dice_roll()
-            outcome = dice_outcome(pr, br)
-            ret = amount * 2 if outcome == "win" else amount if outcome == "draw" else 0
-            draw_text = L(interaction, "games_dice_rolls", player=pr, bot=br)
-        new_bal, serr = await _games_settle(gid, uid, amount, ret, settings["cooldown_seconds"])
+        new_bal, serr = await _games_settle(gid, uid, amount, ret, settings["cooldown_seconds"],
+                                            min_bet=settings["min_bet"])
         if serr is not None:
-            code, detail = serr
-            if code == "cooldown":
-                return await interaction.followup.send(
-                    L(interaction, "games_cooldown", remaining=detail),
-                    ephemeral=True, allowed_mentions=SAFE_MENTIONS,
-                )
-            return await interaction.followup.send(
-                L(interaction, "games_insufficient", balance=detail),
-                ephemeral=True, allowed_mentions=SAFE_MENTIONS,
-            )
+            return await _games_send_settle_error(interaction, serr, settings)
         await interaction.edit_original_response(
             view=_games_immediate_result_view(interaction, game, amount, ret, new_bal, draw_text, outcome)
         )
@@ -15156,10 +15233,13 @@ class RpsChoiceButton(ui.Button):
                     L(interaction, "games_already_resolved"),
                     ephemeral=True, allowed_mentions=SAFE_MENTIONS,
                 )
+            settings = econ_games_settings(gid)
             bal, ld, lw, lp, lr, sc = eco_get_row(gid, uid)
-            if bal < view.amount:
+            # 鎖內重驗下注：下限＋餘額一半上限（餘額在 slash 與出拳之間可能變動）。
+            err = validate_bet(view.amount, settings["min_bet"], bal)
+            if err is not None:
                 return await interaction.followup.send(
-                    L(interaction, "games_insufficient", balance=bal),
+                    _games_bet_error_text(interaction, err, settings, bal),
                     ephemeral=True, allowed_mentions=SAFE_MENTIONS,
                 )
             # 通過檢查才 one-shot：標記＋全 disable＋被點變藍，之後才扣款（冷卻已在 slash 入口 claim）。
@@ -15230,6 +15310,150 @@ class RpsChoiceView(ui.LayoutView):
             )
             return False
         return True
+
+
+# ---------- /eco dice 自擲流程（使用者指定 V2 版面，勿改文字 / emoji / 顏色） ----------
+# 起始卡（1 個 LayoutView，7 個元件）：Container（藍 0x16249E）內含標題 TextDisplay、
+# Separator、機器人骰面 TextDisplay、ActionRow（自擲按鈕）＋尾端空 TextDisplay("")。
+# 結果卡：同結構（標題 / Separator / 雙方骰面 / 勝負行）＋尾端空 TextDisplay("")；
+# 勝綠 0x00CB6A、負紅 0xF44F4F、和藍 0x16249E（和局卡為新增：原版面沒有和局卡，
+# 但和局必須有東西可顯示，沿用起始卡的藍色標題＋同款文字）。
+DICE_BLUE_EMOJI = "<:dice_blue:1580782354413129798>"
+DICE_GREEN_EMOJI = "<:dice_green:1580782349115986022>"
+DICE_RED_EMOJI = "<:dice_red:1580782351959593030>"
+DICE_ROLL_EMOJI = "<:dice:1580783403693777037>"
+DICE_START_ACCENT = 0x16249E
+DICE_WIN_ACCENT = 0x00CB6A
+DICE_LOSE_ACCENT = 0xF44F4F
+
+
+def _dice_result_view(interaction: discord.Interaction, bot_roll: int, you_roll: int,
+                      amount: int, ret: int, new_bal: int, outcome: str) -> ui.LayoutView:
+    """dice 結果卡（使用者指定格式）＋尾端空 TextDisplay。win 綠、lose 紅、draw 藍（起始卡同色）。"""
+    if outcome == "win":
+        header = L(interaction, "games_dice_header_green")
+        accent = DICE_WIN_ACCENT
+        result = L(interaction, "games_dice_win", amount=ret - amount, balance=new_bal)
+    elif outcome == "draw":
+        header = L(interaction, "games_dice_header_blue")
+        accent = DICE_START_ACCENT
+        result = L(interaction, "games_dice_draw", balance=new_bal)
+    else:
+        header = L(interaction, "games_dice_header_red")
+        accent = DICE_LOSE_ACCENT
+        result = L(interaction, "games_dice_lose", amount=amount, balance=new_bal)
+    card = ui.Container(
+        ui.TextDisplay(header),
+        ui.Separator(),
+        ui.TextDisplay(L(interaction, "games_dice_rolls_v2", bot=bot_roll, you=you_roll)),
+        ui.TextDisplay(result),
+        accent_colour=accent,
+    )
+    view = ui.LayoutView(timeout=None)
+    view.add_item(card)
+    view.add_item(ui.TextDisplay(""))
+    return view
+
+
+class DiceRollButton(ui.Button):
+    """骰子自擲按鈕：one-shot。鎖內依序：重驗下注（下限＋餘額一半上限）→ claim 冷卻 →
+    扣款、擲玩家骰（secrets）、結算、把原訊息編輯為結果卡。檢查失敗只送 ephemeral，
+    按鈕保持可用（不 disable、不標 resolved）；通過才標 resolved、全 disable。"""
+
+    def __init__(self, label: str):
+        super().__init__(style=discord.ButtonStyle.secondary, label=label,
+                         emoji=DICE_ROLL_EMOJI, custom_id=None)
+
+    async def callback(self, interaction: discord.Interaction):
+        view = self.view
+        await interaction.response.defer()
+        if view.resolved:
+            return await interaction.followup.send(
+                L(interaction, "games_already_resolved"),
+                ephemeral=True, allowed_mentions=SAFE_MENTIONS,
+            )
+        gid = str(interaction.guild_id)
+        uid = str(interaction.user.id)
+        async with _get_econ_games_lock(gid, uid):
+            if view.resolved:
+                return await interaction.followup.send(
+                    L(interaction, "games_already_resolved"),
+                    ephemeral=True, allowed_mentions=SAFE_MENTIONS,
+                )
+            settings = econ_games_settings(gid)
+            if not econ_command_enabled(settings, "dice"):
+                return await _games_send_disabled(interaction)
+            bal, ld, lw, lp, lr, sc = eco_get_row(gid, uid)
+            err = validate_bet(view.amount, settings["min_bet"], bal)
+            if err is not None:
+                return await interaction.followup.send(
+                    _games_bet_error_text(interaction, err, settings, bal),
+                    ephemeral=True, allowed_mentions=SAFE_MENTIONS,
+                )
+            rem = games_cooldown_claim(gid, uid, settings["cooldown_seconds"])
+            if rem:
+                return await interaction.followup.send(
+                    L(interaction, "games_cooldown", remaining=rem),
+                    ephemeral=True, allowed_mentions=SAFE_MENTIONS,
+                )
+            # 通過檢查才 one-shot：標記＋停用按鈕，之後才扣款（冷卻已在此處 claim）。
+            view.resolved = True
+            self.disabled = True
+            you = secrets.randbelow(6) + 1
+            outcome = dice_outcome(you, view.bot_roll)
+            ret = view.amount * 2 if outcome == "win" else view.amount if outcome == "draw" else 0
+            new_bal = max(0, bal - view.amount + ret)
+            eco_save_row(gid, uid, balance=new_bal, last_daily=ld, last_work=lw,
+                         last_pay=lp, last_rob=lr, server_coins=sc)
+            result_view = _dice_result_view(
+                interaction, view.bot_roll, you, view.amount, ret, new_bal, outcome
+            )
+            await interaction.edit_original_response(view=result_view)
+            view.stop()
+
+
+class DiceRollView(ui.LayoutView):
+    """ /eco dice 起始卡：機器人先擲骰，玩家按按鈕自擲；只有原玩家能按；
+    300s 無人按 → 按鈕停用、不扣款（bet 在按鈕 callback 才扣）。"""
+
+    def __init__(self, interaction: discord.Interaction, amount: int, bot_roll: int):
+        super().__init__(timeout=300)
+        self.owner_id = int(interaction.user.id)
+        self.amount = int(amount)
+        self.bot_roll = int(bot_roll)
+        self.resolved = False
+        self.message = None  # slash handler 送出後填入，供 on_timeout 停用按鈕用
+        self.roll_button = DiceRollButton(L(interaction, "games_dice_roll_button"))
+        start_card = ui.Container(
+            ui.TextDisplay(L(interaction, "games_dice_header_blue")),
+            ui.Separator(),
+            ui.TextDisplay(L(interaction, "games_dice_bot_rolled", bot=bot_roll)),
+            ui.ActionRow(self.roll_button),
+            accent_colour=DICE_START_ACCENT,
+        )
+        self.add_item(start_card)
+        self.add_item(ui.TextDisplay(""))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "❌ Only the original asker can use these.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    async def on_timeout(self):
+        if self.resolved:
+            return
+        self.roll_button.disabled = True
+        msg = self.message
+        if msg is None:
+            return
+        try:
+            await msg.edit(view=self)
+        except Exception as e:
+            logger.warning(f"[econ-games] dice timeout disable failed: {e}")
 
 
 @eco_group.command(
@@ -15647,18 +15871,10 @@ async def slots(interaction: discord.Interaction, amount: int):
     new_bal, serr = await _games_settle(
         str(interaction.guild_id), str(interaction.user.id),
         amount, ret, settings["cooldown_seconds"],
+        min_bet=settings["min_bet"],
     )
     if serr is not None:
-        code, detail = serr
-        if code == "cooldown":
-            return await interaction.followup.send(
-                L(interaction, "games_cooldown", remaining=detail),
-                ephemeral=True, allowed_mentions=SAFE_MENTIONS,
-            )
-        return await interaction.followup.send(
-            L(interaction, "games_insufficient", balance=detail),
-            ephemeral=True, allowed_mentions=SAFE_MENTIONS,
-        )
+        return await _games_send_settle_error(interaction, serr, settings)
     view = _games_immediate_result_view(
         interaction, "slots", amount, ret, new_bal,
         " ｜ ".join(symbols), "win" if mult >= 2 else "lose",
@@ -15752,33 +15968,17 @@ async def rps_error(interaction: discord.Interaction, error: app_commands.AppCom
 @app_commands.allowed_installs(guilds=True, users=False)
 @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)
 async def dice(interaction: discord.Interaction, amount: int):
+    # 注意：slash 入口只驗證＋讓機器人先擲骰，不扣款、不 claim 冷卻；
+    # 扣款＋冷卻 claim 發生在自擲按鈕 callback（鎖內重驗下注後）。
+    # 300s 內不按 → 按鈕停用，什麼都不扣。
     pre = await _games_slash_prelude(interaction, "dice", amount)
     if pre is None:
         return
     settings, _bal = pre
-    pr, br = dice_roll()
-    outcome = dice_outcome(pr, br)
-    ret = amount * 2 if outcome == "win" else amount if outcome == "draw" else 0
-    new_bal, serr = await _games_settle(
-        str(interaction.guild_id), str(interaction.user.id),
-        amount, ret, settings["cooldown_seconds"],
-    )
-    if serr is not None:
-        code, detail = serr
-        if code == "cooldown":
-            return await interaction.followup.send(
-                L(interaction, "games_cooldown", remaining=detail),
-                ephemeral=True, allowed_mentions=SAFE_MENTIONS,
-            )
-        return await interaction.followup.send(
-            L(interaction, "games_insufficient", balance=detail),
-            ephemeral=True, allowed_mentions=SAFE_MENTIONS,
-        )
-    view = _games_immediate_result_view(
-        interaction, "dice", amount, ret, new_bal,
-        L(interaction, "games_dice_rolls", player=pr, bot=br), outcome,
-    )
-    await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
+    bot_roll = secrets.randbelow(6) + 1  # 機器人先擲，玩家再按按鈕自擲
+    view = DiceRollView(interaction, amount, bot_roll)
+    msg = await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
+    view.message = msg
 
 
 @dice.error

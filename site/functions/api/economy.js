@@ -107,7 +107,6 @@ export const ECONOMY_GAMES_DEFAULTS = {
   eco_rob_enabled: true,
   eco_balance_enabled: true,
   min_bet: 10,
-  max_bet: 1000,
   cooldown_seconds: 5,
   // Verified against main.py ecodaily: balance=bal + 100 (not 500).
   daily_amount: 100,
@@ -134,11 +133,13 @@ function freshDefaults() {
  * with the bot:
  * - settings live in the economy_games table (guild_id PK). Game toggles
  *   (slots/rps/dice), /eco command toggles (eco_daily/eco_work/eco_pay/
- *   eco_rob/eco_balance), bet limits, cooldown, daily_amount, work_jobs
+ *   eco_rob/eco_balance), min_bet, cooldown, daily_amount, work_jobs
  *   (JSON array of {id, success_prob, pay_min, pay_max} stored as TEXT;
  *   fixed built-in jobs only — names are derived, never stored), and rob_*
- *   configs. Missing row/column =
- *   defaults (everything enabled, 10/1000/5, daily 100, 4 default jobs,
+ *   configs. There is no max_bet setting: the maximum bet is always half
+ *   of the player's balance (floor(balance / 2), enforced by the bot).
+ *   Missing row/column =
+ *   defaults (everything enabled, min_bet 10, cooldown 5, daily 100, 4 default jobs,
  *   rob 33/20/500/50/100).
  * - sync_meta scope "economy_games" is touched on every dashboard save.
  * Gate order (mandatory, IDOR fix): session (401) -> guild_id present (400)
@@ -159,7 +160,6 @@ async function ensureEconomyGamesSchema(env) {
         "eco_rob_enabled INTEGER DEFAULT 1, " +
         "eco_balance_enabled INTEGER DEFAULT 1, " +
         "min_bet INTEGER DEFAULT 10, " +
-        "max_bet INTEGER DEFAULT 1000, " +
         "cooldown_seconds INTEGER DEFAULT 5, " +
         "daily_amount INTEGER DEFAULT 100, " +
         "work_jobs TEXT, " +
@@ -189,7 +189,6 @@ async function ensureEconomyGamesSchema(env) {
     "ALTER TABLE economy_games ADD COLUMN eco_rob_enabled INTEGER DEFAULT 1",
     "ALTER TABLE economy_games ADD COLUMN eco_balance_enabled INTEGER DEFAULT 1",
     "ALTER TABLE economy_games ADD COLUMN min_bet INTEGER DEFAULT 10",
-    "ALTER TABLE economy_games ADD COLUMN max_bet INTEGER DEFAULT 1000",
     "ALTER TABLE economy_games ADD COLUMN cooldown_seconds INTEGER DEFAULT 5",
     "ALTER TABLE economy_games ADD COLUMN daily_amount INTEGER DEFAULT 100",
     "ALTER TABLE economy_games ADD COLUMN work_jobs TEXT",
@@ -336,7 +335,6 @@ function normalize(raw) {
     out[key] = b === null ? d[key] : b;
   }
   const minBet = coerceInt(o.min_bet);
-  const maxBet = coerceInt(o.max_bet);
   const cooldown = coerceInt(o.cooldown_seconds);
   const dailyAmount = coerceInt(o.daily_amount);
   const robChance = coerceInt(o.rob_success_chance);
@@ -345,7 +343,6 @@ function normalize(raw) {
   const robFixed = coerceInt(o.rob_steal_fixed);
   const robPenalty = coerceInt(o.rob_fail_penalty);
   out.min_bet = minBet === null || minBet < 1 ? d.min_bet : minBet;
-  out.max_bet = maxBet === null || maxBet < 1 ? d.max_bet : maxBet;
   out.cooldown_seconds =
     cooldown === null || cooldown < 0 || cooldown > 3600 ? d.cooldown_seconds : cooldown;
   out.daily_amount = dailyAmount === null || dailyAmount < 0 ? d.daily_amount : dailyAmount;
@@ -362,7 +359,6 @@ function normalize(raw) {
   out.rob_steal_fixed = robFixed === null || robFixed < 0 ? d.rob_steal_fixed : robFixed;
   out.rob_fail_penalty =
     robPenalty === null || robPenalty < 0 ? d.rob_fail_penalty : robPenalty;
-  if (out.max_bet < out.min_bet) out.max_bet = out.min_bet;
   return out;
 }
 
@@ -371,8 +367,9 @@ function normalize(raw) {
  * absent fields keep their previous value. Returns { ok, value } on success
  * or { ok: false, error, message } — caller returns 400 and writes nothing.
  * Rules: booleans coerced (true/false, 1/0, "1"/"0", "true"/"false");
- * min_bet integer >= 1; max_bet integer >= min_bet (checked against the
- * merged value after the previous row is loaded); cooldown_seconds integer
+ * min_bet integer >= 1 (the maximum bet is always half the player's
+ * balance, so there is no max_bet field to validate — a supplied max_bet
+ * is ignored, never stored); cooldown_seconds integer
  * 0..3600; daily_amount integer >= 0; work_jobs array of 1..4 entries
  * (known job id, success_prob 0..100, pay_min/pay_max integers >= 0,
  * pay_max >= pay_min; name/description fields are rejected);
@@ -396,7 +393,7 @@ function validatePresent(incoming) {
       value[key] = b;
     }
   }
-  for (const key of ["min_bet", "max_bet", "cooldown_seconds"]) {
+  for (const key of ["min_bet", "cooldown_seconds"]) {
     if (o[key] !== undefined) {
       const n = coerceInt(o[key]);
       if (n === null) {
@@ -407,12 +404,6 @@ function validatePresent(incoming) {
   }
   if (value.min_bet !== undefined && value.min_bet < 1) {
     return { ok: false, error: "invalid_economy_games", message: "min_bet must be at least 1" };
-  }
-  if (value.max_bet !== undefined && value.max_bet < 1) {
-    return { ok: false, error: "invalid_economy_games", message: "max_bet must be at least 1" };
-  }
-  if (value.min_bet !== undefined && value.max_bet !== undefined && value.max_bet < value.min_bet) {
-    return { ok: false, error: "invalid_economy_games", message: "max_bet must be at least min_bet" };
   }
   if (
     value.cooldown_seconds !== undefined &&
@@ -476,7 +467,7 @@ const ECONOMY_GAMES_COLUMNS = [
   "slots_enabled", "rps_enabled", "dice_enabled",
   "eco_daily_enabled", "eco_work_enabled", "eco_pay_enabled",
   "eco_rob_enabled", "eco_balance_enabled",
-  "min_bet", "max_bet", "cooldown_seconds",
+  "min_bet", "cooldown_seconds",
   "daily_amount", "work_jobs",
   "rob_success_chance", "rob_steal_percent", "rob_steal_max",
   "rob_steal_fixed", "rob_fail_penalty",
@@ -575,20 +566,11 @@ export async function onRequestPost(context) {
   try {
     await ensureEconomyGamesSchema(env);
     const prev = await loadEconomyGamesRow(env, guildId);
-    // Cross-field check against the merged value (covers max_bet supplied
-    // alone against a stored min_bet, and vice versa). Checked BEFORE
-    // normalize(), which leniently clamps max_bet up to min_bet for reads.
     const merged = { ...prev, ...checked.value };
     if (checked.value.work_jobs !== undefined) {
       // Partial job updates merge into the stored full list by id;
       // missing jobs keep their stored numbers.
       merged.work_jobs = mergeWorkJobs(prev.work_jobs, checked.value.work_jobs);
-    }
-    if (merged.max_bet < merged.min_bet) {
-      return json(
-        { error: "invalid_economy_games", message: "max_bet must be at least min_bet" },
-        400
-      );
     }
     const next = normalize(merged);
 
@@ -611,7 +593,6 @@ export async function onRequestPost(context) {
           next.eco_rob_enabled ? 1 : 0,
           next.eco_balance_enabled ? 1 : 0,
           next.min_bet,
-          next.max_bet,
           next.cooldown_seconds,
           next.daily_amount,
           JSON.stringify(canonicalWorkJobs(next.work_jobs)),

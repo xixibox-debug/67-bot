@@ -1,0 +1,1245 @@
+"""Offline tests for economy mini-games (/slots, /rps, /dice) + /eco toggles/configs.
+
+discord.py is not installed here, so the pure functions/constants are extracted
+from main.py via AST and exec'd against stub discord/ui modules and fake
+eco_get_row / eco_save_row / db_connect backends.
+
+Run: python3 tests/test_econ_games.py
+Covers (per the build briefs + the disabled-Container correction):
+- slots payout table (all combos), RPS 9-combo matrix, dice win/lose/tie
+- bet validation (0/negative/below min/above half-balance/over balance/boundaries)
+  + the too-poor edge (balance < 2x min bet: no legal bet, clear message)
+- cooldown claim (second call rejected, after window allowed)
+- settle idempotency (concurrent double-settle moves balance exactly once)
+  + settle re-validates the bet inside the lock (balance moved since slash)
+- /eco dice self-roll flow (V2 start/win/lose/tie cards, exact text/emoji/
+  accents; click settles once, timeout deducts nothing, non-owner blocked)
+- per-command toggles for all 8 commands: helper + AST wiring (check runs before
+  any eco_save_row / _games_settle) + the public disabled Container
+  (exact text/emoji/accent 0xF44F4F, NOT ephemeral, no extra notice)
+- daily_amount default 100 + configured value; work jobs (defaults, invalid
+  config fallback, roll success/fail); rob formula (percent vs fixed vs caps)
+"""
+import ast
+import asyncio
+import json
+import logging
+import pathlib
+import random
+import secrets
+import sqlite3
+import tempfile
+import time
+import types
+import unittest
+from contextlib import contextmanager
+
+MAIN = pathlib.Path(__file__).resolve().parent.parent / "main.py"
+SRC = MAIN.read_text(encoding="utf-8")
+TREE = ast.parse(SRC)
+
+ECON_GAMES_DDL = """
+CREATE TABLE economy_games (
+    guild_id TEXT PRIMARY KEY,
+    slots_enabled INTEGER DEFAULT 1,
+    rps_enabled INTEGER DEFAULT 1,
+    dice_enabled INTEGER DEFAULT 1,
+    min_bet INTEGER DEFAULT 10,
+    max_bet INTEGER DEFAULT 1000,
+    cooldown_seconds INTEGER DEFAULT 5,
+    eco_daily_enabled INTEGER DEFAULT 1,
+    eco_work_enabled INTEGER DEFAULT 1,
+    eco_pay_enabled INTEGER DEFAULT 1,
+    eco_rob_enabled INTEGER DEFAULT 1,
+    eco_balance_enabled INTEGER DEFAULT 1,
+    daily_amount INTEGER DEFAULT 100,
+    work_jobs TEXT,
+    rob_success_chance INTEGER DEFAULT 33,
+    rob_steal_percent INTEGER DEFAULT 20,
+    rob_steal_max INTEGER DEFAULT 500,
+    rob_steal_fixed INTEGER DEFAULT 50,
+    rob_fail_penalty INTEGER DEFAULT 100
+)
+"""
+
+# ---- stub discord / ui (records construction args) ----------------------
+class _Rec:
+    def __init__(self, *args, **kwargs):
+        self.args, self.kwargs = args, kwargs
+    def __repr__(self):
+        return f"{type(self).__name__}{self.args}{self.kwargs}"
+
+
+class _TextDisplay(_Rec):
+    pass
+
+
+class _Separator(_Rec):
+    pass
+
+
+class _Container(_Rec):
+    pass
+
+
+class _LayoutView(_Rec):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.items = []
+        self.stopped = False
+
+    def add_item(self, item):
+        self.items.append(item)
+
+    def stop(self):
+        self.stopped = True
+
+
+class _ActionRow(_Rec):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.items = list(args)
+
+    def add_item(self, item):
+        self.items.append(item)
+
+
+class _Button(_Rec):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.disabled = kwargs.get("disabled", False)
+        self.style = kwargs.get("style")
+        self.label = kwargs.get("label")
+        self.emoji = kwargs.get("emoji")
+        self.view = None
+
+
+ui = types.SimpleNamespace(
+    TextDisplay=_TextDisplay,
+    Separator=_Separator,
+    Container=_Container,
+    LayoutView=_LayoutView,
+    ActionRow=_ActionRow,
+    Button=_Button,
+)
+discord = types.SimpleNamespace(
+    Interaction=type("Interaction", (), {}),
+    ButtonStyle=types.SimpleNamespace(primary=1, secondary=2, success=3),
+)
+
+# ---- fake backends -------------------------------------------------------
+TEST_DB = {"path": None}
+FAKE_ECO = {}
+
+
+def _fake_db_connect():
+    conn = sqlite3.connect(TEST_DB["path"], timeout=30.0)
+    return conn
+
+
+def _fake_eco_get_row(gid, uid):
+    return FAKE_ECO.get((str(gid), str(uid)), (0, "", 0, 0, 0, 0))
+
+
+def _fake_eco_save_row(gid, uid, balance, last_daily="", last_work=0,
+                       last_pay=0, last_rob=0, server_coins=0):
+    FAKE_ECO[(str(gid), str(uid))] = (
+        int(balance), last_daily, int(last_work), int(last_pay),
+        int(last_rob), int(server_coins),
+    )
+
+
+NS = {
+    "__name__": "econ_games_test",
+    "json": json,
+    "random": random,
+    "secrets": secrets,
+    "time": time,
+    "asyncio": asyncio,
+    "sqlite3": sqlite3,
+    "logging": logging,
+    "logger": logging.getLogger("test_econ_games"),
+    "db_connect": _fake_db_connect,
+    "eco_get_row": _fake_eco_get_row,
+    "eco_save_row": _fake_eco_save_row,
+    "discord": discord,
+    "ui": ui,
+    "SAFE_MENTIONS": None,
+}
+
+
+def _extract(names):
+    nodes = []
+    for node in TREE.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name in names:
+            nodes.append(node)
+        elif isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id in names for t in node.targets
+        ):
+            nodes.append(node)
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id in names
+        ):
+            nodes.append(node)
+    missing = set(names) - {
+        (n.name if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+         else (n.target.id if isinstance(n, ast.AnnAssign) else n.targets[0].id))
+        for n in nodes
+    }
+    assert not missing, f"could not extract from main.py: {missing}"
+    mod = ast.Module(body=nodes, type_ignores=[])
+    exec(compile(ast.fix_missing_locations(mod), str(MAIN), "exec"), NS)
+
+
+_EXTRACT = [
+    "ECON_GAMES_DEFAULTS", "ECON_COMMAND_TOGGLES", "ECON_WORK_DEFAULT_JOBS",
+    "ECO_TEXT", "ECO_OK_COLOR", "ECO_FAIL_COLOR",
+    "DICE_BLUE_EMOJI", "DICE_GREEN_EMOJI", "DICE_RED_EMOJI", "DICE_ROLL_EMOJI",
+    "DICE_START_ACCENT", "DICE_WIN_ACCENT", "DICE_LOSE_ACCENT",
+    "SLOTS_67", "SLOTS_STRIP", "SLOTS_REEL",
+    "RPS_CHOICES", "RPS_BEATS",
+    "econ_games_cooldowns", "econ_games_locks",
+    "_econ_games_normalize_settings", "econ_games_settings",
+    "econ_command_enabled",
+    "econ_work_jobs", "econ_work_roll", "econ_work_job_display_name",
+    "rob_steal_amount", "rob_fail_amount", "econ_rob_roll",
+    "slots_multiplier", "slots_spin",
+    "rps_outcome", "dice_roll", "dice_outcome",
+    "validate_bet_range", "validate_bet",
+    "games_cooldown_claim", "_get_econ_games_lock", "_games_settle",
+    "L", "_games_bet_error_text", "_games_send_disabled",
+    "_games_send_settle_error",
+    "_is_zh_locale", "_games_disabled_view",
+    "_dice_result_view", "DiceRollButton", "DiceRollView",
+]
+_extract(_EXTRACT)
+
+
+def _src_of(name):
+    """Source segment of a top-level function/class in main.py (for wiring checks)."""
+    for node in TREE.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == name:
+            return ast.get_source_segment(SRC, node)
+    raise AssertionError(f"function/class {name} not found in main.py")
+
+
+def _decorator_source(name):
+    """Full source (decorators + def) of a command function."""
+    lines = SRC.splitlines()
+    for node in TREE.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            start = min(d.lineno for d in node.decorator_list) if node.decorator_list else node.lineno
+            end = node.end_lineno
+            return "\n".join(lines[start - 1:end])
+    raise AssertionError(f"function {name} not found in main.py")
+
+
+def _fake_interaction(locale_value="en-US"):
+    return types.SimpleNamespace(locale=types.SimpleNamespace(value=locale_value))
+
+
+class _FakeResponse:
+    def __init__(self, parent):
+        self.parent = parent
+        self._done = False
+
+    def is_done(self):
+        return self._done
+
+    async def defer(self, *args, **kwargs):
+        self._done = True
+
+    async def send_message(self, *args, **kwargs):
+        self.parent.sent.append(("response", args, kwargs))
+        self._done = True
+
+
+class _FakeFollowup:
+    def __init__(self, parent):
+        self.parent = parent
+
+    async def send(self, *args, **kwargs):
+        self.parent.sent.append(("followup", args, kwargs))
+
+
+class _FakeMessage:
+    def __init__(self):
+        self.edits = []
+
+    async def edit(self, *args, **kwargs):
+        self.edits.append((args, kwargs))
+
+
+class _FakeInteraction:
+    """Fake discord.Interaction for button-callback tests."""
+
+    def __init__(self, locale_value="en-US", user_id=111, guild_id="g1"):
+        self.locale = types.SimpleNamespace(value=locale_value)
+        self.user = types.SimpleNamespace(id=user_id)
+        self.guild_id = guild_id
+        self.response = _FakeResponse(self)
+        self.followup = _FakeFollowup(self)
+        self.sent = []
+        self.edits = []
+
+    async def edit_original_response(self, *args, **kwargs):
+        self.edits.append((args, kwargs))
+
+
+@contextmanager
+def _fixed_player_roll(roll):
+    """Force the dice self-roll to `roll` (1-6) by stubbing NS secrets."""
+    old = NS["secrets"]
+    NS["secrets"] = types.SimpleNamespace(randbelow=lambda n: roll - 1)
+    try:
+        yield
+    finally:
+        NS["secrets"] = old
+
+
+def _make_dice_view(locale_value="en-US", amount=100, bot_roll=4, user_id=111):
+    """DiceRollView with its button's .view wired (the stub ui can't do it)."""
+    view = NS["DiceRollView"](_FakeInteraction(locale_value, user_id=user_id), amount, bot_roll)
+    view.roll_button.view = view
+    return view
+
+
+class EconGamesTestCase(unittest.TestCase):
+    def setUp(self):
+        NS["econ_games_cooldowns"].clear()
+        NS["econ_games_locks"].clear()
+        FAKE_ECO.clear()
+        self._tmp = tempfile.TemporaryDirectory()
+        TEST_DB["path"] = str(pathlib.Path(self._tmp.name) / "bot.db")
+        conn = sqlite3.connect(TEST_DB["path"])
+        conn.execute(ECON_GAMES_DDL)
+        conn.commit()
+        conn.close()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    # -- slots payout table ------------------------------------------------
+    def test_slots_three_67s_pays_50x(self):
+        self.assertEqual(NS["slots_multiplier"](["6️⃣7️⃣", "6️⃣7️⃣", "6️⃣7️⃣"]), 50)
+
+    def test_slots_three_of_a_kind_each_symbol_pays_10x(self):
+        for sym, _w in NS["SLOTS_STRIP"]:
+            if sym == NS["SLOTS_67"]:
+                continue
+            self.assertEqual(NS["slots_multiplier"]([sym, sym, sym]), 10, sym)
+
+    def test_slots_two_of_a_kind_each_position_pays_2x(self):
+        a, b = "🍒", "🍋"
+        for combo in ([a, a, b], [a, b, a], [b, a, a]):
+            self.assertEqual(NS["slots_multiplier"](combo), 2, combo)
+
+    def test_slots_all_different_pays_0x(self):
+        self.assertEqual(NS["slots_multiplier"](["🍒", "🍋", "🔔"]), 0)
+        self.assertEqual(NS["slots_multiplier"](["🍒", "🍋", "6️⃣7️⃣"]), 0)
+
+    def test_slots_two_67s_pays_2x_not_50x(self):
+        self.assertEqual(NS["slots_multiplier"](["6️⃣7️⃣", "6️⃣7️⃣", "🍒"]), 2)
+
+    def test_slots_wrong_length_pays_0x(self):
+        self.assertEqual(NS["slots_multiplier"](["🍒", "🍒"]), 0)
+        self.assertEqual(NS["slots_multiplier"]([]), 0)
+
+    def test_slots_pure_deterministic(self):
+        combo = ["⭐", "⭐", "🍇"]
+        self.assertEqual(NS["slots_multiplier"](combo), NS["slots_multiplier"](combo))
+
+    def test_slots_spin_draws_from_strip(self):
+        symbols = {s for s, _ in NS["SLOTS_STRIP"]}
+        for _ in range(200):
+            spin = NS["slots_spin"]()
+            self.assertEqual(len(spin), 3)
+            for s in spin:
+                self.assertIn(s, symbols)
+
+    def test_slots_spin_weighted_distribution(self):
+        # 3000 spins = 9000 draws: E[cherry]=1620, E[67]=360; bounds are >6 sigma out.
+        counts = {}
+        for _ in range(3000):
+            for s in NS["slots_spin"]():
+                counts[s] = counts.get(s, 0) + 1
+        self.assertEqual(set(counts), {s for s, _ in NS["SLOTS_STRIP"]})
+        self.assertGreater(counts["🍒"], 1400)
+        self.assertLess(counts["🍒"], 1850)
+        self.assertGreater(counts["6️⃣7️⃣"], 250)
+        self.assertLess(counts["6️⃣7️⃣"], 500)
+        self.assertGreater(counts["🍒"], counts["6️⃣7️⃣"])
+
+    # -- RPS / dice ---------------------------------------------------------
+    def test_rps_outcome_matrix_all_9(self):
+        expected = {
+            ("rock", "rock"): "draw", ("rock", "paper"): "lose", ("rock", "scissors"): "win",
+            ("paper", "rock"): "win", ("paper", "paper"): "draw", ("paper", "scissors"): "lose",
+            ("scissors", "rock"): "lose", ("scissors", "paper"): "win", ("scissors", "scissors"): "draw",
+        }
+        for (p, b), want in expected.items():
+            self.assertEqual(NS["rps_outcome"](p, b), want, (p, b))
+
+    def test_dice_outcome_win_lose_tie(self):
+        self.assertEqual(NS["dice_outcome"](6, 1), "win")
+        self.assertEqual(NS["dice_outcome"](1, 6), "lose")
+        self.assertEqual(NS["dice_outcome"](3, 3), "draw")
+        self.assertEqual(NS["dice_outcome"](4, 4), "draw")
+
+    def test_dice_roll_range(self):
+        for _ in range(200):
+            pr, br = NS["dice_roll"]()
+            self.assertIn(pr, range(1, 7))
+            self.assertIn(br, range(1, 7))
+
+    def test_rps_dice_pure_deterministic(self):
+        self.assertEqual(NS["rps_outcome"]("rock", "scissors"), NS["rps_outcome"]("rock", "scissors"))
+        self.assertEqual(NS["dice_outcome"](5, 2), NS["dice_outcome"](5, 2))
+
+    # -- bet validation (cap = half the balance, all three games) --------------
+    def test_validate_bet_matrix(self):
+        v = NS["validate_bet"]
+        self.assertEqual(v(0, 10, 500), "nonpositive")
+        self.assertEqual(v(-5, 10, 500), "nonpositive")
+        self.assertEqual(v(5, 10, 500), "below_min")
+        self.assertEqual(v(300, 10, 500), "above_max")   # > balance//2 = 250
+        self.assertIsNone(v(100, 10, 500))
+        self.assertIsNone(v(250, 10, 500))               # == balance//2
+
+    def test_validate_bet_boundaries(self):
+        v = NS["validate_bet"]
+        self.assertIsNone(v(10, 10, 500))     # == min_bet
+        self.assertIsNone(v(250, 10, 500))    # == balance//2 (the cap)
+        self.assertIsNone(v(10, 10, 20))      # balance == 2 * min_bet: cap == min
+        self.assertEqual(v(9, 10, 500), "below_min")
+        self.assertEqual(v(11, 10, 20), "above_max")
+
+    def test_validate_bet_half_balance_cap(self):
+        v = NS["validate_bet"]
+        # cap is floor(balance / 2) for every balance, not a fixed 1000
+        self.assertIsNone(v(1000, 10, 2000))
+        self.assertEqual(v(1001, 10, 2000), "above_max")
+        self.assertIsNone(v(499, 10, 999))    # odd balance: floor(999/2) = 499
+        self.assertEqual(v(500, 10, 999), "above_max")
+        # a rich player is still capped at half their balance
+        self.assertEqual(v(5000, 10, 5000), "above_max")
+        self.assertIsNone(v(2500, 10, 5000))
+
+    def test_validate_bet_too_poor_when_balance_below_twice_min(self):
+        v = NS["validate_bet"]
+        self.assertEqual(v(10, 10, 19), "too_poor")   # 19//2 = 9 < 10: no legal bet
+        self.assertEqual(v(10, 10, 15), "too_poor")
+        self.assertEqual(v(5, 10, 15), "too_poor")    # too_poor beats below_min
+        self.assertEqual(v(0, 10, 15), "nonpositive")  # nonpositive still first
+        self.assertIsNone(v(10, 10, 20))
+
+    def test_bet_error_text_states_half_balance(self):
+        ix = _fake_interaction("en-US")
+        self.assertEqual(
+            NS["_games_bet_error_text"](ix, "above_max", {"min_bet": 10}, 500),
+            "❌ Maximum bet is $250 — half of your balance!",
+        )
+        self.assertEqual(
+            NS["_games_bet_error_text"](ix, "too_poor", {"min_bet": 10}, 15),
+            "❌ You need at least $20 in balance to play (minimum bet is $10, and the maximum bet is half your balance)!",
+        )
+        zh = _fake_interaction("zh-TW")
+        self.assertEqual(
+            NS["_games_bet_error_text"](zh, "above_max", {"min_bet": 10}, 500),
+            "❌ 最高下注為 $250（你餘額的一半）！",
+        )
+        self.assertEqual(
+            NS["_games_bet_error_text"](zh, "too_poor", {"min_bet": 10}, 15),
+            "❌ 你的餘額至少需要 $20 才能玩（最低下注為 $10，最高下注為餘額的一半）！",
+        )
+
+    def test_validate_bet_range_only(self):
+        r = NS["validate_bet_range"]
+        self.assertEqual(r(0, 10, 1000), "nonpositive")
+        self.assertEqual(r(5, 10, 1000), "below_min")
+        self.assertEqual(r(1001, 10, 1000), "above_max")
+        self.assertIsNone(r(500, 10, 1000))
+
+    # -- cooldown ------------------------------------------------------------
+    def test_cooldown_second_call_rejected_then_allowed(self):
+        claim = NS["games_cooldown_claim"]
+        self.assertEqual(claim("g1", "u1", 5, now=100.0), 0)
+        self.assertEqual(claim("g1", "u1", 5, now=100.0), 5)
+        self.assertEqual(claim("g1", "u1", 5, now=102.0), 3)
+        self.assertEqual(claim("g1", "u1", 5, now=104.9), 1)
+        self.assertEqual(claim("g1", "u1", 5, now=105.0), 0)
+
+    def test_cooldown_scoped_per_guild_and_user(self):
+        claim = NS["games_cooldown_claim"]
+        self.assertEqual(claim("g1", "u1", 5, now=100.0), 0)
+        self.assertEqual(claim("g1", "u2", 5, now=100.0), 0)
+        self.assertEqual(claim("g2", "u1", 5, now=100.0), 0)
+
+    # -- settle (lock + cooldown + full-row save) ------------------------------
+    def test_settle_win_moves_balance_once_and_preserves_row(self):
+        FAKE_ECO[("g1", "u1")] = (1000, "2026-12-11", 111, 222, 333, 7)
+        new_bal, err = asyncio.run(NS["_games_settle"]("g1", "u1", 100, 200, 5))
+        self.assertIsNone(err)
+        self.assertEqual(new_bal, 1100)
+        self.assertEqual(FAKE_ECO[("g1", "u1")], (1100, "2026-12-11", 111, 222, 333, 7))
+
+    def test_settle_draw_refunds_stake(self):
+        FAKE_ECO[("g1", "u1")] = (500, "", 0, 0, 0, 0)
+        new_bal, err = asyncio.run(NS["_games_settle"]("g1", "u1", 100, 100, 5))
+        self.assertIsNone(err)
+        self.assertEqual(new_bal, 500)
+
+    def test_settle_loss_returns_zero(self):
+        FAKE_ECO[("g1", "u1")] = (500, "", 0, 0, 0, 0)
+        new_bal, err = asyncio.run(NS["_games_settle"]("g1", "u1", 100, 0, 5))
+        self.assertIsNone(err)
+        self.assertEqual(new_bal, 400)
+
+    def test_settle_insufficient_rejected_no_change(self):
+        FAKE_ECO[("g1", "u1")] = (50, "", 0, 0, 0, 0)
+        new_bal, err = asyncio.run(NS["_games_settle"]("g1", "u1", 100, 200, 5))
+        self.assertIsNone(new_bal)
+        self.assertEqual(err, ("insufficient", 50))
+        self.assertEqual(FAKE_ECO[("g1", "u1")][0], 50)
+
+    def test_settle_second_within_cooldown_rejected(self):
+        FAKE_ECO[("g1", "u1")] = (1000, "", 0, 0, 0, 0)
+        asyncio.run(NS["_games_settle"]("g1", "u1", 100, 200, 5))
+        new_bal, err = asyncio.run(NS["_games_settle"]("g1", "u1", 100, 200, 5))
+        self.assertIsNone(new_bal)
+        self.assertEqual(err[0], "cooldown")
+        self.assertEqual(FAKE_ECO[("g1", "u1")][0], 1100)
+
+    def test_settle_concurrent_double_round_moves_once(self):
+        """Two rapid rounds (slash + Play-again click racing): exactly one
+        settles, the other is cooldown-rejected, balance moves exactly once."""
+        FAKE_ECO[("g1", "u1")] = (1000, "", 0, 0, 0, 0)
+
+        async def _two():
+            return await asyncio.gather(
+                NS["_games_settle"]("g1", "u1", 100, 200, 5),
+                NS["_games_settle"]("g1", "u1", 100, 200, 5),
+            )
+
+        results = asyncio.run(_two())
+        successes = [r for r in results if r[1] is None]
+        failures = [r for r in results if r[1] is not None]
+        self.assertEqual(len(successes), 1)
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0][1][0], "cooldown")
+        self.assertEqual(FAKE_ECO[("g1", "u1")][0], 1100)
+
+    def test_settle_revalidates_bet_inside_lock(self):
+        """Balance dropped between slash and settle: bet above half is rejected,
+        balance untouched, cooldown NOT consumed (a later valid settle works)."""
+        FAKE_ECO[("g1", "u1")] = (500, "", 0, 0, 0, 0)
+        new_bal, err = asyncio.run(NS["_games_settle"]("g1", "u1", 300, 600, 5, min_bet=10))
+        self.assertIsNone(new_bal)
+        self.assertEqual(err, ("bet", "above_max", 500))
+        self.assertEqual(FAKE_ECO[("g1", "u1")][0], 500)
+        new_bal, err = asyncio.run(NS["_games_settle"]("g1", "u1", 100, 200, 5, min_bet=10))
+        self.assertIsNone(err)
+        self.assertEqual(new_bal, 600)
+
+    def test_settle_too_poor_inside_lock(self):
+        FAKE_ECO[("g1", "u1")] = (15, "", 0, 0, 0, 0)
+        new_bal, err = asyncio.run(NS["_games_settle"]("g1", "u1", 10, 20, 5, min_bet=10))
+        self.assertIsNone(new_bal)
+        self.assertEqual(err, ("bet", "too_poor", 15))
+        self.assertEqual(FAKE_ECO[("g1", "u1")][0], 15)
+
+    def test_settle_bet_error_reply_uses_settle_error(self):
+        """_games_send_settle_error maps the ("bet", code, bal) tuple to the
+        half-balance / too-poor ephemeral text."""
+        ix = _FakeInteraction("en-US")
+        asyncio.run(NS["_games_send_settle_error"](ix, ("bet", "above_max", 500), {"min_bet": 10}))
+        self.assertEqual(len(ix.sent), 1)
+        self.assertEqual(ix.sent[0][0], "followup")
+        self.assertEqual(ix.sent[0][1][0], "❌ Maximum bet is $250 — half of your balance!")
+        self.assertTrue(ix.sent[0][2].get("ephemeral"))
+        """RPS choice settles with claim_cooldown=False: two back-to-back
+        settles both succeed (cooldown was claimed once at slash entry)."""
+        FAKE_ECO[("g1", "u1")] = (1000, "", 0, 0, 0, 0)
+        r1 = asyncio.run(NS["_games_settle"]("g1", "u1", 100, 200, 5, claim_cooldown=False))
+        r2 = asyncio.run(NS["_games_settle"]("g1", "u1", 100, 0, 5, claim_cooldown=False))
+        self.assertIsNone(r1[1])
+        self.assertIsNone(r2[1])
+        self.assertEqual(FAKE_ECO[("g1", "u1")][0], 1000)
+
+    # -- settings -------------------------------------------------------------
+    def test_settings_defaults_when_no_row(self):
+        s = NS["econ_games_settings"]("g1")
+        self.assertEqual(s["slots_enabled"], 1)
+        self.assertEqual(s["rps_enabled"], 1)
+        self.assertEqual(s["dice_enabled"], 1)
+        self.assertEqual(s["min_bet"], 10)
+        self.assertNotIn("max_bet", s)  # no fixed cap: max bet is balance//2
+        self.assertEqual(s["cooldown_seconds"], 5)
+        self.assertEqual(s["daily_amount"], 100)
+        self.assertIsNone(s["work_jobs"])
+        self.assertEqual(s["rob_success_chance"], 33)
+        self.assertEqual(s["rob_steal_percent"], 20)
+        self.assertEqual(s["rob_steal_max"], 500)
+        self.assertEqual(s["rob_steal_fixed"], 50)
+        self.assertEqual(s["rob_fail_penalty"], 100)
+        for key in ("eco_daily_enabled", "eco_work_enabled", "eco_pay_enabled",
+                    "eco_rob_enabled", "eco_balance_enabled"):
+            self.assertEqual(s[key], 1)
+
+    def test_settings_no_table_returns_defaults(self):
+        conn = sqlite3.connect(TEST_DB["path"])
+        conn.execute("DROP TABLE economy_games")
+        conn.commit()
+        conn.close()
+        self.assertEqual(NS["econ_games_settings"]("g1")["daily_amount"], 100)
+
+    def test_settings_row_round_trips(self):
+        conn = sqlite3.connect(TEST_DB["path"])
+        conn.execute(
+            "INSERT INTO economy_games (guild_id, slots_enabled, min_bet, max_bet,"
+            " cooldown_seconds, daily_amount, rob_success_chance, work_jobs)"
+            " VALUES (?, 0, 50, 500, 30, 250, 50, ?)",
+            ("g1", json.dumps([{"name": "測試", "success_prob": 50, "pay_min": 1, "pay_max": 2}])),
+        )
+        conn.commit()
+        conn.close()
+        s = NS["econ_games_settings"]("g1")
+        self.assertEqual(s["slots_enabled"], 0)
+        self.assertEqual(s["rps_enabled"], 1)
+        self.assertEqual(s["min_bet"], 50)
+        self.assertNotIn("max_bet", s)  # legacy column value is ignored now
+        self.assertEqual(s["cooldown_seconds"], 30)
+        self.assertEqual(s["daily_amount"], 250)
+        self.assertEqual(s["rob_success_chance"], 50)
+
+    def test_settings_clamps_out_of_range(self):
+        conn = sqlite3.connect(TEST_DB["path"])
+        conn.execute(
+            "INSERT INTO economy_games (guild_id, slots_enabled, min_bet, max_bet,"
+            " cooldown_seconds, daily_amount, rob_success_chance, rob_steal_percent,"
+            " rob_steal_max, rob_steal_fixed, rob_fail_penalty)"
+            " VALUES (?, 2, 0, 5, -3, -10, 150, -5, -1, -2, -3)",
+            ("g1",),
+        )
+        conn.commit()
+        conn.close()
+        s = NS["econ_games_settings"]("g1")
+        self.assertEqual(s["slots_enabled"], 1)
+        self.assertEqual(s["min_bet"], 1)
+        self.assertNotIn("max_bet", s)
+        self.assertEqual(s["cooldown_seconds"], 0)
+        self.assertEqual(s["daily_amount"], 0)
+        self.assertEqual(s["rob_success_chance"], 100)
+        self.assertEqual(s["rob_steal_percent"], 0)
+        self.assertEqual(s["rob_steal_max"], 0)
+        self.assertEqual(s["rob_steal_fixed"], 0)
+        self.assertEqual(s["rob_fail_penalty"], 0)
+
+    def test_settings_missing_columns_fall_back_to_defaults(self):
+        conn = sqlite3.connect(TEST_DB["path"])
+        conn.execute("DROP TABLE economy_games")
+        conn.execute("CREATE TABLE economy_games (guild_id TEXT PRIMARY KEY, slots_enabled INTEGER)")
+        conn.execute("INSERT INTO economy_games VALUES ('g1', 0)")
+        conn.commit()
+        conn.close()
+        s = NS["econ_games_settings"]("g1")
+        self.assertEqual(s["slots_enabled"], 0)
+        self.assertEqual(s["daily_amount"], 100)
+        self.assertEqual(s["min_bet"], 10)
+
+    # -- per-command toggles ---------------------------------------------------
+    def test_command_enabled_all_8_default_on(self):
+        s = NS["econ_games_settings"]("g1")
+        for key in ("slots", "rps", "dice", "eco_daily", "eco_work",
+                    "eco_pay", "eco_rob", "eco_balance"):
+            self.assertTrue(NS["econ_command_enabled"](s, key), key)
+
+    def test_command_enabled_each_flag_only_disables_its_command(self):
+        cases = {
+            "slots_enabled": "slots", "rps_enabled": "rps", "dice_enabled": "dice",
+            "eco_daily_enabled": "eco_daily", "eco_work_enabled": "eco_work",
+            "eco_pay_enabled": "eco_pay", "eco_rob_enabled": "eco_rob",
+            "eco_balance_enabled": "eco_balance",
+        }
+        all_keys = list(cases.values())
+        for flag, key in cases.items():
+            s = dict(NS["ECON_GAMES_DEFAULTS"])
+            s[flag] = 0
+            self.assertFalse(NS["econ_command_enabled"](s, key), key)
+            for other in all_keys:
+                if other != key:
+                    self.assertTrue(NS["econ_command_enabled"](s, other), (flag, other))
+
+    def test_command_enabled_unknown_key_defaults_on(self):
+        self.assertTrue(NS["econ_command_enabled"](dict(NS["ECON_GAMES_DEFAULTS"]), "nope"))
+
+    # -- disabled Container (public, exact text/emoji/accent) -------------------
+    def _disabled_view_parts(self, locale_value):
+        view = NS["_games_disabled_view"](_fake_interaction(locale_value))
+        self.assertEqual(len(view.items), 1)
+        container = view.items[0]
+        self.assertIsInstance(container, _Container)
+        self.assertEqual(container.kwargs.get("accent_colour"), 0xF44F4F)
+        self.assertEqual(len(container.args), 1)
+        text = container.args[0].args[0]
+        return view, text
+
+    def test_disabled_view_english_exact(self):
+        _, text = self._disabled_view_parts("en-US")
+        self.assertEqual(
+            text, "**<:no_red:1573271076811841667> Function disabled on this server**"
+        )
+
+    def test_disabled_view_chinese_exact(self):
+        _, text = self._disabled_view_parts("zh-TW")
+        self.assertEqual(
+            text, "**<:no_red:1573271076811841667> 功能在此伺服器上停用**"
+        )
+
+    def test_disabled_view_zh_cn_is_chinese(self):
+        _, text = self._disabled_view_parts("zh-CN")
+        self.assertEqual(
+            text, "**<:no_red:1573271076811841667> 功能在此伺服器上停用**"
+        )
+
+    def test_disabled_send_is_public_not_ephemeral(self):
+        """_games_send_disabled must send the view with no ephemeral flag,
+        via followup when deferred and via response when not."""
+        src = _src_of("_games_send_disabled")
+        self.assertNotIn("ephemeral=True", src)
+        self.assertNotIn("ephemeral =", src)
+        self.assertIn("followup.send(view=view", src)
+        self.assertIn("response.send_message(view=view", src)
+
+    def test_toggle_off_wiring_all_8_commands(self):
+        """Each command checks its toggle and replies with the public disabled
+        Container; the check runs before any balance write / settle."""
+        checks = {
+            "ecodaily": ("eco_daily", "eco_save_row"),
+            "ecowork": ("eco_work", "eco_save_row"),
+            "ecopay": ("eco_pay", "eco_save_row"),
+            "ecorob": ("eco_rob", "eco_save_row"),
+            "ecobalance": ("eco_balance", None),
+        }
+        for func, (key, writer) in checks.items():
+            src = _src_of(func)
+            self.assertIn("econ_command_enabled", src, func)
+            self.assertIn(f'"{key}"', src, func)
+            self.assertIn("_games_send_disabled", src, func)
+            # No ephemeral disabled text anywhere in the command body.
+            self.assertNotIn("games_disabled", src, func)
+            if writer:
+                self.assertLess(
+                    src.index("econ_command_enabled"), src.index(writer),
+                    f"{func}: toggle check must precede {writer} (disabled = no balance change)",
+                )
+        # /slots /rps /dice check the toggle via the shared prelude, which
+        # runs before any settle; the prelude itself never settles.
+        for game in ("slots", "rps", "dice"):
+            src = _src_of(game)
+            self.assertIn("_games_slash_prelude", src, game)
+            self.assertIn(f'"{game}"', src, game)
+            self.assertNotIn("games_disabled", src, game)
+        # /slots /rps /dice go through the shared prelude, which checks the
+        # toggle before any settle; the prelude itself never settles.
+        prelude = _src_of("_games_slash_prelude")
+        self.assertIn("econ_command_enabled", prelude)
+        self.assertIn("_games_send_disabled", prelude)
+        self.assertNotIn("_games_settle", prelude)
+        self.assertNotIn("eco_save_row", prelude)
+        # /slots still settles at slash time (after the shared prelude).
+        slots_src = _src_of("slots")
+        self.assertLess(slots_src.index("_games_slash_prelude"), slots_src.index("_games_settle"))
+        # /dice never settles at slash time: the bot rolls first and shows the
+        # self-roll card; settlement happens in the DiceRollButton callback.
+        dice_src = _src_of("dice")
+        self.assertIn("DiceRollView", dice_src)
+        self.assertNotIn("_games_settle", dice_src)
+        self.assertNotIn("eco_save_row", dice_src)
+        # DiceRollButton settles in the lock (bet re-validation + cooldown claim
+        # + eco_save_row), mirroring RpsChoiceButton.
+        btn_src = _src_of("DiceRollButton")
+        self.assertIn("validate_bet", btn_src)
+        self.assertIn("games_cooldown_claim", btn_src)
+        self.assertIn("eco_save_row", btn_src)
+        self.assertIn("_dice_result_view", btn_src)
+        # /rps settles in the choice-button callback, not in the slash body.
+        self.assertNotIn("_games_settle", _src_of("rps"))
+        self.assertNotIn("eco_save_row", _src_of("rps"))
+        # Play-again also re-checks the toggle before settling a new round.
+        play_again = _src_of("EconGamesPlayAgainButton")
+        self.assertIn("econ_command_enabled", play_again)
+        self.assertIn("_games_send_disabled", play_again)
+        self.assertLess(
+            play_again.index("econ_command_enabled"), play_again.index("_games_settle")
+        )
+
+    def test_no_ephemeral_disabled_text_left_in_main(self):
+        self.assertNotIn('"games_disabled"', SRC)
+
+    # -- daily ------------------------------------------------------------------
+    def test_daily_amount_default_100_and_configured(self):
+        self.assertEqual(NS["econ_games_settings"]("g1")["daily_amount"], 100)
+        conn = sqlite3.connect(TEST_DB["path"])
+        conn.execute(
+            "INSERT INTO economy_games (guild_id, daily_amount) VALUES ('g1', 250)"
+        )
+        conn.commit()
+        conn.close()
+        self.assertEqual(NS["econ_games_settings"]("g1")["daily_amount"], 250)
+
+    def test_daily_wiring_uses_configured_amount(self):
+        src = _src_of("ecodaily")
+        self.assertIn("daily_amount", src)
+        self.assertIn('L(interaction, "daily_main", amount=daily_amount)', src)
+
+    # -- work jobs ---------------------------------------------------------------
+    def test_work_default_jobs(self):
+        jobs = NS["econ_work_jobs"](None)
+        self.assertEqual(
+            [j["id"] for j in jobs], ["delivery", "coding", "cleaning", "video"]
+        )
+        self.assertEqual(
+            [j["name"] for j in jobs], ["送外賣", "寫程式", "打掃", "剪輯影片"]
+        )
+        self.assertEqual(
+            [j["name_en"] for j in jobs],
+            ["Food delivery", "Programming", "Cleaning", "Video editing"],
+        )
+        for j in jobs:
+            self.assertEqual(j["success_prob"], 90)
+            self.assertEqual(j["pay_min"], 50)
+            self.assertEqual(j["pay_max"], 500)
+
+    def test_work_invalid_json_falls_back_to_defaults(self):
+        self.assertEqual(
+            NS["econ_work_jobs"]("not json{{"),
+            [dict(j) for j in NS["ECON_WORK_DEFAULT_JOBS"]],
+        )
+        self.assertEqual(
+            NS["econ_work_jobs"]('{"not": "a list"}'),
+            [dict(j) for j in NS["ECON_WORK_DEFAULT_JOBS"]],
+        )
+        self.assertEqual(
+            NS["econ_work_jobs"]("[]"),
+            [dict(j) for j in NS["ECON_WORK_DEFAULT_JOBS"]],
+        )
+
+    def test_work_jobs_id_overrides_apply_and_clamp(self):
+        raw = json.dumps([
+            {"id": "delivery", "success_prob": 150, "pay_min": 300, "pay_max": 100},
+            {"id": "video", "success_prob": 50, "pay_min": 10, "pay_max": 20},
+        ])
+        jobs = NS["econ_work_jobs"](raw)
+        by_id = {j["id"]: j for j in jobs}
+        self.assertEqual(len(jobs), 4)
+        self.assertEqual(by_id["delivery"]["success_prob"], 100)
+        self.assertEqual(by_id["delivery"]["pay_min"], 300)
+        self.assertEqual(by_id["delivery"]["pay_max"], 300)
+        self.assertEqual(by_id["video"]["success_prob"], 50)
+        self.assertEqual(by_id["video"]["pay_min"], 10)
+        self.assertEqual(by_id["video"]["pay_max"], 20)
+        # untouched jobs keep defaults
+        self.assertEqual(by_id["coding"]["success_prob"], 90)
+        self.assertEqual(by_id["cleaning"]["pay_min"], 50)
+
+    def test_work_jobs_custom_names_and_unknown_ids_ignored(self):
+        raw = json.dumps([
+            {"name": "接案", "success_prob": 50, "pay_min": 10, "pay_max": 20},
+            {"name": "家教", "success_prob": 50, "pay_min": 10, "pay_max": 20},
+            {"id": "nope", "success_prob": 1, "pay_min": 1, "pay_max": 1},
+            {"id": "delivery", "success_prob": "bad", "pay_min": 1, "pay_max": 2},
+        ])
+        jobs = NS["econ_work_jobs"](raw)
+        self.assertEqual(
+            jobs, [dict(j) for j in NS["ECON_WORK_DEFAULT_JOBS"]]
+        )
+        self.assertNotIn("接案", [j["name"] for j in jobs])
+
+    def test_work_jobs_legacy_name_match_keeps_numbers_only(self):
+        # Row saved in the short window with the old {name, ...} shape:
+        # numbers survive when the name exactly matches a built-in job;
+        # the name itself is never adopted as a custom job.
+        raw = json.dumps([
+            {"name": "送外賣", "success_prob": 10, "pay_min": 1, "pay_max": 2},
+        ])
+        jobs = NS["econ_work_jobs"](raw)
+        by_id = {j["id"]: j for j in jobs}
+        self.assertEqual(by_id["delivery"]["success_prob"], 10)
+        self.assertEqual(by_id["delivery"]["pay_min"], 1)
+        self.assertEqual(by_id["delivery"]["pay_max"], 2)
+        self.assertEqual([j["name"] for j in jobs], ["送外賣", "寫程式", "打掃", "剪輯影片"])
+
+    def test_work_localized_display_names(self):
+        jobs = NS["econ_work_jobs"](None)
+        disp = NS["econ_work_job_display_name"]
+        self.assertEqual(disp(jobs[0], True), "送外賣")
+        self.assertEqual(disp(jobs[0], False), "Food delivery")
+        self.assertEqual(disp(jobs[3], True), "剪輯影片")
+        self.assertEqual(disp(jobs[3], False), "Video editing")
+        # _is_zh_locale: zh-TW and zh-CN both count as Chinese (Traditional).
+        zh = NS["_is_zh_locale"]
+        self.assertTrue(zh(_fake_interaction("zh-TW")))
+        self.assertTrue(zh(_fake_interaction("zh-CN")))
+        self.assertFalse(zh(_fake_interaction("en-US")))
+
+    def test_work_roll_success_pay_within_range_failure_zero(self):
+        job = {"name": "送外賣", "success_prob": 90, "pay_min": 50, "pay_max": 500}
+        roll = NS["econ_work_roll"]
+        self.assertEqual(roll(job, rand_func=lambda: 0.5, randint_func=lambda a, b: a), (True, 50))
+        self.assertEqual(roll(job, rand_func=lambda: 0.5, randint_func=lambda a, b: b), (True, 500))
+        self.assertEqual(roll(job, rand_func=lambda: 0.95, randint_func=lambda a, b: a), (False, 0))
+        self.assertEqual(roll({**job, "success_prob": 0}, rand_func=lambda: 0.0), (False, 0))
+        self.assertEqual(
+            roll({**job, "success_prob": 100}, rand_func=lambda: 0.999, randint_func=lambda a, b: 123),
+            (True, 123),
+        )
+
+    def test_work_job_selection_covers_all_defaults(self):
+        jobs = NS["econ_work_jobs"](None)
+        picked = {random.choice(jobs)["name"] for _ in range(200)}
+        self.assertEqual(picked, {"送外賣", "寫程式", "打掃", "剪輯影片"})
+
+    def test_work_wiring_uses_jobs_and_roll(self):
+        src = _src_of("ecowork")
+        self.assertIn("econ_work_jobs", src)
+        self.assertIn("econ_work_roll", src)
+        self.assertNotIn("amount = random.randint(200, 2000)", src)
+        self.assertNotIn("amount = random.randint(50, 100)", src)
+
+    # -- rob formula --------------------------------------------------------------
+    def test_rob_steal_percent_branch(self):
+        f = NS["rob_steal_amount"]
+        self.assertEqual(f(1000, 20, 50, 500), 200)  # max(50, 200) capped by 500
+
+    def test_rob_steal_cap_branch(self):
+        f = NS["rob_steal_amount"]
+        self.assertEqual(f(10000, 20, 50, 500), 500)  # 2000 -> capped at 500
+
+    def test_rob_steal_fixed_branch(self):
+        f = NS["rob_steal_amount"]
+        self.assertEqual(f(100, 20, 50, 500), 50)  # max(50, 20) = 50
+
+    def test_rob_steal_victim_balance_cap(self):
+        f = NS["rob_steal_amount"]
+        self.assertEqual(f(30, 20, 50, 500), 30)  # never exceeds victim balance
+        self.assertEqual(f(0, 20, 50, 500), 0)
+
+    def test_rob_fail_penalty_fixed_and_capped(self):
+        f = NS["rob_fail_amount"]
+        self.assertEqual(f(1000, 100), 100)
+        self.assertEqual(f(40, 100), 40)  # capped at own balance
+        self.assertEqual(f(0, 100), 0)
+
+    def test_rob_roll_chance_threshold(self):
+        roll = NS["econ_rob_roll"]
+        self.assertTrue(roll(33, rand_func=lambda: 0.32))
+        self.assertFalse(roll(33, rand_func=lambda: 0.34))
+        self.assertFalse(roll(0, rand_func=lambda: 0.0))
+        self.assertTrue(roll(100, rand_func=lambda: 0.999))
+
+    def test_rob_wiring_uses_formula_helpers(self):
+        src = _src_of("ecorob")
+        self.assertIn("rob_steal_amount", src)
+        self.assertIn("rob_fail_amount", src)
+        self.assertIn("econ_rob_roll", src)
+        self.assertIn("user.bot", src)
+        self.assertNotIn("random.uniform(0.1, 0.25)", src)
+        self.assertNotIn("random.random() < (1 / 3)", src)
+
+    # -- registration / hygiene -----------------------------------------------------
+    def test_game_commands_guild_only_registration(self):
+        for name in ("slots", "rps", "dice"):
+            deco = _decorator_source(name)
+            self.assertIn('name="%s"' % name, deco)
+            self.assertIn("allowed_installs(guilds=True, users=False)", deco, name)
+            self.assertIn(
+                "allowed_contexts(guilds=True, dms=False, private_channels=False)", deco, name
+            )
+            self.assertIn("locale_str", deco, name)
+
+    def test_game_commands_are_eco_subcommands(self):
+        # /slots, /rps, /dice are gone as top-level commands; they live in /eco.
+        for name in ("slots", "rps", "dice"):
+            deco = _decorator_source(name)
+            self.assertTrue(
+                deco.startswith("@eco_group.command("), (name, deco[:80])
+            )
+        self.assertNotIn('@bot.tree.command(\n    name="slots"', SRC)
+        self.assertNotIn('@bot.tree.command(\n    name="rps"', SRC)
+        self.assertNotIn('@bot.tree.command(\n    name="dice"', SRC)
+        # eco group still carries daily/work/pay/rob/balance + the 3 games.
+        group_cmds = [
+            n for n in ("daily", "work", "pay", "rob", "balance", "slots", "rps", "dice")
+            if f'@eco_group.command(\n    name="{n}"' in SRC
+        ]
+        self.assertEqual(
+            sorted(group_cmds),
+            ["balance", "daily", "dice", "pay", "rob", "rps", "slots", "work"],
+        )
+
+    def test_game_error_messages_name_eco_paths(self):
+        for name, path in (("slots_error", "/eco slots"), ("rps_error", "/eco rps"),
+                           ("dice_error", "/eco dice")):
+            src = _src_of(name)
+            self.assertIn(f"Please try {path} again.", src)
+        self.assertNotIn("Please try /slots again.", SRC)
+        self.assertNotIn("Please try /rps again.", SRC)
+        self.assertNotIn("Please try /dice again.", SRC)
+
+    def test_game_error_handlers_exist(self):
+        for name in ("slots_error", "rps_error", "dice_error"):
+            src = _src_of(name)
+            self.assertIn("is_done()", src)
+
+    def test_eco_commands_each_defined_once(self):
+        counts = {}
+        for node in TREE.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                counts[node.name] = counts.get(node.name, 0) + 1
+        for name in ("ecodaily", "ecowork", "ecopay", "ecorob", "ecobalance",
+                     "slots", "rps", "dice"):
+            self.assertEqual(counts.get(name, 0), 1, name)
+
+    def test_secrets_used_for_game_draws(self):
+        self.assertIn("import secrets", SRC)
+        self.assertIn("secrets.choice(SLOTS_REEL)", _src_of("slots_spin"))
+        self.assertIn("secrets.randbelow(6)", _src_of("dice_roll"))
+        self.assertIn("secrets.randbelow(6)", _src_of("DiceRollButton"))
+        self.assertIn("secrets.choice(list(RPS_CHOICES))", _src_of("RpsChoiceButton"))
+
+    # -- /eco dice self-roll flow (V2 cards, exact user layout) -----------------
+    def _dice_start_parts(self, locale_value, bot_roll=4):
+        view = _make_dice_view(locale_value, 100, bot_roll)
+        self.assertEqual(len(view.items), 2)
+        card = view.items[0]
+        self.assertIsInstance(card, _Container)
+        self.assertEqual(card.kwargs.get("accent_colour"), 0x16249E)
+        self.assertEqual(len(card.args), 4)
+        header, sep, bot_line, row = card.args
+        self.assertIsInstance(header, _TextDisplay)
+        self.assertIsInstance(sep, _Separator)
+        self.assertIsInstance(bot_line, _TextDisplay)
+        self.assertIsInstance(row, _ActionRow)
+        self.assertEqual(len(row.items), 1)
+        btn = row.items[0]
+        self.assertEqual(btn.kwargs.get("style"), 2)  # secondary
+        self.assertEqual(btn.kwargs.get("emoji"), "<:dice:1580783403693777037>")
+        trailing = view.items[1]
+        self.assertIsInstance(trailing, _TextDisplay)
+        self.assertEqual(trailing.args, ("",))  # 7th item: trailing empty TextDisplay
+        return view, header.args[0], bot_line.args[0], btn
+
+    def test_dice_start_card_english_exact(self):
+        _, header, bot_line, btn = self._dice_start_parts("en-US", bot_roll=4)
+        self.assertEqual(
+            header, "**<:dice_blue:1580782354413129798> Eco｜Dice game**"
+        )
+        self.assertEqual(bot_line, "Bot rolled: **`4`**")
+        self.assertEqual(btn.kwargs.get("label"), "Start rolling ")
+
+    def test_dice_start_card_chinese_exact(self):
+        _, header, bot_line, btn = self._dice_start_parts("zh-TW", bot_roll=2)
+        self.assertEqual(
+            header, "**<:dice_blue:1580782354413129798> 金融｜骰子遊戲**"
+        )
+        self.assertEqual(bot_line, "機器人丟出：**`2`**")
+        self.assertEqual(btn.kwargs.get("label"), "骰出去")
+
+    def test_dice_start_card_zh_cn_is_traditional(self):
+        _, header, bot_line, btn = self._dice_start_parts("zh-CN", bot_roll=6)
+        self.assertEqual(
+            header, "**<:dice_blue:1580782354413129798> 金融｜骰子遊戲**"
+        )
+        self.assertEqual(bot_line, "機器人丟出：**`6`**")
+        self.assertEqual(btn.kwargs.get("label"), "骰出去")
+
+    def _dice_result_parts(self, locale_value, bot_roll, you_roll, amount, ret, new_bal, outcome):
+        view = NS["_dice_result_view"](
+            _FakeInteraction(locale_value), bot_roll, you_roll, amount, ret, new_bal, outcome
+        )
+        self.assertEqual(len(view.items), 2)
+        card = view.items[0]
+        self.assertIsInstance(card, _Container)
+        self.assertEqual(len(card.args), 4)
+        header, sep, rolls, result = card.args
+        self.assertIsInstance(header, _TextDisplay)
+        self.assertIsInstance(sep, _Separator)
+        self.assertIsInstance(rolls, _TextDisplay)
+        self.assertIsInstance(result, _TextDisplay)
+        trailing = view.items[1]
+        self.assertIsInstance(trailing, _TextDisplay)
+        self.assertEqual(trailing.args, ("",))
+        return card, header.args[0], rolls.args[0], result.args[0]
+
+    def test_dice_win_card_english_exact(self):
+        card, header, rolls, result = self._dice_result_parts(
+            "en-US", 2, 6, 100, 200, 600, "win"
+        )
+        self.assertEqual(card.kwargs.get("accent_colour"), 0x00CB6A)
+        self.assertEqual(header, "**<:dice_green:1580782349115986022> Eco｜Dice game**")
+        self.assertEqual(rolls, "Bot rolled: **`2`**\nYou rolled: **`6`**")
+        self.assertEqual(result, "**🎉 You won `$100`!**\n-# Balance: `$600`")
+
+    def test_dice_lose_card_english_exact(self):
+        card, header, rolls, result = self._dice_result_parts(
+            "en-US", 5, 1, 100, 0, 400, "lose"
+        )
+        self.assertEqual(card.kwargs.get("accent_colour"), 0xF44F4F)
+        self.assertEqual(header, "**<:dice_red:1580782351959593030> Eco｜Dice game**")
+        self.assertEqual(rolls, "Bot rolled: **`5`**\nYou rolled: **`1`**")
+        self.assertEqual(result, "**🥀 You lost `$100`!**\n-# Balance: `$400`")
+
+    def test_dice_draw_card_is_addition_same_language(self):
+        """Tie card (added: the pasted layout had none): blue header/accent
+        like the start card, both rolls, refund line + balance."""
+        card, header, rolls, result = self._dice_result_parts(
+            "en-US", 3, 3, 100, 100, 500, "draw"
+        )
+        self.assertEqual(card.kwargs.get("accent_colour"), 0x16249E)
+        self.assertEqual(header, "**<:dice_blue:1580782354413129798> Eco｜Dice game**")
+        self.assertEqual(rolls, "Bot rolled: **`3`**\nYou rolled: **`3`**")
+        self.assertEqual(result, "**🤝 Draw - bet refunded.**\n-# Balance: `$500`")
+
+    def test_dice_result_cards_chinese_exact(self):
+        card, header, rolls, result = self._dice_result_parts(
+            "zh-TW", 2, 6, 100, 200, 600, "win"
+        )
+        self.assertEqual(card.kwargs.get("accent_colour"), 0x00CB6A)
+        self.assertEqual(header, "**<:dice_green:1580782349115986022> 金融｜骰子遊戲**")
+        self.assertEqual(rolls, "機器人丟出：**`2`**\n你丟出：**`6`**")
+        self.assertEqual(result, "**🎉 你贏了 `$100`！**\n-# 餘額：`$600`")
+        card, header, rolls, result = self._dice_result_parts(
+            "zh-CN", 5, 1, 100, 0, 400, "lose"
+        )
+        self.assertEqual(card.kwargs.get("accent_colour"), 0xF44F4F)
+        self.assertEqual(header, "**<:dice_red:1580782351959593030> 金融｜骰子遊戲**")
+        self.assertEqual(rolls, "機器人丟出：**`5`**\n你丟出：**`1`**")
+        self.assertEqual(result, "**🥀 你輸掉 `$100`！**\n-# 餘額：`$400`")
+        _, _, _, result = self._dice_result_parts("zh-TW", 3, 3, 100, 100, 500, "draw")
+        self.assertEqual(result, "**🤝 和局 - 退回押注。**\n-# 餘額：`$500`")
+
+    def test_dice_click_win_settles_edits_result_claims_cooldown(self):
+        FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
+        ix = _FakeInteraction("en-US", user_id=111)
+        view = _make_dice_view("en-US", 100, 2)
+        self.assertNotIn(("g1", "111"), NS["econ_games_cooldowns"])  # not claimed at slash
+        with _fixed_player_roll(6):
+            asyncio.run(view.roll_button.callback(ix))
+        self.assertEqual(FAKE_ECO[("g1", "111")][0], 600)  # -100 + 200
+        self.assertTrue(view.resolved)
+        self.assertTrue(view.roll_button.disabled)
+        self.assertTrue(view.stopped)
+        self.assertIn(("g1", "111"), NS["econ_games_cooldowns"])  # claimed at click
+        self.assertEqual(len(ix.edits), 1)
+        card = ix.edits[0][1]["view"].items[0]
+        self.assertEqual(card.kwargs.get("accent_colour"), 0x00CB6A)
+        self.assertEqual(ix.sent, [])  # no ephemeral noise on success
+
+    def test_dice_click_lose_and_tie_settle(self):
+        FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
+        ix = _FakeInteraction("en-US", user_id=111)
+        view = _make_dice_view("en-US", 100, 5)
+        with _fixed_player_roll(1):
+            asyncio.run(view.roll_button.callback(ix))
+        self.assertEqual(FAKE_ECO[("g1", "111")][0], 400)
+        card = ix.edits[0][1]["view"].items[0]
+        self.assertEqual(card.kwargs.get("accent_colour"), 0xF44F4F)
+
+        FAKE_ECO[("g1", "112")] = (500, "", 0, 0, 0, 0)
+        ix2 = _FakeInteraction("en-US", user_id=112)
+        view2 = _make_dice_view("en-US", 100, 3, user_id=112)
+        with _fixed_player_roll(3):
+            asyncio.run(view2.roll_button.callback(ix2))
+        self.assertEqual(FAKE_ECO[("g1", "112")][0], 500)  # tie refunds
+        card = ix2.edits[0][1]["view"].items[0]
+        self.assertEqual(card.kwargs.get("accent_colour"), 0x16249E)
+
+    def test_dice_click_revalidates_bet_when_balance_dropped(self):
+        # Slash-time balance was 500 (cap 250); by click time it is 150 (cap 75).
+        FAKE_ECO[("g1", "111")] = (150, "", 0, 0, 0, 0)
+        ix = _FakeInteraction("en-US", user_id=111)
+        view = _make_dice_view("en-US", 100, 4)
+        with _fixed_player_roll(6):
+            asyncio.run(view.roll_button.callback(ix))
+        self.assertEqual(FAKE_ECO[("g1", "111")][0], 150)  # nothing deducted
+        self.assertFalse(view.resolved)
+        self.assertFalse(view.roll_button.disabled)
+        self.assertEqual(ix.edits, [])
+        self.assertEqual(len(ix.sent), 1)
+        self.assertEqual(ix.sent[0][0], "followup")
+        self.assertIn("half of your balance", ix.sent[0][1][0])
+        self.assertNotIn(("g1", "111"), NS["econ_games_cooldowns"])  # not consumed
+
+    def test_dice_click_too_poor_when_balance_below_twice_min(self):
+        FAKE_ECO[("g1", "111")] = (15, "", 0, 0, 0, 0)
+        ix = _FakeInteraction("en-US", user_id=111)
+        view = _make_dice_view("en-US", 100, 4)
+        with _fixed_player_roll(6):
+            asyncio.run(view.roll_button.callback(ix))
+        self.assertEqual(FAKE_ECO[("g1", "111")][0], 15)
+        self.assertFalse(view.resolved)
+        self.assertIn("at least $20", ix.sent[0][1][0])
+
+    def test_dice_second_click_after_resolve_rejected(self):
+        FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
+        ix = _FakeInteraction("en-US", user_id=111)
+        view = _make_dice_view("en-US", 100, 2)
+        with _fixed_player_roll(6):
+            asyncio.run(view.roll_button.callback(ix))
+        self.assertEqual(FAKE_ECO[("g1", "111")][0], 600)
+        ix2 = _FakeInteraction("en-US", user_id=111)
+        with _fixed_player_roll(6):
+            asyncio.run(view.roll_button.callback(ix2))
+        self.assertEqual(FAKE_ECO[("g1", "111")][0], 600)  # deducted once
+        self.assertEqual(len(ix2.sent), 1)
+        self.assertIn("already resolved", ix2.sent[0][1][0])
+
+    def test_dice_concurrent_double_click_deducts_once(self):
+        FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
+        view = _make_dice_view("en-US", 100, 2)
+        ix1 = _FakeInteraction("en-US", user_id=111)
+        ix2 = _FakeInteraction("en-US", user_id=111)
+
+        async def _two():
+            return await asyncio.gather(
+                view.roll_button.callback(ix1),
+                view.roll_button.callback(ix2),
+                return_exceptions=True,
+            )
+
+        with _fixed_player_roll(6):
+            asyncio.run(_two())
+        self.assertEqual(FAKE_ECO[("g1", "111")][0], 600)  # exactly one settle
+        edits = [ix for ix in (ix1, ix2) if ix.edits]
+        self.assertEqual(len(edits), 1)
+        already = [ix for ix in (ix1, ix2) if ix.sent and "already resolved" in ix.sent[0][1][0]]
+        self.assertEqual(len(already), 1)
+
+    def test_dice_non_owner_blocked(self):
+        ix = _FakeInteraction("en-US", user_id=111)
+        view = _make_dice_view("en-US", 100, 4)
+        other = _FakeInteraction("en-US", user_id=222)
+        self.assertFalse(asyncio.run(view.interaction_check(other)))
+        self.assertEqual(len(other.sent), 1)
+        self.assertEqual(other.sent[0][0], "response")
+        self.assertIn("Only the original asker", other.sent[0][1][0])
+        self.assertTrue(asyncio.run(view.interaction_check(ix)))
+
+    def test_dice_timeout_disables_button_and_deducts_nothing(self):
+        FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
+        view = _make_dice_view("en-US", 100, 4)
+        msg = _FakeMessage()
+        view.message = msg
+        asyncio.run(view.on_timeout())
+        self.assertTrue(view.roll_button.disabled)
+        self.assertEqual(len(msg.edits), 1)
+        self.assertIs(msg.edits[0][1]["view"], view)
+        self.assertEqual(FAKE_ECO[("g1", "111")][0], 500)
+        self.assertNotIn(("g1", "111"), NS["econ_games_cooldowns"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
