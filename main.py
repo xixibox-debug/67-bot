@@ -15625,13 +15625,13 @@ async def ecobalance(interaction: discord.Interaction, user: Optional[discord.Me
     name="slots",
     description=app_commands.locale_str(
         "Play the slot machine",
-        **{"zh-TW": "玩老虎機", "zh-CN": "玩老虎机"},
+        **{"zh-TW": "玩老虎機", "zh-CN": "玩老虎機"},
     ),
 )
 @app_commands.describe(
     amount=app_commands.locale_str(
         "Bet amount",
-        **{"zh-TW": "下注金額", "zh-CN": "下注金额"},
+        **{"zh-TW": "下注金額", "zh-CN": "下注金額"},
     ),
 )
 @app_commands.allowed_installs(guilds=True, users=False)
@@ -15688,13 +15688,13 @@ async def slots_error(interaction: discord.Interaction, error: app_commands.AppC
     name="rps",
     description=app_commands.locale_str(
         "Play rock paper scissors",
-        **{"zh-TW": "玩剪刀石頭布", "zh-CN": "玩剪刀石头布"},
+        **{"zh-TW": "玩剪刀石頭布", "zh-CN": "玩剪刀石頭布"},
     ),
 )
 @app_commands.describe(
     amount=app_commands.locale_str(
         "Bet amount",
-        **{"zh-TW": "下注金額", "zh-CN": "下注金额"},
+        **{"zh-TW": "下注金額", "zh-CN": "下注金額"},
     ),
 )
 @app_commands.allowed_installs(guilds=True, users=False)
@@ -15740,13 +15740,13 @@ async def rps_error(interaction: discord.Interaction, error: app_commands.AppCom
     name="dice",
     description=app_commands.locale_str(
         "Roll the dice against the bot",
-        **{"zh-TW": "跟機器人擲骰子比大小", "zh-CN": "跟机器人掷骰子比大小"},
+        **{"zh-TW": "跟機器人擲骰子比大小", "zh-CN": "跟機器人擲骰子比大小"},
     ),
 )
 @app_commands.describe(
     amount=app_commands.locale_str(
         "Bet amount",
-        **{"zh-TW": "下注金額", "zh-CN": "下注金额"},
+        **{"zh-TW": "下注金額", "zh-CN": "下注金額"},
     ),
 )
 @app_commands.allowed_installs(guilds=True, users=False)
