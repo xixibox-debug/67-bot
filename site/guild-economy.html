@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Economy &amp; Items · 67</title>
+  <meta name="theme-color" content="#f7b0b8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <link rel="icon" href="/67-logo.png" type="image/png" />
+  <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
+  <link rel="stylesheet" href="/shared-nav.css" />
+  <link rel="stylesheet" href="/tap-reset.css" />
+  <style>
+    :root{--nav:#f7b0b8;--bg0:#1a0508;--btn:#5b4dff;--btn-hover:#6e63ff;--text:#e8eaed;--muted:#9aa0a6;--card:#16181d;--line:#2a2d36}
+    *{box-sizing:border-box;margin:0;padding:0}
+    html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
+    h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:0}
+    .title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+    .sys-switch{position:relative;width:48px;height:28px;flex-shrink:0}
+    .sys-switch input{opacity:0;width:0;height:0;position:absolute}
+    .sys-switch .track{position:absolute;inset:0;background:#3a3d46;border-radius:999px;transition:background .25s ease;cursor:pointer}
+    .sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s ease}
+    .sys-switch input:checked + .track{background:#248046}
+    .sys-switch input:checked + .track::after{transform:translateX(20px)}
+    .material-symbols-outlined{font-family:"Material Symbols Outlined";font-size:20px;line-height:1}
+    .wrap{max-width:640px;margin:0 auto;padding:20px 16px 140px}
+    .sub{color:var(--muted);font-size:.9rem;margin-bottom:20px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px;transition:opacity .28s ease,filter .28s ease}
+    .field-label{font-size:.85rem;font-weight:600;color:#fff;margin-bottom:8px;display:block}
+    input,select{width:100%;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;margin-bottom:12px}
+    .hint{font-size:.78rem;color:var(--muted);line-height:1.4;margin-bottom:8px}
+    .game-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+    .game-row:first-of-type{border-top:none}
+    .game-name{font-weight:600;color:#fff}
+    .game-desc{font-size:.82rem;color:var(--muted);margin-top:2px;line-height:1.45}
+    .payout{font-size:.85rem;line-height:1.6;color:var(--text)}
+    .payout b{color:#fff}
+    .job-row{display:grid;grid-template-columns:minmax(0,2fr) 64px 64px 64px 30px;gap:6px;align-items:center;margin-bottom:8px}
+    .job-row input{margin-bottom:0;padding:8px 8px;font-size:.88rem}
+    .job-row input.job-name{font-size:.9rem}
+    .job-head{font-size:.75rem;color:var(--muted);margin-bottom:4px}
+    .job-remove{border:none;background:transparent;color:#ff8a96;font-size:1.15rem;line-height:1;cursor:pointer;padding:6px 2px}
+    .job-remove:disabled{opacity:.3;cursor:default}
+    .job-add{border:1px dashed var(--line);background:transparent;color:#fff;border-radius:10px;padding:9px 12px;font:inherit;font-size:.88rem;cursor:pointer;width:100%}
+    .job-add:disabled{opacity:.4;cursor:default}
+    .formula{font-size:.85rem;line-height:1.6;color:var(--text);background:#0e1014;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+    .formula b{color:#fff}
+    .formula code{color:#f7b0b8}
+    .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
+    #loadingBox[hidden],#mainContent[hidden]{display:none!important}
+    .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    .unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;background:#1e1f22;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
+    .unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
+    .unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+    .unsaved-reset{border:none;background:transparent;color:#00a8fc;font:inherit;cursor:pointer;padding:8px}
+    .toast{position:fixed;bottom:88px;left:50%;transform:translateX(-50%);background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;padding:10px 16px;border-radius:10px;font-size:.9rem;display:none;z-index:90;max-width:90%}
+    .toast.show{display:block}.toast.err{background:#2a1a1e;border-color:#5a3038;color:#ffb0b8}
+  </style>
+</head>
+<body class="is-logged-in">
+  <div id="nav-root"></div>
+  <div class="wrap">
+    <div class="title-row">
+      <h1>Economy &amp; Items</h1>
+    </div>
+    <p class="sub" id="guildLabel">Loading…</p>
+
+    <div id="loadingBox" class="card loading-box">
+      <div class="spinner"></div>
+      <span>Loading economy settings…</span>
+    </div>
+
+    <div id="mainContent" hidden>
+      <div class="card">
+        <div class="field-label">Games</div>
+        <p class="hint">Mini-games played with economy coins. Turn a game off to disable its command in this server. Bets are taken from the player's balance.</p>
+
+        <div class="game-row">
+          <div>
+            <div class="game-name">Slots</div>
+            <div class="game-desc">/slots — spin three reels.</div>
+          </div>
+          <label class="sys-switch" title="Enable slots">
+            <input type="checkbox" id="sw-slots" checked />
+            <span class="track"></span>
+          </label>
+        </div>
+
+        <div class="game-row">
+          <div>
+            <div class="game-name">Rock Paper Scissors</div>
+            <div class="game-desc">/rps — play rock, paper or scissors against the bot.</div>
+          </div>
+          <label class="sys-switch" title="Enable rock paper scissors">
+            <input type="checkbox" id="sw-rps" checked />
+            <span class="track"></span>
+          </label>
+        </div>
+
+        <div class="game-row">
+          <div>
+            <div class="game-name">Dice</div>
+            <div class="game-desc">/dice — roll a die against the bot, higher wins.</div>
+          </div>
+          <label class="sys-switch" title="Enable dice">
+            <input type="checkbox" id="sw-dice" checked />
+            <span class="track"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="field-label">Commands</div>
+        <p class="hint">Turn an /eco command off to disable it in this server. Turning a command off does not change anyone's balance.</p>
+
+        <div class="game-row">
+          <div>
+            <div class="game-name">/eco daily</div>
+            <div class="game-desc">Claim the daily reward.</div>
+          </div>
+          <label class="sys-switch" title="Enable /eco daily">
+            <input type="checkbox" id="sw-eco-daily" checked />
+            <span class="track"></span>
+          </label>
+        </div>
+
+        <div class="game-row">
+          <div>
+            <div class="game-name">/eco work</div>
+            <div class="game-desc">Go to work and earn coins.</div>
+          </div>
+          <label class="sys-switch" title="Enable /eco work">
+            <input type="checkbox" id="sw-eco-work" checked />
+            <span class="track"></span>
+          </label>
+        </div>
+
+        <div class="game-row">
+          <div>
+            <div class="game-name">/eco pay</div>
+            <div class="game-desc">Pay coins to another member.</div>
+          </div>
+          <label class="sys-switch" title="Enable /eco pay">
+            <input type="checkbox" id="sw-eco-pay" checked />
+            <span class="track"></span>
+          </label>
+        </div>
+
+        <div class="game-row">
+          <div>
+            <div class="game-name">/eco rob</div>
+            <div class="game-desc">Attempt to rob coins from another member.</div>
+          </div>
+          <label class="sys-switch" title="Enable /eco rob">
+            <input type="checkbox" id="sw-eco-rob" checked />
+            <span class="track"></span>
+          </label>
+        </div>
+
+        <div class="game-row">
+          <div>
+            <div class="game-name">/eco balance</div>
+            <div class="game-desc">Check your coin balance.</div>
+          </div>
+          <label class="sys-switch" title="Enable /eco balance">
+            <input type="checkbox" id="sw-eco-balance" checked />
+            <span class="track"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <label class="field-label" for="f-daily-amount">Daily reward</label>
+        <input type="number" id="f-daily-amount" min="0" step="1" inputmode="numeric" placeholder="100" />
+        <p class="hint">Fixed coins per /eco daily claim. 0 = no coins (the server coin is still granted).</p>
+      </div>
+
+      <div class="card">
+        <div class="field-label">Work jobs</div>
+        <p class="hint">The job list for /eco work. Each claim picks a job; success pays a random amount between pay min and pay max. At least 1 job, at most 10.</p>
+        <div class="job-row job-head" aria-hidden="true">
+          <span>Job name</span><span>Success %</span><span>Pay min</span><span>Pay max</span><span></span>
+        </div>
+        <div id="jobsList"></div>
+        <button type="button" class="job-add" id="btnAddJob">+ Add job</button>
+      </div>
+
+      <div class="card">
+        <div class="field-label">Rob</div>
+        <div class="formula">Steal = <b>min(max(<code>fixed</code>, victim balance × <code>percent</code>%), victim balance, <code>max cap</code>)</b>.<br />On failure the robber loses the <b>penalty</b> coins.</div>
+
+        <label class="field-label" for="f-rob-chance">Success chance (%)</label>
+        <input type="number" id="f-rob-chance" min="0" max="100" step="1" inputmode="numeric" placeholder="33" />
+        <p class="hint">Chance a robbery succeeds, 0–100.</p>
+
+        <label class="field-label" for="f-rob-percent">Steal percent (%)</label>
+        <input type="number" id="f-rob-percent" min="0" max="100" step="1" inputmode="numeric" placeholder="20" />
+        <p class="hint">Share of the victim's balance the robber tries to take, 0–100.</p>
+
+        <label class="field-label" for="f-rob-max">Steal max cap</label>
+        <input type="number" id="f-rob-max" min="0" step="1" inputmode="numeric" placeholder="500" />
+        <p class="hint">Most coins a successful robbery can take, even if the percent share is higher.</p>
+
+        <label class="field-label" for="f-rob-fixed">Steal fixed floor</label>
+        <input type="number" id="f-rob-fixed" min="0" step="1" inputmode="numeric" placeholder="50" />
+        <p class="hint">Minimum coins a successful robbery takes, even if the percent share is lower.</p>
+
+        <label class="field-label" for="f-rob-penalty">Fail penalty</label>
+        <input type="number" id="f-rob-penalty" min="0" step="1" inputmode="numeric" placeholder="100" />
+        <p class="hint">Coins the robber loses when a robbery fails.</p>
+      </div>
+
+      <div class="card">
+        <input type="number" id="f-min-bet" min="1" step="1" inputmode="numeric" placeholder="10" />
+        <p class="hint">Smallest bet a player can place, in coins.</p>
+
+        <label class="field-label" for="f-max-bet">Maximum bet</label>
+        <input type="number" id="f-max-bet" min="1" step="1" inputmode="numeric" placeholder="1000" />
+        <p class="hint">Largest bet a player can place, in coins. Must be at least the minimum bet.</p>
+
+        <label class="field-label" for="f-cooldown">Cooldown (seconds)</label>
+        <input type="number" id="f-cooldown" min="0" max="3600" step="1" inputmode="numeric" placeholder="5" />
+        <p class="hint">How long a player must wait between games. 0 = no cooldown, up to 3600.</p>
+      </div>
+
+      <div class="card">
+        <div class="field-label">Payouts</div>
+        <div class="payout">
+          <b>Slots:</b> three 67s pay <b>50x</b>, any other three-of-a-kind pays <b>10x</b>, two-of-a-kind pays <b>2x</b>, otherwise the bet is lost.<br />
+          <b>Rock Paper Scissors:</b> win pays <b>2x</b>, a draw refunds the bet.<br />
+          <b>Dice:</b> higher roll wins <b>2x</b>, a tie refunds the bet.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="unsaved-bar" id="unsavedBar">
+    <span>Careful – you have unsaved changes!</span>
+    <div>
+      <button type="button" class="unsaved-reset" id="btnReset">Reset</button>
+      <button type="button" class="unsaved-save" id="btnSave">Save Changes</button>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script src="/shared-nav.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const guildId = params.get("id") || "";
+    const guildName = params.get("name") || "Server";
+    const guildIcon = params.get("icon") || "";
+
+    const DEFAULTS = {
+      slots_enabled: true,
+      rps_enabled: true,
+      dice_enabled: true,
+      eco_daily_enabled: true,
+      eco_work_enabled: true,
+      eco_pay_enabled: true,
+      eco_rob_enabled: true,
+      eco_balance_enabled: true,
+      min_bet: 10,
+      max_bet: 1000,
+      cooldown_seconds: 5,
+      daily_amount: 100,
+      work_jobs: [
+        { name: "送外賣", success_prob: 90, pay_min: 50, pay_max: 500 },
+        { name: "寫程式", success_prob: 90, pay_min: 50, pay_max: 500 },
+        { name: "打掃", success_prob: 90, pay_min: 50, pay_max: 500 },
+        { name: "剪輯影片", success_prob: 90, pay_min: 50, pay_max: 500 },
+      ],
+      rob_success_chance: 33,
+      rob_steal_percent: 20,
+      rob_steal_max: 500,
+      rob_steal_fixed: 50,
+      rob_fail_penalty: 100,
+    };
+    let economyGames = JSON.parse(JSON.stringify(DEFAULTS));
+    let saved = null;
+
+    function toast(msg, isErr) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.toggle("err", !!isErr);
+      t.classList.add("show");
+      setTimeout(function () { t.classList.remove("show"); }, 2800);
+    }
+
+    function snap() {
+      return JSON.stringify(economyGames);
+    }
+
+    function isDirty() {
+      return saved != null && snap() !== saved;
+    }
+
+    function updateBar() {
+      document.getElementById("unsavedBar").classList.toggle("show", isDirty());
+    }
+
+    function renderJobs() {
+      const list = document.getElementById("jobsList");
+      list.innerHTML = "";
+      economyGames.work_jobs.forEach(function (job, i) {
+        const row = document.createElement("div");
+        row.className = "job-row";
+        row.innerHTML =
+          '<input type="text" class="job-name" maxlength="30" placeholder="Job name" value="" aria-label="Job name" />' +
+          '<input type="number" class="job-prob" min="0" max="100" step="1" inputmode="numeric" placeholder="90" aria-label="Success percent" />' +
+          '<input type="number" class="job-min" min="0" step="1" inputmode="numeric" placeholder="50" aria-label="Pay min" />' +
+          '<input type="number" class="job-max" min="0" step="1" inputmode="numeric" placeholder="500" aria-label="Pay max" />' +
+          '<button type="button" class="job-remove" title="Remove job" aria-label="Remove job">&times;</button>';
+        row.querySelector(".job-name").value = job.name;
+        row.querySelector(".job-prob").value = job.success_prob;
+        row.querySelector(".job-min").value = job.pay_min;
+        row.querySelector(".job-max").value = job.pay_max;
+        row.querySelector(".job-remove").disabled = economyGames.work_jobs.length <= 1;
+        row.querySelectorAll("input").forEach(function (el) {
+          el.addEventListener("input", function () {
+            readFormToState();
+            updateBar();
+          });
+        });
+        row.querySelector(".job-remove").addEventListener("click", function () {
+          readFormToState();
+          economyGames.work_jobs.splice(i, 1);
+          renderJobs();
+          updateBar();
+        });
+        list.appendChild(row);
+      });
+      document.getElementById("btnAddJob").disabled = economyGames.work_jobs.length >= 10;
+    }
+
+    function readJobsFromDOM() {
+      const rows = document.querySelectorAll("#jobsList .job-row");
+      const jobs = [];
+      rows.forEach(function (row) {
+        jobs.push({
+          name: row.querySelector(".job-name").value,
+          success_prob: parseInt(row.querySelector(".job-prob").value, 10),
+          pay_min: parseInt(row.querySelector(".job-min").value, 10),
+          pay_max: parseInt(row.querySelector(".job-max").value, 10),
+        });
+      });
+      economyGames.work_jobs = jobs;
+    }
+
+    function syncFormFromState() {
+      document.getElementById("sw-slots").checked = !!economyGames.slots_enabled;
+      document.getElementById("sw-rps").checked = !!economyGames.rps_enabled;
+      document.getElementById("sw-dice").checked = !!economyGames.dice_enabled;
+      document.getElementById("sw-eco-daily").checked = !!economyGames.eco_daily_enabled;
+      document.getElementById("sw-eco-work").checked = !!economyGames.eco_work_enabled;
+      document.getElementById("sw-eco-pay").checked = !!economyGames.eco_pay_enabled;
+      document.getElementById("sw-eco-rob").checked = !!economyGames.eco_rob_enabled;
+      document.getElementById("sw-eco-balance").checked = !!economyGames.eco_balance_enabled;
+      document.getElementById("f-min-bet").value = economyGames.min_bet;
+      document.getElementById("f-max-bet").value = economyGames.max_bet;
+      document.getElementById("f-cooldown").value = economyGames.cooldown_seconds;
+      document.getElementById("f-daily-amount").value = economyGames.daily_amount;
+      document.getElementById("f-rob-chance").value = economyGames.rob_success_chance;
+      document.getElementById("f-rob-percent").value = economyGames.rob_steal_percent;
+      document.getElementById("f-rob-max").value = economyGames.rob_steal_max;
+      document.getElementById("f-rob-fixed").value = economyGames.rob_steal_fixed;
+      document.getElementById("f-rob-penalty").value = economyGames.rob_fail_penalty;
+      renderJobs();
+      updateBar();
+    }
+
+    function readFormToState() {
+      economyGames.slots_enabled = document.getElementById("sw-slots").checked;
+      economyGames.rps_enabled = document.getElementById("sw-rps").checked;
+      economyGames.dice_enabled = document.getElementById("sw-dice").checked;
+      economyGames.eco_daily_enabled = document.getElementById("sw-eco-daily").checked;
+      economyGames.eco_work_enabled = document.getElementById("sw-eco-work").checked;
+      economyGames.eco_pay_enabled = document.getElementById("sw-eco-pay").checked;
+      economyGames.eco_rob_enabled = document.getElementById("sw-eco-rob").checked;
+      economyGames.eco_balance_enabled = document.getElementById("sw-eco-balance").checked;
+      const minBet = parseInt(document.getElementById("f-min-bet").value, 10);
+      const maxBet = parseInt(document.getElementById("f-max-bet").value, 10);
+      const cooldown = parseInt(document.getElementById("f-cooldown").value, 10);
+      if (Number.isInteger(minBet)) economyGames.min_bet = minBet;
+      if (Number.isInteger(maxBet)) economyGames.max_bet = maxBet;
+      if (Number.isInteger(cooldown)) economyGames.cooldown_seconds = cooldown;
+      const daily = parseInt(document.getElementById("f-daily-amount").value, 10);
+      if (Number.isInteger(daily)) economyGames.daily_amount = daily;
+      const robChance = parseInt(document.getElementById("f-rob-chance").value, 10);
+      const robPercent = parseInt(document.getElementById("f-rob-percent").value, 10);
+      const robMax = parseInt(document.getElementById("f-rob-max").value, 10);
+      const robFixed = parseInt(document.getElementById("f-rob-fixed").value, 10);
+      const robPenalty = parseInt(document.getElementById("f-rob-penalty").value, 10);
+      if (Number.isInteger(robChance)) economyGames.rob_success_chance = robChance;
+      if (Number.isInteger(robPercent)) economyGames.rob_steal_percent = robPercent;
+      if (Number.isInteger(robMax)) economyGames.rob_steal_max = robMax;
+      if (Number.isInteger(robFixed)) economyGames.rob_steal_fixed = robFixed;
+      if (Number.isInteger(robPenalty)) economyGames.rob_fail_penalty = robPenalty;
+      readJobsFromDOM();
+    }
+
+    function validateState() {
+      if (!Number.isInteger(economyGames.min_bet) || economyGames.min_bet < 1) {
+        return "Minimum bet must be at least 1";
+      }
+      if (!Number.isInteger(economyGames.max_bet) || economyGames.max_bet < economyGames.min_bet) {
+        return "Maximum bet must be at least the minimum bet";
+      }
+      if (
+        !Number.isInteger(economyGames.cooldown_seconds) ||
+        economyGames.cooldown_seconds < 0 ||
+        economyGames.cooldown_seconds > 3600
+      ) {
+        return "Cooldown must be between 0 and 3600 seconds";
+      }
+      if (!Number.isInteger(economyGames.daily_amount) || economyGames.daily_amount < 0) {
+        return "Daily reward must be 0 or more";
+      }
+      if (!Array.isArray(economyGames.work_jobs) || economyGames.work_jobs.length < 1) {
+        return "Work needs at least 1 job";
+      }
+      if (economyGames.work_jobs.length > 10) {
+        return "Work can have at most 10 jobs";
+      }
+      for (let i = 0; i < economyGames.work_jobs.length; i++) {
+        const job = economyGames.work_jobs[i];
+        const n = i + 1;
+        if (typeof job.name !== "string" || !job.name.trim()) {
+          return "Job " + n + " needs a name";
+        }
+        if (job.name.trim().length > 30) {
+          return "Job " + n + " name must be at most 30 characters";
+        }
+        if (!Number.isInteger(job.success_prob) || job.success_prob < 0 || job.success_prob > 100) {
+          return "Job " + n + " success chance must be between 0 and 100";
+        }
+        if (!Number.isInteger(job.pay_min) || job.pay_min < 0) {
+          return "Job " + n + " pay min must be 0 or more";
+        }
+        if (!Number.isInteger(job.pay_max) || job.pay_max < job.pay_min) {
+          return "Job " + n + " pay max must be at least pay min";
+        }
+      }
+      if (
+        !Number.isInteger(economyGames.rob_success_chance) ||
+        economyGames.rob_success_chance < 0 ||
+        economyGames.rob_success_chance > 100
+      ) {
+        return "Rob success chance must be between 0 and 100";
+      }
+      if (
+        !Number.isInteger(economyGames.rob_steal_percent) ||
+        economyGames.rob_steal_percent < 0 ||
+        economyGames.rob_steal_percent > 100
+      ) {
+        return "Rob steal percent must be between 0 and 100";
+      }
+      if (!Number.isInteger(economyGames.rob_steal_max) || economyGames.rob_steal_max < 0) {
+        return "Rob steal max cap must be 0 or more";
+      }
+      if (!Number.isInteger(economyGames.rob_steal_fixed) || economyGames.rob_steal_fixed < 0) {
+        return "Rob steal fixed floor must be 0 or more";
+      }
+      if (!Number.isInteger(economyGames.rob_fail_penalty) || economyGames.rob_fail_penalty < 0) {
+        return "Rob fail penalty must be 0 or more";
+      }
+      return null;
+    }
+
+    ["sw-slots", "sw-rps", "sw-dice", "sw-eco-daily", "sw-eco-work", "sw-eco-pay", "sw-eco-rob", "sw-eco-balance"].forEach(function (id) {
+      document.getElementById(id).addEventListener("change", function () {
+        readFormToState();
+        updateBar();
+      });
+    });
+    ["f-min-bet", "f-max-bet", "f-cooldown", "f-daily-amount", "f-rob-chance", "f-rob-percent", "f-rob-max", "f-rob-fixed", "f-rob-penalty"].forEach(function (id) {
+      document.getElementById(id).addEventListener("input", function () {
+        readFormToState();
+        updateBar();
+      });
+    });
+
+    document.getElementById("btnAddJob").addEventListener("click", function () {
+      readFormToState();
+      if (economyGames.work_jobs.length >= 10) return;
+      economyGames.work_jobs.push({ name: "", success_prob: 90, pay_min: 50, pay_max: 500 });
+      renderJobs();
+      updateBar();
+    });
+
+    document.getElementById("btnReset").onclick = function () {
+      if (!saved) return;
+      economyGames = JSON.parse(saved);
+      syncFormFromState();
+    };
+
+    document.getElementById("btnSave").onclick = async function () {
+      readFormToState();
+      const err = validateState();
+      if (err) {
+        toast(err, true);
+        return;
+      }
+      const btn = document.getElementById("btnSave");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/economy", {
+          method: "POST",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            guild_id: guildId,
+            economy_games: economyGames,
+          }),
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          toast(data.message || data.error || "Save failed", true);
+        } else {
+          economyGames = JSON.parse(
+            JSON.stringify(Object.assign({}, DEFAULTS, data.economy_games || {}))
+          );
+          saved = snap();
+          syncFormFromState();
+          toast("Saved");
+        }
+      } catch (e) {
+        toast("Network error", true);
+      }
+      btn.disabled = false;
+    };
+
+    (async function init() {
+      let me = {};
+      try {
+        if (window.Nav67 && Nav67.mount) {
+          me =
+            (await Nav67.mount({
+              mode: "guild",
+              guildId: guildId,
+              guildIcon: guildIcon,
+              guildName: guildName,
+              pageTitle: "Economy & Items",
+            })) || {};
+        }
+      } catch (e) {}
+      if (!me.loggedIn) {
+        location.href = "/api/me?go=login";
+        return;
+      }
+      if (!guildId) {
+        document.getElementById("guildLabel").textContent = "Missing server id";
+        document.getElementById("loadingBox").innerHTML =
+          "<span>Missing server id</span>";
+        return;
+      }
+      document.getElementById("guildLabel").textContent = guildName + " · loading";
+
+      try {
+        const res = await fetch("/api/economy?guild_id=" + encodeURIComponent(guildId), {
+          credentials: "include",
+          cache: "no-store",
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          document.getElementById("loadingBox").innerHTML =
+            "<span>Could not load economy settings (" +
+            (data.error || res.status) +
+            ")</span>";
+          return;
+        }
+        economyGames = JSON.parse(
+          JSON.stringify(Object.assign({}, DEFAULTS, data.economy_games || {}))
+        );
+        saved = snap();
+
+        document.getElementById("loadingBox").hidden = true;
+        document.getElementById("mainContent").hidden = false;
+        document.getElementById("guildLabel").textContent =
+          guildName + " · loaded" + (data.warning ? " · " + data.warning : "");
+        syncFormFromState();
+      } catch (e) {
+        document.getElementById("loadingBox").innerHTML =
+          "<span>Network error</span>";
+      }
+    })();
+  </script>
+</body>
+</html>

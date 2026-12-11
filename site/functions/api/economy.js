@@ -1,0 +1,540 @@
+import { getCookie, openSession } from "../_lib/session.js";
+import { userCanManageGuild } from "../_lib/guild-auth.js";
+import {
+  tursoConfigured,
+  tursoBatch,
+  tursoExecute,
+  touchSyncMeta,
+} from "../_lib/turso.js";
+
+async function requireSession(request, env) {
+  const raw = getCookie(request, "session");
+  const session = await openSession(env.SESSION_SECRET || "", raw);
+  if (!session || !session.id) return null;
+  return session;
+}
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+}
+
+/**
+ * Default /eco work jobs. Names are the agreed dashboard defaults; the bot
+ * side currently has no job list at all (single 90% success roll, pay
+ * randint(200, 2000)), so the bot agent must adopt these same four names
+ * (or report different ones and the coordinator reconciles). Per-job
+ * success_prob 90 / pay 50-500 per the expansion spec.
+ */
+export const DEFAULT_WORK_JOBS = [
+  { name: "送外賣", success_prob: 90, pay_min: 50, pay_max: 500 },
+  { name: "寫程式", success_prob: 90, pay_min: 50, pay_max: 500 },
+  { name: "打掃", success_prob: 90, pay_min: 50, pay_max: 500 },
+  { name: "剪輯影片", success_prob: 90, pay_min: 50, pay_max: 500 },
+];
+
+function freshWorkJobs() {
+  return DEFAULT_WORK_JOBS.map((j) => ({ ...j }));
+}
+
+export const ECONOMY_GAMES_DEFAULTS = {
+  slots_enabled: true,
+  rps_enabled: true,
+  dice_enabled: true,
+  eco_daily_enabled: true,
+  eco_work_enabled: true,
+  eco_pay_enabled: true,
+  eco_rob_enabled: true,
+  eco_balance_enabled: true,
+  min_bet: 10,
+  max_bet: 1000,
+  cooldown_seconds: 5,
+  // Verified against main.py ecodaily: balance=bal + 100 (not 500).
+  daily_amount: 100,
+  work_jobs: freshWorkJobs(),
+  // Rob defaults per the expansion spec. Note the current bot differs:
+  // success is random.random() < 1/3, steal is int(target_bal *
+  // random.uniform(0.1, 0.25)) (no fixed floor / cap), and the fail penalty
+  // is int(my_bal * rate) or randint(50, 200) — the bot agent adopts the
+  // fixed/cap/penalty formula below.
+  rob_success_chance: 33,
+  rob_steal_percent: 20,
+  rob_steal_max: 500,
+  rob_steal_fixed: 50,
+  rob_fail_penalty: 100,
+};
+
+/** Fresh deep copy of the defaults (work_jobs is an array — never shared). */
+function freshDefaults() {
+  return { ...ECONOMY_GAMES_DEFAULTS, work_jobs: freshWorkJobs() };
+}
+
+/**
+ * Turso direct — economy mini-games + /eco command settings, shared schema
+ * with the bot:
+ * - settings live in the economy_games table (guild_id PK). Game toggles
+ *   (slots/rps/dice), /eco command toggles (eco_daily/eco_work/eco_pay/
+ *   eco_rob/eco_balance), bet limits, cooldown, daily_amount, work_jobs
+ *   (JSON array stored as TEXT), and rob_* configs. Missing row/column =
+ *   defaults (everything enabled, 10/1000/5, daily 100, 4 default jobs,
+ *   rob 33/20/500/50/100).
+ * - sync_meta scope "economy_games" is touched on every dashboard save.
+ * Gate order (mandatory, IDOR fix): session (401) -> guild_id present (400)
+ * -> userCanManageGuild (403) BEFORE any Turso access.
+ */
+async function ensureEconomyGamesSchema(env) {
+  await tursoBatch(env, [
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS economy_games (" +
+        "guild_id TEXT PRIMARY KEY, " +
+        "slots_enabled INTEGER DEFAULT 1, " +
+        "rps_enabled INTEGER DEFAULT 1, " +
+        "dice_enabled INTEGER DEFAULT 1, " +
+        "eco_daily_enabled INTEGER DEFAULT 1, " +
+        "eco_work_enabled INTEGER DEFAULT 1, " +
+        "eco_pay_enabled INTEGER DEFAULT 1, " +
+        "eco_rob_enabled INTEGER DEFAULT 1, " +
+        "eco_balance_enabled INTEGER DEFAULT 1, " +
+        "min_bet INTEGER DEFAULT 10, " +
+        "max_bet INTEGER DEFAULT 1000, " +
+        "cooldown_seconds INTEGER DEFAULT 5, " +
+        "daily_amount INTEGER DEFAULT 100, " +
+        "work_jobs TEXT, " +
+        "rob_success_chance INTEGER DEFAULT 33, " +
+        "rob_steal_percent INTEGER DEFAULT 20, " +
+        "rob_steal_max INTEGER DEFAULT 500, " +
+        "rob_steal_fixed INTEGER DEFAULT 50, " +
+        "rob_fail_penalty INTEGER DEFAULT 100)",
+    },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS sync_meta (" +
+        "scope TEXT NOT NULL, " +
+        "guild_id TEXT NOT NULL, " +
+        "updated_at INTEGER NOT NULL, " +
+        "source TEXT, " +
+        "PRIMARY KEY (scope, guild_id))",
+    },
+  ]);
+  for (const col of [
+    "ALTER TABLE economy_games ADD COLUMN slots_enabled INTEGER DEFAULT 1",
+    "ALTER TABLE economy_games ADD COLUMN rps_enabled INTEGER DEFAULT 1",
+    "ALTER TABLE economy_games ADD COLUMN dice_enabled INTEGER DEFAULT 1",
+    "ALTER TABLE economy_games ADD COLUMN eco_daily_enabled INTEGER DEFAULT 1",
+    "ALTER TABLE economy_games ADD COLUMN eco_work_enabled INTEGER DEFAULT 1",
+    "ALTER TABLE economy_games ADD COLUMN eco_pay_enabled INTEGER DEFAULT 1",
+    "ALTER TABLE economy_games ADD COLUMN eco_rob_enabled INTEGER DEFAULT 1",
+    "ALTER TABLE economy_games ADD COLUMN eco_balance_enabled INTEGER DEFAULT 1",
+    "ALTER TABLE economy_games ADD COLUMN min_bet INTEGER DEFAULT 10",
+    "ALTER TABLE economy_games ADD COLUMN max_bet INTEGER DEFAULT 1000",
+    "ALTER TABLE economy_games ADD COLUMN cooldown_seconds INTEGER DEFAULT 5",
+    "ALTER TABLE economy_games ADD COLUMN daily_amount INTEGER DEFAULT 100",
+    "ALTER TABLE economy_games ADD COLUMN work_jobs TEXT",
+    "ALTER TABLE economy_games ADD COLUMN rob_success_chance INTEGER DEFAULT 33",
+    "ALTER TABLE economy_games ADD COLUMN rob_steal_percent INTEGER DEFAULT 20",
+    "ALTER TABLE economy_games ADD COLUMN rob_steal_max INTEGER DEFAULT 500",
+    "ALTER TABLE economy_games ADD COLUMN rob_steal_fixed INTEGER DEFAULT 50",
+    "ALTER TABLE economy_games ADD COLUMN rob_fail_penalty INTEGER DEFAULT 100",
+  ]) {
+    try {
+      await tursoExecute(env, col);
+    } catch (_) {}
+  }
+}
+
+function coerceBool(value) {
+  if (value === true || value === 1 || value === "1" || value === "true") return true;
+  if (value === false || value === 0 || value === "0" || value === "false") return false;
+  return null;
+}
+
+function coerceInt(value) {
+  if (typeof value === "number") {
+    return Number.isInteger(value) ? value : null;
+  }
+  if (typeof value === "string" && /^-?\d+$/.test(value.trim())) {
+    const n = parseInt(value.trim(), 10);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+/**
+ * Strict work_jobs validation. Returns { ok: true, value: jobs } with
+ * trimmed names and coerced ints, or { ok: false, message }.
+ * Rules: array of 1..10 jobs; each job is an object with name a non-empty
+ * string <= 30 chars, success_prob integer 0..100, pay_min / pay_max
+ * integers >= 0, pay_max >= pay_min.
+ */
+function validateWorkJobs(value) {
+  if (!Array.isArray(value)) {
+    return { ok: false, message: "work_jobs must be an array" };
+  }
+  if (value.length < 1) {
+    return { ok: false, message: "work_jobs must have at least 1 job" };
+  }
+  if (value.length > 10) {
+    return { ok: false, message: "work_jobs must have at most 10 jobs" };
+  }
+  const jobs = [];
+  for (let i = 0; i < value.length; i++) {
+    const j = value[i];
+    if (!j || typeof j !== "object" || Array.isArray(j)) {
+      return { ok: false, message: "work_jobs[" + i + "] must be an object" };
+    }
+    const name = typeof j.name === "string" ? j.name.trim() : "";
+    if (!name) {
+      return { ok: false, message: "work_jobs[" + i + "].name must be a non-empty string" };
+    }
+    if (name.length > 30) {
+      return { ok: false, message: "work_jobs[" + i + "].name must be at most 30 characters" };
+    }
+    const sp = coerceInt(j.success_prob);
+    if (sp === null || sp < 0 || sp > 100) {
+      return {
+        ok: false,
+        message: "work_jobs[" + i + "].success_prob must be an integer between 0 and 100",
+      };
+    }
+    const pmin = coerceInt(j.pay_min);
+    if (pmin === null || pmin < 0) {
+      return { ok: false, message: "work_jobs[" + i + "].pay_min must be an integer at least 0" };
+    }
+    const pmax = coerceInt(j.pay_max);
+    if (pmax === null || pmax < 0) {
+      return { ok: false, message: "work_jobs[" + i + "].pay_max must be an integer at least 0" };
+    }
+    if (pmax < pmin) {
+      return { ok: false, message: "work_jobs[" + i + "].pay_max must be at least pay_min" };
+    }
+    jobs.push({ name, success_prob: sp, pay_min: pmin, pay_max: pmax });
+  }
+  return { ok: true, value: jobs };
+}
+
+/** Lenient work_jobs parse for GET: stored JSON string or array; invalid -> null (defaults). */
+function parseWorkJobsLenient(value) {
+  let arr = value;
+  if (typeof value === "string") {
+    try {
+      arr = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  const checked = validateWorkJobs(arr);
+  return checked.ok ? checked.value : null;
+}
+
+/** Lenient merge for GET: stored row over defaults, bad stored values fall back. */
+function normalize(raw) {
+  const o = raw && typeof raw === "object" ? raw : {};
+  const d = ECONOMY_GAMES_DEFAULTS;
+  const boolKeys = [
+    "slots_enabled", "rps_enabled", "dice_enabled",
+    "eco_daily_enabled", "eco_work_enabled", "eco_pay_enabled",
+    "eco_rob_enabled", "eco_balance_enabled",
+  ];
+  const out = {};
+  for (const key of boolKeys) {
+    const b = coerceBool(o[key]);
+    out[key] = b === null ? d[key] : b;
+  }
+  const minBet = coerceInt(o.min_bet);
+  const maxBet = coerceInt(o.max_bet);
+  const cooldown = coerceInt(o.cooldown_seconds);
+  const dailyAmount = coerceInt(o.daily_amount);
+  const robChance = coerceInt(o.rob_success_chance);
+  const robPercent = coerceInt(o.rob_steal_percent);
+  const robMax = coerceInt(o.rob_steal_max);
+  const robFixed = coerceInt(o.rob_steal_fixed);
+  const robPenalty = coerceInt(o.rob_fail_penalty);
+  out.min_bet = minBet === null || minBet < 1 ? d.min_bet : minBet;
+  out.max_bet = maxBet === null || maxBet < 1 ? d.max_bet : maxBet;
+  out.cooldown_seconds =
+    cooldown === null || cooldown < 0 || cooldown > 3600 ? d.cooldown_seconds : cooldown;
+  out.daily_amount = dailyAmount === null || dailyAmount < 0 ? d.daily_amount : dailyAmount;
+  out.work_jobs = parseWorkJobsLenient(o.work_jobs) || freshWorkJobs();
+  out.rob_success_chance =
+    robChance === null || robChance < 0 || robChance > 100
+      ? d.rob_success_chance
+      : robChance;
+  out.rob_steal_percent =
+    robPercent === null || robPercent < 0 || robPercent > 100
+      ? d.rob_steal_percent
+      : robPercent;
+  out.rob_steal_max = robMax === null || robMax < 0 ? d.rob_steal_max : robMax;
+  out.rob_steal_fixed = robFixed === null || robFixed < 0 ? d.rob_steal_fixed : robFixed;
+  out.rob_fail_penalty =
+    robPenalty === null || robPenalty < 0 ? d.rob_fail_penalty : robPenalty;
+  if (out.max_bet < out.min_bet) out.max_bet = out.min_bet;
+  return out;
+}
+
+/**
+ * Strict validation for POST. Only fields present in `incoming` are checked;
+ * absent fields keep their previous value. Returns { ok, value } on success
+ * or { ok: false, error, message } — caller returns 400 and writes nothing.
+ * Rules: booleans coerced (true/false, 1/0, "1"/"0", "true"/"false");
+ * min_bet integer >= 1; max_bet integer >= min_bet (checked against the
+ * merged value after the previous row is loaded); cooldown_seconds integer
+ * 0..3600; daily_amount integer >= 0; work_jobs array of 1..10 jobs
+ * (name non-empty string <= 30 chars, success_prob 0..100, pay_min/pay_max
+ * integers >= 0, pay_max >= pay_min); rob_success_chance / rob_steal_percent
+ * integers 0..100; rob_steal_max / rob_steal_fixed / rob_fail_penalty
+ * integers >= 0. Non-integers (e.g. 10.5, "abc") are rejected.
+ */
+function validatePresent(incoming) {
+  const o = incoming && typeof incoming === "object" ? incoming : {};
+  const value = {};
+  for (const key of [
+    "slots_enabled", "rps_enabled", "dice_enabled",
+    "eco_daily_enabled", "eco_work_enabled", "eco_pay_enabled",
+    "eco_rob_enabled", "eco_balance_enabled",
+  ]) {
+    if (o[key] !== undefined) {
+      const b = coerceBool(o[key]);
+      if (b === null) {
+        return { ok: false, error: "invalid_economy_games", message: key + " must be a boolean" };
+      }
+      value[key] = b;
+    }
+  }
+  for (const key of ["min_bet", "max_bet", "cooldown_seconds"]) {
+    if (o[key] !== undefined) {
+      const n = coerceInt(o[key]);
+      if (n === null) {
+        return { ok: false, error: "invalid_economy_games", message: key + " must be an integer" };
+      }
+      value[key] = n;
+    }
+  }
+  if (value.min_bet !== undefined && value.min_bet < 1) {
+    return { ok: false, error: "invalid_economy_games", message: "min_bet must be at least 1" };
+  }
+  if (value.max_bet !== undefined && value.max_bet < 1) {
+    return { ok: false, error: "invalid_economy_games", message: "max_bet must be at least 1" };
+  }
+  if (value.min_bet !== undefined && value.max_bet !== undefined && value.max_bet < value.min_bet) {
+    return { ok: false, error: "invalid_economy_games", message: "max_bet must be at least min_bet" };
+  }
+  if (
+    value.cooldown_seconds !== undefined &&
+    (value.cooldown_seconds < 0 || value.cooldown_seconds > 3600)
+  ) {
+    return {
+      ok: false,
+      error: "invalid_economy_games",
+      message: "cooldown_seconds must be between 0 and 3600",
+    };
+  }
+  if (o.daily_amount !== undefined) {
+    const n = coerceInt(o.daily_amount);
+    if (n === null) {
+      return { ok: false, error: "invalid_economy_games", message: "daily_amount must be an integer" };
+    }
+    if (n < 0) {
+      return { ok: false, error: "invalid_economy_games", message: "daily_amount must be at least 0" };
+    }
+    value.daily_amount = n;
+  }
+  if (o.work_jobs !== undefined) {
+    const checked = validateWorkJobs(o.work_jobs);
+    if (!checked.ok) {
+      return { ok: false, error: "invalid_economy_games", message: checked.message };
+    }
+    value.work_jobs = checked.value;
+  }
+  for (const key of ["rob_success_chance", "rob_steal_percent"]) {
+    if (o[key] !== undefined) {
+      const n = coerceInt(o[key]);
+      if (n === null) {
+        return { ok: false, error: "invalid_economy_games", message: key + " must be an integer" };
+      }
+      if (n < 0 || n > 100) {
+        return {
+          ok: false,
+          error: "invalid_economy_games",
+          message: key + " must be between 0 and 100",
+        };
+      }
+      value[key] = n;
+    }
+  }
+  for (const key of ["rob_steal_max", "rob_steal_fixed", "rob_fail_penalty"]) {
+    if (o[key] !== undefined) {
+      const n = coerceInt(o[key]);
+      if (n === null) {
+        return { ok: false, error: "invalid_economy_games", message: key + " must be an integer" };
+      }
+      if (n < 0) {
+        return { ok: false, error: "invalid_economy_games", message: key + " must be at least 0" };
+      }
+      value[key] = n;
+    }
+  }
+  return { ok: true, value };
+}
+
+const ECONOMY_GAMES_COLUMNS = [
+  "slots_enabled", "rps_enabled", "dice_enabled",
+  "eco_daily_enabled", "eco_work_enabled", "eco_pay_enabled",
+  "eco_rob_enabled", "eco_balance_enabled",
+  "min_bet", "max_bet", "cooldown_seconds",
+  "daily_amount", "work_jobs",
+  "rob_success_chance", "rob_steal_percent", "rob_steal_max",
+  "rob_steal_fixed", "rob_fail_penalty",
+];
+
+async function loadEconomyGamesRow(env, guildId) {
+  const r = await tursoExecute(
+    env,
+    "SELECT " + ECONOMY_GAMES_COLUMNS.join(", ") + " FROM economy_games WHERE guild_id = ?",
+    [String(guildId)]
+  );
+  const row = r.rows && r.rows[0];
+  if (!row) return freshDefaults();
+  const cols = r.columns || [];
+  const get = (name, idx) =>
+    Array.isArray(row) ? (cols.indexOf(name) >= 0 ? row[cols.indexOf(name)] : row[idx]) : row[name];
+  const raw = {};
+  ECONOMY_GAMES_COLUMNS.forEach((name, idx) => {
+    raw[name] = get(name, idx);
+  });
+  return normalize(raw);
+}
+
+export async function onRequestGet(context) {
+  const { request, env } = context;
+  const session = await requireSession(request, env);
+  if (!session) return json({ error: "unauthorized" }, 401);
+
+  const url = new URL(request.url);
+  const guildId = (url.searchParams.get("guild_id") || "").trim();
+  if (!guildId) return json({ error: "missing_guild_id" }, 400);
+
+  if (!(await userCanManageGuild(session.access_token, guildId))) {
+    return json({ error: "forbidden" }, 403);
+  }
+
+  if (!tursoConfigured(env)) {
+    return json({
+      ok: true,
+      guild_id: guildId,
+      economy_games: freshDefaults(),
+      warning: "no_turso",
+      source: "empty",
+    });
+  }
+
+  try {
+    await ensureEconomyGamesSchema(env);
+    const row = await loadEconomyGamesRow(env, guildId);
+    return json({
+      ok: true,
+      guild_id: guildId,
+      economy_games: row,
+      source: "turso",
+    });
+  } catch (e) {
+    return json({ error: "turso_read_failed", message: String(e) }, 500);
+  }
+}
+
+export async function onRequestPost(context) {
+  const { request, env } = context;
+  const session = await requireSession(request, env);
+  if (!session) return json({ error: "unauthorized" }, 401);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "bad_json" }, 400);
+  }
+
+  const guildId = String(body.guild_id || "").trim();
+  if (!guildId) return json({ error: "missing_guild_id" }, 400);
+
+  if (!(await userCanManageGuild(session.access_token, guildId))) {
+    return json({ error: "forbidden" }, 403);
+  }
+
+  if (!tursoConfigured(env)) {
+    return json(
+      { error: "no_turso", message: "TURSO_DATABASE_URL / TURSO_AUTH_TOKEN missing" },
+      500
+    );
+  }
+
+  // Validate every supplied field before any Turso access: invalid input
+  // returns 400 and writes nothing.
+  const incoming =
+    body.economy_games && typeof body.economy_games === "object" ? body.economy_games : body;
+  const checked = validatePresent(incoming);
+  if (!checked.ok) {
+    return json({ error: checked.error, message: checked.message }, 400);
+  }
+
+  try {
+    await ensureEconomyGamesSchema(env);
+    const prev = await loadEconomyGamesRow(env, guildId);
+    // Cross-field check against the merged value (covers max_bet supplied
+    // alone against a stored min_bet, and vice versa). Checked BEFORE
+    // normalize(), which leniently clamps max_bet up to min_bet for reads.
+    const merged = { ...prev, ...checked.value };
+    if (merged.max_bet < merged.min_bet) {
+      return json(
+        { error: "invalid_economy_games", message: "max_bet must be at least min_bet" },
+        400
+      );
+    }
+    const next = normalize(merged);
+
+    const gid = String(guildId);
+    await tursoBatch(env, [
+      {
+        sql:
+          "INSERT INTO economy_games (guild_id, " + ECONOMY_GAMES_COLUMNS.join(", ") + ") " +
+          "VALUES (" + ECONOMY_GAMES_COLUMNS.map(() => "?").join(", ") + ", ?) " +
+          "ON CONFLICT(guild_id) DO UPDATE SET " +
+          ECONOMY_GAMES_COLUMNS.map((c) => c + " = excluded." + c).join(", "),
+        args: [
+          gid,
+          next.slots_enabled ? 1 : 0,
+          next.rps_enabled ? 1 : 0,
+          next.dice_enabled ? 1 : 0,
+          next.eco_daily_enabled ? 1 : 0,
+          next.eco_work_enabled ? 1 : 0,
+          next.eco_pay_enabled ? 1 : 0,
+          next.eco_rob_enabled ? 1 : 0,
+          next.eco_balance_enabled ? 1 : 0,
+          next.min_bet,
+          next.max_bet,
+          next.cooldown_seconds,
+          next.daily_amount,
+          JSON.stringify(next.work_jobs),
+          next.rob_success_chance,
+          next.rob_steal_percent,
+          next.rob_steal_max,
+          next.rob_steal_fixed,
+          next.rob_fail_penalty,
+        ],
+      },
+    ]);
+    await touchSyncMeta(env, "economy_games", gid, "dashboard");
+
+    return json({
+      ok: true,
+      guild_id: guildId,
+      economy_games: next,
+      source: "turso",
+      updated_by: String(session.id),
+    });
+  } catch (e) {
+    return json({ error: "turso_write_failed", message: String(e) }, 500);
+  }
+}
