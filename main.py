@@ -14286,6 +14286,35 @@ ECO_TEXT = {
         "zh-TW": "-# 🎰 賠率：6️⃣7️⃣6️⃣7️⃣6️⃣7️⃣ 50x · 三條 10x · 兩條 2x",
         "zh-CN": "-# 🎰 賠率：6️⃣7️⃣6️⃣7️⃣6️⃣7️⃣ 50x · 三條 10x · 兩條 2x",
     },
+    # 🎰 /eco games slots 拉桿流程 V2 卡片（使用者指定格式，勿改文字 / emoji / 顏色）：
+    # 起始卡（藍 0x16249E）：EN 賠率行在 Section 內，ZH 賠率行在 Section 後的獨立
+    # TextDisplay（使用者指定結構差異，見 SlotsLeverView）；轉動卡（藍 0x16249E）：
+    # 三顆動態 slot emoji＋等待文字，拉桿按鈕停用。
+    "games_slots_header_blue": {
+        "en-US": "**<:slot_blue:1580851497388736573> Eco｜Slot game**",
+        "zh-TW": "**<:slot_blue:1580851497388736573> 金融｜拉霸機遊戲**",
+        "zh-CN": "**<:slot_blue:1580851497388736573> 金融｜拉霸機遊戲**",
+    },
+    "games_slots_preview": {
+        "en-US": "# 💰｜7️⃣｜🍒",
+        "zh-TW": "# 💰｜7️⃣｜🍒",
+        "zh-CN": "# 💰｜7️⃣｜🍒",
+    },
+    "games_slots_payouts_v2": {
+        "en-US": "-# 7️⃣7️⃣7️⃣: 50× • 3 of a kind: 10× • 2 of a kind: 2× \n**Press <:hands:1580850138316935250> to start**",
+        "zh-TW": "-# 7️⃣7️⃣7️⃣：50倍 • 3連：10倍 • 雙連：2倍\n**按下 <:hands:1580850138316935250> 以開始**",
+        "zh-CN": "-# 7️⃣7️⃣7️⃣：50倍 • 3連：10倍 • 雙連：2倍\n**按下 <:hands:1580850138316935250> 以開始**",
+    },
+    "games_slots_spinning": {
+        "en-US": "# <a:slot_1:1580847809123455037>｜<a:slot_2:1580848370145165322>｜<a:slot_3:1580849153385177098>",
+        "zh-TW": "# <a:slot_1:1580847809123455037>｜<a:slot_2:1580848370145165322>｜<a:slot_3:1580849153385177098>",
+        "zh-CN": "# <a:slot_1:1580847809123455037>｜<a:slot_2:1580848370145165322>｜<a:slot_3:1580849153385177098>",
+    },
+    "games_slots_waiting": {
+        "en-US": "**Wait for the results...**",
+        "zh-TW": "**等待結果...**",
+        "zh-CN": "**等待結果...**",
+    },
     "games_rps_title": {"en-US": "Rock Paper Scissors", "zh-TW": "剪刀石頭布", "zh-CN": "剪刀石頭布"},
     "games_rps_choose": {
         "en-US": "Bet **${amount}** — choose your move!",
@@ -15224,19 +15253,13 @@ class EconGamesPlayAgainButton(ui.Button):
             view.stop()
             return
         if game == "slots":
-            symbols = slots_spin()
-            mult = slots_multiplier(symbols)
-            ret = amount * mult
-            draw_text = " ｜ ".join(symbols)
-            outcome = "win" if mult >= 2 else "lose"
-        new_bal, serr = await _games_settle(gid, uid, amount, ret, settings["cooldown_seconds"],
-                                            min_bet=settings["min_bet"])
-        if serr is not None:
-            return await _games_send_settle_error(interaction, serr, settings)
-        await interaction.edit_original_response(
-            view=_games_immediate_result_view(interaction, game, amount, ret, new_bal, draw_text, outcome)
-        )
-        view.stop()
+            # 再玩一次 = 全新一局走拉桿流程：顯示起始卡；
+            # 不扣款、不 claim 冷卻（都在拉桿按鈕 callback 的鎖內做）。
+            new_view = SlotsLeverView(interaction, amount)
+            msg = await interaction.edit_original_response(view=new_view)
+            new_view.message = msg
+            view.stop()
+            return
 
 
 class EconGamesPlayAgainView(ui.LayoutView):
@@ -15533,6 +15556,152 @@ class DiceRollView(ui.LayoutView):
             await msg.edit(view=self)
         except Exception as e:
             logger.warning(f"[econ-games] dice timeout disable failed: {e}")
+
+
+# ---------- /eco games slots 拉桿流程（使用者指定 V2 版面，勿改文字 / emoji / 顏色） ----------
+# 起始卡（1 個 LayoutView，2 個元件）：Container（藍 0x16249E）內含標題 TextDisplay、
+# Separator、Section（預覽三軸＋拉桿按鈕；EN 賠率行在 Section 內、ZH 賠率行在
+# Section 後的獨立 TextDisplay）＋尾端空 TextDisplay("")。
+# 轉動卡：同結構（標題 / Separator / Section（三顆動態 slot emoji＋等待文字，
+# 拉桿按鈕停用））＋尾端空 TextDisplay("")。
+# 結果卡：使用者稍後另給；目前暫用現有 _games_immediate_result_view（eco_card
+# 標準格式＋Play again），見下方 SlotsLeverButton 註解。
+SLOT_BLUE_EMOJI = "<:slot_blue:1580851497388736573>"
+SLOT_HANDS_EMOJI = "<:1000012219:1580850138316935250>"
+SLOT_START_ACCENT = 0x16249E
+SLOT_SPIN_DELAY = 2.0  # 拉桿後轉動卡停留秒數（轉完才顯示結果卡）
+
+
+def _slots_spinning_view(interaction: discord.Interaction) -> ui.LayoutView:
+    """slots 轉動卡（使用者指定格式）＋尾端空 TextDisplay。拉桿按鈕停用（僅顯示）。"""
+    btn = SlotsLeverButton()
+    btn.disabled = True
+    card = ui.Container(
+        ui.TextDisplay(L(interaction, "games_slots_header_blue")),
+        ui.Separator(),
+        ui.Section(
+            ui.TextDisplay(L(interaction, "games_slots_spinning")),
+            ui.TextDisplay(L(interaction, "games_slots_waiting")),
+            accessory=btn,
+        ),
+        accent_colour=SLOT_START_ACCENT,
+    )
+    view = ui.LayoutView(timeout=None)
+    view.add_item(card)
+    view.add_item(ui.TextDisplay(""))
+    return view
+
+
+class SlotsLeverButton(ui.Button):
+    """拉霸機拉桿按鈕：one-shot。鎖內依序：重驗下注（下限＋餘額一半上限）→ claim 冷卻 →
+    扣款、先抽好三軸並結算（secrets，結果先算好、轉完才顯示；轉動中途當機也不會
+    漏派彩），之後才把原訊息編輯為轉動卡；轉完（SLOT_SPIN_DELAY）再編輯為結果卡。
+    結果卡目前暫用 _games_immediate_result_view（使用者稍後另給結果卡）。
+    檢查失敗只公開送錯誤卡，按鈕保持可用（不 disable、不標 resolved）。"""
+
+    def __init__(self):
+        super().__init__(style=discord.ButtonStyle.secondary, label="",
+                         emoji=SLOT_HANDS_EMOJI, custom_id=None)
+
+    async def callback(self, interaction: discord.Interaction):
+        view = self.view
+        await interaction.response.defer()
+        if view.resolved:
+            return await interaction.followup.send(
+                L(interaction, "games_already_resolved"),
+                ephemeral=True, allowed_mentions=SAFE_MENTIONS,
+            )
+        gid = str(interaction.guild_id)
+        uid = str(interaction.user.id)
+        async with _get_econ_games_lock(gid, uid):
+            if view.resolved:
+                return await interaction.followup.send(
+                    L(interaction, "games_already_resolved"),
+                    ephemeral=True, allowed_mentions=SAFE_MENTIONS,
+                )
+            settings = econ_games_settings(gid)
+            if not econ_command_enabled(settings, "slots"):
+                return await _games_send_disabled(interaction)
+            bal, ld, lw, lp, lr, sc = eco_get_row(gid, uid)
+            err = validate_bet(view.amount, settings["min_bet"], bal)
+            if err is not None:
+                return await _games_send_bet_error(interaction, err, settings, bal)
+            rem = games_cooldown_claim(gid, uid, settings["cooldown_seconds"])
+            if rem:
+                return await interaction.followup.send(
+                    L(interaction, "games_cooldown", remaining=rem),
+                    ephemeral=True, allowed_mentions=SAFE_MENTIONS,
+                )
+            # 通過檢查才 one-shot：標記＋停用按鈕，之後才扣款結算（冷卻已在此處 claim）。
+            view.resolved = True
+            self.disabled = True
+            symbols = slots_spin()
+            mult = slots_multiplier(symbols)
+            ret = view.amount * mult
+            new_bal = max(0, bal - view.amount + ret)
+            eco_save_row(gid, uid, balance=new_bal, last_daily=ld, last_work=lw,
+                         last_pay=lp, last_rob=lr, server_coins=sc)
+        # 鎖外：先顯示轉動卡，等 SLOT_SPIN_DELAY 後再顯示結果卡（暫用現有結果卡）。
+        await interaction.edit_original_response(view=_slots_spinning_view(interaction))
+        await asyncio.sleep(SLOT_SPIN_DELAY)
+        result_view = _games_immediate_result_view(
+            interaction, "slots", view.amount, ret, new_bal,
+            " ｜ ".join(symbols), "win" if mult >= 2 else "lose",
+        )
+        await interaction.edit_original_response(view=result_view)
+        view.stop()
+
+
+class SlotsLeverView(ui.LayoutView):
+    """ /eco games slots 起始卡：靜態預覽三軸＋拉桿按鈕；只有原玩家能按；
+    300s 無人拉 → 按鈕停用、不扣款（bet 在拉桿 callback 才扣）。
+    EN 賠率行在 Section 內、ZH 賠率行在 Section 後（使用者指定結構，勿改）。"""
+
+    def __init__(self, interaction: discord.Interaction, amount: int):
+        super().__init__(timeout=300)
+        self.owner_id = int(interaction.user.id)
+        self.amount = int(amount)
+        self.resolved = False
+        self.message = None  # slash handler 送出後填入，供 on_timeout 停用按鈕用
+        self.lever_button = SlotsLeverButton()
+        header = ui.TextDisplay(L(interaction, "games_slots_header_blue"))
+        preview = ui.TextDisplay(L(interaction, "games_slots_preview"))
+        payouts = ui.TextDisplay(L(interaction, "games_slots_payouts_v2"))
+        if _is_zh_locale(interaction):
+            section = ui.Section(preview, accessory=self.lever_button)
+            start_card = ui.Container(
+                header, ui.Separator(), section, payouts,
+                accent_colour=SLOT_START_ACCENT,
+            )
+        else:
+            section = ui.Section(preview, payouts, accessory=self.lever_button)
+            start_card = ui.Container(
+                header, ui.Separator(), section,
+                accent_colour=SLOT_START_ACCENT,
+            )
+        self.add_item(start_card)
+        self.add_item(ui.TextDisplay(""))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "❌ Only the original asker can use these.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    async def on_timeout(self):
+        if self.resolved:
+            return
+        self.lever_button.disabled = True
+        msg = self.message
+        if msg is None:
+            return
+        try:
+            await msg.edit(view=self)
+        except Exception as e:
+            logger.warning(f"[econ-games] slots timeout disable failed: {e}")
 
 
 @eco_group.command(
@@ -15940,25 +16109,16 @@ async def ecobalance(interaction: discord.Interaction, user: Optional[discord.Me
 @app_commands.allowed_installs(guilds=True, users=False)
 @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)
 async def slots(interaction: discord.Interaction, amount: int):
+    # 注意：slash 入口只驗證＋顯示起始卡，不扣款、不 claim 冷卻；
+    # 扣款＋冷卻 claim 發生在拉桿按鈕 callback（鎖內重驗下注後，先抽好結果再轉）。
+    # 300s 內不拉 → 按鈕停用，什麼都不扣。
     pre = await _games_slash_prelude(interaction, "slots", amount)
     if pre is None:
         return
     settings, _bal = pre
-    symbols = slots_spin()
-    mult = slots_multiplier(symbols)
-    ret = amount * mult
-    new_bal, serr = await _games_settle(
-        str(interaction.guild_id), str(interaction.user.id),
-        amount, ret, settings["cooldown_seconds"],
-        min_bet=settings["min_bet"],
-    )
-    if serr is not None:
-        return await _games_send_settle_error(interaction, serr, settings)
-    view = _games_immediate_result_view(
-        interaction, "slots", amount, ret, new_bal,
-        " ｜ ".join(symbols), "win" if mult >= 2 else "lose",
-    )
-    await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
+    view = SlotsLeverView(interaction, amount)
+    msg = await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
+    view.message = msg
 
 
 @slots.error
