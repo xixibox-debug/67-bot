@@ -14214,7 +14214,7 @@ ECO_TEXT = {
         "zh-TW": "**{reason}，損失了`${money}`**",
         "zh-CN": "**{reason}，損失了`${money}`**",
     },
-    # 🎰 經濟小遊戲（/slots、/rps、/dice）+ /eco 指令開關被關時的共用字串
+    # 🎰 經濟小遊戲（/eco slots、/eco rps、/eco dice）+ /eco 指令開關被關時的共用字串
     # 注意：停用回覆不用 ECO_TEXT 文字，改用 _games_disabled_view（公開 Container，勿改其文字/emoji/顏色）。
     "games_guild_only": {
         "en-US": "❌ This command can only be used in a server.",
@@ -14597,7 +14597,7 @@ def eco_view(*cards: ui.Container) -> ui.LayoutView:
 
 
 # =================================================================
-# 🎰 經濟小遊戲（/slots、/rps、/dice）+ /eco 指令開關與數值設定
+# 🎰 經濟小遊戲（/eco slots、/eco rps、/eco dice）+ /eco 指令開關與數值設定
 # 設定表 economy_games（本機 SQLite + Turso，欄位名 = 官網 API 欄位名，勿改名）；
 # 官網 Economy & Items 頁儲存 → sync_meta(scope="economy_games") → fastpull（~3s）
 # 或 120s pull_settings_from_turso 拉回。缺列 = 全預設。
@@ -14710,43 +14710,63 @@ def econ_command_enabled(settings: dict, command_key: str) -> bool:
 # 失敗扣 randint(50, 100)。新預設：成功率 90%、成功領 50~500、失敗 0 元。
 # → 工作收入期望值由 ~990/次降至 ~248/次（約 1/4），屬刻意重平衡；若要改回舊水準，
 #   協調方需同步改官網預設（bot 預設與官網預設必須一致，否則未開過面板的服行為不同）。
+# 固定內建打工（4 個，不可自訂內容）：穩定 id + 本地化名稱（EN + 繁體中文；
+# 中文不論 zh-TW / zh-CN 介面一律顯示繁體，與 /role 說明本地化規則相同）。
+# 唯一可調的是每份工作的數字（success_prob / pay_min / pay_max），由 economy_games
+# 的 work_jobs 以 {id, success_prob, pay_min, pay_max} 覆寫。
 ECON_WORK_DEFAULT_JOBS = [
-    {"name": "送外賣", "success_prob": 90, "pay_min": 50, "pay_max": 500},
-    {"name": "寫程式", "success_prob": 90, "pay_min": 50, "pay_max": 500},
-    {"name": "打掃", "success_prob": 90, "pay_min": 50, "pay_max": 500},
-    {"name": "剪輯影片", "success_prob": 90, "pay_min": 50, "pay_max": 500},
+    {"id": "delivery", "name": "送外賣", "name_en": "Food delivery", "success_prob": 90, "pay_min": 50, "pay_max": 500},
+    {"id": "coding", "name": "寫程式", "name_en": "Programming", "success_prob": 90, "pay_min": 50, "pay_max": 500},
+    {"id": "cleaning", "name": "打掃", "name_en": "Cleaning", "success_prob": 90, "pay_min": 50, "pay_max": 500},
+    {"id": "video", "name": "剪輯影片", "name_en": "Video editing", "success_prob": 90, "pay_min": 50, "pay_max": 500},
 ]
 
 
 def econ_work_jobs(raw) -> list:
-    """解析 work_jobs JSON（每項 {name, success_prob 0-100, pay_min, pay_max}）。
-    NULL / 解析失敗 / 全項無效 → 內建預設；單項無效只丟該項並夾限其餘欄位。"""
+    """解析 work_jobs JSON：只接受內建 job id 的數字覆寫（{id, success_prob, pay_min, pay_max}）。
+    自訂名稱一律忽略、永不顯示：未知 id、無法對應內建工作的 name 一律跳過。
+    舊格式相容：只有 name 完全等於某內建工作繁體名稱的項目，才把數字套用到該工作
+    （名稱本身不被採用，只當對照 key）；NULL / 解析失敗 / 全項無效 → 內建預設。
+    永遠回傳完整的 4 個內建工作（內建順序）。"""
+    jobs = [dict(j) for j in ECON_WORK_DEFAULT_JOBS]
+    by_id = {j["id"]: j for j in jobs}
+    by_zh_name = {j["name"]: j for j in jobs}
     if raw:
         try:
             data = json.loads(raw)
         except Exception:
-            return [dict(j) for j in ECON_WORK_DEFAULT_JOBS]
-        jobs = []
-        if isinstance(data, list):
-            for item in data:
-                if not isinstance(item, dict):
-                    continue
-                name = str(item.get("name") or "").strip()
-                if not name:
-                    continue
-                try:
-                    prob = int(item.get("success_prob", 90))
-                    pay_min = int(item.get("pay_min", 50))
-                    pay_max = int(item.get("pay_max", 500))
-                except (TypeError, ValueError):
-                    continue
-                prob = max(0, min(100, prob))
-                pay_min = max(0, pay_min)
-                pay_max = max(pay_min, max(0, pay_max))
-                jobs.append({"name": name[:80], "success_prob": prob, "pay_min": pay_min, "pay_max": pay_max})
-        if jobs:
             return jobs
-    return [dict(j) for j in ECON_WORK_DEFAULT_JOBS]
+        if isinstance(data, dict):
+            items = [{"id": k, **(v if isinstance(v, dict) else {})} for k, v in data.items()]
+        elif isinstance(data, list):
+            items = data
+        else:
+            items = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            target = None
+            if isinstance(item.get("id"), str):
+                target = by_id.get(item["id"])
+            if target is None and isinstance(item.get("name"), str):
+                target = by_zh_name.get(item["name"].strip())
+            if target is None:
+                continue
+            try:
+                prob = int(item.get("success_prob", target["success_prob"]))
+                pay_min = int(item.get("pay_min", target["pay_min"]))
+                pay_max = int(item.get("pay_max", target["pay_max"]))
+            except (TypeError, ValueError):
+                continue
+            target["success_prob"] = max(0, min(100, prob))
+            target["pay_min"] = max(0, pay_min)
+            target["pay_max"] = max(target["pay_min"], max(0, pay_max))
+    return jobs
+
+
+def econ_work_job_display_name(job: dict, zh: bool) -> str:
+    """打工名稱依語系顯示：中文一律繁體（與 /role 說明本地化規則相同）。"""
+    return job["name"] if zh else job.get("name_en") or job["name"]
 
 
 def econ_work_roll(job: dict, *, rand_func=random.random, randint_func=random.randint) -> tuple:
@@ -15306,6 +15326,7 @@ async def ecowork(interaction: discord.Interaction):
     # 🎰 打工改為職缺制：每次隨機挑一個 job，依 success_prob 判定，成功領 [pay_min, pay_max]，失敗 0 元。
     # 舊行為（已取代）：成功率 90%（random.random() > 0.1）、成功 randint(200, 2000)、失敗扣 randint(50, 100)。
     job = random.choice(econ_work_jobs(_work_settings.get("work_jobs")))
+    job_name = econ_work_job_display_name(job, _is_zh_locale(interaction))
     success, amount = econ_work_roll(job)
 
     if success:
@@ -15313,14 +15334,14 @@ async def ecowork(interaction: discord.Interaction):
         embed = discord.Embed(
             title="Work",
             color=0x00FFFF,
-            description=f"You worked **{job['name']}** and earned **${amount}** !",
+            description=f"You worked **{job_name}** and earned **${amount}** !",
         )
     else:
         new_bal = bal
         embed = discord.Embed(
             title="Work",
             color=0xFF6B6B,
-            description=f"You worked **{job['name']}** but earned nothing this time.",
+            description=f"You worked **{job_name}** but earned nothing this time.",
         )
 
     eco_save_row(
@@ -15597,10 +15618,10 @@ async def ecobalance(interaction: discord.Interaction, user: Optional[discord.Me
         await interaction.followup.send(embed=embed)
 
 
-# ---------- 🎰 經濟小遊戲：/slots、/rps、/dice（Guild-only；設定見 economy_games） ----------
+# ---------- 🎰 經濟小遊戲：/eco slots、/eco rps、/eco dice（Guild-only；設定見 economy_games） ----------
 # 賠率 = 總返還（含本金），無稅：slots 50x/10x/2x、RPS 勝 2x、dice 勝 2x；平手退本金；輸 0x。
 # 抽獎一律 secrets；賠率/勝負判定為純函式（見上方的 slots_multiplier / rps_outcome / dice_outcome）。
-@bot.tree.command(
+@eco_group.command(
     name="slots",
     description=app_commands.locale_str(
         "Play the slot machine",
@@ -15651,19 +15672,19 @@ async def slots_error(interaction: discord.Interaction, error: app_commands.AppC
     try:
         if interaction.response.is_done():
             await interaction.followup.send(
-                "❌ Something went wrong. Please try /slots again.",
+                "❌ Something went wrong. Please try /eco slots again.",
                 ephemeral=True, allowed_mentions=SAFE_MENTIONS,
             )
         else:
             await interaction.response.send_message(
-                "❌ Something went wrong. Please try /slots again.",
+                "❌ Something went wrong. Please try /eco slots again.",
                 ephemeral=True, allowed_mentions=SAFE_MENTIONS,
             )
     except Exception as e:
         logger.warning(f"[slots] error handler could not respond: {e} (original: {error})")
 
 
-@bot.tree.command(
+@eco_group.command(
     name="rps",
     description=app_commands.locale_str(
         "Play rock paper scissors",
@@ -15703,19 +15724,19 @@ async def rps_error(interaction: discord.Interaction, error: app_commands.AppCom
     try:
         if interaction.response.is_done():
             await interaction.followup.send(
-                "❌ Something went wrong. Please try /rps again.",
+                "❌ Something went wrong. Please try /eco rps again.",
                 ephemeral=True, allowed_mentions=SAFE_MENTIONS,
             )
         else:
             await interaction.response.send_message(
-                "❌ Something went wrong. Please try /rps again.",
+                "❌ Something went wrong. Please try /eco rps again.",
                 ephemeral=True, allowed_mentions=SAFE_MENTIONS,
             )
     except Exception as e:
         logger.warning(f"[rps] error handler could not respond: {e} (original: {error})")
 
 
-@bot.tree.command(
+@eco_group.command(
     name="dice",
     description=app_commands.locale_str(
         "Roll the dice against the bot",
@@ -15765,12 +15786,12 @@ async def dice_error(interaction: discord.Interaction, error: app_commands.AppCo
     try:
         if interaction.response.is_done():
             await interaction.followup.send(
-                "❌ Something went wrong. Please try /dice again.",
+                "❌ Something went wrong. Please try /eco dice again.",
                 ephemeral=True, allowed_mentions=SAFE_MENTIONS,
             )
         else:
             await interaction.response.send_message(
-                "❌ Something went wrong. Please try /dice again.",
+                "❌ Something went wrong. Please try /eco dice again.",
                 ephemeral=True, allowed_mentions=SAFE_MENTIONS,
             )
     except Exception as e:

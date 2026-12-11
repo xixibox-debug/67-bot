@@ -22,21 +22,79 @@ function json(data, status = 200) {
 }
 
 /**
- * Default /eco work jobs. Names are the agreed dashboard defaults; the bot
- * side currently has no job list at all (single 90% success roll, pay
- * randint(200, 2000)), so the bot agent must adopt these same four names
- * (or report different ones and the coordinator reconciles). Per-job
- * success_prob 90 / pay 50-500 per the expansion spec.
+ * Fixed built-in /eco work jobs (4, content is NOT user-customizable:
+ * custom job names involve complex language management, so only the
+ * numbers per job are configurable). Stable ids; names are EN + Traditional
+ * Chinese (zh-TW and zh-CN both show Traditional, same rule as /role
+ * command description localization). The bot side (main.py
+ * ECON_WORK_DEFAULT_JOBS) has the identical list. Per-job success_prob
+ * 90 / pay 50-500 per the expansion spec.
  */
+export const WORK_JOB_IDS = ["delivery", "coding", "cleaning", "video"];
+
 export const DEFAULT_WORK_JOBS = [
-  { name: "送外賣", success_prob: 90, pay_min: 50, pay_max: 500 },
-  { name: "寫程式", success_prob: 90, pay_min: 50, pay_max: 500 },
-  { name: "打掃", success_prob: 90, pay_min: 50, pay_max: 500 },
-  { name: "剪輯影片", success_prob: 90, pay_min: 50, pay_max: 500 },
+  { id: "delivery", name: "送外賣", name_en: "Food delivery", success_prob: 90, pay_min: 50, pay_max: 500 },
+  { id: "coding", name: "寫程式", name_en: "Programming", success_prob: 90, pay_min: 50, pay_max: 500 },
+  { id: "cleaning", name: "打掃", name_en: "Cleaning", success_prob: 90, pay_min: 50, pay_max: 500 },
+  { id: "video", name: "剪輯影片", name_en: "Video editing", success_prob: 90, pay_min: 50, pay_max: 500 },
 ];
 
 function freshWorkJobs() {
   return DEFAULT_WORK_JOBS.map((j) => ({ ...j }));
+}
+
+/** Resolve a stored entry to a built-in job id: stable id, or a legacy
+ *  name that exactly matches a built-in Traditional name (numbers are kept,
+ *  the name itself is never displayed/used). Unknown -> null. */
+function resolveWorkJobId(item) {
+  if (!item || typeof item !== "object") return null;
+  if (typeof item.id === "string" && WORK_JOB_IDS.includes(item.id)) return item.id;
+  if (typeof item.name === "string") {
+    const hit = DEFAULT_WORK_JOBS.find((j) => j.name === item.name.trim());
+    if (hit) return hit.id;
+  }
+  return null;
+}
+
+/** Strip display names: stored form is numeric overrides per job id only. */
+export function canonicalWorkJobs(jobs) {
+  return jobs.map((j) => ({
+    id: j.id,
+    success_prob: j.success_prob,
+    pay_min: j.pay_min,
+    pay_max: j.pay_max,
+  }));
+}
+
+/** Full enriched list (built-in order, with localized names) from a
+ *  canonical/partial list. Missing jobs fall back to defaults. */
+export function enrichWorkJobs(jobs) {
+  const byId = new Map((jobs || []).map((j) => [j.id, j]));
+  return DEFAULT_WORK_JOBS.map((d) => {
+    const o = byId.get(d.id);
+    return {
+      id: d.id,
+      name: d.name,
+      name_en: d.name_en,
+      success_prob: o ? o.success_prob : d.success_prob,
+      pay_min: o ? o.pay_min : d.pay_min,
+      pay_max: o ? o.pay_max : d.pay_max,
+    };
+  });
+}
+
+/** Merge a partial canonical override list into a full enriched list
+ *  (built-in order). Unknown ids in overrides are dropped. */
+export function mergeWorkJobs(base, overrides) {
+  const out = enrichWorkJobs(base);
+  for (const o of overrides || []) {
+    const hit = out.find((j) => j.id === o.id);
+    if (!hit) continue;
+    hit.success_prob = o.success_prob;
+    hit.pay_min = o.pay_min;
+    hit.pay_max = o.pay_max;
+  }
+  return out;
 }
 
 export const ECONOMY_GAMES_DEFAULTS = {
@@ -77,7 +135,9 @@ function freshDefaults() {
  * - settings live in the economy_games table (guild_id PK). Game toggles
  *   (slots/rps/dice), /eco command toggles (eco_daily/eco_work/eco_pay/
  *   eco_rob/eco_balance), bet limits, cooldown, daily_amount, work_jobs
- *   (JSON array stored as TEXT), and rob_* configs. Missing row/column =
+ *   (JSON array of {id, success_prob, pay_min, pay_max} stored as TEXT;
+ *   fixed built-in jobs only — names are derived, never stored), and rob_*
+ *   configs. Missing row/column =
  *   defaults (everything enabled, 10/1000/5, daily 100, 4 default jobs,
  *   rob 33/20/500/50/100).
  * - sync_meta scope "economy_games" is touched on every dashboard save.
@@ -163,35 +223,46 @@ function coerceInt(value) {
 }
 
 /**
- * Strict work_jobs validation. Returns { ok: true, value: jobs } with
- * trimmed names and coerced ints, or { ok: false, message }.
- * Rules: array of 1..10 jobs; each job is an object with name a non-empty
- * string <= 30 chars, success_prob integer 0..100, pay_min / pay_max
- * integers >= 0, pay_max >= pay_min.
+ * Strict work_jobs validation (POST). Returns { ok: true, value } with a
+ * canonical partial list [{ id, success_prob, pay_min, pay_max }], or
+ * { ok: false, message }. Jobs are fixed built-ins: only the numbers per
+ * job id are configurable. Rules: array of 1..4 entries; each entry is an
+ * object with a known job id (unique), success_prob integer 0..100,
+ * pay_min / pay_max integers >= 0, pay_max >= pay_min. Any `name` /
+ * `description` field or unknown id is rejected (400) — job content is
+ * not customizable. Partial lists are allowed; missing jobs keep their
+ * stored values (merged by the caller).
  */
-function validateWorkJobs(value) {
+export function validateWorkJobs(value) {
   if (!Array.isArray(value)) {
     return { ok: false, message: "work_jobs must be an array" };
   }
   if (value.length < 1) {
     return { ok: false, message: "work_jobs must have at least 1 job" };
   }
-  if (value.length > 10) {
-    return { ok: false, message: "work_jobs must have at most 10 jobs" };
+  if (value.length > WORK_JOB_IDS.length) {
+    return { ok: false, message: "work_jobs must have at most 4 jobs" };
   }
+  const seen = new Set();
   const jobs = [];
   for (let i = 0; i < value.length; i++) {
     const j = value[i];
     if (!j || typeof j !== "object" || Array.isArray(j)) {
       return { ok: false, message: "work_jobs[" + i + "] must be an object" };
     }
-    const name = typeof j.name === "string" ? j.name.trim() : "";
-    if (!name) {
-      return { ok: false, message: "work_jobs[" + i + "].name must be a non-empty string" };
+    if ("name" in j || "description" in j) {
+      return {
+        ok: false,
+        message: "work_jobs[" + i + "].name is not configurable (jobs are fixed)",
+      };
     }
-    if (name.length > 30) {
-      return { ok: false, message: "work_jobs[" + i + "].name must be at most 30 characters" };
+    if (typeof j.id !== "string" || !WORK_JOB_IDS.includes(j.id)) {
+      return { ok: false, message: "work_jobs[" + i + "].id must be a known job id" };
     }
+    if (seen.has(j.id)) {
+      return { ok: false, message: "work_jobs[" + i + "].id must be unique" };
+    }
+    seen.add(j.id);
     const sp = coerceInt(j.success_prob);
     if (sp === null || sp < 0 || sp > 100) {
       return {
@@ -210,13 +281,19 @@ function validateWorkJobs(value) {
     if (pmax < pmin) {
       return { ok: false, message: "work_jobs[" + i + "].pay_max must be at least pay_min" };
     }
-    jobs.push({ name, success_prob: sp, pay_min: pmin, pay_max: pmax });
+    jobs.push({ id: j.id, success_prob: sp, pay_min: pmin, pay_max: pmax });
   }
   return { ok: true, value: jobs };
 }
 
-/** Lenient work_jobs parse for GET: stored JSON string or array; invalid -> null (defaults). */
-function parseWorkJobsLenient(value) {
+/** Lenient work_jobs parse for GET/merge: stored JSON string or array.
+ *  Entries resolve by stable id, or by a legacy name exactly matching a
+ *  built-in Traditional name (numbers kept, name never displayed/used);
+ *  unknown ids / custom names are dropped. Numbers are clamped; invalid
+ *  entries are skipped. Always returns the full enriched 4-job list, or
+ *  null when the stored value is unparseable (caller falls back to
+ *  defaults). */
+export function parseWorkJobsLenient(value) {
   let arr = value;
   if (typeof value === "string") {
     try {
@@ -225,8 +302,23 @@ function parseWorkJobsLenient(value) {
       return null;
     }
   }
-  const checked = validateWorkJobs(arr);
-  return checked.ok ? checked.value : null;
+  if (!Array.isArray(arr)) return null;
+  const overrides = [];
+  for (const item of arr) {
+    const id = resolveWorkJobId(item);
+    if (!id || !item || typeof item !== "object") continue;
+    const sp = coerceInt(item.success_prob);
+    const pmin = coerceInt(item.pay_min);
+    const pmax = coerceInt(item.pay_max);
+    if (sp === null || pmin === null || pmax === null) continue;
+    overrides.push({
+      id,
+      success_prob: Math.max(0, Math.min(100, sp)),
+      pay_min: Math.max(0, pmin),
+      pay_max: Math.max(Math.max(0, pmin), Math.max(0, pmax)),
+    });
+  }
+  return mergeWorkJobs(freshWorkJobs(), overrides);
 }
 
 /** Lenient merge for GET: stored row over defaults, bad stored values fall back. */
@@ -281,9 +373,10 @@ function normalize(raw) {
  * Rules: booleans coerced (true/false, 1/0, "1"/"0", "true"/"false");
  * min_bet integer >= 1; max_bet integer >= min_bet (checked against the
  * merged value after the previous row is loaded); cooldown_seconds integer
- * 0..3600; daily_amount integer >= 0; work_jobs array of 1..10 jobs
- * (name non-empty string <= 30 chars, success_prob 0..100, pay_min/pay_max
- * integers >= 0, pay_max >= pay_min); rob_success_chance / rob_steal_percent
+ * 0..3600; daily_amount integer >= 0; work_jobs array of 1..4 entries
+ * (known job id, success_prob 0..100, pay_min/pay_max integers >= 0,
+ * pay_max >= pay_min; name/description fields are rejected);
+ * rob_success_chance / rob_steal_percent
  * integers 0..100; rob_steal_max / rob_steal_fixed / rob_fail_penalty
  * integers >= 0. Non-integers (e.g. 10.5, "abc") are rejected.
  */
@@ -486,6 +579,11 @@ export async function onRequestPost(context) {
     // alone against a stored min_bet, and vice versa). Checked BEFORE
     // normalize(), which leniently clamps max_bet up to min_bet for reads.
     const merged = { ...prev, ...checked.value };
+    if (checked.value.work_jobs !== undefined) {
+      // Partial job updates merge into the stored full list by id;
+      // missing jobs keep their stored numbers.
+      merged.work_jobs = mergeWorkJobs(prev.work_jobs, checked.value.work_jobs);
+    }
     if (merged.max_bet < merged.min_bet) {
       return json(
         { error: "invalid_economy_games", message: "max_bet must be at least min_bet" },
@@ -516,7 +614,7 @@ export async function onRequestPost(context) {
           next.max_bet,
           next.cooldown_seconds,
           next.daily_amount,
-          JSON.stringify(next.work_jobs),
+          JSON.stringify(canonicalWorkJobs(next.work_jobs)),
           next.rob_success_chance,
           next.rob_steal_percent,
           next.rob_steal_max,

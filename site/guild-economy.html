@@ -37,14 +37,11 @@
     .game-desc{font-size:.82rem;color:var(--muted);margin-top:2px;line-height:1.45}
     .payout{font-size:.85rem;line-height:1.6;color:var(--text)}
     .payout b{color:#fff}
-    .job-row{display:grid;grid-template-columns:minmax(0,2fr) 64px 64px 64px 30px;gap:6px;align-items:center;margin-bottom:8px}
+    .job-row{display:grid;grid-template-columns:minmax(0,2fr) 64px 64px 64px;gap:6px;align-items:center;margin-bottom:8px}
     .job-row input{margin-bottom:0;padding:8px 8px;font-size:.88rem}
-    .job-row input.job-name{font-size:.9rem}
+    .job-row .job-name{font-size:.9rem}
+    .job-row .job-name small{display:block;color:var(--muted);font-size:.78rem}
     .job-head{font-size:.75rem;color:var(--muted);margin-bottom:4px}
-    .job-remove{border:none;background:transparent;color:#ff8a96;font-size:1.15rem;line-height:1;cursor:pointer;padding:6px 2px}
-    .job-remove:disabled{opacity:.3;cursor:default}
-    .job-add{border:1px dashed var(--line);background:transparent;color:#fff;border-radius:10px;padding:9px 12px;font:inherit;font-size:.88rem;cursor:pointer;width:100%}
-    .job-add:disabled{opacity:.4;cursor:default}
     .formula{font-size:.85rem;line-height:1.6;color:var(--text);background:#0e1014;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
     .formula b{color:#fff}
     .formula code{color:#f7b0b8}
@@ -81,7 +78,7 @@
         <div class="game-row">
           <div>
             <div class="game-name">Slots</div>
-            <div class="game-desc">/slots — spin three reels.</div>
+            <div class="game-desc">/eco slots — spin three reels.</div>
           </div>
           <label class="sys-switch" title="Enable slots">
             <input type="checkbox" id="sw-slots" checked />
@@ -92,7 +89,7 @@
         <div class="game-row">
           <div>
             <div class="game-name">Rock Paper Scissors</div>
-            <div class="game-desc">/rps — play rock, paper or scissors against the bot.</div>
+            <div class="game-desc">/eco rps — play rock, paper or scissors against the bot.</div>
           </div>
           <label class="sys-switch" title="Enable rock paper scissors">
             <input type="checkbox" id="sw-rps" checked />
@@ -103,7 +100,7 @@
         <div class="game-row">
           <div>
             <div class="game-name">Dice</div>
-            <div class="game-desc">/dice — roll a die against the bot, higher wins.</div>
+            <div class="game-desc">/eco dice — roll a die against the bot, higher wins.</div>
           </div>
           <label class="sys-switch" title="Enable dice">
             <input type="checkbox" id="sw-dice" checked />
@@ -180,12 +177,11 @@
 
       <div class="card">
         <div class="field-label">Work jobs</div>
-        <p class="hint">The job list for /eco work. Each claim picks a job; success pays a random amount between pay min and pay max. At least 1 job, at most 10.</p>
+        <p class="hint">The job list for /eco work is fixed — four built-in jobs. Each claim picks one at random; success pays a random amount between pay min and pay max. Only the numbers per job can be changed.</p>
         <div class="job-row job-head" aria-hidden="true">
-          <span>Job name</span><span>Success %</span><span>Pay min</span><span>Pay max</span><span></span>
+          <span>Job</span><span>Success %</span><span>Pay min</span><span>Pay max</span>
         </div>
         <div id="jobsList"></div>
-        <button type="button" class="job-add" id="btnAddJob">+ Add job</button>
       </div>
 
       <div class="card">
@@ -267,10 +263,10 @@
       cooldown_seconds: 5,
       daily_amount: 100,
       work_jobs: [
-        { name: "送外賣", success_prob: 90, pay_min: 50, pay_max: 500 },
-        { name: "寫程式", success_prob: 90, pay_min: 50, pay_max: 500 },
-        { name: "打掃", success_prob: 90, pay_min: 50, pay_max: 500 },
-        { name: "剪輯影片", success_prob: 90, pay_min: 50, pay_max: 500 },
+        { id: "delivery", name: "送外賣", name_en: "Food delivery", success_prob: 90, pay_min: 50, pay_max: 500 },
+        { id: "coding", name: "寫程式", name_en: "Programming", success_prob: 90, pay_min: 50, pay_max: 500 },
+        { id: "cleaning", name: "打掃", name_en: "Cleaning", success_prob: 90, pay_min: 50, pay_max: 500 },
+        { id: "video", name: "剪輯影片", name_en: "Video editing", success_prob: 90, pay_min: 50, pay_max: 500 },
       ],
       rob_success_chance: 33,
       rob_steal_percent: 20,
@@ -304,35 +300,32 @@
     function renderJobs() {
       const list = document.getElementById("jobsList");
       list.innerHTML = "";
-      economyGames.work_jobs.forEach(function (job, i) {
+      economyGames.work_jobs.forEach(function (job) {
         const row = document.createElement("div");
         row.className = "job-row";
-        row.innerHTML =
-          '<input type="text" class="job-name" maxlength="30" placeholder="Job name" value="" aria-label="Job name" />' +
+        row.dataset.jobId = job.id || "";
+        const name = document.createElement("span");
+        name.className = "job-name";
+        name.textContent = job.name || "";
+        const nameEn = document.createElement("small");
+        nameEn.textContent = job.name_en || "";
+        name.appendChild(nameEn);
+        row.appendChild(name);
+        row.innerHTML +=
           '<input type="number" class="job-prob" min="0" max="100" step="1" inputmode="numeric" placeholder="90" aria-label="Success percent" />' +
           '<input type="number" class="job-min" min="0" step="1" inputmode="numeric" placeholder="50" aria-label="Pay min" />' +
-          '<input type="number" class="job-max" min="0" step="1" inputmode="numeric" placeholder="500" aria-label="Pay max" />' +
-          '<button type="button" class="job-remove" title="Remove job" aria-label="Remove job">&times;</button>';
-        row.querySelector(".job-name").value = job.name;
+          '<input type="number" class="job-max" min="0" step="1" inputmode="numeric" placeholder="500" aria-label="Pay max" />';
         row.querySelector(".job-prob").value = job.success_prob;
         row.querySelector(".job-min").value = job.pay_min;
         row.querySelector(".job-max").value = job.pay_max;
-        row.querySelector(".job-remove").disabled = economyGames.work_jobs.length <= 1;
         row.querySelectorAll("input").forEach(function (el) {
           el.addEventListener("input", function () {
             readFormToState();
             updateBar();
           });
         });
-        row.querySelector(".job-remove").addEventListener("click", function () {
-          readFormToState();
-          economyGames.work_jobs.splice(i, 1);
-          renderJobs();
-          updateBar();
-        });
         list.appendChild(row);
       });
-      document.getElementById("btnAddJob").disabled = economyGames.work_jobs.length >= 10;
     }
 
     function readJobsFromDOM() {
@@ -340,7 +333,7 @@
       const jobs = [];
       rows.forEach(function (row) {
         jobs.push({
-          name: row.querySelector(".job-name").value,
+          id: row.dataset.jobId || "",
           success_prob: parseInt(row.querySelector(".job-prob").value, 10),
           pay_min: parseInt(row.querySelector(".job-min").value, 10),
           pay_max: parseInt(row.querySelector(".job-max").value, 10),
@@ -418,20 +411,15 @@
       if (!Number.isInteger(economyGames.daily_amount) || economyGames.daily_amount < 0) {
         return "Daily reward must be 0 or more";
       }
-      if (!Array.isArray(economyGames.work_jobs) || economyGames.work_jobs.length < 1) {
-        return "Work needs at least 1 job";
+      if (!Array.isArray(economyGames.work_jobs) || economyGames.work_jobs.length !== 4) {
+        return "Work jobs are fixed (4 jobs)";
       }
-      if (economyGames.work_jobs.length > 10) {
-        return "Work can have at most 10 jobs";
-      }
+      const knownJobIds = ["delivery", "coding", "cleaning", "video"];
       for (let i = 0; i < economyGames.work_jobs.length; i++) {
         const job = economyGames.work_jobs[i];
         const n = i + 1;
-        if (typeof job.name !== "string" || !job.name.trim()) {
-          return "Job " + n + " needs a name";
-        }
-        if (job.name.trim().length > 30) {
-          return "Job " + n + " name must be at most 30 characters";
+        if (!knownJobIds.includes(job.id)) {
+          return "Job " + n + " has an unknown id";
         }
         if (!Number.isInteger(job.success_prob) || job.success_prob < 0 || job.success_prob > 100) {
           return "Job " + n + " success chance must be between 0 and 100";
@@ -482,13 +470,6 @@
       });
     });
 
-    document.getElementById("btnAddJob").addEventListener("click", function () {
-      readFormToState();
-      if (economyGames.work_jobs.length >= 10) return;
-      economyGames.work_jobs.push({ name: "", success_prob: 90, pay_min: 50, pay_max: 500 });
-      renderJobs();
-      updateBar();
-    });
 
     document.getElementById("btnReset").onclick = function () {
       if (!saved) return;
