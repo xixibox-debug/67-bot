@@ -16389,11 +16389,24 @@ def _role_card_view(interaction: discord.Interaction, action: str, role: discord
     return view
 
 
-role_group = app_commands.Group(name="role", description="Role management commands")
+role_group = app_commands.Group(
+    name="role",
+    description="Role management commands",
+    description_localizations={"zh-TW": "身份組管理指令", "zh-CN": "身份組管理指令"},
+)
 bot.tree.add_command(role_group)
 
 
-@role_group.command(name="give", description="Give a role to a member 給予身份組至某人")
+@role_group.command(
+    name="give",
+    description="Give a role to a member",
+    description_localizations={
+        "en-US": "Give a role to a member",
+        "en-GB": "Give a role to a member",
+        "zh-TW": "給予身份組至某人",
+        "zh-CN": "給予身份組至某人",
+    },
+)
 @app_commands.checks.has_permissions(administrator=True)
 @app_commands.describe(user="Target member", role="Role to give")
 async def role_give(interaction: discord.Interaction, user: discord.Member, role: discord.Role):
@@ -16417,7 +16430,16 @@ async def role_give(interaction: discord.Interaction, user: discord.Member, role
         await interaction.followup.send(f"❌ Failed: {e}", ephemeral=True)
 
 
-@role_group.command(name="revoke", description="Revoke a role from a user 移除某人的某個身份組")
+@role_group.command(
+    name="revoke",
+    description="Revoke a role from a user",
+    description_localizations={
+        "en-US": "Revoke a role from a user",
+        "en-GB": "Revoke a role from a user",
+        "zh-TW": "移除某人的某個身份組",
+        "zh-CN": "移除某人的某個身份組",
+    },
+)
 @app_commands.checks.has_permissions(administrator=True)
 @app_commands.describe(user="Target member", role="Role to revoke")
 async def role_revoke(interaction: discord.Interaction, user: discord.Member, role: discord.Role):
