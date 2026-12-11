@@ -16362,19 +16362,52 @@ def get_guild_streak_tz(guild_id: str) -> datetime.timezone:
 #     embed = discord.Embed(title="📃 Queue", description=desc, color=0x2b2d31)
 #     await interaction.response.send_message(embed=embed, ephemeral=True)
 
-@bot.tree.command(name="addrole", description="Manually add a role to a user")
+# ---------- /role give / /role revoke（原 /addrole、/removerole 改組）----------
+def _role_card_view(interaction: discord.Interaction, action: str, role: discord.Role, user: discord.Member) -> ui.LayoutView:
+    """身分組異動成功卡（使用者指定格式，勿改文字 / emoji / 顏色）：
+    LayoutView + 單一 Container + TextDisplay，EN/ZH 依 _is_zh_locale。
+    Safe mention 寫法跟 /eco rob 相同：文字裡放原始 .mention 字串（<@id> / <@&id>），
+    發送時帶 allowed_mentions=SAFE_MENTIONS（users/roles/everyone 皆 False），
+    顯示為可點提及但不 ping 任何人。"""
+    zh = _is_zh_locale(interaction)
+    if action == "give":
+        accent = 0x00CB6A
+        body = (
+            f"**<:useradd_green:1580491885024124938> 新增 {role.mention} 至 {user.mention}**"
+            if zh
+            else f"**<:useradd_green:1580491885024124938> Role {role.mention} gave to  {user.mention}**"
+        )
+    else:
+        accent = 0xCBB100
+        body = (
+            f"**<:userremove_yellow:1580491887305818132> 從 {role.mention} 移除  {user.mention}**"
+            if zh
+            else f"**<:userremove_yellow:1580491887305818132> {role.mention} removed from  {user.mention}**"
+        )
+    view = ui.LayoutView()
+    view.add_item(ui.Container(ui.TextDisplay(body), accent_colour=accent))
+    return view
+
+
+role_group = app_commands.Group(name="role", description="Role management commands")
+bot.tree.add_command(role_group)
+
+
+@role_group.command(name="give", description="Give a role to a member 給予身份組至某人")
 @app_commands.checks.has_permissions(administrator=True)
-async def addrole(interaction: discord.Interaction, user: discord.Member, role: discord.Role):
+@app_commands.describe(user="Target member", role="Role to give")
+async def role_give(interaction: discord.Interaction, user: discord.Member, role: discord.Role):
     if role in user.roles:
         return await interaction.response.send_message(
             f"❌ {user.mention} already has **{role.name}**.", ephemeral=True
         )
 
-    await interaction.response.defer(ephemeral=True)
+    await interaction.response.defer()
     try:
         await user.add_roles(role, reason=f"Added by {interaction.user}")
         await interaction.followup.send(
-            f"✅ Gave {role.mention} to {user.mention}.", ephemeral=True
+            view=_role_card_view(interaction, "give", role, user),
+            allowed_mentions=SAFE_MENTIONS,
         )
     except discord.Forbidden:
         await interaction.followup.send(
@@ -16384,19 +16417,21 @@ async def addrole(interaction: discord.Interaction, user: discord.Member, role: 
         await interaction.followup.send(f"❌ Failed: {e}", ephemeral=True)
 
 
-@bot.tree.command(name="removerole", description="Manually remove a role from a user")
+@role_group.command(name="revoke", description="Revoke a role from a user 移除某人的某個身份組")
 @app_commands.checks.has_permissions(administrator=True)
-async def removerole(interaction: discord.Interaction, user: discord.Member, role: discord.Role):
+@app_commands.describe(user="Target member", role="Role to revoke")
+async def role_revoke(interaction: discord.Interaction, user: discord.Member, role: discord.Role):
     if role not in user.roles:
         return await interaction.response.send_message(
             f"❌ {user.mention} doesn't have **{role.name}**.", ephemeral=True
         )
 
-    await interaction.response.defer(ephemeral=True)
+    await interaction.response.defer()
     try:
         await user.remove_roles(role, reason=f"Removed by {interaction.user}")
         await interaction.followup.send(
-            f"✅ Removed {role.mention} from {user.mention}.", ephemeral=True
+            view=_role_card_view(interaction, "revoke", role, user),
+            allowed_mentions=SAFE_MENTIONS,
         )
     except discord.Forbidden:
         await interaction.followup.send(
@@ -16404,7 +16439,8 @@ async def removerole(interaction: discord.Interaction, user: discord.Member, rol
         )
     except Exception as e:
         await interaction.followup.send(f"❌ Failed: {e}", ephemeral=True)
-        
+
+
 set_group = app_commands.Group(name="set", description="Admin set commands")
 bot.tree.add_command(set_group)  # 若還沒註冊
 
