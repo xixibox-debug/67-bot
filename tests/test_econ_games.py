@@ -1370,7 +1370,7 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(btn.kwargs.get("emoji"), "<:dice:1580783403693777037>")
         trailing = view.items[1]
         self.assertIsInstance(trailing, _TextDisplay)
-        self.assertEqual(trailing.args, ("",))  # 7th item: trailing empty TextDisplay
+        self.assertEqual(trailing.args, ("_ _",))  # 7th item: trailing blank TextDisplay ("_ _", NOT "": Discord rejects empty content)
         return view, header.args[0], bot_line.args[0], btn
 
     def test_dice_start_card_english_exact(self):
@@ -1412,7 +1412,7 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertIsInstance(result, _TextDisplay)
         trailing = view.items[1]
         self.assertIsInstance(trailing, _TextDisplay)
-        self.assertEqual(trailing.args, ("",))
+        self.assertEqual(trailing.args, ("_ _",))  # blank, NOT "": Discord rejects empty TextDisplay content (1-4000 chars)
         return card, header.args[0], rolls.args[0], result.args[0]
 
     def test_dice_win_card_english_exact(self):
@@ -1622,6 +1622,53 @@ class EconGamesTestCase(unittest.TestCase):
         # The old single spin delay is gone; reveals use the per-reel interval.
         self.assertNotIn("SLOT_SPIN_DELAY", SRC)
 
+    def test_no_empty_text_display_in_any_games_view(self):
+        """Regression for the 2026-12-11 live /eco games slots failure:
+        every slots/dice view ended with ui.TextDisplay(""), and Discord's API
+        requires TextDisplay content to be 1-4000 chars, so the followup.send
+        got HTTP 400 (50035) and the @error handler replied "Something went
+        wrong". discord.py does NOT check this locally and to_components()
+        passes it through, so only a content assertion catches it. The
+        trailing blank is now "_ _" (renders blank; welcome cards do the same).
+        Walks every games view incl. all locales and all result variants."""
+        def _walk_texts(node, out):
+            if isinstance(node, _TextDisplay):
+                out.append(node.args[0] if node.args else "")
+            for child in getattr(node, "args", []) or []:
+                if isinstance(child, (_TextDisplay, _Container, _Section, _ActionRow)):
+                    _walk_texts(child, out)
+            for child in getattr(node, "items", []) or []:
+                _walk_texts(child, out)
+
+        views = []
+        for locale in ("en-US", "zh-TW", "zh-CN"):
+            views.append(_make_slots_view(locale, 100))
+            views.append(_make_dice_view(locale, 100, bot_roll=4))
+            views.append(_make_rps_view(locale, 100))
+            inter = _FakeInteraction(locale)
+            views.append(NS["_slots_spinning_view"](inter))
+            for revealed in (1, 2, 3):
+                views.append(NS["_slots_spinning_view"](
+                    inter, ("🍒", "🍒", "🍋"), revealed))
+            for mult, syms in ((50, ("7️⃣", "7️⃣", "7️⃣")),
+                               (10, ("🍒", "🍒", "🍒")),
+                               (2, ("7️⃣", "7️⃣", "🍒")),
+                               (0, ("7️⃣", "🍒", "💰"))):
+                views.append(NS["_slots_result_view"](
+                    inter, syms, mult, 100, 100 * mult, 999900))
+            for outcome in ("win", "draw", "lose"):
+                views.append(NS["_dice_result_view"](
+                    inter, 4, 6, 100, 200, 1000, outcome))
+        for view in views:
+            texts = []
+            _walk_texts(view, texts)
+            self.assertTrue(texts, "expected TextDisplay nodes in view")
+            for content in texts:
+                self.assertTrue(
+                    1 <= len(content) <= 4000,
+                    f"empty/oversize TextDisplay content would be rejected by Discord: {content!r}",
+                )
+
     def test_slots_reels_line_substitutes_per_position(self):
         syms = ("🍒", "🍋", "🔔")
         line = NS["_slots_reels_line"]
@@ -1648,7 +1695,7 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(card.kwargs.get("accent_colour"), 0x16249E)
         trailing = view.items[1]
         self.assertIsInstance(trailing, _TextDisplay)
-        self.assertEqual(trailing.args, ("",))
+        self.assertEqual(trailing.args, ("_ _",))  # blank, NOT "": Discord rejects empty TextDisplay content (1-4000 chars)
         return view, card
 
     def test_slots_start_card_english_exact(self):
@@ -1741,7 +1788,7 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(btn.kwargs.get("emoji"), "<:1000012219:1580850138316935250>")
         trailing = view.items[1]
         self.assertIsInstance(trailing, _TextDisplay)
-        self.assertEqual(trailing.args, ("",))
+        self.assertEqual(trailing.args, ("_ _",))  # blank, NOT "": Discord rejects empty TextDisplay content (1-4000 chars)
         return header.args[0], reels.args[0], waiting.args[0]
 
     def test_slots_spinning_card_english_exact(self):
@@ -1777,7 +1824,7 @@ class EconGamesTestCase(unittest.TestCase):
         """Result card (last edit) of a slots click: (card, header, reels, body).
 
         Structure per the user's cards: Container(header / Separator /
-        Section(reels, accessory=disabled lever) / body) + trailing "".
+        Section(reels, accessory=disabled lever) / body) + trailing "_ _".
         """
         self.assertEqual(len(view.items), 2)
         card = view.items[0]
@@ -1797,7 +1844,7 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(btn.kwargs.get("emoji"), "<:1000012219:1580850138316935250>")
         trailing = view.items[1]
         self.assertIsInstance(trailing, _TextDisplay)
-        self.assertEqual(trailing.args, ("",))
+        self.assertEqual(trailing.args, ("_ _",))  # blank, NOT "": Discord rejects empty TextDisplay content (1-4000 chars)
         return card, header.args[0], reels.args[0], body.args[0]
 
     def _assert_slots_reveal_sequence(self, ix, symbols):
