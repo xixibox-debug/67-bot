@@ -15,7 +15,7 @@ Covers (per the build briefs + the disabled-Container correction):
 - cooldown claim (second call rejected, after window allowed)
 - settle idempotency (concurrent double-settle moves balance exactly once)
   + settle re-validates the bet inside the lock (balance moved since slash)
-- /eco dice self-roll flow (V2 start/win/lose/tie cards, exact text/emoji/
+- /eco games dice self-roll flow (V2 start/win/lose/tie cards, exact text/emoji/
   accents; click settles once, timeout deducts nothing, non-owner blocked)
   + user-specified yellow tie card (dice_yellow 0xCBB100, "You also rolled" /
   "你也丟出了", "It's a tie / 平手"), replacing the agent-added blue tie card
@@ -1224,31 +1224,52 @@ class EconGamesTestCase(unittest.TestCase):
             )
             self.assertIn("locale_str", deco, name)
 
-    def test_game_commands_are_eco_subcommands(self):
-        # /slots, /rps, /dice are gone as top-level commands; they live in /eco.
+    def test_game_commands_are_eco_games_subcommands(self):
+        # /eco slots, /eco rps, /eco dice are gone; they live in /eco games.
         for name in ("slots", "rps", "dice"):
             deco = _decorator_source(name)
             self.assertTrue(
-                deco.startswith("@eco_group.command("), (name, deco[:80])
+                deco.startswith("@games_group.command("), (name, deco[:80])
             )
         self.assertNotIn('@bot.tree.command(\n    name="slots"', SRC)
         self.assertNotIn('@bot.tree.command(\n    name="rps"', SRC)
         self.assertNotIn('@bot.tree.command(\n    name="dice"', SRC)
-        # eco group still carries daily/work/pay/rob/balance + the 3 games.
+        self.assertNotIn('@eco_group.command(\n    name="slots"', SRC)
+        self.assertNotIn('@eco_group.command(\n    name="rps"', SRC)
+        self.assertNotIn('@eco_group.command(\n    name="dice"', SRC)
+        # eco group still carries daily/work/pay/rob/balance directly.
         group_cmds = [
-            n for n in ("daily", "work", "pay", "rob", "balance", "slots", "rps", "dice")
+            n for n in ("daily", "work", "pay", "rob", "balance")
             if f'@eco_group.command(\n    name="{n}"' in SRC
         ]
         self.assertEqual(
             sorted(group_cmds),
-            ["balance", "daily", "dice", "pay", "rob", "rps", "slots", "work"],
+            ["balance", "daily", "pay", "rob", "work"],
         )
+        # games subgroup carries exactly the 3 games.
+        games_cmds = [
+            n for n in ("slots", "rps", "dice")
+            if f'@games_group.command(\n    name="{n}"' in SRC
+        ]
+        self.assertEqual(sorted(games_cmds), ["dice", "rps", "slots"])
 
-    def test_game_error_messages_name_eco_paths(self):
-        for name, path in (("slots_error", "/eco slots"), ("rps_error", "/eco rps"),
-                           ("dice_error", "/eco dice")):
+    def test_games_subgroup_registered_under_eco(self):
+        self.assertIn('games_group = app_commands.Group(', SRC)
+        self.assertIn('name="games"', SRC)
+        # locale_str form (Group.__init__ rejects description_localizations).
+        self.assertIn('"Economy mini-games"', SRC)
+        self.assertIn('"zh-TW": "經濟小遊戲"', SRC)
+        self.assertIn('"zh-CN": "經濟小遊戲"', SRC)
+        self.assertIn("eco_group.add_command(games_group)", SRC)
+
+    def test_game_error_messages_name_eco_games_paths(self):
+        for name, path in (("slots_error", "/eco games slots"), ("rps_error", "/eco games rps"),
+                           ("dice_error", "/eco games dice")):
             src = _src_of(name)
             self.assertIn(f"Please try {path} again.", src)
+        self.assertNotIn("Please try /eco slots again.", SRC)
+        self.assertNotIn("Please try /eco rps again.", SRC)
+        self.assertNotIn("Please try /eco dice again.", SRC)
         self.assertNotIn("Please try /slots again.", SRC)
         self.assertNotIn("Please try /rps again.", SRC)
         self.assertNotIn("Please try /dice again.", SRC)
@@ -1274,7 +1295,7 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertIn("secrets.randbelow(6)", _src_of("DiceRollButton"))
         self.assertIn("secrets.choice(list(RPS_CHOICES))", _src_of("RpsChoiceButton"))
 
-    # -- /eco dice self-roll flow (V2 cards, exact user layout) -----------------
+    # -- /eco games dice self-roll flow (V2 cards, exact user layout) -----------------
     def _dice_start_parts(self, locale_value, bot_roll=4):
         view = _make_dice_view(locale_value, 100, bot_roll)
         self.assertEqual(len(view.items), 2)

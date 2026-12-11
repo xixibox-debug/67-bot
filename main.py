@@ -14176,6 +14176,15 @@ eco_group = app_commands.Group(
 )
 bot.tree.add_command(eco_group)
 
+games_group = app_commands.Group(
+    name="games",
+    description=app_commands.locale_str(
+        "Economy mini-games",
+        **{"zh-TW": "經濟小遊戲", "zh-CN": "經濟小遊戲"},
+    ),
+)
+eco_group.add_command(games_group)
+
 ECO_TAX_RATE = 0.05  # 轉帳稅率
 ECO_OK_COLOR = 0x00CB6A
 ECO_FAIL_COLOR = 0xFF6B6B
@@ -14214,7 +14223,7 @@ ECO_TEXT = {
         "zh-TW": "**{reason}，損失了`${money}`**",
         "zh-CN": "**{reason}，損失了`${money}`**",
     },
-    # 🎰 經濟小遊戲（/eco slots、/eco rps、/eco dice）+ /eco 指令開關被關時的共用字串
+    # 🎰 經濟小遊戲（/eco games slots、/eco games rps、/eco games dice）+ /eco 指令開關被關時的共用字串
     # 注意：停用回覆不用 ECO_TEXT 文字，改用 _games_disabled_view（公開 Container，勿改其文字/emoji/顏色）。
     "games_guild_only": {
         "en-US": "❌ This command can only be used in a server.",
@@ -14297,7 +14306,7 @@ ECO_TEXT = {
         "zh-CN": "🎲 你擲出 **{player}**——機器人擲出 **{bot}**",
     },
     "games_dice_title": {"en-US": "Dice", "zh-TW": "骰子", "zh-CN": "骰子"},
-    # 🎲 /eco dice 自擲流程 V2 卡片（使用者指定格式，勿改文字 / emoji / 顏色）：
+    # 🎲 /eco games dice 自擲流程 V2 卡片（使用者指定格式，勿改文字 / emoji / 顏色）：
     # 起始卡（藍 0x16249E）→ 勝（綠 0x00CB6A）/ 負（紅 0xF44F4F）/ 和（黃 0xCBB100，使用者指定）。
     # 下注錯誤卡（使用者指定格式，勿改文字 / emoji / 顏色）：
     # 餘額不足卡（紅 0xF44F4F）/ 賭太多卡（紅 0xF44F4F），一律公開發送（非 ephemeral）。
@@ -14676,7 +14685,7 @@ def eco_view(*cards: ui.Container) -> ui.LayoutView:
 
 
 # =================================================================
-# 🎰 經濟小遊戲（/eco slots、/eco rps、/eco dice）+ /eco 指令開關與數值設定
+# 🎰 經濟小遊戲（/eco games slots、/eco games rps、/eco games dice）+ /eco 指令開關與數值設定
 # 設定表 economy_games（本機 SQLite + Turso，欄位名 = 官網 API 欄位名，勿改名）；
 # 官網 Economy & Items 頁儲存 → sync_meta(scope="economy_games") → fastpull（~3s）
 # 或 120s pull_settings_from_turso 拉回。缺列 = 全預設。
@@ -15378,7 +15387,7 @@ class RpsChoiceView(ui.LayoutView):
         return True
 
 
-# ---------- /eco dice 自擲流程（使用者指定 V2 版面，勿改文字 / emoji / 顏色） ----------
+# ---------- /eco games dice 自擲流程（使用者指定 V2 版面，勿改文字 / emoji / 顏色） ----------
 # 起始卡（1 個 LayoutView，7 個元件）：Container（藍 0x16249E）內含標題 TextDisplay、
 # Separator、機器人骰面 TextDisplay、ActionRow（自擲按鈕）＋尾端空 TextDisplay("")。
 # 結果卡：同結構（標題 / Separator / 雙方骰面 / 勝負行）＋尾端空 TextDisplay("")；
@@ -15483,7 +15492,7 @@ class DiceRollButton(ui.Button):
 
 
 class DiceRollView(ui.LayoutView):
-    """ /eco dice 起始卡：機器人先擲骰，玩家按按鈕自擲；只有原玩家能按；
+    """ /eco games dice 起始卡：機器人先擲骰，玩家按按鈕自擲；只有原玩家能按；
     300s 無人按 → 按鈕停用、不扣款（bet 在按鈕 callback 才扣）。"""
 
     def __init__(self, interaction: discord.Interaction, amount: int, bot_roll: int):
@@ -15912,10 +15921,10 @@ async def ecobalance(interaction: discord.Interaction, user: Optional[discord.Me
         await interaction.followup.send(embed=embed)
 
 
-# ---------- 🎰 經濟小遊戲：/eco slots、/eco rps、/eco dice（Guild-only；設定見 economy_games） ----------
+# ---------- 🎰 經濟小遊戲：/eco games slots、/eco games rps、/eco games dice（Guild-only；設定見 economy_games） ----------
 # 賠率 = 總返還（含本金），無稅：slots 50x/10x/2x、RPS 勝 2x、dice 勝 2x；平手退本金；輸 0x。
 # 抽獎一律 secrets；賠率/勝負判定為純函式（見上方的 slots_multiplier / rps_outcome / dice_outcome）。
-@eco_group.command(
+@games_group.command(
     name="slots",
     description=app_commands.locale_str(
         "Play the slot machine",
@@ -15958,19 +15967,19 @@ async def slots_error(interaction: discord.Interaction, error: app_commands.AppC
     try:
         if interaction.response.is_done():
             await interaction.followup.send(
-                "❌ Something went wrong. Please try /eco slots again.",
+                "❌ Something went wrong. Please try /eco games slots again.",
                 ephemeral=True, allowed_mentions=SAFE_MENTIONS,
             )
         else:
             await interaction.response.send_message(
-                "❌ Something went wrong. Please try /eco slots again.",
+                "❌ Something went wrong. Please try /eco games slots again.",
                 ephemeral=True, allowed_mentions=SAFE_MENTIONS,
             )
     except Exception as e:
         logger.warning(f"[slots] error handler could not respond: {e} (original: {error})")
 
 
-@eco_group.command(
+@games_group.command(
     name="rps",
     description=app_commands.locale_str(
         "Play rock paper scissors",
@@ -16010,19 +16019,19 @@ async def rps_error(interaction: discord.Interaction, error: app_commands.AppCom
     try:
         if interaction.response.is_done():
             await interaction.followup.send(
-                "❌ Something went wrong. Please try /eco rps again.",
+                "❌ Something went wrong. Please try /eco games rps again.",
                 ephemeral=True, allowed_mentions=SAFE_MENTIONS,
             )
         else:
             await interaction.response.send_message(
-                "❌ Something went wrong. Please try /eco rps again.",
+                "❌ Something went wrong. Please try /eco games rps again.",
                 ephemeral=True, allowed_mentions=SAFE_MENTIONS,
             )
     except Exception as e:
         logger.warning(f"[rps] error handler could not respond: {e} (original: {error})")
 
 
-@eco_group.command(
+@games_group.command(
     name="dice",
     description=app_commands.locale_str(
         "Roll the dice against the bot",
@@ -16056,12 +16065,12 @@ async def dice_error(interaction: discord.Interaction, error: app_commands.AppCo
     try:
         if interaction.response.is_done():
             await interaction.followup.send(
-                "❌ Something went wrong. Please try /eco dice again.",
+                "❌ Something went wrong. Please try /eco games dice again.",
                 ephemeral=True, allowed_mentions=SAFE_MENTIONS,
             )
         else:
             await interaction.response.send_message(
-                "❌ Something went wrong. Please try /eco dice again.",
+                "❌ Something went wrong. Please try /eco games dice again.",
                 ephemeral=True, allowed_mentions=SAFE_MENTIONS,
             )
     except Exception as e:
@@ -16682,21 +16691,20 @@ def _role_card_view(interaction: discord.Interaction, action: str, role: discord
 
 role_group = app_commands.Group(
     name="role",
-    description="Role management commands",
-    description_localizations={"zh-TW": "身份組管理指令", "zh-CN": "身份組管理指令"},
+    description=app_commands.locale_str(
+        "Role management commands",
+        **{"zh-TW": "身份組管理指令", "zh-CN": "身份組管理指令"},
+    ),
 )
 bot.tree.add_command(role_group)
 
 
 @role_group.command(
     name="give",
-    description="Give a role to a member",
-    description_localizations={
-        "en-US": "Give a role to a member",
-        "en-GB": "Give a role to a member",
-        "zh-TW": "給予身份組至某人",
-        "zh-CN": "給予身份組至某人",
-    },
+    description=app_commands.locale_str(
+        "Give a role to a member",
+        **{"zh-TW": "給予身份組至某人", "zh-CN": "給予身份組至某人"},
+    ),
 )
 @app_commands.checks.has_permissions(administrator=True)
 @app_commands.describe(user="Target member", role="Role to give")
@@ -16723,13 +16731,10 @@ async def role_give(interaction: discord.Interaction, user: discord.Member, role
 
 @role_group.command(
     name="revoke",
-    description="Revoke a role from a user",
-    description_localizations={
-        "en-US": "Revoke a role from a user",
-        "en-GB": "Revoke a role from a user",
-        "zh-TW": "移除某人的某個身份組",
-        "zh-CN": "移除某人的某個身份組",
-    },
+    description=app_commands.locale_str(
+        "Revoke a role from a user",
+        **{"zh-TW": "移除某人的某個身份組", "zh-CN": "移除某人的某個身份組"},
+    ),
 )
 @app_commands.checks.has_permissions(administrator=True)
 @app_commands.describe(user="Target member", role="Role to revoke")
