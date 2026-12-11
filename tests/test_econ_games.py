@@ -9,11 +9,16 @@ Covers (per the build briefs + the disabled-Container correction):
 - slots payout table (all combos), RPS 9-combo matrix, dice win/lose/tie
 - bet validation (0/negative/below min/above half-balance/over balance/boundaries)
   + the too-poor edge (balance < 2x min bet: no legal bet, clear message)
+  + user-specified V2 bet-error cards (Insufficient Balance / gambe too much,
+    red 0xF44F4F + no_red), sent PUBLIC (never ephemeral) at slash time and
+    at every click-time revalidation, in all three games
 - cooldown claim (second call rejected, after window allowed)
 - settle idempotency (concurrent double-settle moves balance exactly once)
   + settle re-validates the bet inside the lock (balance moved since slash)
 - /eco dice self-roll flow (V2 start/win/lose/tie cards, exact text/emoji/
   accents; click settles once, timeout deducts nothing, non-owner blocked)
+  + user-specified yellow tie card (dice_yellow 0xCBB100, "You also rolled" /
+  "你也丟出了", "It's a tie / 平手"), replacing the agent-added blue tie card
 - per-command toggles for all 8 commands: helper + AST wiring (check runs before
   any eco_save_row / _games_settle) + the public disabled Container
   (exact text/emoji/accent 0xF44F4F, NOT ephemeral, no extra notice)
@@ -198,6 +203,7 @@ _EXTRACT = [
     "ECO_TEXT", "ECO_OK_COLOR", "ECO_FAIL_COLOR",
     "DICE_BLUE_EMOJI", "DICE_GREEN_EMOJI", "DICE_RED_EMOJI", "DICE_ROLL_EMOJI",
     "DICE_START_ACCENT", "DICE_WIN_ACCENT", "DICE_LOSE_ACCENT",
+    "DICE_TIE_ACCENT", "GAMES_ERR_ACCENT",
     "SLOTS_67", "SLOTS_STRIP", "SLOTS_REEL",
     "RPS_CHOICES", "RPS_BEATS",
     "econ_games_cooldowns", "econ_games_locks",
@@ -209,12 +215,20 @@ _EXTRACT = [
     "rps_outcome", "dice_roll", "dice_outcome",
     "validate_bet_range", "validate_bet",
     "games_cooldown_claim", "_get_econ_games_lock", "_games_settle",
-    "L", "_games_bet_error_text", "_games_send_disabled",
-    "_games_send_settle_error",
+    "L", "eco_card", "_games_bet_error_text", "_games_bet_error_view",
+    "_games_send_bet_error", "_games_send_disabled",
+    "_games_send_settle_error", "_games_slash_prelude",
+    "_games_immediate_result_view",
     "_is_zh_locale", "_games_disabled_view",
     "_dice_result_view", "DiceRollButton", "DiceRollView",
+    "RpsChoiceButton", "RpsChoiceView",
+    "EconGamesPlayAgainButton", "EconGamesPlayAgainView",
 ]
 _extract(_EXTRACT)
+
+# ensure_eco_user touches the real DB_PATH + economy table; the offline
+# harness uses the fake eco-row backend, so stub it to a no-op read.
+NS["ensure_eco_user"] = lambda gid, uid: _fake_eco_get_row(gid, uid)
 
 
 def _src_of(name):
@@ -279,6 +293,7 @@ class _FakeInteraction:
         self.locale = types.SimpleNamespace(value=locale_value)
         self.user = types.SimpleNamespace(id=user_id)
         self.guild_id = guild_id
+        self.guild = types.SimpleNamespace(id=guild_id)
         self.response = _FakeResponse(self)
         self.followup = _FakeFollowup(self)
         self.sent = []
@@ -306,6 +321,22 @@ def _make_dice_view(locale_value="en-US", amount=100, bot_roll=4, user_id=111):
     return view
 
 
+def _make_rps_view(locale_value="en-US", amount=100, user_id=111):
+    """RpsChoiceView with each choice button's .view wired."""
+    view = NS["RpsChoiceView"](_FakeInteraction(locale_value, user_id=user_id), amount)
+    for b in view.choice_buttons:
+        b.view = view
+    return view
+
+
+def _make_play_again_view(game, amount, user_id=111):
+    """EconGamesPlayAgainView (no result card) with its button's .view wired."""
+    view = NS["EconGamesPlayAgainView"](user_id, game, amount, "🔄 Play again")
+    btn = view.items[0].items[0]
+    btn.view = view
+    return view, btn
+
+
 class EconGamesTestCase(unittest.TestCase):
     def setUp(self):
         NS["econ_games_cooldowns"].clear()
@@ -320,6 +351,43 @@ class EconGamesTestCase(unittest.TestCase):
 
     def tearDown(self):
         self._tmp.cleanup()
+
+    def _public_card_send(self, ix, idx=0):
+        """Assert send idx is a PUBLIC (no ephemeral flag) single-card view
+        send; return (kind, card, card_text)."""
+        kind, args, kwargs = ix.sent[idx]
+        self.assertNotIn("ephemeral", kwargs, f"{kind} send must be public")
+        self.assertEqual(args, (), "card sends carry no positional text")
+        self.assertIn("view", kwargs)
+        view = kwargs["view"]
+        self.assertEqual(len(view.items), 1)
+        card = view.items[0]
+        self.assertIsInstance(card, _Container)
+        self.assertEqual(len(card.args), 1)
+        self.assertIsInstance(card.args[0], _TextDisplay)
+        return kind, card, card.args[0].args[0]
+
+    def _assert_too_much_card(self, ix, idx=0, locale_value="en-US"):
+        kind, card, text = self._public_card_send(ix, idx)
+        self.assertEqual(card.kwargs.get("accent_colour"), 0xF44F4F)
+        expected = (
+            "**<:no_red:1573271076811841667> You gambe too much; I'm afraid you'll go bankrupt**"
+            if locale_value == "en-US"
+            else "**<:no_red:1573271076811841667> 賭太多了，我很怕你破產**"
+        )
+        self.assertEqual(text, expected)
+        return kind
+
+    def _assert_insufficient_card(self, ix, idx=0, locale_value="en-US"):
+        kind, card, text = self._public_card_send(ix, idx)
+        self.assertEqual(card.kwargs.get("accent_colour"), 0xF44F4F)
+        expected = (
+            "**<:no_red:1573271076811841667> Insufficient Balance**"
+            if locale_value == "en-US"
+            else "**<:no_red:1573271076811841667> 餘額不足**"
+        )
+        self.assertEqual(text, expected)
+        return kind
 
     # -- slots payout table ------------------------------------------------
     def test_slots_three_67s_pays_50x(self):
@@ -416,6 +484,16 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(v(9, 10, 500), "below_min")
         self.assertEqual(v(11, 10, 20), "above_max")
 
+    def test_validate_bet_amount_over_balance_is_insufficient(self):
+        """amount > balance is "insufficient" (checked before the half-cap),
+        amount in (balance//2, balance] is "above_max"."""
+        v = NS["validate_bet"]
+        self.assertEqual(v(600, 10, 500), "insufficient")
+        self.assertEqual(v(501, 10, 500), "insufficient")
+        self.assertEqual(v(500, 10, 500), "above_max")   # == balance: over cap only
+        self.assertEqual(v(300, 10, 500), "above_max")
+        self.assertEqual(v(100, 10, 500), None)
+
     def test_validate_bet_half_balance_cap(self):
         v = NS["validate_bet"]
         # cap is floor(balance / 2) for every balance, not a fixed 1000
@@ -461,6 +539,174 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(r(5, 10, 1000), "below_min")
         self.assertEqual(r(1001, 10, 1000), "above_max")
         self.assertIsNone(r(500, 10, 1000))
+
+    # -- user-specified V2 bet-error cards (public, red 0xF44F4F + no_red) ------
+    def test_bet_error_view_mapping_exact(self):
+        """above_max → gambe-too-much card; too_poor / insufficient →
+        Insufficient Balance card; other codes → no card (None)."""
+        view_of = NS["_games_bet_error_view"]
+        for locale_value, too_much, insufficient in (
+            ("en-US",
+             "**<:no_red:1573271076811841667> You gambe too much; I'm afraid you'll go bankrupt**",
+             "**<:no_red:1573271076811841667> Insufficient Balance**"),
+            ("zh-TW",
+             "**<:no_red:1573271076811841667> 賭太多了，我很怕你破產**",
+             "**<:no_red:1573271076811841667> 餘額不足**"),
+            ("zh-CN",
+             "**<:no_red:1573271076811841667> 賭太多了，我很怕你破產**",
+             "**<:no_red:1573271076811841667> 餘額不足**"),
+        ):
+            ix = _fake_interaction(locale_value)
+            for code, expected in (("above_max", too_much),
+                                   ("too_poor", insufficient),
+                                   ("insufficient", insufficient)):
+                view = view_of(ix, code)
+                self.assertIsNotNone(view, (locale_value, code))
+                self.assertEqual(len(view.items), 1)
+                card = view.items[0]
+                self.assertIsInstance(card, _Container)
+                self.assertEqual(card.kwargs.get("accent_colour"), 0xF44F4F)
+                self.assertEqual(len(card.args), 1)
+                self.assertEqual(card.args[0].args[0], expected)
+            for code in ("nonpositive", "below_min", "bogus"):
+                self.assertIsNone(view_of(ix, code), (locale_value, code))
+
+    def test_send_bet_error_is_public_followup_and_response(self):
+        """_games_send_bet_error: card codes send the view, text codes send
+        text — both PUBLIC, via followup when deferred, via response when not."""
+        # Deferred → followup, card.
+        ix = _FakeInteraction("en-US")
+        asyncio.run(ix.response.defer())
+        asyncio.run(NS["_games_send_bet_error"](ix, "above_max", {"min_bet": 10}, 500))
+        self.assertEqual(self._assert_too_much_card(ix), "followup")
+        # Not deferred → response, card.
+        ix2 = _FakeInteraction("zh-TW")
+        asyncio.run(NS["_games_send_bet_error"](ix2, "too_poor", {"min_bet": 10}, 15))
+        self.assertEqual(self._assert_insufficient_card(ix2, locale_value="zh-TW"), "response")
+        # Text codes stay text (no user card) but are public too.
+        ix3 = _FakeInteraction("en-US")
+        asyncio.run(ix3.response.defer())
+        asyncio.run(NS["_games_send_bet_error"](ix3, "below_min", {"min_bet": 10}, 500))
+        self.assertEqual(len(ix3.sent), 1)
+        self.assertEqual(ix3.sent[0][0], "followup")
+        self.assertNotIn("ephemeral", ix3.sent[0][2])
+        self.assertNotIn("view", ix3.sent[0][2])
+        self.assertEqual(ix3.sent[0][1][0], "❌ Minimum bet is $10!")
+
+    def test_slash_prelude_bet_errors_public_all_three_games(self):
+        """Slash-time validation (shared prelude) sends the public card for
+        every game; a valid bet passes through with no error send."""
+        cases = (
+            (300, 500, "too_much"),   # over half-cap, within balance
+            (10, 15, "insufficient"),  # too-poor edge (balance < 2x min bet)
+            (600, 500, "insufficient"),  # amount > balance
+        )
+        for game in ("slots", "rps", "dice"):
+            for amount, bal, kind in cases:
+                FAKE_ECO[("g1", "111")] = (bal, "", 0, 0, 0, 0)
+                ix = _FakeInteraction("en-US", user_id=111)
+                pre = asyncio.run(NS["_games_slash_prelude"](ix, game, amount))
+                self.assertIsNone(pre, (game, amount, bal))
+                self.assertEqual(len(ix.sent), 1, (game, amount, bal))
+                if kind == "too_much":
+                    self.assertEqual(self._assert_too_much_card(ix), "followup")
+                else:
+                    self.assertEqual(self._assert_insufficient_card(ix), "followup")
+                self.assertEqual(FAKE_ECO[("g1", "111")][0], bal)
+            # Valid bet passes: no error send, settings + balance returned.
+            FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
+            ix = _FakeInteraction("en-US", user_id=111)
+            pre = asyncio.run(NS["_games_slash_prelude"](ix, game, 100))
+            self.assertIsNotNone(pre, game)
+            self.assertEqual(pre[1], 500)
+            self.assertEqual(ix.sent, [])
+
+    def test_slash_prelude_bet_error_chinese(self):
+        FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
+        ix = _FakeInteraction("zh-TW", user_id=111)
+        pre = asyncio.run(NS["_games_slash_prelude"](ix, "slots", 300))
+        self.assertIsNone(pre)
+        self.assertEqual(self._assert_too_much_card(ix, locale_value="zh-TW"), "followup")
+        ix2 = _FakeInteraction("zh-CN", user_id=111)
+        FAKE_ECO[("g1", "111")] = (15, "", 0, 0, 0, 0)
+        pre = asyncio.run(NS["_games_slash_prelude"](ix2, "dice", 10))
+        self.assertIsNone(pre)
+        self.assertEqual(self._assert_insufficient_card(ix2, locale_value="zh-CN"), "followup")
+
+    def test_play_again_bet_errors_public_all_three_games(self):
+        """Play-again click revalidation sends the same public card per game;
+        the old result stays put (no edit, view not stopped)."""
+        cases = (
+            ("slots", 300, 500, "too_much"),
+            ("rps", 10, 15, "insufficient"),
+            ("dice", 600, 500, "insufficient"),
+        )
+        for game, amount, bal, kind in cases:
+            FAKE_ECO[("g1", "111")] = (bal, "", 0, 0, 0, 0)
+            view, btn = _make_play_again_view(game, amount)
+            ix = _FakeInteraction("en-US", user_id=111)
+            asyncio.run(btn.callback(ix))
+            self.assertEqual(len(ix.sent), 1, game)
+            if kind == "too_much":
+                self.assertEqual(self._assert_too_much_card(ix), "followup")
+            else:
+                self.assertEqual(self._assert_insufficient_card(ix), "followup")
+            self.assertEqual(ix.edits, [], game)
+            self.assertFalse(view.stopped, game)
+            self.assertEqual(FAKE_ECO[("g1", "111")][0], bal)
+
+    def test_rps_click_bet_errors_public(self):
+        """RPS choice click revalidation: over-cap / too-poor / over-balance
+        all send the public card; the choice stays open (not resolved)."""
+        cases = (
+            (100, 150, "too_much"),      # cap is 75 at balance 150
+            (10, 15, "insufficient"),    # too-poor edge
+            (600, 500, "insufficient"),  # amount > balance
+        )
+        for amount, bal, kind in cases:
+            FAKE_ECO[("g1", "111")] = (bal, "", 0, 0, 0, 0)
+            view = _make_rps_view("en-US", amount)
+            ix = _FakeInteraction("en-US", user_id=111)
+            asyncio.run(view.choice_buttons[0].callback(ix))
+            self.assertEqual(len(ix.sent), 1, (amount, bal))
+            if kind == "too_much":
+                self.assertEqual(self._assert_too_much_card(ix), "followup")
+            else:
+                self.assertEqual(self._assert_insufficient_card(ix), "followup")
+            self.assertEqual(ix.edits, [])
+            self.assertFalse(view.resolved)
+            self.assertFalse(any(b.disabled for b in view.choice_buttons))
+            self.assertEqual(FAKE_ECO[("g1", "111")][0], bal)
+            self.assertNotIn(("g1", "111"), NS["econ_games_cooldowns"])
+
+    def test_bet_error_wiring_uses_public_sender(self):
+        """Every bet-validation send site routes through _games_send_bet_error
+        (the only sender that emits the public cards); no site still sends
+        the old ephemeral bet-error text directly."""
+        for name in ("_games_slash_prelude", "EconGamesPlayAgainButton",
+                     "RpsChoiceButton", "DiceRollButton", "_games_send_settle_error"):
+            src = _src_of(name)
+            self.assertIn("_games_send_bet_error", src, name)
+            self.assertNotIn(
+                "_games_bet_error_text(interaction, err, settings, bal)", src, name
+            )
+        sender = _src_of("_games_send_bet_error")
+        self.assertNotIn("ephemeral=True", sender)
+        self.assertNotIn("ephemeral =", sender)
+        self.assertIn("followup.send(view=view", sender)
+        self.assertIn("response.send_message(view=view", sender)
+
+    def test_old_bet_error_text_entries_now_unused(self):
+        """The text entries the cards replace are kept in ECO_TEXT (fallback
+        branches in _games_bet_error_text) but no live card path renders
+        them; games_dice_draw has no remaining references at all."""
+        for src_name in ("_games_bet_error_view", "_games_send_bet_error",
+                         "_dice_result_view"):
+            src = _src_of(src_name)
+            for key in ("games_bet_above_max", "games_bet_too_poor",
+                        "games_insufficient", "games_dice_draw"):
+                self.assertNotIn(key, src, (src_name, key))
+        self.assertEqual(SRC.count('"games_dice_draw"'), 1)  # definition only
 
     # -- cooldown ------------------------------------------------------------
     def test_cooldown_second_call_rejected_then_allowed(self):
@@ -552,13 +798,12 @@ class EconGamesTestCase(unittest.TestCase):
 
     def test_settle_bet_error_reply_uses_settle_error(self):
         """_games_send_settle_error maps the ("bet", code, bal) tuple to the
-        half-balance / too-poor ephemeral text."""
+        PUBLIC user-specified V2 error card (never ephemeral)."""
         ix = _FakeInteraction("en-US")
+        asyncio.run(ix.response.defer())
         asyncio.run(NS["_games_send_settle_error"](ix, ("bet", "above_max", 500), {"min_bet": 10}))
         self.assertEqual(len(ix.sent), 1)
-        self.assertEqual(ix.sent[0][0], "followup")
-        self.assertEqual(ix.sent[0][1][0], "❌ Maximum bet is $250 — half of your balance!")
-        self.assertTrue(ix.sent[0][2].get("ephemeral"))
+        self.assertEqual(self._assert_too_much_card(ix), "followup")
         """RPS choice settles with claim_cooldown=False: two back-to-back
         settles both succeed (cooldown was claimed once at slash entry)."""
         FAKE_ECO[("g1", "u1")] = (1000, "", 0, 0, 0, 0)
@@ -567,6 +812,25 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertIsNone(r1[1])
         self.assertIsNone(r2[1])
         self.assertEqual(FAKE_ECO[("g1", "u1")][0], 1000)
+
+    def test_settle_error_insufficient_tuple_is_public_insufficient_card(self):
+        ix = _FakeInteraction("en-US")
+        asyncio.run(ix.response.defer())
+        asyncio.run(NS["_games_send_settle_error"](ix, ("insufficient", 50), {"min_bet": 10}))
+        self.assertEqual(len(ix.sent), 1)
+        self.assertEqual(self._assert_insufficient_card(ix), "followup")
+        self.assertEqual(FAKE_ECO.get(("g1", "111")), None)  # no balance change
+
+    def test_settle_error_cooldown_stays_ephemeral_text(self):
+        """Out of scope for the card swap: cooldown errors keep the old
+        ephemeral text reply."""
+        ix = _FakeInteraction("en-US")
+        asyncio.run(ix.response.defer())
+        asyncio.run(NS["_games_send_settle_error"](ix, ("cooldown", 3), {"min_bet": 10}))
+        self.assertEqual(len(ix.sent), 1)
+        self.assertEqual(ix.sent[0][0], "followup")
+        self.assertTrue(ix.sent[0][2].get("ephemeral"))
+        self.assertIn("3", ix.sent[0][1][0])
 
     # -- settings -------------------------------------------------------------
     def test_settings_defaults_when_no_row(self):
@@ -1092,16 +1356,37 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(rolls, "Bot rolled: **`5`**\nYou rolled: **`1`**")
         self.assertEqual(result, "**🥀 You lost `$100`!**\n-# Balance: `$400`")
 
-    def test_dice_draw_card_is_addition_same_language(self):
-        """Tie card (added: the pasted layout had none): blue header/accent
-        like the start card, both rolls, refund line + balance."""
+    def test_dice_tie_card_user_spec_yellow_exact(self):
+        """Tie card (user-specified, replacing the agent-added blue tie card):
+        yellow dice_yellow header / 0xCBB100 accent, 'You also rolled' rolls
+        line, "It's a tie" result + balance + refund note."""
         card, header, rolls, result = self._dice_result_parts(
             "en-US", 3, 3, 100, 100, 500, "draw"
         )
-        self.assertEqual(card.kwargs.get("accent_colour"), 0x16249E)
-        self.assertEqual(header, "**<:dice_blue:1580782354413129798> Eco｜Dice game**")
-        self.assertEqual(rolls, "Bot rolled: **`3`**\nYou rolled: **`3`**")
-        self.assertEqual(result, "**🤝 Draw - bet refunded.**\n-# Balance: `$500`")
+        self.assertEqual(card.kwargs.get("accent_colour"), 0xCBB100)
+        self.assertEqual(header, "**<:dice_yellow:1580805934370783293> Eco｜Dice game**")
+        self.assertEqual(rolls, "Bot rolled: **`3`**\nYou also rolled: **`3`**")
+        self.assertEqual(result, "**😐 It's a tie**\n-# Balance: `$500`\n-# (Wager refunded)")
+        # The old blue tie card is gone from the result builder entirely.
+        self.assertNotIn("dice_blue", _src_of("_dice_result_view"))
+        self.assertNotIn("games_dice_draw", _src_of("_dice_result_view"))
+        self.assertNotIn("games_dice_header_blue", _src_of("_dice_result_view"))
+
+    def test_dice_tie_card_chinese_exact(self):
+        card, header, rolls, result = self._dice_result_parts(
+            "zh-TW", 3, 3, 100, 100, 500, "draw"
+        )
+        self.assertEqual(card.kwargs.get("accent_colour"), 0xCBB100)
+        self.assertEqual(header, "**<:dice_yellow:1580805934370783293> 金融｜骰子遊戲**")
+        # ZH rolls line uses 丟出了 (no colon) — preserve exactly.
+        self.assertEqual(rolls, "機器人丟出了**`3`**\n你也丟出了**`3`**")
+        self.assertEqual(result, "**😐 平手**\n-# 餘額：`$500`\n-# （賭金已退還）")
+        card, header, rolls, result = self._dice_result_parts(
+            "zh-CN", 4, 4, 50, 50, 250, "draw"
+        )
+        self.assertEqual(header, "**<:dice_yellow:1580805934370783293> 金融｜骰子遊戲**")
+        self.assertEqual(rolls, "機器人丟出了**`4`**\n你也丟出了**`4`**")
+        self.assertEqual(result, "**😐 平手**\n-# 餘額：`$250`\n-# （賭金已退還）")
 
     def test_dice_result_cards_chinese_exact(self):
         card, header, rolls, result = self._dice_result_parts(
@@ -1119,7 +1404,9 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(rolls, "機器人丟出：**`5`**\n你丟出：**`1`**")
         self.assertEqual(result, "**🥀 你輸掉 `$100`！**\n-# 餘額：`$400`")
         _, _, _, result = self._dice_result_parts("zh-TW", 3, 3, 100, 100, 500, "draw")
-        self.assertEqual(result, "**🤝 和局 - 退回押注。**\n-# 餘額：`$500`")
+        self.assertEqual(result, "**😐 平手**\n-# 餘額：`$500`\n-# （賭金已退還）")
+        _, _, rolls, _ = self._dice_result_parts("zh-TW", 3, 3, 100, 100, 500, "draw")
+        self.assertEqual(rolls, "機器人丟出了**`3`**\n你也丟出了**`3`**")
 
     def test_dice_click_win_settles_edits_result_claims_cooldown(self):
         FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
@@ -1155,7 +1442,7 @@ class EconGamesTestCase(unittest.TestCase):
             asyncio.run(view2.roll_button.callback(ix2))
         self.assertEqual(FAKE_ECO[("g1", "112")][0], 500)  # tie refunds
         card = ix2.edits[0][1]["view"].items[0]
-        self.assertEqual(card.kwargs.get("accent_colour"), 0x16249E)
+        self.assertEqual(card.kwargs.get("accent_colour"), 0xCBB100)
 
     def test_dice_click_revalidates_bet_when_balance_dropped(self):
         # Slash-time balance was 500 (cap 250); by click time it is 150 (cap 75).
@@ -1169,8 +1456,7 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertFalse(view.roll_button.disabled)
         self.assertEqual(ix.edits, [])
         self.assertEqual(len(ix.sent), 1)
-        self.assertEqual(ix.sent[0][0], "followup")
-        self.assertIn("half of your balance", ix.sent[0][1][0])
+        self.assertEqual(self._assert_too_much_card(ix), "followup")
         self.assertNotIn(("g1", "111"), NS["econ_games_cooldowns"])  # not consumed
 
     def test_dice_click_too_poor_when_balance_below_twice_min(self):
@@ -1181,7 +1467,19 @@ class EconGamesTestCase(unittest.TestCase):
             asyncio.run(view.roll_button.callback(ix))
         self.assertEqual(FAKE_ECO[("g1", "111")][0], 15)
         self.assertFalse(view.resolved)
-        self.assertIn("at least $20", ix.sent[0][1][0])
+        self.assertEqual(len(ix.sent), 1)
+        self.assertEqual(self._assert_insufficient_card(ix), "followup")
+
+    def test_dice_click_over_balance_is_insufficient_card(self):
+        FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
+        ix = _FakeInteraction("en-US", user_id=111)
+        view = _make_dice_view("en-US", 600, 4)
+        with _fixed_player_roll(6):
+            asyncio.run(view.roll_button.callback(ix))
+        self.assertEqual(FAKE_ECO[("g1", "111")][0], 500)
+        self.assertFalse(view.resolved)
+        self.assertEqual(len(ix.sent), 1)
+        self.assertEqual(self._assert_insufficient_card(ix), "followup")
 
     def test_dice_second_click_after_resolve_rejected(self):
         FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
