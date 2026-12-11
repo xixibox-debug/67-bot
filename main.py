@@ -14301,19 +14301,53 @@ ECO_TEXT = {
         "zh-CN": "# 💰｜7️⃣｜🍒",
     },
     "games_slots_payouts_v2": {
-        "en-US": "-# 7️⃣7️⃣7️⃣: 50× • 3 of a kind: 10× • 2 of a kind: 2× \n**Press <:hands:1580850138316935250> to start**",
-        "zh-TW": "-# 7️⃣7️⃣7️⃣：50倍 • 3連：10倍 • 雙連：2倍\n**按下 <:hands:1580850138316935250> 以開始**",
-        "zh-CN": "-# 7️⃣7️⃣7️⃣：50倍 • 3連：10倍 • 雙連：2倍\n**按下 <:hands:1580850138316935250> 以開始**",
-    },
-    "games_slots_spinning": {
-        "en-US": "# <a:slot_1:1580847809123455037>｜<a:slot_2:1580848370145165322>｜<a:slot_3:1580849153385177098>",
-        "zh-TW": "# <a:slot_1:1580847809123455037>｜<a:slot_2:1580848370145165322>｜<a:slot_3:1580849153385177098>",
-        "zh-CN": "# <a:slot_1:1580847809123455037>｜<a:slot_2:1580848370145165322>｜<a:slot_3:1580849153385177098>",
+        "en-US": "-# 7️⃣7️⃣7️⃣: 50× • 3 of a kind: 10× • 2 of a kind: 2× \n**Press <:hands:1580850138316935250> to start and pay `${amount}`**",
+        "zh-TW": "-# 7️⃣7️⃣7️⃣：50倍 • 3連：10倍 • 雙連：2倍\n**按下 <:hands:1580850138316935250> 以開始並支付 `${amount}`**",
+        "zh-CN": "-# 7️⃣7️⃣7️⃣：50倍 • 3連：10倍 • 雙連：2倍\n**按下 <:hands:1580850138316935250> 以開始並支付 `${amount}`**",
     },
     "games_slots_waiting": {
         "en-US": "**Wait for the results...**",
         "zh-TW": "**等待結果...**",
         "zh-CN": "**等待結果...**",
+    },
+    # 🎰 /eco games slots 結果卡（使用者指定格式，勿改文字 / emoji / 顏色）：
+    # pair（黃 0xCBB100）、triple-7（綠 0x00CB6A）、lose（紅 0xF44F4F）。
+    # 10x 三條卡使用者未給，依同格式衍生（綠 0x00CB6A，見 _slots_result_view）。
+    # {mult} = 倍率，{win} = 總返還（含本金），{lose} = 輸掉的本金，{balance} = 新餘額。
+    "games_slots_header_yellow": {
+        "en-US": "**<:slot_yellow:1580851500962545754> Eco｜Slot game**",
+        "zh-TW": "**<:slot_yellow:1580851500962545754> 金融｜拉霸機遊戲**",
+        "zh-CN": "**<:slot_yellow:1580851500962545754> 金融｜拉霸機遊戲**",
+    },
+    "games_slots_header_green": {
+        "en-US": "**<:slot_green:1580851515503943730> Eco｜Slot game**",
+        "zh-TW": "**<:slot_green:1580851515503943730> 金融｜拉霸機遊戲**",
+        "zh-CN": "**<:slot_green:1580851515503943730> 金融｜拉霸機遊戲**",
+    },
+    "games_slots_header_red": {
+        "en-US": "**<:slot_red:1580851513230753832> Eco｜Slot game**",
+        "zh-TW": "**<:slot_red:1580851513230753832> 金融｜拉霸機遊戲**",
+        "zh-CN": "**<:slot_red:1580851513230753832> 金融｜拉霸機遊戲**",
+    },
+    "games_slots_pair_body": {
+        "en-US": "-# 2 of a kind!\n**🤓 You won `{mult}×`, `${win}`! **\n-# Balance: `${balance}`",
+        "zh-TW": "-# 雙連！\n**🤓 你贏了 `{mult}倍`，`${win}` ！**\n-# 餘額：`${balance}`",
+        "zh-CN": "-# 雙連！\n**🤓 你贏了 `{mult}倍`，`${win}` ！**\n-# 餘額：`${balance}`",
+    },
+    "games_slots_trips_body": {
+        "en-US": "-# 3 of a kind!\n**🤑 You won `{mult}×`, `${win}`!**\n-# Balance: `${balance}`",
+        "zh-TW": "-# 三連！\n**🤑 你贏了 `{mult}倍`，`${win}`！**\n-# 餘額：`${balance}`",
+        "zh-CN": "-# 三連！\n**🤑 你贏了 `{mult}倍`，`${win}`！**\n-# 餘額：`${balance}`",
+    },
+    "games_slots_jackpot_body": {
+        "en-US": "-# Triple 7!\n**🤑 You won `{mult}×`, `${win}`!**\n-# Balance: `${balance}`",
+        "zh-TW": "-# Triple 7!\n**🤑 你贏了 `{mult}倍`，`${win}`！**\n-# 餘額：`${balance}`",
+        "zh-CN": "-# Triple 7!\n**🤑 你贏了 `{mult}倍`，`${win}`！**\n-# 餘額：`${balance}`",
+    },
+    "games_slots_lose_body": {
+        "en-US": "**😩 You lost `${lose}`**\n-# Balance: `${balance}`",
+        "zh-TW": "**😩 你虧了 `${lose}`**\n-# 餘額：`${balance}`",
+        "zh-CN": "**😩 你虧了 `${lose}`**\n-# 餘額：`${balance}`",
     },
     "games_rps_title": {"en-US": "Rock Paper Scissors", "zh-TW": "剪刀石頭布", "zh-CN": "剪刀石頭布"},
     "games_rps_choose": {
@@ -15252,14 +15286,8 @@ class EconGamesPlayAgainButton(ui.Button):
             new_view.message = msg
             view.stop()
             return
-        if game == "slots":
-            # 再玩一次 = 全新一局走拉桿流程：顯示起始卡；
-            # 不扣款、不 claim 冷卻（都在拉桿按鈕 callback 的鎖內做）。
-            new_view = SlotsLeverView(interaction, amount)
-            msg = await interaction.edit_original_response(view=new_view)
-            new_view.message = msg
-            view.stop()
-            return
+        # slots 已無 Play again（結果卡為使用者指定 V2 卡片，不含續玩按鈕），
+        # 此處不再處理 slots；舊的 slots 結果訊息亦無此按鈕可點。
 
 
 class EconGamesPlayAgainView(ui.LayoutView):
@@ -15561,26 +15589,47 @@ class DiceRollView(ui.LayoutView):
 # ---------- /eco games slots 拉桿流程（使用者指定 V2 版面，勿改文字 / emoji / 顏色） ----------
 # 起始卡（1 個 LayoutView，2 個元件）：Container（藍 0x16249E）內含標題 TextDisplay、
 # Separator、Section（預覽三軸＋拉桿按鈕；EN 賠率行在 Section 內、ZH 賠率行在
-# Section 後的獨立 TextDisplay）＋尾端空 TextDisplay("")。
+# Section 後的獨立 TextDisplay；賠率行含下注金額 ${amount}）＋尾端空 TextDisplay("")。
 # 轉動卡：同結構（標題 / Separator / Section（三顆動態 slot emoji＋等待文字，
-# 拉桿按鈕停用））＋尾端空 TextDisplay("")。
-# 結果卡：使用者稍後另給；目前暫用現有 _games_immediate_result_view（eco_card
-# 標準格式＋Play again），見下方 SlotsLeverButton 註解。
+# 拉桿按鈕停用））＋尾端空 TextDisplay("")；逐軸開獎時把動畫 emoji 一顆一顆換
+# 成實際結果（見 _slots_spinning_view 的 revealed 參數）。
+# 結果卡（使用者指定 V2 卡片，見 _slots_result_view）：pair 黃 0xCBB100、
+# triple-7 綠 0x00CB6A、lose 紅 0xF44F4F；10x 三條卡使用者未給，依同格式衍生
+# （綠 0x00CB6A）。結果卡沒有 Play again 按鈕（使用者全數替換，不再續玩）。
 SLOT_BLUE_EMOJI = "<:slot_blue:1580851497388736573>"
 SLOT_HANDS_EMOJI = "<:1000012219:1580850138316935250>"
 SLOT_START_ACCENT = 0x16249E
-SLOT_SPIN_DELAY = 2.0  # 拉桿後轉動卡停留秒數（轉完才顯示結果卡）
+SLOT_WIN_ACCENT = 0x00CB6A
+SLOT_PAIR_ACCENT = 0xCBB100
+SLOT_LOSE_ACCENT = 0xF44F4F
+SLOT_SPIN_EMOJIS = (
+    "<a:slot_1:1580847809123455037>",
+    "<a:slot_2:1580848370145165322>",
+    "<a:slot_3:1580849153385177098>",
+)
+SLOT_REVEAL_INTERVAL = 2.0  # 逐軸開獎：每揭開一軸的間隔秒數（轉動卡→軸1→軸2→軸3→結果卡）
 
 
-def _slots_spinning_view(interaction: discord.Interaction) -> ui.LayoutView:
-    """slots 轉動卡（使用者指定格式）＋尾端空 TextDisplay。拉桿按鈕停用（僅顯示）。"""
+def _slots_reels_line(symbols, revealed: int) -> str:
+    """三軸顯示行：前 `revealed` 軸顯示實際結果，其餘顯示動畫 slot emoji。"""
+    parts = [
+        symbols[i] if i < revealed else SLOT_SPIN_EMOJIS[i]
+        for i in range(3)
+    ]
+    return "# " + "｜".join(parts)
+
+
+def _slots_spinning_view(interaction: discord.Interaction, symbols=None,
+                         revealed: int = 0) -> ui.LayoutView:
+    """slots 轉動卡（使用者指定格式）＋尾端空 TextDisplay。拉桿按鈕停用（僅顯示）。
+    revealed=0 為全動畫；revealed=1/2/3 為逐軸開獎中間態（前 N 軸為實際結果）。"""
     btn = SlotsLeverButton()
     btn.disabled = True
     card = ui.Container(
         ui.TextDisplay(L(interaction, "games_slots_header_blue")),
         ui.Separator(),
         ui.Section(
-            ui.TextDisplay(L(interaction, "games_slots_spinning")),
+            ui.TextDisplay(_slots_reels_line(symbols or ("", "", ""), revealed)),
             ui.TextDisplay(L(interaction, "games_slots_waiting")),
             accessory=btn,
         ),
@@ -15592,11 +15641,52 @@ def _slots_spinning_view(interaction: discord.Interaction) -> ui.LayoutView:
     return view
 
 
+def _slots_result_view(interaction: discord.Interaction, symbols, mult: int,
+                       amount: int, ret: int, new_bal: int) -> ui.LayoutView:
+    """slots 結果卡（使用者指定 V2 卡片）：Section（實際三軸＋停用的拉桿按鈕）
+    ＋結果文字＋尾端空 TextDisplay。沒有 Play again 按鈕。
+    mult 50 → triple-7 綠；10 → 三條綠（衍生卡，使用者未給）；2 → 雙連黃；0 → 輸紅。"""
+    if mult == 50:
+        header_key, body_key, accent = (
+            "games_slots_header_green", "games_slots_jackpot_body", SLOT_WIN_ACCENT)
+    elif mult == 10:
+        # 衍生卡：使用者只給了 pair（2x）、triple-7（50x）、lose，未給 10x 三條卡；
+        # 依 jackpot 同格式衍生（綠 0x00CB6A），他日後另給 10x 卡再替換。
+        header_key, body_key, accent = (
+            "games_slots_header_green", "games_slots_trips_body", SLOT_WIN_ACCENT)
+    elif mult == 2:
+        header_key, body_key, accent = (
+            "games_slots_header_yellow", "games_slots_pair_body", SLOT_PAIR_ACCENT)
+    else:
+        header_key, body_key, accent = (
+            "games_slots_header_red", "games_slots_lose_body", SLOT_LOSE_ACCENT)
+    if mult == 0:
+        body = L(interaction, body_key, lose=amount, balance=new_bal)
+    else:
+        body = L(interaction, body_key, mult=mult, win=ret, balance=new_bal)
+    btn = SlotsLeverButton()
+    btn.disabled = True
+    card = ui.Container(
+        ui.TextDisplay(L(interaction, header_key)),
+        ui.Separator(),
+        ui.Section(
+            ui.TextDisplay("# " + "｜".join(symbols)),
+            accessory=btn,
+        ),
+        ui.TextDisplay(body),
+        accent_colour=accent,
+    )
+    view = ui.LayoutView(timeout=None)
+    view.add_item(card)
+    view.add_item(ui.TextDisplay(""))
+    return view
+
+
 class SlotsLeverButton(ui.Button):
     """拉霸機拉桿按鈕：one-shot。鎖內依序：重驗下注（下限＋餘額一半上限）→ claim 冷卻 →
     扣款、先抽好三軸並結算（secrets，結果先算好、轉完才顯示；轉動中途當機也不會
-    漏派彩），之後才把原訊息編輯為轉動卡；轉完（SLOT_SPIN_DELAY）再編輯為結果卡。
-    結果卡目前暫用 _games_immediate_result_view（使用者稍後另給結果卡）。
+    漏派彩），之後才把原訊息編輯為轉動卡；再逐軸開獎（每軸間隔
+    SLOT_REVEAL_INTERVAL），最後編輯為結果卡（使用者指定 V2 卡片，無 Play again）。
     檢查失敗只公開送錯誤卡，按鈕保持可用（不 disable、不標 resolved）。"""
 
     def __init__(self):
@@ -15641,14 +15731,16 @@ class SlotsLeverButton(ui.Button):
             new_bal = max(0, bal - view.amount + ret)
             eco_save_row(gid, uid, balance=new_bal, last_daily=ld, last_work=lw,
                          last_pay=lp, last_rob=lr, server_coins=sc)
-        # 鎖外：先顯示轉動卡，等 SLOT_SPIN_DELAY 後再顯示結果卡（暫用現有結果卡）。
+        # 鎖外：先顯示轉動卡，再逐軸開獎（每軸間隔 SLOT_REVEAL_INTERVAL），
+        # 最後顯示結果卡（使用者指定 V2 卡片，無 Play again）。
         await interaction.edit_original_response(view=_slots_spinning_view(interaction))
-        await asyncio.sleep(SLOT_SPIN_DELAY)
-        result_view = _games_immediate_result_view(
-            interaction, "slots", view.amount, ret, new_bal,
-            " ｜ ".join(symbols), "win" if mult >= 2 else "lose",
-        )
-        await interaction.edit_original_response(view=result_view)
+        for revealed in (1, 2, 3):
+            await asyncio.sleep(SLOT_REVEAL_INTERVAL)
+            await interaction.edit_original_response(
+                view=_slots_spinning_view(interaction, symbols, revealed))
+        await asyncio.sleep(SLOT_REVEAL_INTERVAL)
+        await interaction.edit_original_response(
+            view=_slots_result_view(interaction, symbols, mult, view.amount, ret, new_bal))
         view.stop()
 
 
@@ -15666,7 +15758,7 @@ class SlotsLeverView(ui.LayoutView):
         self.lever_button = SlotsLeverButton()
         header = ui.TextDisplay(L(interaction, "games_slots_header_blue"))
         preview = ui.TextDisplay(L(interaction, "games_slots_preview"))
-        payouts = ui.TextDisplay(L(interaction, "games_slots_payouts_v2"))
+        payouts = ui.TextDisplay(L(interaction, "games_slots_payouts_v2", amount=amount))
         if _is_zh_locale(interaction):
             section = ui.Section(preview, accessory=self.lever_button)
             start_card = ui.Container(

@@ -19,6 +19,10 @@ Covers (per the build briefs + the disabled-Container correction):
   accents; click settles once, timeout deducts nothing, non-owner blocked)
   + user-specified yellow tie card (dice_yellow 0xCBB100, "You also rolled" /
   "你也丟出了", "It's a tie / 平手"), replacing the agent-added blue tie card
+- /eco games slots lever flow (V2 start card with bet amount, spinning card,
+  staged one-by-one reel reveal, user-specified result cards: pair yellow /
+  triple-7 green / lose red; 10x trips card is agent-derived in the same
+  format; NO Play-again button on the result cards)
 - per-command toggles for all 8 commands: helper + AST wiring (check runs before
   any eco_save_row / _games_settle) + the public disabled Container
   (exact text/emoji/accent 0xF44F4F, NOT ephemeral, no extra notice)
@@ -211,7 +215,9 @@ _EXTRACT = [
     "DICE_BLUE_EMOJI", "DICE_GREEN_EMOJI", "DICE_RED_EMOJI", "DICE_ROLL_EMOJI",
     "DICE_START_ACCENT", "DICE_WIN_ACCENT", "DICE_LOSE_ACCENT",
     "DICE_TIE_ACCENT", "GAMES_ERR_ACCENT",
-    "SLOT_BLUE_EMOJI", "SLOT_HANDS_EMOJI", "SLOT_START_ACCENT", "SLOT_SPIN_DELAY",
+    "SLOT_BLUE_EMOJI", "SLOT_HANDS_EMOJI", "SLOT_START_ACCENT",
+    "SLOT_WIN_ACCENT", "SLOT_PAIR_ACCENT", "SLOT_LOSE_ACCENT",
+    "SLOT_SPIN_EMOJIS", "SLOT_REVEAL_INTERVAL",
     "SLOTS_67", "SLOTS_STRIP", "SLOTS_REEL",
     "RPS_CHOICES", "RPS_BEATS",
     "econ_games_cooldowns", "econ_games_locks",
@@ -229,7 +235,8 @@ _EXTRACT = [
     "_games_immediate_result_view",
     "_is_zh_locale", "_games_disabled_view",
     "_dice_result_view", "DiceRollButton", "DiceRollView",
-    "_slots_spinning_view", "SlotsLeverButton", "SlotsLeverView",
+    "_slots_reels_line", "_slots_spinning_view", "_slots_result_view",
+    "SlotsLeverButton", "SlotsLeverView",
     "RpsChoiceButton", "RpsChoiceView",
     "EconGamesPlayAgainButton", "EconGamesPlayAgainView",
 ]
@@ -353,15 +360,16 @@ def _fixed_slots_spin(symbols):
 
 
 @contextmanager
-def _no_spin_delay():
-    """Skip the 2s spin delay in click tests (the delay value itself is
-    asserted separately); restores SLOT_SPIN_DELAY afterwards."""
-    old = NS["SLOT_SPIN_DELAY"]
-    NS["SLOT_SPIN_DELAY"] = 0
+def _no_reveal_delay():
+    """Skip the 2s per-reel reveal interval in click tests (the interval
+    value itself is asserted separately); restores SLOT_REVEAL_INTERVAL
+    afterwards."""
+    old = NS["SLOT_REVEAL_INTERVAL"]
+    NS["SLOT_REVEAL_INTERVAL"] = 0
     try:
         yield
     finally:
-        NS["SLOT_SPIN_DELAY"] = old
+        NS["SLOT_REVEAL_INTERVAL"] = old
 
 
 def _make_rps_view(locale_value="en-US", amount=100, user_id=111):
@@ -1080,11 +1088,12 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertNotIn("_games_settle", _src_of("rps"))
         self.assertNotIn("eco_save_row", _src_of("rps"))
         # Play-again also re-checks the toggle before opening a new round;
-        # slots/dice/rps open fresh choice views, none settle inline anymore.
+        # dice/rps open fresh choice views, none settle inline anymore.
+        # slots has no Play-again anymore (user's final result cards).
         play_again = _src_of("EconGamesPlayAgainButton")
         self.assertIn("econ_command_enabled", play_again)
         self.assertIn("_games_send_disabled", play_again)
-        self.assertIn("SlotsLeverView", play_again)
+        self.assertNotIn("SlotsLeverView", play_again)
         self.assertNotIn("_games_settle", play_again)
 
     def test_no_ephemeral_disabled_text_left_in_main(self):
@@ -1606,9 +1615,30 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(FAKE_ECO[("g1", "111")][0], 500)
         self.assertNotIn(("g1", "111"), NS["econ_games_cooldowns"])
 
-    # -- /eco games slots lever flow (V2 start + spinning cards, exact user layout) --
-    def test_slots_spin_delay_is_two_seconds(self):
-        self.assertEqual(NS["SLOT_SPIN_DELAY"], 2.0)
+    # -- /eco games slots lever flow (V2 start + spinning + result cards,
+    #    exact user layout; staged one-by-one reel reveal) --
+    def test_slots_reveal_interval_is_two_seconds(self):
+        self.assertEqual(NS["SLOT_REVEAL_INTERVAL"], 2.0)
+        # The old single spin delay is gone; reveals use the per-reel interval.
+        self.assertNotIn("SLOT_SPIN_DELAY", SRC)
+
+    def test_slots_reels_line_substitutes_per_position(self):
+        syms = ("🍒", "🍋", "🔔")
+        line = NS["_slots_reels_line"]
+        self.assertEqual(
+            line(syms, 0),
+            "# <a:slot_1:1580847809123455037>｜<a:slot_2:1580848370145165322>"
+            "｜<a:slot_3:1580849153385177098>",
+        )
+        self.assertEqual(
+            line(syms, 1),
+            "# 🍒｜<a:slot_2:1580848370145165322>｜<a:slot_3:1580849153385177098>",
+        )
+        self.assertEqual(
+            line(syms, 2),
+            "# 🍒｜🍋｜<a:slot_3:1580849153385177098>",
+        )
+        self.assertEqual(line(syms, 3), "# 🍒｜🍋｜🔔")
 
     def _slots_start_parts(self, locale_value):
         view = _make_slots_view(locale_value, 100)
@@ -1640,7 +1670,7 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(
             payouts.args[0],
             "-# 7️⃣7️⃣7️⃣: 50× • 3 of a kind: 10× • 2 of a kind: 2× \n"
-            "**Press <:hands:1580850138316935250> to start**",
+            "**Press <:hands:1580850138316935250> to start and pay `$100`**",
         )
         btn = section.accessory
         self.assertEqual(btn.kwargs.get("style"), 2)  # secondary
@@ -1668,7 +1698,7 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(
             payouts.args[0],
             "-# 7️⃣7️⃣7️⃣：50倍 • 3連：10倍 • 雙連：2倍\n"
-            "**按下 <:hands:1580850138316935250> 以開始**",
+            "**按下 <:hands:1580850138316935250> 以開始並支付 `$100`**",
         )
         btn = section.accessory
         self.assertEqual(btn.kwargs.get("style"), 2)
@@ -1687,7 +1717,7 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(
             payouts.args[0],
             "-# 7️⃣7️⃣7️⃣：50倍 • 3連：10倍 • 雙連：2倍\n"
-            "**按下 <:hands:1580850138316935250> 以開始**",
+            "**按下 <:hands:1580850138316935250> 以開始並支付 `$100`**",
         )
 
     def _slots_spinning_parts(self, locale_value):
@@ -1743,56 +1773,120 @@ class EconGamesTestCase(unittest.TestCase):
         )
         self.assertEqual(waiting, "**等待結果...**")
 
+    def _slots_result_parts(self, view, locale_value="en-US"):
+        """Result card (last edit) of a slots click: (card, header, reels, body).
+
+        Structure per the user's cards: Container(header / Separator /
+        Section(reels, accessory=disabled lever) / body) + trailing "".
+        """
+        self.assertEqual(len(view.items), 2)
+        card = view.items[0]
+        self.assertIsInstance(card, _Container)
+        self.assertEqual(len(card.args), 4)
+        header, sep, section, body = card.args
+        self.assertIsInstance(header, _TextDisplay)
+        self.assertIsInstance(sep, _Separator)
+        self.assertIsInstance(section, _Section)
+        self.assertEqual(len(section.args), 1)
+        reels = section.args[0]
+        self.assertIsInstance(reels, _TextDisplay)
+        self.assertIsInstance(body, _TextDisplay)
+        btn = section.accessory
+        self.assertTrue(btn.disabled)
+        self.assertEqual(btn.kwargs.get("style"), 2)
+        self.assertEqual(btn.kwargs.get("emoji"), "<:1000012219:1580850138316935250>")
+        trailing = view.items[1]
+        self.assertIsInstance(trailing, _TextDisplay)
+        self.assertEqual(trailing.args, ("",))
+        return card, header.args[0], reels.args[0], body.args[0]
+
+    def _assert_slots_reveal_sequence(self, ix, symbols):
+        """Edits after a lever click: spinning, reveal 1, reveal 2, reveal 3,
+        then the result card — one reel substituted per step."""
+        self.assertEqual(len(ix.edits), 5)
+        animated = (
+            "<a:slot_1:1580847809123455037>",
+            "<a:slot_2:1580848370145165322>",
+            "<a:slot_3:1580849153385177098>",
+        )
+        for step, revealed in enumerate((0, 1, 2, 3)):
+            card = ix.edits[step][1]["view"].items[0]
+            self.assertEqual(card.kwargs.get("accent_colour"), 0x16249E)
+            section = card.args[2]
+            reels_line = section.args[0].args[0]
+            expected = "# " + "｜".join(
+                symbols[i] if i < revealed else animated[i] for i in range(3)
+            )
+            self.assertEqual(reels_line, expected, f"reveal step {step}")
+            self.assertTrue(section.accessory.disabled)
+
     def test_slots_click_win_50x_spins_then_result(self):
         FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
         ix = _FakeInteraction("en-US", user_id=111)
         view = _make_slots_view("en-US", 100)
         self.assertNotIn(("g1", "111"), NS["econ_games_cooldowns"])  # not claimed at slash
-        with _fixed_slots_spin(["6️⃣7️⃣", "6️⃣7️⃣", "6️⃣7️⃣"]), _no_spin_delay():
+        with _fixed_slots_spin(["6️⃣7️⃣", "6️⃣7️⃣", "6️⃣7️⃣"]), _no_reveal_delay():
             asyncio.run(view.lever_button.callback(ix))
         self.assertEqual(FAKE_ECO[("g1", "111")][0], 5400)  # -100 + 50x
         self.assertTrue(view.resolved)
         self.assertTrue(view.lever_button.disabled)
         self.assertTrue(view.stopped)
         self.assertIn(("g1", "111"), NS["econ_games_cooldowns"])  # claimed at click
-        self.assertEqual(len(ix.edits), 2)
-        # First edit: spinning card (blue, animated reels, disabled lever).
-        spin_card = ix.edits[0][1]["view"].items[0]
-        self.assertEqual(spin_card.kwargs.get("accent_colour"), 0x16249E)
-        spin_section = spin_card.args[2]
-        self.assertIn("<a:slot_1:1580847809123455037>", spin_section.args[0].args[0])
-        self.assertTrue(spin_section.accessory.disabled)
-        # Second edit: TEMPORARY placeholder result card (user to supply own).
-        result_view = ix.edits[1][1]["view"]
-        result_card = result_view.items[0]
-        self.assertEqual(result_card.kwargs.get("accent_color"), NS["ECO_OK_COLOR"])
+        # Staged reveal: spinning + 3 one-by-one reveals, then the result card.
+        self._assert_slots_reveal_sequence(ix, ["6️⃣7️⃣", "6️⃣7️⃣", "6️⃣7️⃣"])
+        card, header, reels, body = self._slots_result_parts(
+            ix.edits[4][1]["view"], "en-US")
+        self.assertEqual(card.kwargs.get("accent_colour"), 0x00CB6A)
+        self.assertEqual(
+            header, "**<:slot_green:1580851515503943730> Eco｜Slot game**")
+        self.assertEqual(reels, "# 6️⃣7️⃣｜6️⃣7️⃣｜6️⃣7️⃣")
+        self.assertEqual(
+            body,
+            "-# Triple 7!\n**🤑 You won `50×`, `$5000`!**\n-# Balance: `$5400`",
+        )
         self.assertEqual(ix.sent, [])  # no ephemeral noise on success
 
     def test_slots_click_pair_2x_and_lose_settle(self):
         FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
         ix = _FakeInteraction("en-US", user_id=111)
         view = _make_slots_view("en-US", 100)
-        with _fixed_slots_spin(["🍒", "🍒", "🍋"]), _no_spin_delay():
+        with _fixed_slots_spin(["🍒", "🍒", "🍋"]), _no_reveal_delay():
             asyncio.run(view.lever_button.callback(ix))
         self.assertEqual(FAKE_ECO[("g1", "111")][0], 600)  # -100 + 2x
-        result_card = ix.edits[1][1]["view"].items[0]
-        self.assertEqual(result_card.kwargs.get("accent_color"), NS["ECO_OK_COLOR"])
+        self._assert_slots_reveal_sequence(ix, ["🍒", "🍒", "🍋"])
+        card, header, reels, body = self._slots_result_parts(
+            ix.edits[4][1]["view"], "en-US")
+        self.assertEqual(card.kwargs.get("accent_colour"), 0xCBB100)
+        self.assertEqual(
+            header, "**<:slot_yellow:1580851500962545754> Eco｜Slot game**")
+        self.assertEqual(reels, "# 🍒｜🍒｜🍋")
+        self.assertEqual(
+            body,
+            "-# 2 of a kind!\n**🤓 You won `2×`, `$200`! **\n-# Balance: `$600`",
+        )
 
         FAKE_ECO[("g1", "112")] = (500, "", 0, 0, 0, 0)
         ix2 = _FakeInteraction("en-US", user_id=112)
         view2 = _make_slots_view("en-US", 100, user_id=112)
-        with _fixed_slots_spin(["🍒", "🍋", "🔔"]), _no_spin_delay():
+        with _fixed_slots_spin(["🍒", "🍋", "🔔"]), _no_reveal_delay():
             asyncio.run(view2.lever_button.callback(ix2))
         self.assertEqual(FAKE_ECO[("g1", "112")][0], 400)  # lost stake
-        result_card = ix2.edits[1][1]["view"].items[0]
-        self.assertEqual(result_card.kwargs.get("accent_color"), NS["ECO_FAIL_COLOR"])
+        self._assert_slots_reveal_sequence(ix2, ["🍒", "🍋", "🔔"])
+        card, header, reels, body = self._slots_result_parts(
+            ix2.edits[4][1]["view"], "en-US")
+        self.assertEqual(card.kwargs.get("accent_colour"), 0xF44F4F)
+        self.assertEqual(
+            header, "**<:slot_red:1580851513230753832> Eco｜Slot game**")
+        self.assertEqual(reels, "# 🍒｜🍋｜🔔")
+        self.assertEqual(
+            body, "**😩 You lost `$100`**\n-# Balance: `$400`")
 
     def test_slots_click_revalidates_bet_when_balance_dropped(self):
         # Slash-time balance was 500 (cap 250); by click time it is 150 (cap 75).
         FAKE_ECO[("g1", "111")] = (150, "", 0, 0, 0, 0)
         ix = _FakeInteraction("en-US", user_id=111)
         view = _make_slots_view("en-US", 100)
-        with _fixed_slots_spin(["6️⃣7️⃣", "6️⃣7️⃣", "6️⃣7️⃣"]), _no_spin_delay():
+        with _fixed_slots_spin(["6️⃣7️⃣", "6️⃣7️⃣", "6️⃣7️⃣"]), _no_reveal_delay():
             asyncio.run(view.lever_button.callback(ix))
         self.assertEqual(FAKE_ECO[("g1", "111")][0], 150)  # nothing deducted
         self.assertFalse(view.resolved)
@@ -1806,7 +1900,7 @@ class EconGamesTestCase(unittest.TestCase):
         FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
         ix = _FakeInteraction("en-US", user_id=111)
         view = _make_slots_view("en-US", 600)
-        with _fixed_slots_spin(["🍒", "🍒", "🍒"]), _no_spin_delay():
+        with _fixed_slots_spin(["🍒", "🍒", "🍒"]), _no_reveal_delay():
             asyncio.run(view.lever_button.callback(ix))
         self.assertEqual(FAKE_ECO[("g1", "111")][0], 500)
         self.assertFalse(view.resolved)
@@ -1817,11 +1911,11 @@ class EconGamesTestCase(unittest.TestCase):
         FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
         ix = _FakeInteraction("en-US", user_id=111)
         view = _make_slots_view("en-US", 100)
-        with _fixed_slots_spin(["🍒", "🍒", "🍒"]), _no_spin_delay():
+        with _fixed_slots_spin(["🍒", "🍒", "🍒"]), _no_reveal_delay():
             asyncio.run(view.lever_button.callback(ix))
         self.assertEqual(FAKE_ECO[("g1", "111")][0], 1400)  # -100 + 10x
         ix2 = _FakeInteraction("en-US", user_id=111)
-        with _fixed_slots_spin(["🍒", "🍒", "🍒"]), _no_spin_delay():
+        with _fixed_slots_spin(["🍒", "🍒", "🍒"]), _no_reveal_delay():
             asyncio.run(view.lever_button.callback(ix2))
         self.assertEqual(FAKE_ECO[("g1", "111")][0], 1400)  # deducted once
         self.assertEqual(len(ix2.sent), 1)
@@ -1840,7 +1934,7 @@ class EconGamesTestCase(unittest.TestCase):
                 return_exceptions=True,
             )
 
-        with _fixed_slots_spin(["🍒", "🍒", "🍒"]), _no_spin_delay():
+        with _fixed_slots_spin(["🍒", "🍒", "🍒"]), _no_reveal_delay():
             asyncio.run(_two())
         self.assertEqual(FAKE_ECO[("g1", "111")][0], 1400)  # exactly one settle
         edits = [ix for ix in (ix1, ix2) if ix.edits]
@@ -1870,25 +1964,130 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(FAKE_ECO[("g1", "111")][0], 500)
         self.assertNotIn(("g1", "111"), NS["econ_games_cooldowns"])
 
-    def test_slots_play_again_opens_fresh_lever_view(self):
-        FAKE_ECO[("g1", "111")] = (500, "", 0, 0, 0, 0)
-        view, btn = _make_play_again_view("slots", 100)
-        ix = _FakeInteraction("en-US", user_id=111)
-        asyncio.run(btn.callback(ix))
-        self.assertEqual(len(ix.edits), 1)
-        new_view = ix.edits[0][1]["view"]
-        self.assertIsInstance(new_view, NS["SlotsLeverView"])
-        self.assertFalse(new_view.resolved)
-        self.assertTrue(view.stopped)
-        self.assertEqual(FAKE_ECO[("g1", "111")][0], 500)  # nothing deducted yet
-        self.assertNotIn(("g1", "111"), NS["econ_games_cooldowns"])
+    def test_slots_play_again_removed(self):
+        """The user's final slots result cards have no Play-again button:
+        the result view is exactly the card + trailing TextDisplay (no
+        ActionRow), and the PlayAgain callback no longer handles slots."""
+        view = NS["_slots_result_view"](
+            _FakeInteraction("en-US"), ("🍒", "🍋", "🔔"), 0, 100, 0, 400)
+        self.assertEqual(len(view.items), 2)
+        self.assertIsInstance(view.items[0], _Container)
+        self.assertIsInstance(view.items[1], _TextDisplay)
+        self.assertNotIn('if game == "slots":', _src_of("EconGamesPlayAgainButton"))
+        self.assertNotIn("_games_immediate_result_view", _src_of("SlotsLeverButton"))
 
-    def test_slots_result_card_is_temporary_placeholder(self):
-        """TEMPORARY: the lever callback still renders the old eco_card result
-        via _games_immediate_result_view until the user supplies his own
-        result containers. When those arrive, replace this assertion with
-        exact-card tests and remove the placeholder."""
-        self.assertIn("_games_immediate_result_view", _src_of("SlotsLeverButton"))
+    def _slots_result_view(self, locale_value, symbols, mult, amount, ret, new_bal):
+        return NS["_slots_result_view"](
+            _FakeInteraction(locale_value), symbols, mult, amount, ret, new_bal)
+
+    def test_slots_result_jackpot_50x_exact(self):
+        card, header, reels, body = self._slots_result_parts(
+            self._slots_result_view("en-US", ("6️⃣7️⃣", "6️⃣7️⃣", "6️⃣7️⃣"),
+                                    50, 100, 5000, 5400), "en-US")
+        self.assertEqual(card.kwargs.get("accent_colour"), 0x00CB6A)
+        self.assertEqual(
+            header, "**<:slot_green:1580851515503943730> Eco｜Slot game**")
+        self.assertEqual(reels, "# 6️⃣7️⃣｜6️⃣7️⃣｜6️⃣7️⃣")
+        self.assertEqual(
+            body,
+            "-# Triple 7!\n**🤑 You won `50×`, `$5000`!**\n-# Balance: `$5400`",
+        )
+        card, header, reels, body = self._slots_result_parts(
+            self._slots_result_view("zh-TW", ("6️⃣7️⃣", "6️⃣7️⃣", "6️⃣7️⃣"),
+                                    50, 100, 5000, 5400), "zh-TW")
+        self.assertEqual(card.kwargs.get("accent_colour"), 0x00CB6A)
+        self.assertEqual(
+            header, "**<:slot_green:1580851515503943730> 金融｜拉霸機遊戲**")
+        self.assertEqual(reels, "# 6️⃣7️⃣｜6️⃣7️⃣｜6️⃣7️⃣")
+        self.assertEqual(
+            body,
+            "-# Triple 7!\n**🤑 你贏了 `50倍`，`$5000`！**\n-# 餘額：`$5400`",
+        )
+
+    def test_slots_result_trips_10x_exact_derived(self):
+        """DERIVED (not user-supplied): the user gave pair/triple-7/lose but
+        no 10x card; this one follows the jackpot format (green 0x00CB6A).
+        If he sends his own 10x card later, replace this test with it."""
+        card, header, reels, body = self._slots_result_parts(
+            self._slots_result_view("en-US", ("🍒", "🍒", "🍒"),
+                                    10, 100, 1000, 1400), "en-US")
+        self.assertEqual(card.kwargs.get("accent_colour"), 0x00CB6A)
+        self.assertEqual(
+            header, "**<:slot_green:1580851515503943730> Eco｜Slot game**")
+        self.assertEqual(reels, "# 🍒｜🍒｜🍒")
+        self.assertEqual(
+            body,
+            "-# 3 of a kind!\n**🤑 You won `10×`, `$1000`!**\n-# Balance: `$1400`",
+        )
+        card, header, reels, body = self._slots_result_parts(
+            self._slots_result_view("zh-TW", ("🍒", "🍒", "🍒"),
+                                    10, 100, 1000, 1400), "zh-TW")
+        self.assertEqual(card.kwargs.get("accent_colour"), 0x00CB6A)
+        self.assertEqual(
+            header, "**<:slot_green:1580851515503943730> 金融｜拉霸機遊戲**")
+        self.assertEqual(reels, "# 🍒｜🍒｜🍒")
+        self.assertEqual(
+            body,
+            "-# 三連！\n**🤑 你贏了 `10倍`，`$1000`！**\n-# 餘額：`$1400`",
+        )
+
+    def test_slots_result_pair_2x_exact(self):
+        card, header, reels, body = self._slots_result_parts(
+            self._slots_result_view("en-US", ("7️⃣", "7️⃣", "🍒"),
+                                    2, 100, 200, 600), "en-US")
+        self.assertEqual(card.kwargs.get("accent_colour"), 0xCBB100)
+        self.assertEqual(
+            header, "**<:slot_yellow:1580851500962545754> Eco｜Slot game**")
+        self.assertEqual(reels, "# 7️⃣｜7️⃣｜🍒")
+        # Note the trailing space before the closing ** in the user's EN text.
+        self.assertEqual(
+            body,
+            "-# 2 of a kind!\n**🤓 You won `2×`, `$200`! **\n-# Balance: `$600`",
+        )
+        card, header, reels, body = self._slots_result_parts(
+            self._slots_result_view("zh-TW", ("7️⃣", "7️⃣", "🍒"),
+                                    2, 100, 200, 600), "zh-TW")
+        self.assertEqual(card.kwargs.get("accent_colour"), 0xCBB100)
+        self.assertEqual(
+            header, "**<:slot_yellow:1580851500962545754> 金融｜拉霸機遊戲**")
+        self.assertEqual(reels, "# 7️⃣｜7️⃣｜🍒")
+        self.assertEqual(
+            body,
+            "-# 雙連！\n**🤓 你贏了 `2倍`，`$200` ！**\n-# 餘額：`$600`",
+        )
+
+    def test_slots_result_lose_exact(self):
+        card, header, reels, body = self._slots_result_parts(
+            self._slots_result_view("en-US", ("7️⃣", "🍒", "💰"),
+                                    0, 100, 0, 400), "en-US")
+        self.assertEqual(card.kwargs.get("accent_colour"), 0xF44F4F)
+        self.assertEqual(
+            header, "**<:slot_red:1580851513230753832> Eco｜Slot game**")
+        self.assertEqual(reels, "# 7️⃣｜🍒｜💰")
+        self.assertEqual(
+            body, "**😩 You lost `$100`**\n-# Balance: `$400`")
+        card, header, reels, body = self._slots_result_parts(
+            self._slots_result_view("zh-TW", ("7️⃣", "🍒", "💰"),
+                                    0, 100, 0, 400), "zh-TW")
+        self.assertEqual(card.kwargs.get("accent_colour"), 0xF44F4F)
+        self.assertEqual(
+            header, "**<:slot_red:1580851513230753832> 金融｜拉霸機遊戲**")
+        self.assertEqual(reels, "# 7️⃣｜🍒｜💰")
+        self.assertEqual(
+            body, "**😩 你虧了 `$100`**\n-# 餘額：`$400`")
+
+    def test_slots_result_zh_cn_is_traditional(self):
+        for mult, syms, ret, bal in (
+                (50, ("6️⃣7️⃣", "6️⃣7️⃣", "6️⃣7️⃣"), 5000, 5400),
+                (10, ("🍒", "🍒", "🍒"), 1000, 1400),
+                (2, ("7️⃣", "7️⃣", "🍒"), 200, 600),
+                (0, ("7️⃣", "🍒", "💰"), 0, 400)):
+            _, header, _, body = self._slots_result_parts(
+                self._slots_result_view("zh-CN", syms, mult, 100, ret, bal),
+                "zh-CN")
+            self.assertIn("金融｜拉霸機遊戲", header)
+            self.assertNotIn("拉霸机", header)
+            self.assertNotIn("余额", body)
 
 
 if __name__ == "__main__":
