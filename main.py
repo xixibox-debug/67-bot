@@ -15455,9 +15455,10 @@ class RpsChoiceView(ui.LayoutView):
 
 
 # ---------- /eco games dice 自擲流程（使用者指定 V2 版面，勿改文字 / emoji / 顏色） ----------
-# 起始卡（1 個 LayoutView，7 個元件）：Container（藍 0x16249E）內含標題 TextDisplay、
-# Separator、機器人骰面 TextDisplay、ActionRow（自擲按鈕）＋尾端空白 TextDisplay("_ _")。
-# 結果卡：同結構（標題 / Separator / 雙方骰面 / 勝負行）＋尾端空白 TextDisplay("_ _")；
+# 起始卡（1 個 LayoutView）：Container（藍 0x16249E）內含標題 TextDisplay、
+# Separator、機器人骰面 TextDisplay、ActionRow（自擲按鈕）。
+# 結果卡：同結構（標題 / Separator / 雙方骰面 / 勝負行）；
+# 尾端空白 TextDisplay 已於 2026-12-11 依使用者要求全部拿掉，不再補空白行；
 # 勝綠 0x00CB6A、負紅 0xF44F4F、和黃 0xCBB100（使用者指定和局卡，取代先前
 # 代理加入的藍色 dice_blue 和局卡：黃色 dice_yellow 標題＋「You also rolled」/
 # 「你也丟出了」骰面行＋「It's a tie / 平手」結果行）。
@@ -15474,7 +15475,7 @@ GAMES_ERR_ACCENT = 0xF44F4F
 
 def _dice_result_view(interaction: discord.Interaction, bot_roll: int, you_roll: int,
                       amount: int, ret: int, new_bal: int, outcome: str) -> ui.LayoutView:
-    """dice 結果卡（使用者指定格式）＋尾端空白 TextDisplay("_ _")。win 綠、lose 紅、
+    """dice 結果卡（使用者指定格式）。win 綠、lose 紅、
     draw 黃（dice_yellow 標題＋使用者指定和局文字，見上方註解）。"""
     if outcome == "win":
         header = L(interaction, "games_dice_header_green")
@@ -15500,7 +15501,6 @@ def _dice_result_view(interaction: discord.Interaction, bot_roll: int, you_roll:
     )
     view = ui.LayoutView(timeout=None)
     view.add_item(card)
-    view.add_item(ui.TextDisplay("_ _"))
     return view
 
 
@@ -15578,7 +15578,6 @@ class DiceRollView(ui.LayoutView):
             accent_colour=DICE_START_ACCENT,
         )
         self.add_item(start_card)
-        self.add_item(ui.TextDisplay("_ _"))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.owner_id:
@@ -15603,18 +15602,20 @@ class DiceRollView(ui.LayoutView):
 
 
 # ---------- /eco games slots 拉桿流程（使用者指定 V2 版面，勿改文字 / emoji / 顏色） ----------
-# 注意：尾端空白 TextDisplay 一律用 "_ _"，不可用 ""——Discord API 規定 TextDisplay
-# content 為 1–4000 字元，空字串會被 400 打回（2026-12-11 /eco games slots 實機
-# "Something went wrong" 就是空 TextDisplay 造成；discord.py 本地不檢查，to_components
-# 也看不出來，只有送到 Discord 才炸。dice 起始/結果卡同理，見下方）。
-# 起始卡（1 個 LayoutView，2 個元件）：Container（藍 0x16249E）內含標題 TextDisplay、
+# 注意：絕對不要用 TextDisplay("")——Discord API 規定 TextDisplay content 為
+# 1–4000 字元，空字串會被 400 打回（2026-12-11 /eco games slots 實機
+# "Something went wrong" 就是空 TextDisplay 造成；discord.py 本地不檢查，
+# to_components 也看不出來，只有送到 Discord 才炸。dice 起始/結果卡同理）。
+# 尾端空白 TextDisplay 已於 2026-12-11 依使用者要求全部拿掉（本來用 "_ _" 頂
+# 著）；每張卡的最後一個元件就是 Container 本身，不再補空白行。
+# 起始卡（1 個 LayoutView，1 個元件）：Container（藍 0x16249E）內含標題 TextDisplay、
 # Separator、Section（預覽三軸＋拉桿按鈕）、Separator、賠率行 TextDisplay（含下注
-# 金額 ${amount}）＋尾端空白 TextDisplay("_ _")。2026-12-11 使用者回報三軸行與
-# 賠率行看起來黏在一起：Separator 不能放進 Section，所以賠率行改到 Section 外、
-# 中間以 Separator 分隔（原 EN 賠率行在 Section 內，改版後 EN/ZH 結構一致）。
+# 金額 ${amount}）。2026-12-11 使用者回報三軸行與賠率行看起來黏在一起：
+# Separator 不能放進 Section，所以賠率行改到 Section 外、中間以 Separator 分隔
+# （原 EN 賠率行在 Section 內，改版後 EN/ZH 結構一致）。
 # 轉動卡：同結構（標題 / Separator / Section（三顆動態 slot emoji，拉桿按鈕停
-# 用）/ Separator / 等待文字）＋尾端空白 TextDisplay("_ _")；逐軸開獎時把動畫
-# emoji 一顆一顆換成實際結果（見 _slots_spinning_view 的 revealed 參數）。
+# 用）/ Separator / 等待文字）；逐軸開獎時把動畫 emoji 一顆一顆換成實際結果
+# （見 _slots_spinning_view 的 revealed 參數）。
 # 結果卡（使用者指定 V2 卡片，見 _slots_result_view）：pair 黃 0xCBB100、
 # triple-7 綠 0x00CB6A、lose 紅 0xF44F4F；10x 三條卡使用者未給，依同格式衍生
 # （綠 0x00CB6A）。結果卡沒有 Play again 按鈕（使用者全數替換，不再續玩）。
@@ -15643,7 +15644,7 @@ def _slots_reels_line(symbols, revealed: int) -> str:
 
 def _slots_spinning_view(interaction: discord.Interaction, symbols=None,
                          revealed: int = 0) -> ui.LayoutView:
-    """slots 轉動卡（使用者指定格式）＋尾端空白 TextDisplay("_ _")。拉桿按鈕停用（僅顯示）。
+    """slots 轉動卡（使用者指定格式）。拉桿按鈕停用（僅顯示）。
     revealed=0 為全動畫；revealed=1/2/3 為逐軸開獎中間態（前 N 軸為實際結果）。"""
     btn = SlotsLeverButton()
     btn.disabled = True
@@ -15663,14 +15664,13 @@ def _slots_spinning_view(interaction: discord.Interaction, symbols=None,
     )
     view = ui.LayoutView(timeout=None)
     view.add_item(card)
-    view.add_item(ui.TextDisplay("_ _"))
     return view
 
 
 def _slots_result_view(interaction: discord.Interaction, symbols, mult: int,
                        amount: int, ret: int, new_bal: int) -> ui.LayoutView:
     """slots 結果卡（使用者指定 V2 卡片）：Section（實際三軸＋停用的拉桿按鈕）
-    ＋ Separator ＋結果文字＋尾端空白 TextDisplay("_ _")。沒有 Play again 按鈕。
+    ＋ Separator ＋結果文字。沒有 Play again 按鈕。
     mult 50 → triple-7 綠；10 → 三條綠（衍生卡，使用者未給）；2 → 雙連黃；0 → 輸紅。"""
     if mult == 50:
         header_key, body_key, accent = (
@@ -15707,7 +15707,6 @@ def _slots_result_view(interaction: discord.Interaction, symbols, mult: int,
     )
     view = ui.LayoutView(timeout=None)
     view.add_item(card)
-    view.add_item(ui.TextDisplay("_ _"))
     return view
 
 
@@ -15799,7 +15798,6 @@ class SlotsLeverView(ui.LayoutView):
             accent_colour=SLOT_START_ACCENT,
         )
         self.add_item(start_card)
-        self.add_item(ui.TextDisplay("_ _"))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.owner_id:

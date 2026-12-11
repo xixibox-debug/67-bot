@@ -1354,7 +1354,9 @@ class EconGamesTestCase(unittest.TestCase):
     # -- /eco games dice self-roll flow (V2 cards, exact user layout) -----------------
     def _dice_start_parts(self, locale_value, bot_roll=4):
         view = _make_dice_view(locale_value, 100, bot_roll)
-        self.assertEqual(len(view.items), 2)
+        # No trailing blank TextDisplay: user asked for them to be removed
+        # entirely (2026-12-11); the Container is the view's only item.
+        self.assertEqual(len(view.items), 1)
         card = view.items[0]
         self.assertIsInstance(card, _Container)
         self.assertEqual(card.kwargs.get("accent_colour"), 0x16249E)
@@ -1368,9 +1370,6 @@ class EconGamesTestCase(unittest.TestCase):
         btn = row.items[0]
         self.assertEqual(btn.kwargs.get("style"), 2)  # secondary
         self.assertEqual(btn.kwargs.get("emoji"), "<:dice:1580783403693777037>")
-        trailing = view.items[1]
-        self.assertIsInstance(trailing, _TextDisplay)
-        self.assertEqual(trailing.args, ("_ _",))  # 7th item: trailing blank TextDisplay ("_ _", NOT "": Discord rejects empty content)
         return view, header.args[0], bot_line.args[0], btn
 
     def test_dice_start_card_english_exact(self):
@@ -1401,7 +1400,9 @@ class EconGamesTestCase(unittest.TestCase):
         view = NS["_dice_result_view"](
             _FakeInteraction(locale_value), bot_roll, you_roll, amount, ret, new_bal, outcome
         )
-        self.assertEqual(len(view.items), 2)
+        # No trailing blank TextDisplay: removed entirely per user request
+        # (2026-12-11); the Container is the view's only item.
+        self.assertEqual(len(view.items), 1)
         card = view.items[0]
         self.assertIsInstance(card, _Container)
         self.assertEqual(len(card.args), 4)
@@ -1410,9 +1411,6 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertIsInstance(sep, _Separator)
         self.assertIsInstance(rolls, _TextDisplay)
         self.assertIsInstance(result, _TextDisplay)
-        trailing = view.items[1]
-        self.assertIsInstance(trailing, _TextDisplay)
-        self.assertEqual(trailing.args, ("_ _",))  # blank, NOT "": Discord rejects empty TextDisplay content (1-4000 chars)
         return card, header.args[0], rolls.args[0], result.args[0]
 
     def test_dice_win_card_english_exact(self):
@@ -1629,8 +1627,9 @@ class EconGamesTestCase(unittest.TestCase):
         got HTTP 400 (50035) and the @error handler replied "Something went
         wrong". discord.py does NOT check this locally and to_components()
         passes it through, so only a content assertion catches it. The
-        trailing blank is now "_ _" (renders blank; welcome cards do the same).
-        Walks every games view incl. all locales and all result variants."""
+        trailing blanks were removed entirely per user request (2026-12-11);
+        this walk still guards every remaining TextDisplay in every games
+        view incl. all locales and all result variants."""
         def _walk_texts(node, out):
             if isinstance(node, _TextDisplay):
                 out.append(node.args[0] if node.args else "")
@@ -1720,15 +1719,59 @@ class EconGamesTestCase(unittest.TestCase):
                     self.assertIsInstance(card.args[i + 1], _Separator)
                     self.assertIsInstance(card.args[i + 2], _TextDisplay)
 
+    def test_no_trailing_blank_text_display_in_slots_or_dice_views(self):
+        """2026-12-11 user request: remove ALL trailing blank TextDisplays
+        ("全部拿掉"). Every slots/dice view used to end with a trailing
+        TextDisplay("_ _") (itself the ba9b3ed fix for the live failure
+        caused by trailing TextDisplay("")); the user asked for them to be
+        gone entirely. Assert the Container is each view's only item and no
+        TextDisplay anywhere in the view is blank ("_ _" or "")."""
+        def _walk_texts(node, out):
+            if isinstance(node, _TextDisplay):
+                out.append(node.args[0] if node.args else "")
+            for child in getattr(node, "args", []) or []:
+                if isinstance(child, (_TextDisplay, _Container, _Section, _ActionRow)):
+                    _walk_texts(child, out)
+            for child in getattr(node, "items", []) or []:
+                _walk_texts(child, out)
+
+        views = []
+        for locale in ("en-US", "zh-TW", "zh-CN"):
+            views.append(_make_slots_view(locale, 100))
+            views.append(_make_dice_view(locale, 100, bot_roll=4))
+            inter = _FakeInteraction(locale)
+            views.append(NS["_slots_spinning_view"](inter))
+            for revealed in (1, 2, 3):
+                views.append(NS["_slots_spinning_view"](
+                    inter, ("🍒", "🍒", "🍋"), revealed))
+            for mult, syms in ((50, ("7️⃣", "7️⃣", "7️⃣")),
+                               (10, ("🍒", "🍒", "🍒")),
+                               (2, ("7️⃣", "7️⃣", "🍒")),
+                               (0, ("7️⃣", "🍒", "💰"))):
+                views.append(NS["_slots_result_view"](
+                    inter, syms, mult, 100, 100 * mult, 999900))
+            for outcome in ("win", "draw", "lose"):
+                views.append(NS["_dice_result_view"](
+                    inter, 4, 6, 100, 200, 1000, outcome))
+        self.assertTrue(views)
+        for view in views:
+            self.assertEqual(len(view.items), 1,
+                             "slots/dice view must be exactly the card")
+            self.assertIsInstance(view.items[0], _Container)
+            texts = []
+            _walk_texts(view, texts)
+            for content in texts:
+                self.assertNotIn(content, ("", "_ _"),
+                                 "no trailing blank TextDisplay may remain")
+
     def _slots_start_parts(self, locale_value):
         view = _make_slots_view(locale_value, 100)
-        self.assertEqual(len(view.items), 2)
+        # No trailing blank TextDisplay: removed entirely per user request
+        # (2026-12-11); the Container is the view's only item.
+        self.assertEqual(len(view.items), 1)
         card = view.items[0]
         self.assertIsInstance(card, _Container)
         self.assertEqual(card.kwargs.get("accent_colour"), 0x16249E)
-        trailing = view.items[1]
-        self.assertIsInstance(trailing, _TextDisplay)
-        self.assertEqual(trailing.args, ("_ _",))  # blank, NOT "": Discord rejects empty TextDisplay content (1-4000 chars)
         return view, card
 
     def test_slots_start_card_english_exact(self):
@@ -1808,7 +1851,9 @@ class EconGamesTestCase(unittest.TestCase):
 
     def _slots_spinning_parts(self, locale_value):
         view = NS["_slots_spinning_view"](_FakeInteraction(locale_value))
-        self.assertEqual(len(view.items), 2)
+        # No trailing blank TextDisplay: removed entirely per user request
+        # (2026-12-11); the Container is the view's only item.
+        self.assertEqual(len(view.items), 1)
         card = view.items[0]
         self.assertIsInstance(card, _Container)
         self.assertEqual(card.kwargs.get("accent_colour"), 0x16249E)
@@ -1829,9 +1874,6 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertTrue(btn.disabled)
         self.assertEqual(btn.kwargs.get("style"), 2)
         self.assertEqual(btn.kwargs.get("emoji"), "<:1000012219:1580850138316935250>")
-        trailing = view.items[1]
-        self.assertIsInstance(trailing, _TextDisplay)
-        self.assertEqual(trailing.args, ("_ _",))  # blank, NOT "": Discord rejects empty TextDisplay content (1-4000 chars)
         return header.args[0], reels.args[0], waiting.args[0]
 
     def test_slots_spinning_card_english_exact(self):
@@ -1867,11 +1909,13 @@ class EconGamesTestCase(unittest.TestCase):
         """Result card (last edit) of a slots click: (card, header, reels, body).
 
         Structure per the user's cards: Container(header / Separator /
-        Section(reels, accessory=disabled lever) / Separator / body) +
-        trailing "_ _". The Separator between Section and body was added
-        2026-12-11 (user report: reels line and result text looked merged).
+        Section(reels, accessory=disabled lever) / Separator / body), and
+        the Container is the view's only item (trailing blank TextDisplay
+        removed entirely per user request, 2026-12-11). The Separator
+        between Section and body was added 2026-12-11 (user report: reels
+        line and result text looked merged).
         """
-        self.assertEqual(len(view.items), 2)
+        self.assertEqual(len(view.items), 1)
         card = view.items[0]
         self.assertIsInstance(card, _Container)
         self.assertEqual(len(card.args), 5)
@@ -1888,9 +1932,6 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertTrue(btn.disabled)
         self.assertEqual(btn.kwargs.get("style"), 2)
         self.assertEqual(btn.kwargs.get("emoji"), "<:1000012219:1580850138316935250>")
-        trailing = view.items[1]
-        self.assertIsInstance(trailing, _TextDisplay)
-        self.assertEqual(trailing.args, ("_ _",))  # blank, NOT "": Discord rejects empty TextDisplay content (1-4000 chars)
         return card, header.args[0], reels.args[0], body.args[0]
 
     def _assert_slots_reveal_sequence(self, ix, symbols):
@@ -2059,13 +2100,12 @@ class EconGamesTestCase(unittest.TestCase):
 
     def test_slots_play_again_removed(self):
         """The user's final slots result cards have no Play-again button:
-        the result view is exactly the card + trailing TextDisplay (no
-        ActionRow), and the PlayAgain callback no longer handles slots."""
+        the result view is exactly the card alone (no ActionRow, no trailing
+        blank TextDisplay), and the PlayAgain callback no longer handles slots."""
         view = NS["_slots_result_view"](
             _FakeInteraction("en-US"), ("🍒", "🍋", "🔔"), 0, 100, 0, 400)
-        self.assertEqual(len(view.items), 2)
+        self.assertEqual(len(view.items), 1)
         self.assertIsInstance(view.items[0], _Container)
-        self.assertIsInstance(view.items[1], _TextDisplay)
         self.assertNotIn('if game == "slots":', _src_of("EconGamesPlayAgainButton"))
         self.assertNotIn("_games_immediate_result_view", _src_of("SlotsLeverButton"))
 

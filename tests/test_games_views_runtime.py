@@ -13,7 +13,10 @@ The fix: trailing blank TextDisplay is "_ _" (renders blank; the welcome
 cards use the same workaround). This test builds every games view from the
 exact main.py code with real discord.py 2.7.1 and asserts every TextDisplay
 content is 1..4000 chars. It FAILS on the pre-fix code (empty content) and
-passes after the fix.
+passes after the fix. The trailing "_ _" blanks themselves were later
+removed entirely per user request (2026-12-11); the last item of every
+slots/dice view is now the Container itself (see
+test_last_item_is_the_container).
 
 Also covers the follow-up requirement: the generic/system error handlers
 (slots_error / rps_error / dice_error, and the _games_send_error helper)
@@ -215,18 +218,33 @@ class GamesViewsRuntimeTest(unittest.TestCase):
                     f"(Discord requires 1-4000): {content!r}",
                 )
 
-    def test_trailing_item_is_blank_placeholder(self):
-        """Trailing item is "_ _" (renders blank), not "" (rejected)."""
+    def test_last_item_is_the_container(self):
+        """2026-12-11 user request: ALL trailing blank TextDisplays removed
+        ("全部拿掉"). The last item of every slots/dice view must be the
+        Container itself (type 17) - no trailing "_ _" (or "") TextDisplay
+        may remain anywhere in the view. (The "_ _" blank was the ba9b3ed
+        fix for the live TextDisplay("") 400 failure; the user then asked
+        for the blanks to be gone entirely.)"""
         ns = self.ns
+        views = []
         for locale in ("en-US", "zh-TW", "zh-CN"):
             inter = _FakeInteraction(locale=locale)
-            for label, view in (
-                (f"slots {locale}", ns["SlotsLeverView"](inter, 100)),
-                (f"dice {locale}", ns["DiceRollView"](inter, 100, 4)),
-            ):
-                items = view.to_components()
-                self.assertEqual(items[-1]["type"], 10, label)
-                self.assertEqual(items[-1]["content"], "_ _", label)
+            views.append((f"slots start {locale}",
+                          ns["SlotsLeverView"](inter, 100)))
+            views.append((f"dice start {locale}",
+                          ns["DiceRollView"](inter, 100, 4)))
+            views.append((f"slots spinning {locale}",
+                          ns["_slots_spinning_view"](inter)))
+            views.append((f"slots result 50x {locale}",
+                          ns["_slots_result_view"](inter, ("7️⃣", "7️⃣", "7️⃣"),
+                                                   50, 100, 5000, 5400)))
+            views.append((f"dice result win {locale}",
+                          ns["_dice_result_view"](inter, 4, 6, 100, 200, 1000, "win")))
+        for label, view in views:
+            items = view.to_components()
+            self.assertEqual(items[-1]["type"], 17, label)
+            for td in _iter_text_displays(items):
+                self.assertNotIn(td.get("content", ""), ("", "_ _"), label)
 
     def test_system_error_view_format(self):
         """Public red Container, exact accent/emoji, informative text kept."""
