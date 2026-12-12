@@ -12097,8 +12097,59 @@ def set_ai_channel(guild_id, channel_id: str | None):
 @bot.tree.command(name="help", description="Show help menu")
 async def help_cmd(interaction: discord.Interaction):
     embed = discord.Embed(title="Bot Help Menu", color=discord.Color.gold())
-    embed.add_field(name="Admin Commands", value="`/settings`, `/mute`, `/unmute`, `/kick`, `/set level`, `/manualmsg`")
-    embed.add_field(name="User Commands", value="`/level`, `/random67`, `/help`")
+    embed.add_field(
+        name="Admin Commands",
+        value=(
+            "`/warn` — Warn a member (and sent via DM)\n"
+            "`/settings` — Open bot configuration hub\n"
+            "`/manualmsg` — Send a message with bot (Moderators only, and u can add a 67+AI Watermark.\n"
+            "`/mute` — Timeout a member\n"
+            "`/unmute` — Remove the timeout of the member\n"
+            "`/kick` — Kick a member\n"
+            "`/ban` — Ban a member\n"
+            "`/unban` — Unban a user\n"
+            "`/clear` — Bulk delete messages in this channel.\n"
+            "`/setserverstats` — Create a SERVER STATS category with live member/bot/ban/mute voice channels\n"
+            "`/afk voice` — Let the bot AFKing in the channel (and increase Voice Hours)\n"
+            "`/role give` — Give a role to a member\n"
+            "`/role revoke` — Revoke a role from a user\n"
+            "`/set streaks` — Inflate or stripping someone's streaks manually.\n"
+            "`/set level` — Inflate or stripping someone's level manually.\n"
+            "`/set balance` — Inflate or stripping someone's balance manually."
+        ),
+    )
+    embed.add_field(
+        name="User Commands",
+        value=(
+            "`/help` — Show help menu\n"
+            "`/level` — Check current activity stats and 67 counts\n"
+            "`/random67` — Get a 67 message / 獲取67迷因訊息\n"
+            "`/eco daily` — Claim your daily reward\n"
+            "`/eco work` — Go to work and earn money\n"
+            "`/eco pay` — Pay money to another user\n"
+            "`/eco rob` — Attempt to rob money from another user\n"
+            "`/eco balance` — Check balance\n"
+            "`/eco games slots` — Play the slot machine\n"
+            "`/eco games rps` — Play rock paper scissors\n"
+            "`/eco games dice` — Roll the dice against the bot\n"
+            "`/servercoin` — Show total server coins of a guild\n"
+            "`/streaks` — Check someone's current streaks\n"
+            "`/leaderboard level` — Check rank of this server\n"
+            "`/leaderboard streaks` — Check rank of this server\n"
+            "`/enlargeemoji` — Enlarge an emoji image in a Container and show its URL\n"
+            "`/enlargesticker` — Enlarge the latest sticker or image from the message above\n"
+            "`/user avatar` — View someone's avatar\n"
+            "`/user banner` — View someone's banner\n"
+            "`/ping` — Check the bot's latency"
+        ),
+    )
+    embed.add_field(
+        name="Context Menu Commands",
+        value=(
+            "`User Avatar` — View someone's avatar\n"
+            "`User Banner` — View someone's banner"
+        ),
+    )
     embed.set_footer(text=f"{interaction.guild.name}｜67" if interaction.guild else "67")
     await interaction.response.send_message(embed=embed, ephemeral=True)
 
