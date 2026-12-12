@@ -130,7 +130,7 @@ class HelpEmbedTests(unittest.TestCase):
         return entries
 
     def test_registration_inventory(self):
-        self.assertEqual(len(self.slash), 40)
+        self.assertEqual(len(self.slash), 42)
         self.assertEqual(
             self.owner_only,
             {
@@ -138,6 +138,8 @@ class HelpEmbedTests(unittest.TestCase):
                 "removepaidserver",
                 "owner addservercoin",
                 "owner setservercoin",
+                "owner ai ban",
+                "owner ai unban",
             },
         )
         self.assertEqual(set(self.context), {"User Avatar", "User Banner"})

@@ -5695,6 +5695,50 @@ async def run_agent_completion(
 ai_cooldowns = {}
 ai_cooldowns = {}
 
+# 🚫 67+AI ban（/owner ai ban）：被 ban 的人所有 AI 請求一律回一般錯誤訊息，不透露被 ban。
+# 錯誤文字與既有 AI 失敗回覆共用同一常數，確保完全一致。
+AI_ERROR_TEXT = "❌ 67+AI suck. Try again later."
+
+def _ai_ban_conn():
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS ai_banned_users ("
+        "user_id TEXT PRIMARY KEY, banned_at INTEGER DEFAULT 0)"
+    )
+    return conn
+
+def ai_ban_is_banned(user_id) -> bool:
+    try:
+        conn = _ai_ban_conn()
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM ai_banned_users WHERE user_id = ?", (str(user_id),)
+            ).fetchone()
+            return row is not None
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"[ai-ban] is_banned 查詢失敗: {e}")
+        return False
+
+def ai_ban_set(user_id, banned: bool) -> bool:
+    """設定 ban 狀態（冪等）；回傳 True 表示狀態有變化。"""
+    conn = _ai_ban_conn()
+    try:
+        if banned:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO ai_banned_users (user_id, banned_at) VALUES (?, ?)",
+                (str(user_id), int(time.time())),
+            )
+        else:
+            cur = conn.execute(
+                "DELETE FROM ai_banned_users WHERE user_id = ?", (str(user_id),)
+            )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
 # =====================================================
 # ==================== OSLF ASC =======================
 # =====================================================
@@ -6096,6 +6140,11 @@ def init_db():
             value INTEGER DEFAULT 0
         )
     """)
+    # 🚫 67+AI ban 名單（/owner ai ban；本地表，不同步官網）
+    cursor.execute(
+        "CREATE TABLE IF NOT EXISTS ai_banned_users ("
+        "user_id TEXT PRIMARY KEY, banned_at INTEGER DEFAULT 0)"
+    )
     # 🎯 舊版 levels 表沒有 guild_id，資料無法安全歸屬到特定伺服器，偵測到舊結構就重建（歸零）
     cursor.execute("PRAGMA table_info(levels)")
     if 'guild_id' not in [c[1] for c in cursor.fetchall()]:
@@ -6952,6 +7001,20 @@ class AIFollowupButton(ui.Button):
                         question_msg = _candidate
                 except Exception:
                     pass
+
+            if ai_ban_is_banned(author.id):
+                # 🚫 被 ban：只回一般 AI 錯誤訊息，不呼叫模型；能回覆原提問就帶提及
+                if question_msg is not None:
+                    await question_msg.reply(
+                        AI_ERROR_TEXT,
+                        mention_author=True,
+                        allowed_mentions=AI_PING_MENTIONS,
+                    )
+                else:
+                    await interaction.followup.send(
+                        AI_ERROR_TEXT, allowed_mentions=SAFE_MENTIONS
+                    )
+                return
 
             ai_messages = [
                 {
@@ -18542,6 +18605,83 @@ async def owner_setservercoin(
         ephemeral=True,
     )
 
+# ---------- /owner ai：67+AI ban 名單（擁有者限定） ----------
+# Discord 指令名稱不能含 "+"，故子群組名為 "ai"（/owner ai ban、/owner ai unban）
+owner_ai_group = app_commands.Group(
+    name="ai",
+    description=app_commands.locale_str(
+        "[Owner Only] 67+AI ban management",
+        **{"zh-TW": "[擁有者限定] 67+AI 封鎖管理", "zh-CN": "[擁有者限定] 67+AI 封鎖管理"},
+    ),
+)
+owner_group.add_command(owner_ai_group)
+
+@owner_ai_group.command(
+    name="ban",
+    description=app_commands.locale_str(
+        "[Owner Only] Ban a user from 67+AI",
+        **{"zh-TW": "[擁有者限定] 封鎖某人使用 67+AI", "zh-CN": "[擁有者限定] 封鎖某人使用 67+AI"},
+    ),
+)
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "User to ban from 67+AI",
+        **{"zh-TW": "要封鎖 67+AI 的使用者", "zh-CN": "要封鎖 67+AI 的使用者"},
+    ),
+)
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+async def owner_ai_ban(interaction: discord.Interaction, user: discord.User):
+    if not await bot.is_owner(interaction.user):
+        return await interaction.response.send_message("❌ This command is owner-only.", ephemeral=True)
+    changed = ai_ban_set(user.id, True)
+    if changed:
+        text = _t(
+            interaction,
+            f"🚫 Banned {user} (`{user.id}`) from 67+AI.",
+            f"🚫 已封鎖 {user}（`{user.id}`）使用 67+AI。",
+        )
+    else:
+        text = _t(
+            interaction,
+            f"🚫 {user} (`{user.id}`) is already banned from 67+AI.",
+            f"🚫 {user}（`{user.id}`）已經被封鎖 67+AI 了。",
+        )
+    await interaction.response.send_message(text, ephemeral=True)
+
+@owner_ai_group.command(
+    name="unban",
+    description=app_commands.locale_str(
+        "[Owner Only] Unban a user from 67+AI",
+        **{"zh-TW": "[擁有者限定] 解除某人的 67+AI 封鎖", "zh-CN": "[擁有者限定] 解除某人的 67+AI 封鎖"},
+    ),
+)
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "User to unban from 67+AI",
+        **{"zh-TW": "要解除 67+AI 封鎖的使用者", "zh-CN": "要解除 67+AI 封鎖的使用者"},
+    ),
+)
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+async def owner_ai_unban(interaction: discord.Interaction, user: discord.User):
+    if not await bot.is_owner(interaction.user):
+        return await interaction.response.send_message("❌ This command is owner-only.", ephemeral=True)
+    changed = ai_ban_set(user.id, False)
+    if changed:
+        text = _t(
+            interaction,
+            f"✅ Unbanned {user} (`{user.id}`) from 67+AI.",
+            f"✅ 已解除 {user}（`{user.id}`）的 67+AI 封鎖。",
+        )
+    else:
+        text = _t(
+            interaction,
+            f"✅ {user} (`{user.id}`) is not banned from 67+AI.",
+            f"✅ {user}（`{user.id}`）沒有被封鎖 67+AI。",
+        )
+    await interaction.response.send_message(text, ephemeral=True)
+
 bot.tree.add_command(owner_group)
 
 # =================================================================
@@ -20158,7 +20298,10 @@ async def on_message(message: discord.Message):
         await apply_auto_reactions_to_message(message)
         await apply_auto_replies_to_message(message)
     
-    if trigger_ai:
+    if trigger_ai and ai_ban_is_banned(message.author.id):
+        # 🚫 被 ban：只回一般 AI 錯誤訊息（帶提及，同既有錯誤回覆），不進冷卻／狀態／模型
+        await message.reply(AI_ERROR_TEXT, allowed_mentions=SAFE_MENTIONS)
+    elif trigger_ai:
         clean_content = (
             (message.content or "")
             .replace(f"<@{bot.user.id}>", "")
@@ -20905,7 +21048,7 @@ async def on_message(message: discord.Message):
 
                 if not ai_reply:
                     await message.reply(
-                        "❌ 67+AI suck. Try again later.",
+                        AI_ERROR_TEXT,
                         allowed_mentions=SAFE_MENTIONS,
                     )
                     return
@@ -21061,7 +21204,7 @@ async def on_message(message: discord.Message):
         except Exception as e:
             logger.error(f"❌ AI 處理過程發生錯誤: {e}")
             try:
-                await message.reply("❌ 67+AI suck. Try again later.", allowed_mentions=SAFE_MENTIONS)
+                await message.reply(AI_ERROR_TEXT, allowed_mentions=SAFE_MENTIONS)
             except Exception:
                 pass
 
