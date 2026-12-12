@@ -20453,9 +20453,14 @@ async def on_message(message: discord.Message):
                         phase = ai_status.get("phase")
                         el = time.monotonic() - ai_status.get("t0", time.monotonic())
                         try:
+                            # 🎯 edit 也必須帶 AI_NO_PING_MENTIONS：Discord 在 edit 未給
+                            #    allowed_mentions 時會以預設值重新判定提及，reply 訊息的
+                            #    replied-user 提及會被重新套上（黃底+ping），導致只有
+                            #    Connecting 不提及、Thinking/Generating 卻提及。
                             await progress_msg.edit(
                                 view=_ai_progress_view(phase, ai_status.get("tool") or "", elapsed=el,
-                                                       first_token=ai_status.get("first_token"))
+                                                       first_token=ai_status.get("first_token")),
+                                allowed_mentions=AI_NO_PING_MENTIONS,
                             )
                         except Exception:
                             pass
