@@ -5276,8 +5276,14 @@ AI_MODEL_ROSTER = (
     ("groq", "llama-3.3-70b-versatile"),
 )
 
+# 🎯 只給 m.{model} override 打的模型：預設輪巡（cascade 清單）不含它們，
+# 沒打 m. 就永遠不會被選到。Gemini 4 Hydrogen 思考 High（見 override 呼叫點）。
+AI_OVERRIDE_ONLY_MODELS = (
+    ("gemini", "gemini-4-hydrogen"),
+)
+
 def _ai_model_roster() -> list:
-    roster = list(AI_MODEL_ROSTER)
+    roster = list(AI_MODEL_ROSTER) + list(AI_OVERRIDE_ONLY_MODELS)
     env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
     if env_m and all(env_m != m for _, m in roster):
         roster.insert(0, ("nvidia", env_m))
@@ -7118,6 +7124,8 @@ class AIFollowupButton(ui.Button):
                 author,
                 use_tools=False,
                 max_tokens=2000,
+                # 🎯 follow-up 若落在 Gemini，思考一樣開最高
+                reasoning_effort="high" if (model or "").lower().startswith("gemini") else None,
             )
             if not ai_reply:
                 await interaction.followup.send("❌ Empty reply.", ephemeral=True)
@@ -19383,7 +19391,12 @@ async def gemini_native_search_reply(
         "system_instruction": {"parts": [{"text": system or "You are 67+AI in Discord."}]},
         "contents": [{"role": "user", "parts": parts}],
         "tools": [{"google_search": {}}],
-        "generationConfig": {"temperature": 0.6, "maxOutputTokens": 4000},
+        # 🎯 Gemini 思考開最高；thinking token 計入 maxOutputTokens，放寬到 8000 防截斷
+        "generationConfig": {
+            "temperature": 0.6,
+            "maxOutputTokens": 8000,
+            "thinkingConfig": {"thinkingLevel": "high"},
+        },
     }
     try:
         async with aiohttp.ClientSession() as session:
@@ -19393,8 +19406,20 @@ async def gemini_native_search_reply(
                 if resp.status != 200:
                     err = await resp.text()
                     logger.warning(f"[Gemini native search] {resp.status}: {err[:300]}")
-                    return None
-                data = await resp.json()
+                    # 模型不接受 thinkingLevel（如舊款只吃 thinkingBudget）→ 拿掉重試一次
+                    body["generationConfig"].pop("thinkingConfig", None)
+                    async with session.post(
+                        url, json=body, timeout=aiohttp.ClientTimeout(total=45)
+                    ) as resp2:
+                        if resp2.status != 200:
+                            err2 = await resp2.text()
+                            logger.warning(
+                                f"[Gemini native search] retry {resp2.status}: {err2[:300]}"
+                            )
+                            return None
+                        data = await resp2.json()
+                else:
+                    data = await resp.json()
         cands = data.get("candidates") or []
         if not cands:
             return None
@@ -20993,7 +21018,8 @@ async def on_message(message: discord.Message):
                                 use_tools,
                                 max_tokens=8000 if _ov_provider == "gemini" else (600 if _ov_provider == "groq" else 2000),
                                 first_token_timeout=90 if _ov_provider == "nvidia" else 60,
-                                reasoning_effort="high" if "-lite" in _ov_model.lower() else None,
+                                # 🎯 Gemini（含 override-only 的 4 Hydrogen）思考一律開最高
+                                reasoning_effort="high" if _ov_provider == "gemini" else None,
                                 channel=message.channel,
                                 status_slot=ai_status,
                             )
@@ -21150,8 +21176,8 @@ async def on_message(message: discord.Message):
                                 max_tokens=8000,
                                 # 串流：第一個 chunk 最多等 60s（Gemini 開流偏慢）
                                 first_token_timeout=60,
-                                # 🎯 Flash-Lite：reasoning 開到最高（模型不接受就自動降級）
-                                reasoning_effort="high" if "-lite" in model_name.lower() else None,
+                                # 🎯 Gemini 全系列：reasoning 開到最高（模型不接受就自動降級）
+                                reasoning_effort="high",
                                 # 不要再傳 enable_google_search；相容端點無效
                                 channel=message.channel,
                                 status_slot=ai_status,
