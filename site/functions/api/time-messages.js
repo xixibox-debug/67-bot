@@ -2,6 +2,7 @@ import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
+  ensureSchema,
   tursoBatch,
   tursoExecute,
   readFeatureToggle,
@@ -36,7 +37,12 @@ function json(data, status = 200) {
  *   way the bot apply_dashboard_sync does it.
  */
 async function ensureTimeMessageSchema(env) {
-  await tursoBatch(env, [
+  // 舊表補 tz 欄（不帶 DEFAULT，讓既有列先是 NULL 才能分辨未遷移）；
+  // ensureSchema 只在欄位真的缺時才 ALTER，不再每次 try/catch 發一趟。
+  // 遷移舊 meta tz → announcements.tz（canonical）放在 after：跟著
+  // ensure 一起 memoize（每個 isolate 跑一次、冷啟動重跑），UPDATE+DELETE
+  // 合併成一個 pipeline。搬完刪 meta 列，避免 stale meta 回蓋 bot 改過的 tz。
+  return ensureSchema(env, "time-messages", [
     {
       sql:
         "CREATE TABLE IF NOT EXISTS announcements (" +
@@ -70,31 +76,28 @@ async function ensureTimeMessageSchema(env) {
         "source TEXT, " +
         "PRIMARY KEY (scope, guild_id))",
     },
-  ]);
-  // 舊表補 tz 欄（不帶 DEFAULT，讓既有列先是 NULL 才能分辨未遷移）；
-  // 已有欄位時 ALTER 會失敗，吞掉即可。
-  try {
-    await tursoExecute(env, "ALTER TABLE announcements ADD COLUMN tz INTEGER");
-  } catch (_) {}
-  // 遷移舊 meta tz → announcements.tz（canonical）：tz 為 NULL，或舊表補欄
-  // 預設 0 但 meta 有非 0 值時，以 meta 為準搬入；搬完刪 meta 列，
-  // 避免 stale meta 日後回蓋 bot 面板改過的 tz。meta 不存在時吞錯。
-  try {
-    await tursoExecute(
-      env,
-      "UPDATE announcements SET tz = CAST((SELECT m.tz FROM time_message_meta m " +
-        "WHERE m.announcement_id = announcements.id) AS INTEGER) " +
-        "WHERE EXISTS (SELECT 1 FROM time_message_meta m " +
-        "WHERE m.announcement_id = announcements.id " +
-        "AND m.tz IS NOT NULL AND TRIM(CAST(m.tz AS TEXT)) != '') " +
-        "AND (announcements.tz IS NULL OR announcements.tz = 0)"
-    );
-    await tursoExecute(
-      env,
-      "DELETE FROM time_message_meta WHERE announcement_id IN " +
-        "(SELECT id FROM announcements WHERE tz IS NOT NULL)"
-    );
-  } catch (_) {}
+  ], [
+    "ALTER TABLE announcements ADD COLUMN tz INTEGER",
+  ], async () => {
+    try {
+      await tursoBatch(env, [
+        {
+          sql:
+            "UPDATE announcements SET tz = CAST((SELECT m.tz FROM time_message_meta m " +
+            "WHERE m.announcement_id = announcements.id) AS INTEGER) " +
+            "WHERE EXISTS (SELECT 1 FROM time_message_meta m " +
+            "WHERE m.announcement_id = announcements.id " +
+            "AND m.tz IS NOT NULL AND TRIM(CAST(m.tz AS TEXT)) != '') " +
+            "AND (announcements.tz IS NULL OR announcements.tz = 0)",
+        },
+        {
+          sql:
+            "DELETE FROM time_message_meta WHERE announcement_id IN " +
+            "(SELECT id FROM announcements WHERE tz IS NOT NULL)",
+        },
+      ]);
+    } catch (_) {}
+  });
 }
 
 /** Text channels (type 0 / 5) of the guild via bot token, same as /api/guild-resources. Returns null on failure. */

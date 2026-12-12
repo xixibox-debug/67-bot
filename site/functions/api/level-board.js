@@ -2,6 +2,7 @@ import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
+  ensureSchema,
   tursoExecute,
   tursoBatch,
   touchSyncMeta,
@@ -23,7 +24,7 @@ async function requireSession(request, env) {
 }
 
 async function ensureLevelsTable(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "levels", [
     {
       sql: `CREATE TABLE IF NOT EXISTS levels (
         guild_id TEXT,
@@ -59,10 +60,9 @@ async function ensureLevelsTable(env) {
         PRIMARY KEY (scope, guild_id)
       )`,
     },
+  ], [
+    "ALTER TABLE levels ADD COLUMN updated_at INTEGER DEFAULT 0",
   ]);
-  try {
-    await tursoExecute(env, "ALTER TABLE levels ADD COLUMN updated_at INTEGER DEFAULT 0");
-  } catch (_) {}
 }
 
 /**
@@ -269,7 +269,9 @@ export async function onRequestGet(context) {
     await ensureLevelsTable(env);
     // Page through the whole board (previously silently truncated at 1000).
     const entries = [];
-    const PAGE = 1000;
+    // 5000/page: the 50k cap is at most 10 subrequests (was 50 pages
+    // of 1000, which alone could exhaust the 50-subrequest limit).
+    const PAGE = 5000;
     const CAP = 50000;
     let truncated = false;
     for (let offset = 0; ; offset += PAGE) {
@@ -369,19 +371,22 @@ export async function onRequestPost(context) {
 
     // Preserve count_67 where the import does not know it (name-based rows).
     if (entries.some((e) => e.count_67 == null)) {
+      // Only the imported ids matter: IN-chunks of 1000 (entries cap is
+      // 10000, so <=10 subrequests) instead of paging the whole guild
+      // board 1000 rows at a time with no bound.
       const existing = new Map();
-      for (let offset = 0; ; offset += 1000) {
+      const needIds = entries.filter((e) => e.count_67 == null).map((e) => e.user_id);
+      for (let i = 0; i < needIds.length; i += 1000) {
+        const chunk = needIds.slice(i, i + 1000);
         const rr = await tursoExecute(
           env,
-          "SELECT user_id, count_67 FROM levels WHERE guild_id = ? ORDER BY user_id ASC LIMIT ? OFFSET ?",
-          [guildId, 1000, offset]
+          `SELECT user_id, count_67 FROM levels WHERE guild_id = ? AND user_id IN (${chunk.map(() => "?").join(",")})`,
+          [guildId, ...chunk]
         );
-        const rows = rr.rows || [];
-        for (const row of rows) {
+        for (const row of rr.rows || []) {
           const o = rowToObj(rr.columns, row);
           existing.set(String(o.user_id), parseInt(o.count_67, 10) || 0);
         }
-        if (rows.length < 1000) break;
       }
       for (const e of entries) {
         if (e.count_67 == null) e.count_67 = existing.get(e.user_id) || 0;
@@ -405,7 +410,9 @@ export async function onRequestPost(context) {
               count_67 = excluded.count_67, updated_at = excluded.updated_at`,
       args: [guildId, e.user_id, e.xp, e.level, e.count_67, importTs],
     }));
-    for (let i = 0; i < stage.length; i += 40) await tursoBatch(env, stage.slice(i, i + 40));
+    // 1000 statements per pipeline: a 10000-entry import is 10
+    // subrequests (chunking by 40 made it 250 and blew the limit).
+    for (let i = 0; i < stage.length; i += 1000) await tursoBatch(env, stage.slice(i, i + 1000));
 
     const swap = [];
     if (mode === "replace") {

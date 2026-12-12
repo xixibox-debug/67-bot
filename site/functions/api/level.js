@@ -10,9 +10,9 @@ import {
   tursoExecute,
   tursoBatch,
   ensureLevelSchema,
-  touchSyncMeta,
   readFeatureToggle,
-  writeFeatureToggle,
+  featureToggleStatement,
+  syncMetaStatement,
 } from "../_lib/turso.js";
 
 async function requireSession(request, env) {
@@ -194,11 +194,14 @@ async function writeLevelToTurso(env, guildId, levelup, components, roles, sourc
       args: [guildId, r.level, r.role_id],
     });
   }
+  const ts = Date.now();
+  stmts.push(
+    featureToggleStatement(guildId, "level", levelup.enabled),
+    syncMetaStatement("level", guildId, source, ts),
+    syncMetaStatement("levelup", guildId, source, ts),
+    syncMetaStatement("level_roles", guildId, source, ts)
+  );
   await tursoBatch(env, stmts);
-  await writeFeatureToggle(env, guildId, "level", levelup.enabled);
-  const ts = await touchSyncMeta(env, "level", guildId, source);
-  await touchSyncMeta(env, "levelup", guildId, source);
-  await touchSyncMeta(env, "level_roles", guildId, source);
   return ts;
 }
 

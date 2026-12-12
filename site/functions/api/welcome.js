@@ -5,9 +5,9 @@ import {
   tursoExecute,
   tursoBatch,
   ensureWelcomeSchema,
-  touchSyncMeta,
   readFeatureToggle,
-  writeFeatureToggle,
+  featureToggleStatement,
+  syncMetaStatement,
 } from "../_lib/turso.js";
 
 async function requireSession(request, env) {
@@ -144,10 +144,13 @@ async function writeWelcomeToTurso(env, guildId, data, source) {
       args: [guildId, roleId],
     });
   }
+  const touchNow = Date.now();
+  stmts.push(
+    featureToggleStatement(guildId, "welcome", n.enabled),
+    syncMetaStatement("welcome", guildId, source, touchNow),
+    syncMetaStatement("welcome_roles", guildId, source, touchNow)
+  );
   await tursoBatch(env, stmts);
-  await writeFeatureToggle(env, guildId, "welcome", n.enabled);
-  await touchSyncMeta(env, "welcome", guildId, source);
-  await touchSyncMeta(env, "welcome_roles", guildId, source);
   return { ...n, updated_at: now };
 }
 

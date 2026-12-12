@@ -18,7 +18,10 @@ const js = fs.readFileSync(
 function extractSql(marker) {
   const start = js.indexOf(marker);
   assert.ok(start >= 0, "marker not found: " + marker);
-  const end = js.indexOf(");", start);
+  // SQL 字面值可能在 tursoExecute(...); 或 batch 物件 { sql: "..." + ... } 內
+  const batchEnd = js.slice(start).search(/",\s*\n\s*\}/);
+  const ends = [js.indexOf(");", start), batchEnd >= 0 ? start + batchEnd + 1 : -1].filter((i) => i >= 0);
+  const end = Math.min(...ends);
   const segment = js.slice(start, end);
   const parts = [...segment.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
   return parts.join("");

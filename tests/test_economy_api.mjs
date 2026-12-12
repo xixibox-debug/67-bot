@@ -47,6 +47,21 @@ function handleStmt(sql, args) {
   if (/^\s*CREATE TABLE/i.test(sql) || /^\s*ALTER TABLE/i.test(sql)) {
     return stmtResult([], []);
   }
+  if (/^\s*PRAGMA table_info/i.test(sql)) {
+    // ensureSchema 查欄位：economy_games 欄位齊全，不需 ALTER
+    const cols = [
+      "guild_id", "slots_enabled", "rps_enabled", "dice_enabled",
+      "eco_daily_enabled", "eco_work_enabled", "eco_pay_enabled",
+      "eco_rob_enabled", "eco_balance_enabled", "min_bet", "max_bet",
+      "cooldown_seconds", "daily_amount", "work_jobs",
+      "rob_success_chance", "rob_steal_percent", "rob_steal_max",
+      "rob_steal_fixed", "rob_fail_penalty",
+    ];
+    return stmtResult(
+      ["cid", "name", "type", "notnull", "dflt_value", "pk"],
+      cols.map((c, i) => [i, c, "TEXT", 0, null, 0])
+    );
+  }
   if (/^\s*SELECT/i.test(sql)) {
     const cols = sql
       .slice(sql.toUpperCase().indexOf("SELECT") + 6, sql.toUpperCase().indexOf("FROM"))

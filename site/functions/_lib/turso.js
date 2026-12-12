@@ -99,8 +99,109 @@ export async function tursoExecute(env, sql, args = []) {
   return results[0] || { columns: [], rows: [] };
 }
 
+/**
+ * Schema bootstrap without burning Cloudflare subrequests.
+ *
+ * The old pattern ran CREATEs in one pipeline, then one fetch per
+ * "ALTER TABLE ... ADD COLUMN" (try/catch duplicate-column). Profile
+ * alone had 14 ALTERs and its ensure ran 4-5x per POST, blowing the
+ * free-plan 50-subrequest limit on save.
+ *
+ * ensureSchema instead:
+ *  1. sends CREATEs + PRAGMA table_info for every ALTER target table in
+ *     ONE pipeline (statements run sequentially, so PRAGMA sees the
+ *     just-created tables),
+ *  2. sends only the genuinely missing columns' ALTERs in one more
+ *     pipeline (steady state: zero ALTERs, so exactly 1 subrequest),
+ *  3. memoizes per isolate + database URL, so repeat ensure calls in
+ *     the same invocation (and later invocations on a warm isolate)
+ *     cost 0 subrequests. A failed ensure is evicted, never cached.
+ *
+ * First-run bootstrap is unchanged: fresh DBs get the CREATEs, old
+ * DBs get exactly the columns they are missing. If two isolates race
+ * to add the same column, the loser re-checks PRAGMA and succeeds
+ * once the column exists (the old code swallowed duplicate-column
+ * errors the same way).
+ */
+const _ensureCache = new Map();
+
+export function clearEnsureSchemaCache() {
+  _ensureCache.clear();
+}
+
+function _alterTarget(sql) {
+  const m = String(sql).match(
+    /ALTER\s+TABLE\s+["'`]?(\w+)["'`]?\s+ADD\s+COLUMN\s+["'`]?(\w+)["'`]?/i
+  );
+  return m ? { table: m[1], column: m[2], sql } : null;
+}
+
+async function _pragmaColumns(env, tables) {
+  const results = await tursoBatch(
+    env,
+    tables.map((t) => ({ sql: `PRAGMA table_info(${t})` }))
+  );
+  const byTable = new Map();
+  tables.forEach((t, i) => {
+    const cols = new Set();
+    for (const row of results[i]?.rows || []) {
+      const name = Array.isArray(row) ? row[1] : row?.name;
+      if (name) cols.add(String(name));
+    }
+    byTable.set(t, cols);
+  });
+  return byTable;
+}
+
+export function ensureSchema(env, key, creates, alterSqls = [], after = null) {
+  const cacheKey = `${env.TURSO_DATABASE_URL || ""}|${key}`;
+  let pending = _ensureCache.get(cacheKey);
+  if (pending) return pending;
+  pending = (async () => {
+    const alters = alterSqls.map(_alterTarget).filter(Boolean);
+    const tables = [...new Set(alters.map((a) => a.table))];
+    const first = await tursoBatch(env, [
+      ...creates.map((c) => (typeof c === "string" ? { sql: c } : c)),
+      ...tables.map((t) => ({ sql: `PRAGMA table_info(${t})` })),
+    ]);
+    if (!alters.length) {
+      if (after) await after();
+      return;
+    }
+    const byTable = new Map();
+    tables.forEach((t, i) => {
+      const cols = new Set();
+      for (const row of first[creates.length + i]?.rows || []) {
+        const name = Array.isArray(row) ? row[1] : row?.name;
+        if (name) cols.add(String(name));
+      }
+      byTable.set(t, cols);
+    });
+    const missing = alters.filter((a) => !byTable.get(a.table)?.has(a.column));
+    if (!missing.length) {
+      if (after) await after();
+      return;
+    }
+    try {
+      await tursoBatch(env, missing.map((a) => ({ sql: a.sql })));
+    } catch (e) {
+      // Another isolate may have added the column(s) concurrently;
+      // succeed if everything is present now, else surface the error.
+      const now = await _pragmaColumns(env, tables);
+      const still = missing.filter((a) => !now.get(a.table)?.has(a.column));
+      if (still.length) throw e;
+    }
+    if (after) await after();
+  })();
+  _ensureCache.set(cacheKey, pending);
+  pending.catch(() => {
+    if (_ensureCache.get(cacheKey) === pending) _ensureCache.delete(cacheKey);
+  });
+  return pending;
+}
+
 export async function ensureLevelSchema(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "level", [
     {
       sql: `CREATE TABLE IF NOT EXISTS levelup (
         guild_id TEXT PRIMARY KEY,
@@ -129,17 +230,14 @@ export async function ensureLevelSchema(env) {
         PRIMARY KEY (scope, guild_id)
       )`,
     },
+  ], [
+    "ALTER TABLE levelup ADD COLUMN enabled INTEGER DEFAULT 0",
+    "ALTER TABLE levelup ADD COLUMN message_components TEXT",
   ]);
-  try {
-    await tursoExecute(env, "ALTER TABLE levelup ADD COLUMN enabled INTEGER DEFAULT 0");
-  } catch (_) {}
-  try {
-    await tursoExecute(env, "ALTER TABLE levelup ADD COLUMN message_components TEXT");
-  } catch (_) {}
 }
 
 export async function ensureStreaksSchema(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "streaks", [
     {
       sql: `CREATE TABLE IF NOT EXISTS streaks_settings (
         guild_id TEXT PRIMARY KEY,
@@ -170,27 +268,16 @@ export async function ensureStreaksSchema(env) {
         PRIMARY KEY (scope, guild_id)
       )`,
     },
+  ], [
+    "ALTER TABLE streaks_settings ADD COLUMN notify_message TEXT",
+    "ALTER TABLE streaks_settings ADD COLUMN notify_components TEXT",
+    "ALTER TABLE streaks_settings ADD COLUMN enabled INTEGER DEFAULT 0",
+    "ALTER TABLE streaks_settings ADD COLUMN timezone_offset INTEGER DEFAULT 0",
   ]);
-  try {
-    await tursoExecute(env, "ALTER TABLE streaks_settings ADD COLUMN notify_message TEXT");
-  } catch (_) {}
-  try {
-    await tursoExecute(env, "ALTER TABLE streaks_settings ADD COLUMN notify_components TEXT");
-  } catch (_) {}
-  try {
-    await tursoExecute(env, "ALTER TABLE streaks_settings ADD COLUMN enabled INTEGER DEFAULT 0");
-  } catch (_) {}
-  try {
-    await tursoExecute(
-      env,
-      "ALTER TABLE streaks_settings ADD COLUMN timezone_offset INTEGER DEFAULT 0"
-    );
-  } catch (_) {}
 }
-
 /** Welcome / goodbye — aligned with bot main.py welcome + welcome_roles. */
 export async function ensureWelcomeSchema(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "welcome", [
     {
       sql: `CREATE TABLE IF NOT EXISTS welcome (
         guild_id TEXT PRIMARY KEY,
@@ -218,18 +305,13 @@ export async function ensureWelcomeSchema(env) {
         PRIMARY KEY (scope, guild_id)
       )`,
     },
+  ], [
+    "ALTER TABLE welcome ADD COLUMN updated_at INTEGER DEFAULT 0",
   ]);
-  try {
-    await tursoExecute(
-      env,
-      "ALTER TABLE welcome ADD COLUMN updated_at INTEGER DEFAULT 0"
-    );
-  } catch (_) {}
 }
-
 /** Auto-ban — aligned with bot auto_ban_settings (single ban channel + optional notify). */
 export async function ensureAutoBanSchema(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "auto-ban", [
     {
       sql: `CREATE TABLE IF NOT EXISTS auto_ban_settings (
         guild_id TEXT PRIMARY KEY,
@@ -251,10 +333,9 @@ export async function ensureAutoBanSchema(env) {
     },
   ]);
 }
-
 /** Customize profile — aligned with bot guild_bot_profile (+ AI persona). */
 export async function ensureGuildBotProfileSchema(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "guild-bot-profile", [
     {
       sql: `CREATE TABLE IF NOT EXISTS guild_bot_profile (
         guild_id TEXT PRIMARY KEY,
@@ -292,8 +373,9 @@ export async function ensureGuildBotProfileSchema(env) {
         PRIMARY KEY (scope, guild_id)
       )`,
     },
-  ]);
-  for (const col of [
+  ], [
+    "ALTER TABLE guild_bot_profile ADD COLUMN nick TEXT",
+    "ALTER TABLE guild_bot_profile ADD COLUMN bio TEXT",
     "ALTER TABLE guild_bot_profile ADD COLUMN font_id INTEGER DEFAULT 11",
     "ALTER TABLE guild_bot_profile ADD COLUMN effect_id INTEGER DEFAULT 1",
     "ALTER TABLE guild_bot_profile ADD COLUMN colors_json TEXT DEFAULT '[]'",
@@ -308,30 +390,31 @@ export async function ensureGuildBotProfileSchema(env) {
     "ALTER TABLE guild_bot_profile ADD COLUMN avatar_url TEXT DEFAULT ''",
     "ALTER TABLE guild_bot_profile ADD COLUMN banner_url TEXT DEFAULT ''",
     "ALTER TABLE paid_features ADD COLUMN expires_at INTEGER DEFAULT 0",
-  ]) {
-    try {
-      await tursoExecute(env, col);
-    } catch (_) {}
-  }
+  ]);
 }
-
-export async function touchSyncMeta(env, scope, guildId, source) {
-  const now = Date.now();
-  await tursoExecute(
-    env,
-    `INSERT INTO sync_meta (scope, guild_id, updated_at, source)
+/** sync_meta touch as a statement, so callers can fold it into an
+ * existing tursoBatch instead of spending a separate subrequest. */
+export function syncMetaStatement(scope, guildId, source, now = Date.now()) {
+  return {
+    sql: `INSERT INTO sync_meta (scope, guild_id, updated_at, source)
      VALUES (?, ?, ?, ?)
      ON CONFLICT(scope, guild_id) DO UPDATE SET
        updated_at = excluded.updated_at,
        source = excluded.source`,
-    [scope, String(guildId), now, source || "dashboard"]
-  );
+    args: [scope, String(guildId), now, source || "dashboard"],
+  };
+}
+
+export async function touchSyncMeta(env, scope, guildId, source) {
+  const now = Date.now();
+  const stmt = syncMetaStatement(scope, guildId, source, now);
+  await tursoExecute(env, stmt.sql, stmt.args);
   return now;
 }
 
 /** feature_toggles — same table the bot uses for /settings switches. */
 export async function ensureFeatureTogglesSchema(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "feature-toggles", [
     {
       sql: `CREATE TABLE IF NOT EXISTS feature_toggles (
         guild_id TEXT NOT NULL,
@@ -342,7 +425,6 @@ export async function ensureFeatureTogglesSchema(env) {
     },
   ]);
 }
-
 /**
  * No row → defaultValue (0 unless caller says otherwise; matches bot
  * is_feature_enabled). Default-on features (autoreply67, ai67) pass 1 so the
@@ -368,16 +450,21 @@ export async function readFeatureToggle(env, guildId, feature, defaultValue = 0)
   return en === false || en === 0 || en === "0" ? 0 : 1;
 }
 
+/** feature_toggles write as a statement (see syncMetaStatement). */
+export function featureToggleStatement(guildId, feature, enabled) {
+  return {
+    sql: `INSERT INTO feature_toggles (guild_id, feature, enabled)
+     VALUES (?, ?, ?)
+     ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled`,
+    args: [String(guildId), String(feature), enabled ? 1 : 0],
+  };
+}
+
 export async function writeFeatureToggle(env, guildId, feature, enabled) {
   await ensureFeatureTogglesSchema(env);
   const en = enabled ? 1 : 0;
-  await tursoExecute(
-    env,
-    `INSERT INTO feature_toggles (guild_id, feature, enabled)
-     VALUES (?, ?, ?)
-     ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled`,
-    [String(guildId), String(feature), en]
-  );
+  const stmt = featureToggleStatement(guildId, feature, enabled);
+  await tursoExecute(env, stmt.sql, stmt.args);
   return en;
 }
 
@@ -415,7 +502,7 @@ const SYNC_META_DDL = `CREATE TABLE IF NOT EXISTS sync_meta (
  * the bot's generic pull selects only its local columns and ignores it.
  */
 export async function ensureAiSettingsSchema(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "ai-settings", [
     {
       sql: `CREATE TABLE IF NOT EXISTS ai_settings (
         guild_id TEXT PRIMARY KEY,
@@ -425,22 +512,21 @@ export async function ensureAiSettingsSchema(env) {
       )`,
     },
     { sql: SYNC_META_DDL },
-  ]);
-  for (const col of [
+    { sql: `CREATE TABLE IF NOT EXISTS feature_toggles (
+        guild_id TEXT NOT NULL,
+        feature TEXT NOT NULL,
+        enabled INTEGER DEFAULT 0,
+        PRIMARY KEY (guild_id, feature)
+      )` },
+  ], [
     "ALTER TABLE ai_settings ADD COLUMN enabled INTEGER DEFAULT 1",
     "ALTER TABLE ai_settings ADD COLUMN only_selected INTEGER DEFAULT 0",
     "ALTER TABLE ai_settings ADD COLUMN channel_id TEXT",
-  ]) {
-    try {
-      await tursoExecute(env, col);
-    } catch (_) {}
-  }
-  await ensureFeatureTogglesSchema(env);
+  ]);
 }
-
 /** Warn — aligned with bot warn_settings / warns (stats read from warns). */
 export async function ensureWarnSchema(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "warn", [
     {
       sql: `CREATE TABLE IF NOT EXISTS warn_settings (
         guild_id TEXT PRIMARY KEY,
@@ -463,14 +549,9 @@ export async function ensureWarnSchema(env) {
       )`,
     },
     { sql: SYNC_META_DDL },
-  ]);
-  for (const col of [
+  ], [
     "ALTER TABLE warn_settings ADD COLUMN dashboard_enabled INTEGER DEFAULT 1",
     "ALTER TABLE warn_settings ADD COLUMN reply_allowed INTEGER DEFAULT 1",
     "ALTER TABLE warn_settings ADD COLUMN reply_channel_id TEXT",
-  ]) {
-    try {
-      await tursoExecute(env, col);
-    } catch (_) {}
-  }
+  ]);
 }

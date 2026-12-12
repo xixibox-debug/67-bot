@@ -19,7 +19,9 @@ async function fetchGuildStats(token) {
   let servers = 0;
   let members = 0;
   let after = null;
-  for (let page = 0; page < 20; page++) {
+  // 15 pages x 200 = 3000 guilds max, keeping worst case at 17
+  // subrequests (15 Discord + 2 KV) under the 50 limit.
+  for (let page = 0; page < 15; page++) {
     const q = new URLSearchParams({ limit: "200", with_counts: "true" });
     if (after) q.set("after", after);
     const res = await fetch(

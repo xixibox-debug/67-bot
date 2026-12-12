@@ -2,9 +2,9 @@ import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
+  ensureSchema,
   tursoBatch,
   tursoExecute,
-  ensureFeatureTogglesSchema,
   readFeatureToggle,
   readSyncVersion,
 } from "../_lib/turso.js";
@@ -32,7 +32,7 @@ function json(data, status = 200) {
  * feature_toggles.feature = "autoreply67" = built-in "67" reply（關閉要扣 Server Coin，走 coin_payments）。
  */
 async function ensureAutoReplySchema(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "auto-reply", [
     {
       sql:
         "CREATE TABLE IF NOT EXISTS auto_replies (" +
@@ -72,15 +72,18 @@ async function ensureAutoReplySchema(env) {
         "expires_at INTEGER DEFAULT 0, " +
         "PRIMARY KEY (guild_id, feature))",
     },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS feature_toggles (" +
+        "guild_id TEXT NOT NULL, " +
+        "feature TEXT NOT NULL, " +
+        "enabled INTEGER DEFAULT 0, " +
+        "PRIMARY KEY (guild_id, feature))",
+    },
+  ], [
+    "ALTER TABLE coin_prices ADD COLUMN balance INTEGER DEFAULT 0",
+    "ALTER TABLE paid_features ADD COLUMN expires_at INTEGER DEFAULT 0",
   ]);
-  // 舊表補欄（已存在時會丟錯，忽略即可）
-  try {
-    await tursoExecute(env, "ALTER TABLE coin_prices ADD COLUMN balance INTEGER DEFAULT 0");
-  } catch (_) {}
-  try {
-    await tursoExecute(env, "ALTER TABLE paid_features ADD COLUMN expires_at INTEGER DEFAULT 0");
-  } catch (_) {}
-  await ensureFeatureTogglesSchema(env);
 }
 
 function parseResponses(raw, maxItems) {

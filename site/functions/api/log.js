@@ -2,13 +2,13 @@ import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
+  ensureSchema,
   tursoBatch,
   tursoExecute,
-  touchSyncMeta,
+  syncMetaStatement,
+  featureToggleStatement,
   readSyncVersion,
   readFeatureToggle,
-  writeFeatureToggle,
-  ensureFeatureTogglesSchema,
 } from "../_lib/turso.js";
 
 async function requireSession(request, env) {
@@ -31,7 +31,7 @@ const LOG_KINDS = ["join_leave", "mute", "edit", "delete"];
 const LOG_FEATURE = "log";
 
 async function ensureLogRulesSchema(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "log-rules", [
     {
       sql:
         "CREATE TABLE IF NOT EXISTS log_rules (" +
@@ -66,8 +66,15 @@ async function ensureLogRulesSchema(env) {
         "claimers INTEGER DEFAULT 0, balance INTEGER DEFAULT 0, " +
         "updated_at INTEGER DEFAULT 0)",
     },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS feature_toggles (" +
+        "guild_id TEXT NOT NULL, " +
+        "feature TEXT NOT NULL, " +
+        "enabled INTEGER DEFAULT 0, " +
+        "PRIMARY KEY (guild_id, feature))",
+    },
   ]);
-  await ensureFeatureTogglesSchema(env);
 }
 
 async function fetchGuildTextChannels(env, guildId) {
@@ -271,8 +278,13 @@ export async function onRequestPost(context) {
         }
       }
 
-      await writeFeatureToggle(env, gid, LOG_FEATURE, en);
-
+      // All writes in ONE pipeline. The old loop spent 1 subrequest per
+      // updated/deleted rule and up to 3 per new rule (INSERT + SELECT
+      // MAX(id) + payment INSERT), so ~13 new rules blew the 50 limit.
+      // Paid new rules reference their id via last_insert_rowid() in the
+      // statement right after their INSERT (pipeline runs sequentially
+      // on one connection), replacing the MAX(id) round-trip.
+      const stmts = [featureToggleStatement(gid, LOG_FEATURE, en)];
       let payment_status = "ok";
       let rank = 0;
 
@@ -280,46 +292,28 @@ export async function onRequestPost(context) {
         const kinds = normalizeKinds(raw.kinds);
         if (!kinds.length) continue;
         const channel_id = String(raw.channel_id || "").trim();
-        if (!/^\d{5,20}$/.test(channel_id) || !channels.includes(channel_id)) {
-          return json({ error: "invalid_channel", message: "Invalid channel: " + channel_id }, 400);
-        }
         const ruleEnabled = raw.enabled === false || raw.enabled === 0 || raw.enabled === "0" ? 0 : 1;
         const rid = parseInt(raw.id, 10);
         rank += 1;
 
         if (Number.isFinite(rid) && rid > 0 && byId.has(rid)) {
           keepIds.add(rid);
-          await tursoExecute(
-            env,
-            "UPDATE log_rules SET channel_id = ?, kinds = ?, enabled = ?, updated_at = ? WHERE id = ? AND guild_id = ?",
-            [channel_id, kinds.join(","), ruleEnabled, now, rid, gid]
-          );
+          stmts.push({
+            sql: "UPDATE log_rules SET channel_id = ?, kinds = ?, enabled = ?, updated_at = ? WHERE id = ? AND guild_id = ?",
+            args: [channel_id, kinds.join(","), ruleEnabled, now, rid, gid],
+          });
         } else {
-          const needsPayment = rank > LOG_RULES_FREE_LIMIT;
-          const inserted = await tursoExecute(
-            env,
-            "INSERT INTO log_rules (guild_id, channel_id, kinds, enabled, paid_until, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)",
-            [gid, channel_id, kinds.join(","), ruleEnabled, now, now]
-          );
-          let ruleId = 0;
-          try {
-            ruleId = Number(inserted?.lastInsertRowid ?? 0) || 0;
-          } catch (_) {
-            ruleId = 0;
-          }
-          if (!ruleId) {
-            try {
-              const rr = await tursoExecute(env, "SELECT MAX(id) FROM log_rules WHERE guild_id = ?", [gid]);
-              ruleId = Number(rr.rows?.[0]?.[0] ?? 0) || 0;
-            } catch (_) {}
-          }
-          if (needsPayment && ruleId) {
-            await tursoExecute(
-              env,
-              "INSERT INTO coin_payments (guild_id, kind, amount, status, note, created_at, updated_at) " +
-                "VALUES (?, 'log_rule_extra', ?, 'pending', ?, ?, ?)",
-              [gid, LOG_RULE_EXTRA_PRICE, String(ruleId), now, now]
-            );
+          stmts.push({
+            sql: "INSERT INTO log_rules (guild_id, channel_id, kinds, enabled, paid_until, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)",
+            args: [gid, channel_id, kinds.join(","), ruleEnabled, now, now],
+          });
+          if (rank > LOG_RULES_FREE_LIMIT) {
+            stmts.push({
+              sql:
+                "INSERT INTO coin_payments (guild_id, kind, amount, status, note, created_at, updated_at) " +
+                "VALUES (?, 'log_rule_extra', ?, 'pending', CAST(last_insert_rowid() AS TEXT), ?, ?)",
+              args: [gid, LOG_RULE_EXTRA_PRICE, now, now],
+            });
             payment_status = "pending";
           }
         }
@@ -327,19 +321,24 @@ export async function onRequestPost(context) {
 
       for (const old of existing) {
         if (!keepIds.has(old.id)) {
-          await tursoExecute(env, "DELETE FROM log_rules WHERE id = ? AND guild_id = ?", [old.id, gid]);
+          stmts.push({
+            sql: "DELETE FROM log_rules WHERE id = ? AND guild_id = ?",
+            args: [old.id, gid],
+          });
         }
       }
 
-      // Order matters: log_rules first so the bot pulls the new rule before
-      // it processes the payment queue; coin_payments touch is what makes
-      // the bot run _process_coin_payments promptly (was missing → paid
-      // rules sat pending until restart / an auto-reply payment).
-      await touchSyncMeta(env, "log_rules", gid, "dashboard");
+      // Order matters: log_rules touch before coin_payments so the bot
+      // pulls the new rule before processing the payment queue (the
+      // coin_payments touch is what makes it run _process_coin_payments
+      // promptly). Statements execute in order within the pipeline.
+      stmts.push(syncMetaStatement("log_rules", gid, "dashboard", now));
       if (payment_status === "pending") {
-        await touchSyncMeta(env, "coin_payments", gid, "dashboard");
+        stmts.push(syncMetaStatement("coin_payments", gid, "dashboard", now));
       }
-      await touchSyncMeta(env, "feature_toggles", gid, "dashboard");
+      stmts.push(syncMetaStatement("feature_toggles", gid, "dashboard", now));
+      await tursoBatch(env, stmts);
+
       const rules = await readRules(env, gid);
       const { balance, unlimited } = await readBalance(env, gid);
       const version = await readSyncVersion(env, "log_rules", gid);
@@ -360,9 +359,12 @@ export async function onRequestPost(context) {
 
     if (action === "set_enabled") {
       const en = body.enabled === true || body.enabled === 1 || body.enabled === "1" ? 1 : 0;
-      await writeFeatureToggle(env, gid, LOG_FEATURE, en);
-      await touchSyncMeta(env, "log_rules", gid, "dashboard");
-      await touchSyncMeta(env, "feature_toggles", gid, "dashboard");
+      const touchNow = Date.now();
+      await tursoBatch(env, [
+        featureToggleStatement(gid, LOG_FEATURE, en),
+        syncMetaStatement("log_rules", gid, "dashboard", touchNow),
+        syncMetaStatement("feature_toggles", gid, "dashboard", touchNow),
+      ]);
       const rules = await readRules(env, gid);
       return json({ ok: true, enabled: en, rules });
     }

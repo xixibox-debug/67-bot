@@ -3,8 +3,9 @@ import { userCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
   tursoExecute,
+  tursoBatch,
+  syncMetaStatement,
   ensureWarnSchema,
-  touchSyncMeta,
 } from "../_lib/turso.js";
 
 /**
@@ -120,15 +121,17 @@ async function loadGuild(env, guildId) {
 async function saveSettings(env, guildId, settings) {
   const n = normalizeSettings(settings);
   await ensureWarnSchema(env);
-  await tursoExecute(
-    env,
-    "INSERT INTO warn_settings (guild_id, dashboard_enabled, reply_allowed, reply_channel_id) " +
-      "VALUES (?, ?, ?, ?) " +
-      "ON CONFLICT(guild_id) DO UPDATE SET dashboard_enabled = excluded.dashboard_enabled, " +
-      "reply_allowed = excluded.reply_allowed, reply_channel_id = excluded.reply_channel_id",
-    [String(guildId), n.dashboard_enabled, n.reply_allowed, n.reply_channel_id || null]
-  );
-  await touchSyncMeta(env, "warn", guildId, "dashboard");
+  await tursoBatch(env, [
+    {
+      sql:
+        "INSERT INTO warn_settings (guild_id, dashboard_enabled, reply_allowed, reply_channel_id) " +
+        "VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT(guild_id) DO UPDATE SET dashboard_enabled = excluded.dashboard_enabled, " +
+        "reply_allowed = excluded.reply_allowed, reply_channel_id = excluded.reply_channel_id",
+      args: [String(guildId), n.dashboard_enabled, n.reply_allowed, n.reply_channel_id || null],
+    },
+    syncMetaStatement("warn", guildId, "dashboard"),
+  ]);
   return n;
 }
 

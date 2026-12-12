@@ -3,8 +3,9 @@ import { userCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
   tursoExecute,
+  tursoBatch,
+  syncMetaStatement,
   ensureAutoBanSchema,
-  touchSyncMeta,
 } from "../_lib/turso.js";
 
 async function requireSession(request, env) {
@@ -95,9 +96,9 @@ async function writeToTurso(env, guildId, data, sessionId) {
   const nowIso = new Date().toISOString();
   const nowMs = Date.now();
   // Bot pull compares updated_at as text/iso or ms — write both-friendly ISO + touch sync_meta with ms
-  await tursoExecute(
-    env,
-    `INSERT INTO auto_ban_settings (
+  await tursoBatch(env, [
+    {
+      sql: `INSERT INTO auto_ban_settings (
        guild_id, enabled, ban_channel_id, notify_channel_id, set_by, updated_at
      ) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(guild_id) DO UPDATE SET
@@ -106,17 +107,18 @@ async function writeToTurso(env, guildId, data, sessionId) {
        notify_channel_id = excluded.notify_channel_id,
        set_by = excluded.set_by,
        updated_at = excluded.updated_at`,
-    [
-      guildId,
-      n.enabled,
-      n.ban_channel_id || null,
-      n.notify_enabled ? n.notify_channel_id || null : null,
-      String(sessionId || "dashboard"),
-      nowIso,
-    ]
-  );
-  await touchSyncMeta(env, "auto_ban", guildId, "dashboard");
-  await touchSyncMeta(env, "auto_ban_settings", guildId, "dashboard");
+      args: [
+        guildId,
+        n.enabled,
+        n.ban_channel_id || null,
+        n.notify_enabled ? n.notify_channel_id || null : null,
+        String(sessionId || "dashboard"),
+        nowIso,
+      ],
+    },
+    syncMetaStatement("auto_ban", guildId, "dashboard", nowMs),
+    syncMetaStatement("auto_ban_settings", guildId, "dashboard", nowMs),
+  ]);
   return {
     ...n,
     notify_channel_id: n.notify_enabled ? n.notify_channel_id : "",

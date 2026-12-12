@@ -2,12 +2,11 @@ import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
+  ensureSchema,
   tursoBatch,
   tursoExecute,
-  ensureFeatureTogglesSchema,
   readFeatureToggle,
-  writeFeatureToggle,
-  touchSyncMeta,
+  syncMetaStatement,
 } from "../_lib/turso.js";
 
 async function requireSession(request, env) {
@@ -46,7 +45,7 @@ function json(data, status = 200) {
  *   and the bot pull are discarded (the explicit reset wins).
  */
 async function ensureCountingSchema(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "counting", [
     {
       sql:
         "CREATE TABLE IF NOT EXISTS counting_settings (" +
@@ -65,16 +64,18 @@ async function ensureCountingSchema(env) {
         "source TEXT, " +
         "PRIMARY KEY (scope, guild_id))",
     },
-  ]);
-  await ensureFeatureTogglesSchema(env);
-  for (const col of [
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS feature_toggles (" +
+        "guild_id TEXT NOT NULL, " +
+        "feature TEXT NOT NULL, " +
+        "enabled INTEGER DEFAULT 0, " +
+        "PRIMARY KEY (guild_id, feature))",
+    },
+  ], [
     "ALTER TABLE counting_settings ADD COLUMN mute_duration TEXT DEFAULT '10m'",
     "ALTER TABLE counting_settings ADD COLUMN reset_requested_at INTEGER DEFAULT 0",
-  ]) {
-    try {
-      await tursoExecute(env, col);
-    } catch (_) {}
-  }
+  ]);
 }
 
 /** Same shape as Discord /settings Counting (live progress stays on the bot host). */
@@ -287,8 +288,8 @@ export async function onRequestPost(context) {
         "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled",
       args: [gid, "counting", next.enabled ? 1 : 0],
     });
+    stmts.push(syncMetaStatement("counting", gid, "dashboard"));
     await tursoBatch(env, stmts);
-    await touchSyncMeta(env, "counting", gid, "dashboard");
 
     return json({
       ok: true,

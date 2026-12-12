@@ -2,9 +2,9 @@ import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
+  ensureSchema,
   tursoBatch,
   tursoExecute,
-  ensureFeatureTogglesSchema,
   readFeatureToggle,
 } from "../_lib/turso.js";
 
@@ -31,7 +31,7 @@ function json(data, status = 200) {
  * Dashboard is source of truth; bot fast-pulls on sync_meta(scope='auto_reaction').
  */
 async function ensureAutoReactionSchema(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "auto-reactions", [
     {
       sql:
         "CREATE TABLE IF NOT EXISTS auto_reactions (" +
@@ -50,18 +50,20 @@ async function ensureAutoReactionSchema(env) {
         "updated_at INTEGER NOT NULL, source TEXT, " +
         "PRIMARY KEY (scope, guild_id))",
     },
-  ]);
-  await ensureFeatureTogglesSchema(env);
-  for (const col of [
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS feature_toggles (" +
+        "guild_id TEXT NOT NULL, " +
+        "feature TEXT NOT NULL, " +
+        "enabled INTEGER DEFAULT 0, " +
+        "PRIMARY KEY (guild_id, feature))",
+    },
+  ], [
     "ALTER TABLE auto_reactions ADD COLUMN emoji TEXT DEFAULT ''",
     "ALTER TABLE auto_reactions ADD COLUMN emojis TEXT DEFAULT '[]'",
     "ALTER TABLE auto_reactions ADD COLUMN blacklist TEXT DEFAULT '[]'",
     "ALTER TABLE auto_reactions ADD COLUMN position INTEGER DEFAULT 0",
-  ]) {
-    try {
-      await tursoExecute(env, col);
-    } catch (_) {}
-  }
+  ]);
 }
 
 function parseJsonArr(raw, maxItems) {

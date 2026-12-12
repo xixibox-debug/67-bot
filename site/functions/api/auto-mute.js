@@ -2,6 +2,7 @@ import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
+  ensureSchema,
   tursoBatch,
   tursoExecute,
   readFeatureToggle,
@@ -72,7 +73,7 @@ function normalizePayload(raw) {
  * - sync_meta - dashboard write bookkeeping (scope "auto_mute").
  */
 async function ensureAutoMuteSchema(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "auto-mute", [
     {
       sql:
         "CREATE TABLE IF NOT EXISTS mutes (" +

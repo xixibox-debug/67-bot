@@ -61,6 +61,19 @@ function stmtResult(cols, rows) {
 function handleStmt(sql, args) {
   const vals = (args || []).map(decodeArg);
   if (/^\s*(CREATE|ALTER)\s/i.test(sql)) return stmtResult([], []);
+  if (/^\s*PRAGMA table_info\((\w+)\)/i.test(sql)) {
+    // ensureSchema 查欄位：回報表已具備全部欄位（不需 ALTER）
+    const table = sql.match(/PRAGMA table_info\((\w+)\)/i)[1];
+    const cols = {
+      guild_bot_profile: ["guild_id", ...PROFILE_COLS],
+      paid_features: ["guild_id", "feature", "expires_at"],
+      sync_meta: ["scope", "guild_id", "updated_at", "source"],
+    }[table] || [];
+    return stmtResult(
+      ["cid", "name", "type", "notnull", "dflt_value", "pk"],
+      cols.map((c, i) => [i, c, "TEXT", 0, null, 0])
+    );
+  }
   if (/FROM paid_features/i.test(sql)) {
     // 嚴格比對 SQL 內的 feature 字面值（舊碼用參數逐個別名查）
     assert.match(sql, /feature = '67profile'/);

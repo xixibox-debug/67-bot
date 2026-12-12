@@ -2,9 +2,10 @@ import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
+  ensureSchema,
   tursoBatch,
   tursoExecute,
-  touchSyncMeta,
+  syncMetaStatement,
 } from "../_lib/turso.js";
 
 async function requireSession(request, env) {
@@ -146,7 +147,7 @@ function freshDefaults() {
  * -> userCanManageGuild (403) BEFORE any Turso access.
  */
 async function ensureEconomyGamesSchema(env) {
-  await tursoBatch(env, [
+  return ensureSchema(env, "economy-games", [
     {
       sql:
         "CREATE TABLE IF NOT EXISTS economy_games (" +
@@ -181,8 +182,7 @@ async function ensureEconomyGamesSchema(env) {
         "source TEXT, " +
         "PRIMARY KEY (scope, guild_id))",
     },
-  ]);
-  for (const col of [
+  ], [
     "ALTER TABLE economy_games ADD COLUMN slots_enabled INTEGER DEFAULT 1",
     "ALTER TABLE economy_games ADD COLUMN rps_enabled INTEGER DEFAULT 1",
     "ALTER TABLE economy_games ADD COLUMN dice_enabled INTEGER DEFAULT 1",
@@ -201,11 +201,7 @@ async function ensureEconomyGamesSchema(env) {
     "ALTER TABLE economy_games ADD COLUMN rob_steal_max INTEGER DEFAULT 500",
     "ALTER TABLE economy_games ADD COLUMN rob_steal_fixed INTEGER DEFAULT 50",
     "ALTER TABLE economy_games ADD COLUMN rob_fail_penalty INTEGER DEFAULT 100",
-  ]) {
-    try {
-      await tursoExecute(env, col);
-    } catch (_) {}
-  }
+  ]);
 }
 
 function coerceBool(value) {
@@ -607,8 +603,8 @@ export async function onRequestPost(context) {
           next.rob_fail_penalty,
         ],
       },
+      syncMetaStatement("economy_games", gid, "dashboard"),
     ]);
-    await touchSyncMeta(env, "economy_games", gid, "dashboard");
 
     return json({
       ok: true,

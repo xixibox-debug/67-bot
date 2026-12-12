@@ -6,7 +6,7 @@ import {
   tursoExecute,
   ensureAiSettingsSchema,
   readFeatureToggle,
-  touchSyncMeta,
+  syncMetaStatement,
 } from "../_lib/turso.js";
 
 /**
@@ -95,8 +95,8 @@ async function saveGuild(env, guildId, data) {
         "only_selected = excluded.only_selected, channel_id = excluded.channel_id",
       args: [String(guildId), n.enabled, n.only_selected, n.channel_id || null],
     },
+    syncMetaStatement("ai_settings", guildId, "dashboard"),
   ]);
-  await touchSyncMeta(env, "ai_settings", guildId, "dashboard");
   return n;
 }
 

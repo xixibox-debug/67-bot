@@ -53,40 +53,89 @@ export async function resolveNamesInGuild(env, guildId, rows) {
   if (!token) {
     return { error: "bot_token_missing", matched: [], unmatched: rows.map((r) => r.username) };
   }
-  const matched = [];
-  const unmatched = [];
-  for (const row of rows) {
-    const q = encodeURIComponent(row.username.slice(0, 32));
-    let members = [];
+  const headers = { Authorization: `Bot ${token}` };
+  // Subrequest budget: the old code did one members/search fetch PER NAME
+  // (rows cap is 1000), so any name import over ~45 rows blew Cloudflare's
+  // 50-subrequest limit. Instead page the member list (1000/page, max 10
+  // pages) and match locally; names still unmatched after that (huge
+  // guild, or list unavailable) fall back to per-name search with a hard
+  // budget of 15 more fetches. Worst case 25 subrequests here.
+  const byName = new Map();
+  let after = "";
+  for (let page = 0; page < 10; page++) {
+    let members = null;
     try {
       const res = await fetch(
-        `https://discord.com/api/v10/guilds/${guildId}/members/search?query=${q}&limit=10`,
-        { headers: { Authorization: `Bot ${token}` } }
+        `https://discord.com/api/v10/guilds/${guildId}/members?limit=1000` +
+          (after ? `&after=${after}` : ""),
+        { headers }
       );
       if (res.status === 403 || res.status === 401) {
         return {
           error: "members_intent",
-          message: "Bot cannot search this server's members (need Server Members Intent).",
-          matched,
+          message: "Bot cannot search this server's members.",
+          matched: [],
           unmatched: rows.map((r) => r.username),
         };
       }
       if (res.ok) members = await res.json();
     } catch (_) {
-      members = [];
+      members = null;
     }
-    const want = row.username.toLowerCase();
-    const hit = (Array.isArray(members) ? members : []).find((m) => {
+    if (!Array.isArray(members)) break;
+    for (const m of members) {
       const u = m.user || {};
-      return (
-        String(u.username || "").toLowerCase() === want ||
-        String(u.global_name || "").toLowerCase() === want ||
-        String(m.nick || "").toLowerCase() === want
-      );
-    });
-    if (hit && hit.user && hit.user.id) {
+      if (!u.id) continue;
+      for (const variant of [u.username, u.global_name, m.nick]) {
+        const k = String(variant || "").toLowerCase();
+        if (k && !byName.has(k)) byName.set(k, String(u.id));
+      }
+    }
+    if (members.length < 1000) break;
+    after = String(members[members.length - 1]?.user?.id || "");
+    if (!after) break;
+  }
+
+  const matched = [];
+  const unmatched = [];
+  let searchBudget = 15;
+  for (const row of rows) {
+    const want = row.username.toLowerCase();
+    let userId = byName.get(want) || null;
+    if (!userId && searchBudget > 0) {
+      searchBudget--;
+      let members = [];
+      try {
+        const q = encodeURIComponent(row.username.slice(0, 32));
+        const res = await fetch(
+          `https://discord.com/api/v10/guilds/${guildId}/members/search?query=${q}&limit=10`,
+          { headers }
+        );
+        if (res.status === 403 || res.status === 401) {
+          return {
+            error: "members_intent",
+            message: "Bot cannot search this server's members.",
+            matched,
+            unmatched: rows.map((r) => r.username),
+          };
+        }
+        if (res.ok) members = await res.json();
+      } catch (_) {
+        members = [];
+      }
+      const hit = (Array.isArray(members) ? members : []).find((m) => {
+        const u = m.user || {};
+        return (
+          String(u.username || "").toLowerCase() === want ||
+          String(u.global_name || "").toLowerCase() === want ||
+          String(m.nick || "").toLowerCase() === want
+        );
+      });
+      if (hit && hit.user && hit.user.id) userId = String(hit.user.id);
+    }
+    if (userId) {
       matched.push({
-        user_id: String(hit.user.id),
+        user_id: userId,
         level: row.level,
         xp: row.xp,
         count_67: 0,

@@ -10,9 +10,9 @@ import {
   tursoExecute,
   tursoBatch,
   ensureStreaksSchema,
-  touchSyncMeta,
   readFeatureToggle,
-  writeFeatureToggle,
+  featureToggleStatement,
+  syncMetaStatement,
 } from "../_lib/turso.js";
 
 async function requireSession(request, env) {
@@ -244,11 +244,15 @@ async function writeStreaksToTurso(env, guildId, settings, components, roles, so
       args: [guildId, r.streak_count, r.role_id],
     });
   }
+  // Toggle + sync touches fold into the same pipeline (was 5 subrequests).
+  const touchNow = Date.now();
+  stmts.push(
+    featureToggleStatement(guildId, "streaks", settings.enabled),
+    syncMetaStatement("streaks", guildId, source, touchNow),
+    syncMetaStatement("streaks_settings", guildId, source, touchNow),
+    syncMetaStatement("streaks_roles", guildId, source, touchNow)
+  );
   await tursoBatch(env, stmts);
-  await writeFeatureToggle(env, guildId, "streaks", settings.enabled);
-  await touchSyncMeta(env, "streaks", guildId, source);
-  await touchSyncMeta(env, "streaks_settings", guildId, source);
-  await touchSyncMeta(env, "streaks_roles", guildId, source);
   return Date.now();
 }
 

@@ -30,7 +30,7 @@ function handleStmt(sql, args) {
   const vals = (args || []).map(decodeArg);
   stmtLog.push({ sql, args: vals });
   const stmt = db.prepare(sql);
-  if (/^\s*(SELECT|WITH)/i.test(sql)) {
+  if (/^\s*(SELECT|WITH|PRAGMA)/i.test(sql)) {
     const rows = stmt.all(...vals);
     const cols = rows.length
       ? Object.keys(rows[0])
