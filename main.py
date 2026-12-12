@@ -4228,7 +4228,7 @@ def normalize_discord_image_url(value: str | None) -> str | None:
     return None
 
 def _is_cn_sensitive_model(model_name: str) -> bool:
-    """中國系／易踩政治審查的 NVIDIA 路由模型；Mistral / Nemotron 不要進這裡。"""
+    """中國系／易踩政治審查的 NVIDIA 路由模型；Nemotron 不要進這裡。"""
     m = (model_name or "").lower()
     return any(
         x in m
@@ -5258,8 +5258,64 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
 
 _NV_FAMILY_KEYS = (
     "deepseek", "nemotron", "nvidia", "kimi", "glm",
-    "mistral", "minimax",
+    "mistral", "minimax", "stepfun",
 )
+
+# 🎯 67+AI 模型 roster（預設 fallback 順序的來源清單；m.{model} override 也對照這份）
+# NVIDIA_MODEL 環境變數若有設定，預設流程會把它排在 NVIDIA 清單最前面，
+# override 對照時也一併認得（見 _ai_model_roster）。
+AI_MODEL_ROSTER = (
+    ("nvidia", "stepfun-ai/step-5-preview"),
+    ("nvidia", "minimaxai/minimax-m3.1-flash"),
+    ("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+    ("gemini", "gemini-2.5-flash"),
+    ("gemini", "gemini-3.8-flash"),
+    ("gemini", "gemini-3.6-flash"),
+    ("gemini", "gemini-3.5-flash-lite"),
+    ("gemini", "gemini-3.1-flash-lite"),
+    ("groq", "llama-3.3-70b-versatile"),
+)
+
+def _ai_model_roster() -> list:
+    roster = list(AI_MODEL_ROSTER)
+    env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
+    if env_m and all(env_m != m for _, m in roster):
+        roster.insert(0, ("nvidia", env_m))
+    return roster
+
+# m.{model.name}：獨立一行（寫在輸入文字下方）或整則訊息結尾的 token。
+# 只認這兩種位置，避免一般內文裡的 "m.xxx" 被誤判成指定模型。
+_AI_MODEL_TOKEN_RE = re.compile(
+    r"(?im)^[ \t]*m\.([^\s]+)[ \t]*$|[ \t]m\.([^\s]+)[ \t]*\Z"
+)
+
+def parse_ai_model_override(text: str):
+    """解析 m.{model.name} 指定模型。
+
+    回傳 (cleaned_text, typed_name, (provider, model_id) | None)：
+    - 沒有 token：(原文, None, None)
+    - 有 token：token 全部從 cleaned_text 移除；多個 token 以第一個為準。
+    - typed_name 是使用者打的名字（原樣，供錯誤訊息顯示）；
+      對照 roster 時不分大小寫，可打短名（step-5-preview）
+      或完整 ID（stepfun-ai/step-5-preview），不做模糊比對。
+    """
+    text = text or ""
+    matches = list(_AI_MODEL_TOKEN_RE.finditer(text))
+    if not matches:
+        return text, None, None
+    typed = (matches[0].group(1) or matches[0].group(2) or "").rstrip(".,!?;:")
+    cleaned = _AI_MODEL_TOKEN_RE.sub("", text)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    hit = None
+    for provider, model_id in _ai_model_roster():
+        if typed.lower() in (model_id.lower(), model_id.split("/")[-1].lower()):
+            hit = (provider, model_id)
+            break
+    return cleaned, typed, hit
+
+# 🎯 「Use default models」按鈕重跑原訊息時，標記該訊息 id：
+# 重跑時跳過 auto reaction/reply（第一次已套用）且 m. token 只剝除不攔截。
+_AI_DEFAULT_RERUN_IDS: set = set()
 
 def _has_visible_text(raw: str) -> bool:
     """去掉已閉合與尚未閉合的 <think> 區塊後，還有沒有實際正文"""
@@ -5545,13 +5601,8 @@ async def run_agent_completion(
         ]
     elif is_nv_family:
         # m 已是 (model or "").lower()
-        if "mistral-large-4" in m:
-            # 官方最低用 low，不要 none；拒絕就退回無 extra
-            variants = [
-                {"reasoning_effort": "low"},
-                {},
-            ]
-        elif "minimax" in m:
+        if "stepfun" in m or "minimax" in m:
+            # 大型推理模型最低用 low，不要 none；拒絕就退回無 extra
             variants = [
                 {"reasoning_effort": "low"},
                 {},
@@ -5610,7 +5661,7 @@ async def run_agent_completion(
                     last_err = e
                     continue
                 # 🎯 逾時就是逾時：不再耗一個 variant 的重試，直接拋出去換下一台模型
-                #    （NIM 系列照原本順序 mistral→minimax→nemotron 往下掉，不跳陣營）
+                #    （NIM 系列照原本順序 step5→minimax→nemotron 往下掉，不跳陣營）
                 raise
         raise last_err
 
@@ -7052,7 +7103,7 @@ class AIFollowupButton(ui.Button):
             client = None
             model = None
             if nvidia_client is not None:
-                client, model = nvidia_client, (os.getenv("NVIDIA_MODEL") or "mistralai/mistral-large-4-1t-a52b")
+                client, model = nvidia_client, (os.getenv("NVIDIA_MODEL") or "stepfun-ai/step-5-preview")
             elif os.getenv("GEMINI_API_KEY"):
                 client, model = gemini_client, "gemini-2.5-flash"
             if client is None:
@@ -7124,6 +7175,65 @@ class AIFollowupButton(ui.Button):
                 await interaction.followup.send("❌ Follow-up failed.", ephemeral=True)
             except Exception:
                 pass
+
+
+class AIModelNotFoundView(ui.LayoutView):
+    """m.{model} 找不到模型時的錯誤 Container（使用者指定版面，逐字保留）。
+
+    「Use default models」只有原提問者能按、one-shot；按下後以預設模型
+    流程重跑原訊息（m. token 已剝除）。custom_id 為裝飾用，dispatch 走 callback。
+    """
+
+    def __init__(self, owner_id: int, typed_model: str, source_message):
+        super().__init__(timeout=300)
+        self.owner_id = int(owner_id)
+        self.source_message = source_message
+        self._used = False
+        view = self
+        view.add_item(
+            ui.Container(
+                ui.TextDisplay(f"**<:no_red:1573271076811841667> Couldn't find this model: `{typed_model}`**"),
+                ui.Separator(spacing=discord.SeparatorSpacing.large),
+                ui.ActionRow(
+                    _AIModelDefaultButton(self),
+                ),
+                accent_colour=0xF44F4F,
+            ),
+        )
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "❌ Only the original asker can use this.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+
+class _AIModelDefaultButton(ui.Button):
+    def __init__(self, owner_view: AIModelNotFoundView):
+        super().__init__(
+            style=discord.ButtonStyle.secondary,
+            label="Use default models",
+            custom_id="n 1p5jjHVIpr2az8cdHaf",
+        )
+        self._owner_view = owner_view
+
+    async def callback(self, interaction: discord.Interaction):
+        view = self._owner_view
+        if view._used:
+            return
+        view._used = True
+        await interaction.response.defer()
+        # one-shot：按鈕 disable + 變藍（比照 follow-up 按鈕），edit 背景跑不擋生成
+        self.disabled = True
+        self.style = discord.ButtonStyle.primary
+        view.stop()
+        asyncio.create_task(_edit_ai_followup_clicked_message(interaction, view))
+        # 以預設模型流程重跑原訊息；標記讓重跑剝除 m. token 且不重複套 auto reaction/reply
+        _AI_DEFAULT_RERUN_IDS.add(view.source_message.id)
+        await on_message(view.source_message)
 
 
 class AIFollowupLayoutView(ui.LayoutView):
@@ -20311,7 +20421,7 @@ async def on_message(message: discord.Message):
                 if not perms.manage_channels:
                     trigger_ai = False
 
-    if message.guild:
+    if message.guild and message.id not in _AI_DEFAULT_RERUN_IDS:
         await apply_auto_reactions_to_message(message)
         await apply_auto_replies_to_message(message)
     
@@ -20331,6 +20441,22 @@ async def on_message(message: discord.Message):
         # image_url / word limit / cooldown / AI call... (keep your existing code below)
         # 🧹 拔除訊息中的機器人標籤與前後空格
         clean_content = message.content.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "").strip()
+
+        # 🎯 m.{model.name} 指定模型（寫在輸入文字下方）：先解析並剝除 token，
+        #    找不到模型直接回錯誤 Container（不進冷卻／狀態訊息／模型）；
+        #    被 ban 者已在上面先被攔截，永遠看不到這個 Container。
+        _is_default_rerun = message.id in _AI_DEFAULT_RERUN_IDS
+        if _is_default_rerun:
+            _AI_DEFAULT_RERUN_IDS.discard(message.id)
+        clean_content, _typed_model, ai_model_override = parse_ai_model_override(clean_content)
+        if _typed_model is not None and ai_model_override is None and not _is_default_rerun:
+            await message.reply(
+                view=AIModelNotFoundView(message.author.id, _typed_model, message),
+                allowed_mentions=SAFE_MENTIONS,
+            )
+            return
+        if _is_default_rerun:
+            ai_model_override = None
 
         # 🖼️ 本則附件／embed + 被回覆訊息的圖都要帶給模型
         def _image_urls_from_msg(msg: discord.Message) -> list[str]:
@@ -20847,18 +20973,64 @@ async def on_message(message: discord.Message):
                 # ===========================================================
                 is_agent = bool(use_tools)
 
+                # ───【m.{model} 指定模型：只打這一台，失敗就一般錯誤，不換模型】───
+                if ai_model_override is not None:
+                    _ov_provider, _ov_model = ai_model_override
+                    _ov_client = {
+                        "nvidia": nvidia_client,
+                        "gemini": gemini_client if os.getenv("GEMINI_API_KEY") else None,
+                        "groq": groq_client,
+                    }.get(_ov_provider)
+                    if _ov_client is not None:
+                        try:
+                            logger.info(f"🤖 [m. override/{_ov_provider}] ({_ov_model})...")
+                            ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
+                                _ov_client,
+                                _ov_model,
+                                ai_messages,
+                                message.guild,
+                                message.author,
+                                use_tools,
+                                max_tokens=8000 if _ov_provider == "gemini" else (600 if _ov_provider == "groq" else 2000),
+                                first_token_timeout=90 if _ov_provider == "nvidia" else 60,
+                                reasoning_effort="high" if "-lite" in _ov_model.lower() else None,
+                                channel=message.channel,
+                                status_slot=ai_status,
+                            )
+                            if ai_reply and not re.search(
+                                r"<tool_call>|<function\s*=", ai_reply, re.I
+                            ):
+                                logger.info(f"✨ m. override ({_ov_model}) 成功")
+                                if _ov_provider == "nvidia":
+                                    used_provider = "nvidia"
+                                elif _ov_provider == "groq":
+                                    used_provider = "groq"
+                                elif _ov_model in (
+                                    "gemini-3.8-flash",
+                                    "gemini-3.6-flash",
+                                    "gemini-2.5-flash",
+                                ):
+                                    used_provider = "gemini_loop"
+                                else:
+                                    used_provider = "gemini_lite"
+                            else:
+                                ai_reply = None
+                        except Exception as ov_err:
+                            logger.warning(f"⚠️ m. override ({_ov_model}) 失敗: {ov_err!r}")
+                            ai_reply = None
+
                 # ───【防線 A：非 Agent → NVIDIA】───
                 # 原本：if (not is_agent) and (nvidia_client is not None) and not ai_reply:
                 # 🎯 NVIDIA 清單目前沒有任何一個模型確定支援視覺輸入，有圖片時這條防線整個跳過，
                 # 優先交給確定能看圖的 Gemini，避免模型「默默收下圖片但完全忽略」的隱性失敗
-                if (nvidia_client is not None) and not ai_reply:
+                if ai_model_override is None and (nvidia_client is not None) and not ai_reply:
                     nvidia_models = []
                     env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
                     if env_m:
                         nvidia_models.append(env_m)
                     nvidia_models.extend(
                         [
-                            "mistralai/mistral-large-4-1t-a52b",
+                            "stepfun-ai/step-5-preview",
                             "minimaxai/minimax-m3.1-flash",
                             "nvidia/nemotron-3.5-super-vl-120b-a12b",
                             # "nvidia/nemotron-3.5-lightning-30b-a3b",
@@ -20884,7 +21056,7 @@ async def on_message(message: discord.Message):
                         if remaining <= 1:
                             logger.warning("⏱️ NVIDIA 階段總預算用完，直接進下一防線")
                             break
-                        if "deepseek" in model_name or "glm" in model_name:
+                        if "deepseek" in model_name or "glm" in model_name or "stepfun" in model_name:
                             per_model_timeout = min(90, remaining)
                         else:
                             per_model_timeout = min(25, remaining)
@@ -20916,7 +21088,7 @@ async def on_message(message: discord.Message):
                             logger.warning(f"⚠️ NVIDIA ({model_name}) 失敗: {nv_err!r}")
 
                 # ───【Gemini】───
-                if os.getenv("GEMINI_API_KEY") and not ai_reply:
+                if ai_model_override is None and os.getenv("GEMINI_API_KEY") and not ai_reply:
                     # 🎯 順序：快且確認可用的先試（2.5-flash 實測最穩），新的 3.x 放後面；
                     #    gemini-3-flash 已 404（模型不存在）→ 移除，不要每次卡一次 404
                     gemini_models = [
@@ -21004,7 +21176,7 @@ async def on_message(message: discord.Message):
                             )
 
                 # ───【Agent 失敗 → NVIDIA 輕量】───
-                if is_agent and (nvidia_client is not None) and not ai_reply:  # 去掉 not image_url
+                if ai_model_override is None and is_agent and (nvidia_client is not None) and not ai_reply:  # 去掉 not image_url
                     nv_deadline = time.monotonic() + 90
                     for model_name in (
                         "nvidia/nemotron-3.5-super-vl-120b-a12b",
@@ -21048,7 +21220,7 @@ async def on_message(message: discord.Message):
                             logger.warning(f"⚠️ NVIDIA fallback 失敗: {nv_err!r}")
 
                 # ───【Groq】───
-                if not ai_reply:
+                if ai_model_override is None and not ai_reply:
                     try:
                         logger.info("🤖 [Groq] llama-3.3-70b-versatile...")
                         ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
