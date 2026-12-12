@@ -362,9 +362,14 @@ async function saveProfile() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || data.error || "save_failed");
+    // server 可能把 avatar/banner 換成 Discord CDN URL（已套用）或清空（Restore/清除）
+    if (data.avatar_url != null) state.avatar_url = data.avatar_url;
+    if (data.banner_url != null) state.banner_url = data.banner_url;
     saved = { ...state };
+    renderPreview();
     updateUnsaved();
-    toast("Saved");
+    if (data.warning) toast(data.warning, true);
+    else toast("Saved");
   } catch (e) {
     toast(String(e.message || e), true);
   }

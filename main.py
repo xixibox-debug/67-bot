@@ -269,7 +269,8 @@ def turso_ensure_schema():
     stmts = [
         """CREATE TABLE IF NOT EXISTS welcome (
             guild_id TEXT PRIMARY KEY, channel_id TEXT,
-            w_title TEXT, w_desc TEXT, g_title TEXT, g_desc TEXT)""",
+            w_title TEXT, w_desc TEXT, g_title TEXT, g_desc TEXT,
+            updated_at INTEGER DEFAULT 0)""",
         """CREATE TABLE IF NOT EXISTS welcome_roles (
             guild_id TEXT, role_id TEXT, PRIMARY KEY (guild_id, role_id))""",
         """CREATE TABLE IF NOT EXISTS levelup (
@@ -277,10 +278,12 @@ def turso_ensure_schema():
             reply_mode INTEGER DEFAULT 0, admin_xp_per_level INTEGER DEFAULT 500,
             message_components TEXT)""",
         """CREATE TABLE IF NOT EXISTS announcements (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT, message TEXT, channel_id TEXT)""",
+            id INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT, message TEXT, channel_id TEXT,
+            tz INTEGER DEFAULT 0)""",
         """CREATE TABLE IF NOT EXISTS levels (
             guild_id TEXT, user_id TEXT, xp INTEGER DEFAULT 0, level INTEGER DEFAULT 1,
-            count_67 INTEGER DEFAULT 0, PRIMARY KEY (guild_id, user_id))""",
+            count_67 INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0,
+            PRIMARY KEY (guild_id, user_id))""",
         """CREATE TABLE IF NOT EXISTS mutes (
             guild_id TEXT, banned_word TEXT, duration_str TEXT,
             PRIMARY KEY (guild_id, banned_word))""",
@@ -306,7 +309,13 @@ def turso_ensure_schema():
             enabled INTEGER DEFAULT 0,
             updated_at TEXT,
             updated_by TEXT,
-            ai_persona TEXT DEFAULT ''
+            ai_persona TEXT DEFAULT '',
+            level_bg_url TEXT DEFAULT '',
+            level_watermark INTEGER DEFAULT 1,
+            level_accent TEXT DEFAULT '',
+            level_board_bg_url TEXT DEFAULT '',
+            avatar_url TEXT DEFAULT '',
+            banner_url TEXT DEFAULT ''
         )""",
         """CREATE TABLE IF NOT EXISTS streaks_settings (
             guild_id TEXT PRIMARY KEY,
@@ -332,7 +341,8 @@ def turso_ensure_schema():
             guild_id TEXT PRIMARY KEY, webhook_url TEXT, channel_id TEXT)""",
         """CREATE TABLE IF NOT EXISTS counting_settings (
             guild_id TEXT PRIMARY KEY, channel_id TEXT, current_count INTEGER DEFAULT 0,
-            last_user_id TEXT, mute_duration TEXT DEFAULT '10m')""",
+            last_user_id TEXT, mute_duration TEXT DEFAULT '10m',
+            reset_requested_at INTEGER DEFAULT 0)""",
         # 🎰 經濟小遊戲 + /eco 各指令開關與數值設定（官網 Economy & Items 頁寫入，bot 只讀）。
         # 欄位名 = API 欄位名（與 site/functions/api/economy.js 共用，勿改名）。
         # 缺列 = 全預設（遊戲全開、下注下限 10、上限為餘額一半、冷卻 5s、daily 100、rob 33%/20%/cap 500/fixed 50/fail 100）。
@@ -427,16 +437,52 @@ def turso_ensure_schema():
             "ALTER TABLE paid_features ADD COLUMN expires_at INTEGER DEFAULT 0",
             "ALTER TABLE coin_prices ADD COLUMN balance INTEGER DEFAULT 0",
             "ALTER TABLE announcements ADD COLUMN tz INTEGER DEFAULT 0",
+            # welcome.updated_at：pull/push 都用它比新舊；舊表（bot 先建）缺欄會讓 welcome 同步靜默失敗
+            "ALTER TABLE welcome ADD COLUMN updated_at INTEGER DEFAULT 0",
+            # guild_bot_profile level_*：pull/push 都 SELECT/INSERT，dashboard 沒開過 Profile 頁時 bot 要自己補齊
+            "ALTER TABLE guild_bot_profile ADD COLUMN ai_persona TEXT DEFAULT ''",
+            "ALTER TABLE guild_bot_profile ADD COLUMN level_bg_url TEXT DEFAULT ''",
+            "ALTER TABLE guild_bot_profile ADD COLUMN level_watermark INTEGER DEFAULT 1",
+            "ALTER TABLE guild_bot_profile ADD COLUMN level_accent TEXT DEFAULT ''",
+            # economy_games.max_bet（inert）：dashboard 先建表時可能缺欄，補上避免 generic pull 整表失敗
+            "ALTER TABLE economy_games ADD COLUMN max_bet INTEGER DEFAULT 1000",
             # 🎯 官網（site/functions/_lib/turso.js）用的欄名，保持一致才能收到後台的大榜單背景
+            # B-18：level_bg_url/level_watermark/level_accent 也要補，否則 dashboard 從未開過
+            # Profile 頁的環境，bot 的 pull/push SELECT/INSERT 這三欄會整段靜默失敗。
+            "ALTER TABLE guild_bot_profile ADD COLUMN level_bg_url TEXT DEFAULT ''",
+            "ALTER TABLE guild_bot_profile ADD COLUMN level_watermark INTEGER DEFAULT 1",
+            "ALTER TABLE guild_bot_profile ADD COLUMN level_accent TEXT DEFAULT ''",
             "ALTER TABLE guild_bot_profile ADD COLUMN level_board_bg_url TEXT DEFAULT ''",
+            "ALTER TABLE guild_bot_profile ADD COLUMN avatar_url TEXT DEFAULT ''",
+            "ALTER TABLE guild_bot_profile ADD COLUMN banner_url TEXT DEFAULT ''",
             # 🎯 自訂 Components V2 公告 JSON（官網 guild-level / guild-streaks 頁設定）
             "ALTER TABLE levelup ADD COLUMN message_components TEXT",
             "ALTER TABLE streaks_settings ADD COLUMN notify_components TEXT",
+            # 官網 Counting Reset 標記（ms）；bot pull 套用後記在本地 dashfix_sync_state
+            "ALTER TABLE counting_settings ADD COLUMN reset_requested_at INTEGER DEFAULT 0",
+            # levels 列版本（ms）：官網匯入 vs 本地較新進度誰贏靠它判斷
+            "ALTER TABLE levels ADD COLUMN updated_at INTEGER DEFAULT 0",
         ):
             try:
                 turso_execute(_alter)
             except Exception:
                 pass
+        # Time Message tz 唯一真相 = announcements.tz。舊 dashboard 把 tz 存
+        # time_message_meta：把還沒進 canonical 欄的值搬過去（tz 為 NULL，或
+        # 舊表補欄預設 0 但 meta 有非 0 值），搬完刪 meta 列避免日後 stale 值回蓋。
+        # meta 表不存在時查詢會失敗被 turso_execute 吞掉，不影響啟動。
+        turso_execute(
+            "UPDATE announcements SET tz = CAST((SELECT m.tz FROM time_message_meta m "
+            "WHERE m.announcement_id = announcements.id) AS INTEGER) "
+            "WHERE EXISTS (SELECT 1 FROM time_message_meta m "
+            "WHERE m.announcement_id = announcements.id "
+            "AND m.tz IS NOT NULL AND TRIM(CAST(m.tz AS TEXT)) != '') "
+            "AND (announcements.tz IS NULL OR announcements.tz = 0)"
+        )
+        turso_execute(
+            "DELETE FROM time_message_meta WHERE announcement_id IN "
+            "(SELECT id FROM announcements WHERE tz IS NOT NULL)"
+        )
         _turso_init_done = True
         logger.info("[Turso] schema ensured")
     except Exception as e:
@@ -455,6 +501,70 @@ def _settings_val_norm(v) -> str:
     if v is None:
         return ""
     return str(v)
+
+
+# 「本地已吸收過」的 Turso 列主鍵（per table）。push/pull 的刪除步驟只刪
+# 這裡有紀錄的列：官網在 bot 離線/尚未 pull 時新增的列（unseen）不會被
+# 開機 push 或任一 /settings 觸發的整 guild push 抹掉；反之 Discord 剛新增、
+# 尚未 push 的本地列也不會被 pull 當成「遠端已刪」而刪掉。列被 pull 吸收
+# 或由本地 push 上去後才進這個集合；重啟後由開機 pull 重新建立。
+_sync_seen_keys: dict[str, set] = {}
+_sync_seen_lock = threading.Lock()
+
+
+def _sync_seen_snapshot(table: str) -> set:
+    with _sync_seen_lock:
+        return set(_sync_seen_keys.get(table) or ())
+
+
+def _sync_mark_seen(table: str, keys) -> None:
+    if not keys:
+        return
+    with _sync_seen_lock:
+        _sync_seen_keys.setdefault(table, set()).update(keys)
+
+
+def _sync_forget_seen(table: str, keys) -> None:
+    if not keys:
+        return
+    with _sync_seen_lock:
+        cur = _sync_seen_keys.get(table)
+        if cur:
+            cur.difference_update(keys)
+
+
+def _parse_sync_ts(value) -> float | None:
+    """把各種 updated_at 寫法解析成 epoch 秒；解析不了回 None。
+
+    接受：epoch 秒/毫秒（數字或數字字串）、ISO 8601（Z / +00:00 / naive
+    視為 UTC）、'YYYY-MM-DD HH:MM:SS'。官網寫 ISO+Z+毫秒、bot 寫 naive
+    微秒，字串直接比大小並不等於時間先後，必須先解析。
+    """
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        v = float(value)
+        if v <= 0:
+            return None
+        return v / 1000.0 if v > 1e11 else v
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        v = float(s)
+        if v <= 0:
+            return None
+        return v / 1000.0 if v > 1e11 else v
+    except ValueError:
+        pass
+    iso = s[:-1] + "+00:00" if s.endswith(("Z", "z")) else s
+    try:
+        dt = datetime.datetime.fromisoformat(iso)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.timestamp()
 
 
 def _turso_row_get(row, cols):
@@ -477,10 +587,54 @@ def _settings_table_columns(conn, table):
     return cols, pk
 
 
+def _turso_table_columns(table):
+    """遠端（Turso）表欄名清單；查詢失敗回 None、表不存在回 []。"""
+    rows = _turso_select_rows(f"PRAGMA table_info({table})")
+    if rows is None:
+        return None
+    cols = []
+    for r in rows:
+        if hasattr(r, "keys"):
+            try:
+                cols.append(str(r["name"]))
+                continue
+            except Exception:
+                pass
+        vals = list(r)
+        if len(vals) > 1:
+            cols.append(str(vals[1]))
+    return cols
+
+
+def _intersect_sync_cols(table, cols, pk):
+    """本地欲同步欄位 ∩ 遠端實際欄位。
+
+    遠端缺欄（例：economy_games 由 dashboard 先建、沒有 max_bet）或多出
+    未知欄時，pull/push 只同步兩邊共有的欄位，不讓整表 SELECT/INSERT
+    因單一欄位永久失敗；本地獨有欄位在 pull 時保留原值、不被覆寫。
+    回 None = 遠端表不存在或缺主鍵欄，無法安全 diff，呼叫端整表跳過。
+    PRAGMA 查詢本身失敗時退回原欄位（維持舊行為，由 SELECT 失敗把關）。
+    """
+    remote = _turso_table_columns(table)
+    if remote is None:
+        return list(cols)
+    if not remote:
+        return None
+    sync = [c for c in cols if c in remote]
+    if any(c not in sync for c in pk):
+        return None
+    return sync
+
+
 def _push_settings_guild(table, cols, pk, gid) -> None:
     """單一 guild 的 row-level diff push：只 upsert 有變動的列、刪掉 Turso 多出來的列（不再整表 DELETE 重推）。"""
     client = _get_turso()
     if client is None or not pk:
+        return
+    cols = _intersect_sync_cols(table, cols, pk)
+    if not cols:
+        return
+    if table == "announcements" and "channel_id" not in cols:
         return
     conn = sqlite3.connect(DB_PATH)
     try:
@@ -534,18 +688,24 @@ def _push_settings_guild(table, cols, pk, gid) -> None:
                 )
             else:
                 turso_execute(f"INSERT OR REPLACE INTO {table} ({col_list}) VALUES ({placeholders})", r)
-        # 2) Turso 有、本地沒有 → 逐列刪掉（官網端已刪掉的規則）
-        #    例外：feature_toggles 只 upsert 不刪除。開關列只會被 set_feature_enabled /
-        #    官網 writeFeatureToggle 以 enabled 0/1 upsert、從不真的刪列；本地缺某列通常只是
-        #    官網剛存、bot 還沒 pull 到（競態），刪掉會直接抹掉官網開關（例：feature='log'），
-        #    與 guild_bot_profile 被整表同步蓋掉是同一型事故，故此表跳過刪除步驟。
+        # 2) Turso 有、本地沒有 → 逐列刪掉（Discord 端已刪掉的規則），
+        #    但只刪「本地吸收過」的列（_sync_seen_keys）：unseen 的遠端列
+        #    多半是官網在 bot 離線/尚未 pull 時新增的，刪掉就是抹掉官網編輯。
+        #    例外：feature_toggles 只 upsert 不刪除（理由同舊版：開關列從不
+        #    真的刪列，本地缺列通常只是官網剛存、bot 還沒 pull 到）。
         if table != "feature_toggles":
+            seen = _sync_seen_snapshot(table)
+            deleted = []
             for key in remote_map:
-                if key not in local_map:
+                if key not in local_map and key in seen:
                     turso_execute(
                         f"DELETE FROM {table} WHERE " + " AND ".join(f"{c} = ?" for c in pk),
                         list(key),
                     )
+                    deleted.append(key)
+            _sync_forget_seen(table, deleted)
+        # 本地列已推上 Turso → 之後本地刪掉它時 push 才有權刪遠端列。
+        _sync_mark_seen(table, local_map.keys())
     except Exception as e:
         logger.warning(f"[Turso] push_settings {table} guild {gid} failed: {e}")
     finally:
@@ -619,6 +779,9 @@ def _push_table_rowdiff(table: str) -> None:
         cols, pk = _settings_table_columns(conn, table)
         if not cols or not pk:
             return
+        cols = _intersect_sync_cols(table, cols, pk)
+        if not cols:
+            return
         col_list = ", ".join(cols)
         cur.execute(f"SELECT {col_list} FROM {table}")
         local_rows = [list(r) for r in cur.fetchall()]
@@ -648,26 +811,199 @@ def _push_table_rowdiff(table: str) -> None:
                 )
             else:
                 turso_execute(f"INSERT OR REPLACE INTO {table} ({col_list}) VALUES ({placeholders})", r)
+        # 同 settings push：只刪本地吸收過的列，unseen 遠端列（例：官網
+        # 匯入、bot 離線期間寫入）不刪，避免整表 diff 抹掉官網資料。
+        seen = _sync_seen_snapshot(table)
+        deleted = []
         for key in remote_map:
-            if key not in local_map:
+            if key not in local_map and key in seen:
                 turso_execute(
                     f"DELETE FROM {table} WHERE " + " AND ".join(f"{c} = ?" for c in pk),
                     list(key),
                 )
+                deleted.append(key)
+        _sync_forget_seen(table, deleted)
+        _sync_mark_seen(table, local_map.keys())
     except Exception as e:
         logger.warning(f"[Turso] sync {table} failed: {e}")
     finally:
         conn.close()
 
 
+
+# ---------- 官網同步標記（Counting Reset / Level board 匯入） ----------
+# 官網寫入 Turso 後以 sync_meta 標記通知；bot 套用後把「已套用的標記值」
+# 記在本地 dashfix_sync_state。標記沒變新就不重套，普通存檔（舊快照）
+# 永遠不會把進度倒退；標記較新才套用（fastpull ~3 秒，120 秒 pull 兜底）。
+
+def _dashfix_ensure_local(conn) -> None:
+    cur = conn.cursor()
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS dashfix_sync_state ("
+        "key TEXT PRIMARY KEY, value INTEGER DEFAULT 0)"
+    )
+    cur.execute("PRAGMA table_info(levels)")
+    cols = [c[1] for c in cur.fetchall()]
+    if cols and "updated_at" not in cols:
+        cur.execute("ALTER TABLE levels ADD COLUMN updated_at INTEGER DEFAULT 0")
+
+
+def _dashfix_state_get(conn, key: str) -> int:
+    _dashfix_ensure_local(conn)
+    cur = conn.cursor()
+    cur.execute("SELECT value FROM dashfix_sync_state WHERE key = ?", (key,))
+    row = cur.fetchone()
+    return int(row[0] or 0) if row else 0
+
+
+def _dashfix_state_set(conn, key: str, value: int) -> None:
+    _dashfix_ensure_local(conn)
+    conn.execute(
+        "INSERT INTO dashfix_sync_state (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, int(value)),
+    )
+
+
+def _convert_cumulative_xp(level, total_xp) -> tuple[int, int]:
+    """累計總 XP → (level, 本級內 xp)，與官網 level-board.js 同公式。
+
+    只用於舊版匯入（sync_meta source='dashboard_import' 無 mode，Turso 列
+    存的是 Arcane 累計值）；新版匯入官網已先轉換，source 帶 :replace/:merge。
+    匯入的 level 為準，xp 夾在 [0, 本級所需-1]。
+    """
+    lvl = min(100000, max(1, int(level or 1)))
+    total = max(0, int(total_xp or 0))
+    n = lvl - 1
+    cum = (5 * n * (n + 1) * (2 * n + 1)) // 6 + 25 * n * (n + 1) + 100 * n
+    needed = 5 * lvl * lvl + 50 * lvl + 100
+    return lvl, min(needed - 1, max(0, total - cum))
+
+
+def pull_levels_import_from_turso() -> bool:
+    """套用官網 Level board 匯入（sync_meta scope='levels'）。
+
+    回傳 True = 沒有待套用的匯入（progress push 可以安全進行）；
+    False = 有匯入還沒套用成功，呼叫端必須跳過 levels push，
+    否則 row-diff 會刪掉/蓋掉匯入列（舊 bug）。
+    本地列 updated_at 比匯入標記新 = 匯入後本地又有進度，不覆蓋；
+    replace 刪除匯入名單外的本地列（同樣跳過較新的本地列）。
+    """
+    if not turso_enabled() or _get_turso() is None:
+        return True
+    try:
+        turso_ensure_schema()
+        turso_ensure_sync_meta()
+        markers = _turso_select_rows(
+            "SELECT guild_id, updated_at, source FROM sync_meta "
+            "WHERE scope = 'levels' AND source LIKE 'dashboard_import%'"
+        )
+        if markers is None:
+            return False
+        if not markers:
+            return True
+        conn = db_connect()
+        try:
+            _dashfix_ensure_local(conn)
+            for r in markers:
+                vals = _turso_row_get(r, ["guild_id", "updated_at", "source"])
+                if len(vals) != 3:
+                    continue
+                gid = str(vals[0])
+                marker = _as_updated_at(vals[1])
+                source = str(vals[2] or "")
+                if marker <= _dashfix_state_get(conn, f"levels_import:{gid}"):
+                    continue
+                legacy = source == "dashboard_import"
+                mode = "replace" if source.endswith(":replace") else "merge"
+                remote = _turso_select_rows(
+                    "SELECT user_id, xp, level, count_67 FROM levels WHERE guild_id = ?",
+                    [gid],
+                )
+                if remote is None:
+                    return False
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT user_id, xp, level, count_67, updated_at FROM levels "
+                    "WHERE guild_id = ?",
+                    (gid,),
+                )
+                local = {str(row[0]): row for row in cur.fetchall()}
+                if legacy and local:
+                    # 舊版匯入（無 mode）多半是部署前很久以前的匯入，本地
+                    # 之後累積的進度才是真相；只標記已套用，不回滾。
+                    # 本地全空（新 DB）才真的套用舊匯入。
+                    _dashfix_state_set(conn, f"levels_import:{gid}", marker)
+                    conn.commit()
+                    logger.info(
+                        f"[Turso] legacy levels import marker skipped guild={gid} "
+                        "(local progress exists)"
+                    )
+                    continue
+                imported_ids = set()
+                for rr in remote:
+                    rv = _turso_row_get(rr, ["user_id", "xp", "level", "count_67"])
+                    if len(rv) != 4 or not rv[0]:
+                        continue
+                    uid = str(rv[0])
+                    imported_ids.add(uid)
+                    lvl = min(100000, max(1, int(rv[2] or 1)))
+                    xp = max(0, int(rv[1] or 0))
+                    if legacy:
+                        lvl, xp = _convert_cumulative_xp(lvl, xp)
+                    count_67 = max(0, int(rv[3] or 0))
+                    old = local.get(uid)
+                    if old is not None and int(old[4] or 0) > marker:
+                        continue  # 匯入後本地進度較新，不覆蓋
+                    if old is not None and mode == "merge":
+                        count_67 = max(count_67, int(old[3] or 0))
+                    cur.execute(
+                        "INSERT INTO levels (guild_id, user_id, xp, level, count_67, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?) "
+                        "ON CONFLICT(guild_id, user_id) DO UPDATE SET "
+                        "xp = excluded.xp, level = excluded.level, "
+                        "count_67 = excluded.count_67, updated_at = excluded.updated_at",
+                        (gid, uid, xp, lvl, count_67, marker),
+                    )
+                if mode == "replace":
+                    for uid, old in local.items():
+                        if uid not in imported_ids and int(old[4] or 0) <= marker:
+                            cur.execute(
+                                "DELETE FROM levels WHERE guild_id = ? AND user_id = ?",
+                                (gid, uid),
+                            )
+                _dashfix_state_set(conn, f"levels_import:{gid}", marker)
+                conn.commit()
+                logger.info(
+                    f"[Turso] levels import applied guild={gid} mode={mode} "
+                    f"rows={len(imported_ids)} marker={marker}"
+                )
+            return True
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"[Turso] pull_levels_import: {e}")
+        return False
+
+
 def sync_progress_to_turso() -> None:
-    """levels / streaks → Turso（定時、row-level diff）。失敗只打 log。"""
+    """levels / streaks → Turso（定時、row-level diff）。失敗只打 log。
+
+    levels push 前先套用官網匯入；匯入還沒套用成功就跳過 levels，
+    絕不讓 row-diff 刪掉/蓋掉尚未消費的匯入列。Counting 進度也順便推，
+    讓官網顯示真實進度（訊息觸發的節流 push 之外再兜底）。
+    """
     if not turso_enabled():
         return
     try:
         turso_ensure_schema()
+        levels_ok = pull_levels_import_from_turso()
         for t in TURSO_PROGRESS_TABLES:
+            if t == "levels" and not levels_ok:
+                logger.warning("[Turso] levels push skipped: dashboard import pending")
+                continue
             _push_table_rowdiff(t)
+        push_counting_settings_to_turso()
         logger.info("[Turso] progress sync ok")
     except Exception as e:
         logger.warning(f"[Turso] progress sync error: {e}")
@@ -679,10 +1015,16 @@ def push_level_user_to_turso(guild_id: str, user_id: str) -> None:
     gid, uid = str(guild_id), str(user_id)
     try:
         turso_ensure_schema()
-        conn = sqlite3.connect(DB_PATH)
+        # 有待套用的官網匯入時先套用；套用失敗就跳過這次 push，
+        # 不用本地舊值蓋掉 Turso 的匯入列。
+        if not pull_levels_import_from_turso():
+            logger.warning(f"[Turso] push_level_user skipped (import pending) {gid}/{uid}")
+            return
+        conn = db_connect()
+        _dashfix_ensure_local(conn)
         cur = conn.cursor()
         cur.execute(
-            "SELECT guild_id, user_id, xp, level, count_67 FROM levels "
+            "SELECT guild_id, user_id, xp, level, count_67, updated_at FROM levels "
             "WHERE guild_id = ? AND user_id = ?",
             (gid, uid),
         )
@@ -692,14 +1034,16 @@ def push_level_user_to_turso(guild_id: str, user_id: str) -> None:
             return
         turso_execute(
             """
-            INSERT INTO levels (guild_id, user_id, xp, level, count_67)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO levels (guild_id, user_id, xp, level, count_67, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id, user_id) DO UPDATE SET
                 xp = excluded.xp,
                 level = excluded.level,
-                count_67 = excluded.count_67
+                count_67 = excluded.count_67,
+                updated_at = excluded.updated_at
             """,
-            [str(row[0]), str(row[1]), int(row[2] or 0), int(row[3] or 1), int(row[4] or 0)],
+            [str(row[0]), str(row[1]), int(row[2] or 0), max(1, int(row[3] or 1)),
+             int(row[4] or 0), int(row[5] or 0)],
         )
     except Exception as e:
         logger.warning(f"[Turso] push_level_user {gid}/{uid}: {e}")
@@ -1170,84 +1514,205 @@ def schedule_welcome_push(guild_id) -> None:
         except Exception as e:
             logger.warning(f"[Turso] schedule_welcome_push: {e}")
 
-def push_counting_settings_to_turso(guild_id: str | None = None) -> None:
-    """只同步頻道／禁言等設定，不同步 current_count、last_user_id。"""
+def push_counting_settings_to_turso(guild_id: str | None = None, include_settings: bool = False) -> None:
+    """Counting 進度（+ 可選設定）→ Turso，讓官網顯示真實進度。
+
+    include_settings=False（進度 push）：只更新 current_count/last_user_id，
+    不碰 channel_id/mute_duration，避免蓋掉官網剛存、bot 還沒 pull 的設定。
+    include_settings=True（Discord 面板改頻道/mute/reset 後）：連設定一起推。
+    官網 Reset 標記待套用（reset_requested_at 比本地已套用新）時整服跳過：
+    先讓 pull 套用 reset，否則會把舊進度/舊設定蓋回去。
+    """
     if not turso_enabled():
         return
     client = _get_turso()
     if client is None:
         return
-    conn = db_connect()
-    cur = conn.cursor()
-    if guild_id:
-        cur.execute(
-            "SELECT guild_id, channel_id, mute_duration FROM counting_settings WHERE guild_id = ?",
-            (str(guild_id),),
-        )
-    else:
-        cur.execute(
-            "SELECT guild_id, channel_id, mute_duration FROM counting_settings"
-        )
-    rows = cur.fetchall()
-    conn.close()
     try:
-        for gid, channel_id, mute_duration in rows:
-            turso_execute(
-                """
-                INSERT INTO counting_settings (guild_id, channel_id, mute_duration, current_count, last_user_id)
-                VALUES (?, ?, ?, 0, NULL)
-                ON CONFLICT(guild_id) DO UPDATE SET
-                  channel_id = excluded.channel_id,
-                  mute_duration = excluded.mute_duration
-                """,
-                [str(gid), channel_id or "", mute_duration],
+        turso_ensure_schema()
+        conn = db_connect()
+        try:
+            _dashfix_ensure_local(conn)
+            cur = conn.cursor()
+            if guild_id:
+                cur.execute(
+                    "SELECT guild_id, channel_id, mute_duration, current_count, last_user_id "
+                    "FROM counting_settings WHERE guild_id = ?",
+                    (str(guild_id),),
+                )
+            else:
+                cur.execute(
+                    "SELECT guild_id, channel_id, mute_duration, current_count, last_user_id "
+                    "FROM counting_settings"
+                )
+            rows = cur.fetchall()
+            applied = {
+                str(r[0]): _dashfix_state_get(conn, f"counting_reset:{r[0]}")
+                for r in rows
+            }
+        finally:
+            conn.close()
+        if not rows:
+            return
+        if guild_id:
+            remote = _turso_select_rows(
+                "SELECT guild_id, reset_requested_at FROM counting_settings WHERE guild_id = ?",
+                [str(guild_id)],
             )
+        else:
+            remote = _turso_select_rows(
+                "SELECT guild_id, reset_requested_at FROM counting_settings"
+            )
+        if remote is None:
+            return
+        pending_reset = {}
+        for r in remote:
+            vals = _turso_row_get(r, ["guild_id", "reset_requested_at"])
+            if len(vals) == 2:
+                pending_reset[str(vals[0])] = _as_updated_at(vals[1])
+        for gid, channel_id, mute_duration, current_count, last_user_id in rows:
+            gid = str(gid)
+            if pending_reset.get(gid, 0) > applied.get(gid, 0):
+                continue  # reset 待套用，pull 套用後會再 push 歸零進度
+            if include_settings:
+                turso_execute(
+                    """
+                    INSERT INTO counting_settings
+                        (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at)
+                    VALUES (?, ?, ?, ?, ?, 0)
+                    ON CONFLICT(guild_id) DO UPDATE SET
+                      channel_id = excluded.channel_id,
+                      mute_duration = excluded.mute_duration,
+                      current_count = excluded.current_count,
+                      last_user_id = excluded.last_user_id
+                    """,
+                    [gid, channel_id or "", mute_duration,
+                     int(current_count or 0), last_user_id],
+                )
+            else:
+                turso_execute(
+                    """
+                    INSERT INTO counting_settings
+                        (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at)
+                    VALUES (?, ?, ?, ?, ?, 0)
+                    ON CONFLICT(guild_id) DO UPDATE SET
+                      current_count = excluded.current_count,
+                      last_user_id = excluded.last_user_id
+                    """,
+                    [gid, channel_id or "", mute_duration,
+                     int(current_count or 0), last_user_id],
+                )
     except Exception as e:
         logger.warning(f"[Turso] push_counting: {e}")
 
-def pull_counting_settings_from_turso() -> None:
-    """官網改頻道／mute → 寫入本機；不覆蓋數到哪。"""
+
+_counting_push_last: dict[str, float] = {}
+_counting_push_pending: set[str] = set()
+_COUNTING_PUSH_INTERVAL = 5.0  # 秒；官網進度最多落後約這個間隔 + push 本身
+
+
+def schedule_counting_progress_push(guild_id) -> None:
+    """數數進度變動後節流 push 到 Turso（每服最多每 5 秒一次，尾隨補推）。"""
     if not turso_enabled():
         return
+    gid = str(guild_id)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    now = time.monotonic()
+    elapsed = now - _counting_push_last.get(gid, 0.0)
+    if elapsed >= _COUNTING_PUSH_INTERVAL:
+        _counting_push_last[gid] = now
+        loop.create_task(asyncio.to_thread(push_counting_settings_to_turso, gid))
+    elif gid not in _counting_push_pending:
+        _counting_push_pending.add(gid)
+
+        async def _delayed():
+            try:
+                await asyncio.sleep(_COUNTING_PUSH_INTERVAL - elapsed)
+                _counting_push_last[gid] = time.monotonic()
+                await asyncio.to_thread(push_counting_settings_to_turso, gid)
+            finally:
+                _counting_push_pending.discard(gid)
+
+        loop.create_task(_delayed())
+
+
+def pull_counting_settings_from_turso() -> bool:
+    """官網改頻道／mute → 寫入本機；Reset 標記較新時一併歸零進度。
+
+    普通存檔不帶進度（官網 API 已不寫 current_count/last_user_id），
+    所以這裡只在 reset_requested_at 比本地已套用的新時才動進度；
+    reset 請求到 pull 之間數的數字會被歸零（明確 reset 優先）。
+    回傳 False = 查詢失敗（fastpull 下輪重試）。
+    """
+    if not turso_enabled():
+        return True
     client = _get_turso()
     if client is None:
-        return
+        return True
     try:
-        rows = turso_query(
-            "SELECT guild_id, channel_id, mute_duration FROM counting_settings"
+        turso_ensure_schema()
+        rows = _turso_select_rows(
+            "SELECT guild_id, channel_id, mute_duration, reset_requested_at "
+            "FROM counting_settings"
         )
+        if rows is None:
+            return False
         conn = db_connect()
-        cur = conn.cursor()
-        for r in rows:
-            if hasattr(r, "keys"):
-                gid, ch, mute = r["guild_id"], r["channel_id"], r["mute_duration"]
-            else:
-                gid, ch, mute = r[0], r[1], r[2]
-            cur.execute(
-                "SELECT 1 FROM counting_settings WHERE guild_id = ?",
-                (str(gid),),
-            )
-            if cur.fetchone():
-                cur.execute(
-                    """
-                    UPDATE counting_settings
-                    SET channel_id = ?, mute_duration = ?
-                    WHERE guild_id = ?
-                    """,
-                    (ch or "", mute, str(gid)),
+        reset_applied = []
+        try:
+            _dashfix_ensure_local(conn)
+            cur = conn.cursor()
+            for r in rows:
+                vals = _turso_row_get(
+                    r, ["guild_id", "channel_id", "mute_duration", "reset_requested_at"]
                 )
-            else:
+                if len(vals) != 4:
+                    continue
+                gid, ch, mute = str(vals[0]), vals[1], vals[2]
+                reset_at = _as_updated_at(vals[3])
+                do_reset = reset_at > _dashfix_state_get(conn, f"counting_reset:{gid}")
                 cur.execute(
-                    """
-                    INSERT INTO counting_settings (guild_id, channel_id, current_count, last_user_id, mute_duration)
-                    VALUES (?, ?, 0, NULL, ?)
-                    """,
-                    (str(gid), ch or "", mute),
+                    "SELECT 1 FROM counting_settings WHERE guild_id = ?", (gid,)
                 )
-        conn.commit()
-        conn.close()
+                if cur.fetchone():
+                    if do_reset:
+                        cur.execute(
+                            "UPDATE counting_settings SET channel_id = ?, "
+                            "mute_duration = ?, current_count = 0, last_user_id = NULL "
+                            "WHERE guild_id = ?",
+                            (ch or "", mute, gid),
+                        )
+                    else:
+                        cur.execute(
+                            "UPDATE counting_settings SET channel_id = ?, "
+                            "mute_duration = ? WHERE guild_id = ?",
+                            (ch or "", mute, gid),
+                        )
+                else:
+                    cur.execute(
+                        "INSERT INTO counting_settings "
+                        "(guild_id, channel_id, current_count, last_user_id, mute_duration) "
+                        "VALUES (?, ?, 0, NULL, ?)",
+                        (gid, ch or "", mute),
+                    )
+                if do_reset:
+                    _dashfix_state_set(conn, f"counting_reset:{gid}", reset_at)
+                    reset_applied.append(gid)
+            conn.commit()
+        finally:
+            conn.close()
+        for gid in reset_applied:
+            logger.info(f"[Turso] counting reset applied guild={gid}")
+            # 回推歸零進度，官網顯示與 bot 一致（標記已套用，不會被擋）
+            push_counting_settings_to_turso(gid)
+        return True
     except Exception as e:
         logger.warning(f"[Turso] pull_counting: {e}")
+        return False
+
 
 def pull_auto_ban_from_turso() -> list[tuple[str, str]]:
     """回傳 [(guild_id, ban_channel_id), ...] 需要貼 DON'T type here 的項目。"""
@@ -1307,9 +1772,14 @@ def pull_auto_ban_from_turso() -> list[tuple[str, str]]:
         for gid, rv in remote.items():
             lv = local.get(gid)
             if lv is not None:
-                ru = str(rv.get("updated_at") or "")
-                lu = str(lv.get("updated_at") or "")
-                if ru and lu and ru <= lu:
+                # 解析成 epoch 再比（官網 ISO+Z+毫秒 vs bot naive 微秒，
+                # 字串比大小不等於時間先後）。遠端時間缺失/壞掉時不覆寫
+                # 本地列；本地沒時間、遠端有 → 以遠端為準。
+                ru = _parse_sync_ts(rv.get("updated_at"))
+                lu = _parse_sync_ts(lv.get("updated_at"))
+                if ru is None:
+                    continue
+                if lu is not None and ru <= lu:
                     continue
 
             old_en = int(lv["enabled"]) if lv else 0
@@ -1333,7 +1803,7 @@ def pull_auto_ban_from_turso() -> list[tuple[str, str]]:
                     rv["notify_channel_id"],
                     rv["set_by"],
                     rv["updated_at"]
-                    or datetime.datetime.utcnow().isoformat(),
+                    or datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 ),
             )
             changed += 1
@@ -1521,50 +1991,57 @@ def pull_welcome_from_turso() -> None:
         changed = 0
         for gid, rv in remote.items():
             lv = local.get(gid)
-            if lv is not None and rv["updated_at"] and lv["updated_at"]:
-                if rv["updated_at"] <= lv["updated_at"]:
-                    continue
-            try:
-                cur.execute(
-                    """
-                    INSERT INTO welcome (
-                        guild_id, channel_id, w_title, w_desc, g_title, g_desc, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(guild_id) DO UPDATE SET
-                        channel_id = excluded.channel_id,
-                        w_title = excluded.w_title,
-                        w_desc = excluded.w_desc,
-                        g_title = excluded.g_title,
-                        g_desc = excluded.g_desc,
-                        updated_at = excluded.updated_at
-                    """,
-                    (
-                        gid,
-                        rv["channel_id"],
-                        rv["w_title"],
-                        rv["w_desc"],
-                        rv["g_title"],
-                        rv["g_desc"],
-                        rv["updated_at"] or int(time.time() * 1000),
-                    ),
-                )
-            except Exception:
-                # 尚無 updated_at 欄時的後備
-                cur.execute(
-                    """
-                    INSERT OR REPLACE INTO welcome (
-                        guild_id, channel_id, w_title, w_desc, g_title, g_desc
-                    ) VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        gid,
-                        rv["channel_id"],
-                        rv["w_title"],
-                        rv["w_desc"],
-                        rv["g_title"],
-                        rv["g_desc"],
-                    ),
-                )
+            # welcome 列本身：遠端沒比較新就不覆寫本地文案/頻道；但 roles 與
+            # 開關沒有自己的時間戳，不能跟著整服跳過（dashboard 只改 roles/
+            # 開關、或兩邊時間戳相等時，舊寫法會讓它們永遠進不了 bot）。
+            welcome_stale = (
+                lv is not None
+                and rv["updated_at"]
+                and lv["updated_at"]
+                and rv["updated_at"] <= lv["updated_at"]
+            )
+            if not welcome_stale:
+                try:
+                    cur.execute(
+                        """
+                        INSERT INTO welcome (
+                            guild_id, channel_id, w_title, w_desc, g_title, g_desc, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(guild_id) DO UPDATE SET
+                            channel_id = excluded.channel_id,
+                            w_title = excluded.w_title,
+                            w_desc = excluded.w_desc,
+                            g_title = excluded.g_title,
+                            g_desc = excluded.g_desc,
+                            updated_at = excluded.updated_at
+                        """,
+                        (
+                            gid,
+                            rv["channel_id"],
+                            rv["w_title"],
+                            rv["w_desc"],
+                            rv["g_title"],
+                            rv["g_desc"],
+                            rv["updated_at"] or int(time.time() * 1000),
+                        ),
+                    )
+                except Exception:
+                    # 尚無 updated_at 欄時的後備
+                    cur.execute(
+                        """
+                        INSERT OR REPLACE INTO welcome (
+                            guild_id, channel_id, w_title, w_desc, g_title, g_desc
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            gid,
+                            rv["channel_id"],
+                            rv["w_title"],
+                            rv["w_desc"],
+                            rv["g_title"],
+                            rv["g_desc"],
+                        ),
+                    )
             # 該 guild 角色：🎯 先查遠端、查成功才刪+塞（查詢失敗不動本地，避免誤清空）
             try:
                 role_rows = _turso_select_rows(
@@ -1626,7 +2103,8 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
             "enabled, updated_at, updated_by, COALESCE(ai_persona, ''), "
             "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), "
-            "COALESCE(level_accent, ''), COALESCE(level_board_bg_url, '') "
+            "COALESCE(level_accent, ''), COALESCE(level_board_bg_url, ''), "
+            "COALESCE(avatar_url, ''), COALESCE(banner_url, '') "
             "FROM guild_bot_profile WHERE guild_id = ?",
             (gid,),
         )
@@ -1640,8 +2118,9 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
             INSERT INTO guild_bot_profile (
                 guild_id, nick, bio, font_id, effect_id, colors_json,
                 enabled, updated_at, updated_by, ai_persona,
-                level_bg_url, level_watermark, level_accent, level_board_bg_url
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                level_bg_url, level_watermark, level_accent, level_board_bg_url,
+                avatar_url, banner_url
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id) DO UPDATE SET
                 nick = excluded.nick,
                 bio = excluded.bio,
@@ -1655,7 +2134,9 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
                 level_bg_url = CASE WHEN excluded.level_bg_url = '' THEN guild_bot_profile.level_bg_url ELSE excluded.level_bg_url END,
                 level_watermark = excluded.level_watermark,
                 level_accent = excluded.level_accent,
-                level_board_bg_url = CASE WHEN excluded.level_board_bg_url = '' THEN guild_bot_profile.level_board_bg_url ELSE excluded.level_board_bg_url END
+                level_board_bg_url = CASE WHEN excluded.level_board_bg_url = '' THEN guild_bot_profile.level_board_bg_url ELSE excluded.level_board_bg_url END,
+                avatar_url = CASE WHEN excluded.avatar_url = '' THEN guild_bot_profile.avatar_url ELSE excluded.avatar_url END,
+                banner_url = CASE WHEN excluded.banner_url = '' THEN guild_bot_profile.banner_url ELSE excluded.banner_url END
             """,
             (
                 str(row[0]),
@@ -1673,6 +2154,8 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
                 int(row[11]) if row[11] is not None and int(row[11]) == 0 else 1,
                 (row[12] or "")[:7],
                 (row[13] or "")[:500],
+                row[14] or "",
+                row[15] or "",
             ),
         )
         try:
@@ -1684,11 +2167,12 @@ def push_guild_bot_profile_to_turso(guild_id: str) -> None:
         logger.warning(f"[Turso] push_guild_bot_profile: {e}")
 
 
-def pull_guild_bot_profile_from_turso() -> list[str]:
+def pull_guild_bot_profile_from_turso() -> list[tuple[str, int | None, int]]:
     """
     Dashboard / 他端 guild_bot_profile → 本機。
     比對 updated_at：遠端較新才 UPSERT；不 DELETE 整表。
-    回傳本次有寫入的 guild_id，供 async 端套用 Discord。
+    回傳本次有寫入的 (guild_id, 套用前 enabled 或 None, 套用後 enabled)，
+    供 async 端套用/還原 Discord（還原只在剛關閉或 legacy 無本地列時做）。
     """
     if not turso_enabled():
         return []
@@ -1700,7 +2184,8 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
             "enabled, updated_at, updated_by, COALESCE(ai_persona, ''), "
             "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), "
-            "COALESCE(level_accent, ''), COALESCE(level_board_bg_url, '') "
+            "COALESCE(level_accent, ''), COALESCE(level_board_bg_url, ''), "
+            "COALESCE(avatar_url, ''), COALESCE(banner_url, '') "
             "FROM guild_bot_profile"
         )
         remote = {}
@@ -1722,6 +2207,8 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     "level_watermark": 0 if (r["level_watermark"] if "level_watermark" in r.keys() else 1) is not None and int(r["level_watermark"] if "level_watermark" in r.keys() else 1) == 0 else 1,
                     "level_accent": ((r["level_accent"] if "level_accent" in r.keys() else "") or "")[:7],
                     "level_board_bg_url": (r["level_board_bg_url"] if "level_board_bg_url" in r.keys() else "") or "",
+                    "avatar_url": (r["avatar_url"] if "avatar_url" in r.keys() else "") or "",
+                    "banner_url": (r["banner_url"] if "banner_url" in r.keys() else "") or "",
                 }
             else:
                 gid = str(r[0])
@@ -1739,6 +2226,8 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     "level_watermark": 0 if len(r) > 11 and r[11] is not None and int(r[11]) == 0 else 1,
                     "level_accent": ((r[12] or "") if len(r) > 12 else "")[:7],
                     "level_board_bg_url": ((r[13] or "") if len(r) > 13 else "")[:500],
+                    "avatar_url": (r[14] or "") if len(r) > 14 else "",
+                    "banner_url": (r[15] or "") if len(r) > 15 else "",
                 }
             remote[gid]["ai_persona"] = (remote[gid].get("ai_persona") or "")[:500]
             remote[gid]["level_bg_url"] = (remote[gid].get("level_bg_url") or "")[:500]
@@ -1751,7 +2240,8 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
             "SELECT guild_id, nick, bio, font_id, effect_id, colors_json, "
             "enabled, updated_at, updated_by, COALESCE(ai_persona, ''), "
             "COALESCE(level_bg_url, ''), COALESCE(level_watermark, 1), "
-            "COALESCE(level_accent, ''), COALESCE(level_board_bg_url, '') "
+            "COALESCE(level_accent, ''), COALESCE(level_board_bg_url, ''), "
+            "COALESCE(avatar_url, ''), COALESCE(banner_url, '') "
             "FROM guild_bot_profile"
         )
         local = {}
@@ -1770,6 +2260,8 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                 "level_watermark": 0 if len(row) > 11 and row[11] is not None and int(row[11]) == 0 else 1,
                 "level_accent": (row[12] or "")[:7] if len(row) > 12 else "",
                 "level_board_bg_url": (row[13] or "")[:500] if len(row) > 13 else "",
+                "avatar_url": (row[14] or "") if len(row) > 14 else "",
+                "banner_url": (row[15] or "") if len(row) > 15 else "",
             }
 
         applied: list[str] = []
@@ -1784,8 +2276,9 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                 INSERT INTO guild_bot_profile (
                     guild_id, nick, bio, font_id, effect_id, colors_json,
                     enabled, updated_at, updated_by, ai_persona,
-                    level_bg_url, level_watermark, level_accent, level_board_bg_url
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    level_bg_url, level_watermark, level_accent, level_board_bg_url,
+                    avatar_url, banner_url
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(guild_id) DO UPDATE SET
                     nick = excluded.nick,
                     bio = excluded.bio,
@@ -1799,7 +2292,9 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     level_bg_url = excluded.level_bg_url,
                     level_watermark = excluded.level_watermark,
                     level_accent = excluded.level_accent,
-                    level_board_bg_url = excluded.level_board_bg_url
+                    level_board_bg_url = excluded.level_board_bg_url,
+                    avatar_url = excluded.avatar_url,
+                    banner_url = excluded.banner_url
                 """,
                 (
                     gid,
@@ -1817,9 +2312,11 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
                     int(rv.get("level_watermark") or 0) if int(rv.get("level_watermark") if rv.get("level_watermark") is not None else 1) == 0 else 1,
                     (rv.get("level_accent") or "")[:7],
                     (rv.get("level_board_bg_url") or "")[:500],
+                    rv.get("avatar_url") or "",
+                    rv.get("banner_url") or "",
                 ),
             )
-            applied.append(gid)
+            applied.append((gid, lv["enabled"] if lv is not None else None, rv["enabled"]))
         conn.commit()
         conn.close()
         if applied:
@@ -1830,10 +2327,12 @@ def pull_guild_bot_profile_from_turso() -> list[str]:
     except Exception as e:
         logger.warning(f"[Turso] pull_guild_bot_profile_from_turso: {e}")
         return []
-def pull_settings_from_turso(only_tables=None) -> bool:
+def pull_settings_from_turso(only_tables=None, delete_unseen_local: bool = False) -> bool:
     """
     Dashboard / 他端寫入 Turso 後，把設定表拉回本機 SQLite（備份）。
     only_tables 有給時只拉那幾張表（auto-mute fast pull 用），並略過結尾 level / 歡迎等其他 pull。
+    delete_unseen_local 只給開機 pull 用：bot 離線期間 Discord 不可能有新編輯，
+    本地獨有列視為官網已刪（官網為準）；平常 pull 則用 seen 守衛保護未 push 的本地新列。
     levelup / level_roles 仍走 pull_level_from_turso，避免互蓋。
     回傳 True = 完整跑完；False = Turso 沒開或 lock 被佔住（呼叫端可重試）。
     """
@@ -1867,8 +2366,18 @@ def pull_settings_from_turso(only_tables=None) -> bool:
                     cols, pk = _settings_table_columns(conn, table)
                     if not cols or not pk:
                         continue
-                    # 只同步兩邊共有的欄位（mutes 本地多 delete_message 第 4 欄）
-                    cols = list(_TURSO_SETTINGS_SYNC_COLS.get(table, cols))
+                    # 只同步兩邊共有的欄位（mutes 本地多 delete_message 第 4 欄）；
+                    # 再與遠端實際欄位取交集：遠端缺欄（例 dashboard 先建的
+                    # economy_games 無 max_bet）/ 多未知欄都不讓整表 pull 死掉，
+                    # 本地獨有欄位保留原值（UPDATE 只寫交集欄位）。
+                    cols = _intersect_sync_cols(
+                        table, list(_TURSO_SETTINGS_SYNC_COLS.get(table, cols)), pk
+                    )
+                    if not cols:
+                        logger.warning(
+                            f"[Turso] pull_settings {table}: remote table/pk missing, skipped"
+                        )
+                        continue
                     col_list = ", ".join(cols)
                     # 用本地欄位名明確 SELECT；查詢失敗回 None → 整表跳過，絕不把本地列誤判成「該刪」
                     rows = _turso_select_rows(f"SELECT {col_list} FROM {table}")
@@ -1912,15 +2421,23 @@ def pull_settings_from_turso(only_tables=None) -> bool:
                                     [vals[cols.index(c)] for c in cols if c not in pk] + list(key),
                                 )
                         changed += 1
-                    # 2) 本地有、Turso 沒有 → 逐列刪除（官網端已刪掉的規則）
+                    # 2) 本地有、Turso 沒有 → 逐列刪除（官網端已刪掉的規則），
+                    #    但只刪曾經在 Turso 出現過的列：Discord 剛新增、尚未
+                    #    push 的本地列（unseen）不可被 pull 誤刪。
+                    seen = _sync_seen_snapshot(table)
+                    deleted = []
                     for key in local_map:
-                        if key not in remote_map:
+                        if key not in remote_map and (delete_unseen_local or key in seen):
                             cur.execute(
                                 f"DELETE FROM {table} WHERE "
                                 + " AND ".join(f"{c} = ?" for c in pk),
                                 list(key),
                             )
                             changed += 1
+                            deleted.append(key)
+                    _sync_forget_seen(table, deleted)
+                    # 遠端列已被本地吸收 → 之後遠端刪掉它時 pull 才有權刪本地。
+                    _sync_mark_seen(table, remote_map.keys())
                     if changed:
                         logger.info(f"[Turso] pull_settings {table}: {changed} row(s) updated")
                     if table == "mutes":
@@ -1950,6 +2467,7 @@ def pull_settings_from_turso(only_tables=None) -> bool:
         if only_tables is None:
             pull_level_from_turso()
             pull_counting_settings_from_turso()
+            pull_levels_import_from_turso()
             # pull_auto_ban_from_turso()
             pull_welcome_from_turso()
             # pull_guild_bot_profile_from_turso()
@@ -1998,6 +2516,28 @@ async def _resync_automod_after_settings_pull():
         except Exception as e:
             logger.warning(f"[Turso] automod resync guild={guild.id}: {e}")
 
+def _boot_turso_sync() -> list:
+    """開機同步（單一 thread 內依序執行，杜絕 push/pull 併發競態）：
+    先 pull（官網離線期間的編輯為準，含 auto_ban 專屬 pull），pull 成功
+    才 push 本地備份；pull 失敗就跳過 push，避免舊本地值蓋掉官網編輯，
+    等 120 秒迴圈 pull 成功後自然收斂。回傳 auto_ban 公告 jobs。
+    """
+    if not turso_enabled():
+        return []
+    turso_ensure_schema()
+    ok = pull_settings_from_turso(delete_unseen_local=True)
+    jobs = []
+    try:
+        jobs = pull_auto_ban_from_turso() or []
+    except Exception as e:
+        logger.warning(f"[Turso] boot auto_ban pull: {e}")
+    if ok:
+        sync_settings_to_turso()
+    else:
+        logger.warning("[Turso] boot pull failed → skip boot push (dashboard edits preserved)")
+    return jobs
+
+
 def schedule_settings_pull() -> None:
     if not turso_enabled():
         return
@@ -2018,15 +2558,26 @@ _autoreplyr_meta_primed = None
 _coinpay_meta_primed = None
 _logrules_meta_primed = None
 _econgames_meta_primed = None
+_aisettings_meta_primed = None
+_warn_meta_primed = None
+_autoban_meta_primed = None
+_counting_meta_primed = None
+_levels_meta_primed = None
 
 # 注意順序：log_rules 必須排在 coin_payments 之前 — log_rule_extra 付款處理要先看到
 # rule 已 pull 進本地，否則會把「尚未同步」誤判成「rule 已刪除」而取消付款單。
-_FASTPULL_SCOPES = ("auto_mute", "auto_reaction", "auto_reply_rules", "log_rules", "coin_payments", "economy_games")
+_FASTPULL_SCOPES = ("auto_mute", "auto_reaction", "auto_reply_rules", "ai_settings", "warn", "auto_ban", "log_rules", "coin_payments", "counting", "levels", "economy_games")
 _FASTPULL_ONLY = {
     "economy_games": ("economy_games",),
     "auto_mute": ("mutes", "feature_toggles"),
-    "auto_reaction": ("auto_reactions",),
+    # 大開關 feature='autoreact' 也要一起拉，否則規則 3 秒生效、開關等 120 秒
+    "auto_reaction": ("auto_reactions", "feature_toggles"),
     "auto_reply_rules": ("auto_replies", "feature_toggles", "paid_features"),
+    # 67+AI：enabled 在 feature_toggles 'ai67'，only_selected/channel 在 ai_settings
+    "ai_settings": ("feature_toggles", "ai_settings"),
+    # Warn：只拉設定，不拉 warns（本地剛寫入、尚未 push 的 warn 不可被 pull 誤刪）
+    "warn": ("warn_settings",),
+    "auto_ban": (),  # 專屬 pull_auto_ban_from_turso（有 updated_at 比較 + 公告卡）
     "coin_payments": (),
     "log_rules": (),
 }
@@ -2035,7 +2586,7 @@ def check_dashboard_fast_changes() -> None:
     """官網儲存 Auto Mute / Auto Reaction / Auto Reply 規則時會 UPSERT sync_meta(scope=..., source="dashboard")。
     fast loop 每 TURSO_FASTPULL_SEC 秒看一眼這張小表，哪個 scope 的 updated_at 有變
     才拉對應的表，不用等 120 秒循環。"""
-    global _automute_meta_primed, _autoreact_meta_primed, _autoreplyr_meta_primed, _coinpay_meta_primed, _logrules_meta_primed, _econgames_meta_primed
+    global _automute_meta_primed, _autoreact_meta_primed, _autoreplyr_meta_primed, _coinpay_meta_primed, _logrules_meta_primed, _econgames_meta_primed, _aisettings_meta_primed, _warn_meta_primed, _autoban_meta_primed, _counting_meta_primed, _levels_meta_primed
     if not turso_enabled():
         return
     try:
@@ -2046,9 +2597,11 @@ def check_dashboard_fast_changes() -> None:
         _renew_log_rules()
     except Exception:
         pass
+    _scope_list = ", ".join(f"'{s}'" for s in _FASTPULL_SCOPES)
     rows = _turso_select_rows(
         "SELECT scope, guild_id, updated_at FROM sync_meta "
-        "WHERE scope IN ('auto_mute', 'auto_reaction', 'auto_reply_rules', 'coin_payments', 'log_rules', 'economy_games') AND source = 'dashboard'"
+        f"WHERE (scope IN ({_scope_list}) AND source = 'dashboard') "
+        "OR (scope = 'levels' AND source LIKE 'dashboard_import%')"
     )
     if rows is None:
         return
@@ -2067,6 +2620,11 @@ def check_dashboard_fast_changes() -> None:
         "coin_payments": _coinpay_meta_primed,
         "log_rules": _logrules_meta_primed,
         "economy_games": _econgames_meta_primed,
+        "ai_settings": _aisettings_meta_primed,
+        "warn": _warn_meta_primed,
+        "auto_ban": _autoban_meta_primed,
+        "counting": _counting_meta_primed,
+        "levels": _levels_meta_primed,
     }
     for scope in _FASTPULL_SCOPES:
         cur = fresh[scope]
@@ -2107,6 +2665,47 @@ def check_dashboard_fast_changes() -> None:
             except Exception as e:
                 logger.warning(f"[Turso] log_rules pull: {e}")
             continue
+        if scope == "auto_ban":
+            # 專屬 pull（updated_at 解析比較）；需要貼公告卡的排回主 loop
+            try:
+                jobs = pull_auto_ban_from_turso()
+                states[scope] = cur
+                if jobs:
+                    loop = bot.loop
+                    if loop and loop.is_running():
+                        asyncio.run_coroutine_threadsafe(
+                            _announce_auto_ban_jobs(jobs), loop
+                        )
+            except Exception as e:
+                logger.warning(f"[Turso] auto_ban fast pull: {e}")
+            continue
+        if scope == "counting":
+            # 頻道/mute/reset 標記專用 pull + 大開關 feature_toggles
+            try:
+                ok_counting = pull_counting_settings_from_turso()
+                ok_ft = pull_settings_from_turso(only_tables=("feature_toggles",))
+                if ok_counting and ok_ft:
+                    logger.info("[Turso] counting dashboard change → pull (+ feature_toggles)")
+                    states[scope] = cur
+                else:
+                    logger.warning(
+                        f"[Turso] counting pull partial (counting={ok_counting}, feature_toggles={ok_ft}) → retry next round"
+                    )
+            except Exception as e:
+                logger.warning(f"[Turso] counting pull: {e}")
+            continue
+        if scope == "levels":
+            # Level board 匯入：套用後才標 primed，失敗下輪重試
+            try:
+                if pull_levels_import_from_turso():
+                    logger.info("[Turso] levels import dashboard change → pull")
+                    states[scope] = cur
+                else:
+                    logger.warning("[Turso] levels import pull failed → retry next round")
+            except Exception as e:
+                logger.warning(f"[Turso] levels import pull: {e}")
+            continue
+
         only = _FASTPULL_ONLY[scope]
         # lock 被佔住回 False，下輪重試。
         if pull_settings_from_turso(only_tables=only):
@@ -2118,6 +2717,11 @@ def check_dashboard_fast_changes() -> None:
     _coinpay_meta_primed = states["coin_payments"]
     _logrules_meta_primed = states["log_rules"]
     _econgames_meta_primed = states["economy_games"]
+    _aisettings_meta_primed = states["ai_settings"]
+    _warn_meta_primed = states["warn"]
+    _autoban_meta_primed = states["auto_ban"]
+    _counting_meta_primed = states["counting"]
+    _levels_meta_primed = states["levels"]
 
 
 # ---------- 內建 67 回覆關閉收費：Server Coin 每月集資制 ----------
@@ -2336,6 +2940,34 @@ def _process_coin_payments() -> None:
             except Exception as e:
                 logger.warning(f"[Paid] coin_payments already-active writeback {pid}: {e}")
             logger.info(f"[Paid] guild {gid} autoreply67_off active until {paid_exp} → no charge")
+            continue
+        if is_paid_guild(gid, "67silent"):
+            # 67silent 白名單：免扣款直接關閉（與 Discord 面板同一規則；
+            # 舊版官網付款不認白名單，會照扣 Server Coin）
+            conn = sqlite3.connect(DB_PATH)
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'autoreply67', 0) "
+                    "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = 0",
+                    (gid,),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            try:
+                turso_execute(
+                    "UPDATE coin_payments SET status = 'paid', amount = 0, note = '67silent whitelist', updated_at = ? WHERE id = ?",
+                    (int(time.time()), pid),
+                )
+                turso_execute(
+                    "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'autoreply67', 0) "
+                    "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = 0",
+                    (gid,),
+                )
+            except Exception as e:
+                logger.warning(f"[Paid] coin_payments whitelist writeback {pid}: {e}")
+            logger.info(f"[Paid] guild {gid} 67silent whitelist → autoreply67 off (no charge)")
             continue
         if servercoin_is_unlimited(gid):
             # 官方設 unlimited：免扣款直接關閉
@@ -4573,8 +5205,8 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
         row = cursor.fetchone()
         current_67 = row[0] if row else 0
         cursor.execute(
-            "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)",
-            (str(guild.id), str(target.id), 0, int(level), current_67),
+            "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (str(guild.id), str(target.id), 0, int(level), current_67, int(time.time() * 1000)),
         )
         conn.commit()
         schedule_progress_sync()
@@ -5242,6 +5874,8 @@ async def handle_counting_message(message: discord.Message) -> bool:
                 conn.commit()
                 do_fail = True
         # 鎖已釋放
+        if do_ok or do_fail:
+            schedule_counting_progress_push(gid)
 
         if do_ok:
             try:
@@ -5422,6 +6056,8 @@ def init_db():
             w_title TEXT, w_desc TEXT, g_title TEXT, g_desc TEXT
         )
     """)
+    # welcome.updated_at：與 Turso/dashboard 同欄，pull 比新舊用；舊本地 DB 補欄
+    ensure_column(cursor, "welcome", "updated_at", "INTEGER DEFAULT 0")
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS welcome_roles (
             guild_id TEXT,
@@ -5452,6 +6088,14 @@ def init_db():
             PRIMARY KEY (guild_id, user_id)
         )
     """)
+    ensure_column(cursor, "levels", "updated_at", "INTEGER DEFAULT 0")  # 列版本 ms（官網匯入衝突判斷）
+    # 官網同步標記的本地已套用版本（counting reset / levels import），key 見 _dashfix_state_*
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS dashfix_sync_state (
+            key TEXT PRIMARY KEY,
+            value INTEGER DEFAULT 0
+        )
+    """)
     # 🎯 舊版 levels 表沒有 guild_id，資料無法安全歸屬到特定伺服器，偵測到舊結構就重建（歸零）
     cursor.execute("PRAGMA table_info(levels)")
     if 'guild_id' not in [c[1] for c in cursor.fetchall()]:
@@ -5468,6 +6112,7 @@ def init_db():
         """)
         cursor.execute("DROP TABLE levels_old")
         conn.commit()
+        ensure_column(cursor, "levels", "updated_at", "INTEGER DEFAULT 0")
     cursor.execute("CREATE TABLE IF NOT EXISTS mutes (guild_id TEXT, banned_word TEXT, duration_str TEXT, PRIMARY KEY (guild_id, banned_word))")
     # 🎯 舊版 mutes 可能有多餘欄位（例：第 4 欄），和 Turso 3 欄對不上會讓 pull_settings 失敗（本機整表被清空），偵測到就重建
     cursor.execute("PRAGMA table_info(mutes)")
@@ -5656,6 +6301,8 @@ def init_db():
     ensure_column(cursor, "guild_bot_profile", "enabled", "INTEGER DEFAULT 0")
     ensure_column(cursor, "guild_bot_profile", "updated_at", "TEXT")
     ensure_column(cursor, "guild_bot_profile", "updated_by", "TEXT")
+    ensure_column(cursor, "guild_bot_profile", "avatar_url", "TEXT DEFAULT ''")
+    ensure_column(cursor, "guild_bot_profile", "banner_url", "TEXT DEFAULT ''")
     # 🔥 新增：Streaks 系統
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS streaks_settings (
@@ -7156,6 +7803,7 @@ def ensure_warn_settings(guild: discord.Guild) -> dict:
         )
         conn.commit()
         conn.close()
+        schedule_settings_sync(gid)
         return {
             "dashboard_enabled": 1,
             "reply_allowed": 1,
@@ -7170,6 +7818,7 @@ def ensure_warn_settings(guild: discord.Guild) -> dict:
                 (reply_ch, gid),
             )
             conn.commit()
+            schedule_settings_sync(gid)
     conn.close()
     return {
         "dashboard_enabled": int(dashboard if dashboard is not None else 1),
@@ -7188,6 +7837,7 @@ def set_warn_dashboard(guild_id, enabled: bool):
     )
     conn.commit()
     conn.close()
+    schedule_settings_sync(guild_id)
 
 
 def set_warn_reply_allowed(guild_id, allowed: bool):
@@ -7200,6 +7850,7 @@ def set_warn_reply_allowed(guild_id, allowed: bool):
     )
     conn.commit()
     conn.close()
+    schedule_settings_sync(guild_id)
 
 
 def set_warn_reply_channel(guild_id, channel_id: str | None):
@@ -7212,6 +7863,7 @@ def set_warn_reply_channel(guild_id, channel_id: str | None):
     )
     conn.commit()
     conn.close()
+    schedule_settings_sync(guild_id)
 
 
 def insert_warn(
@@ -7232,6 +7884,8 @@ def insert_warn(
     wid = cursor.lastrowid
     conn.commit()
     conn.close()
+    # 推上 Turso，官網 Warn 統計才看得到（也避免 generic pull 誤刪本地新列）
+    schedule_settings_sync(guild_id)
     return wid
 
 
@@ -7305,11 +7959,61 @@ def is_automute_delete_enabled(guild_id) -> bool:
     return (row[0] == 1) if row else True
 
 def is_paid_guild(guild_id, feature: str) -> bool:
-    """檢查這個伺服器是不是已經手動被加進某個付費功能的白名單"""
+    """檢查這個伺服器是不是已經手動被加進某個付費功能的白名單。
+
+    expires_at = 0 / NULL 代表永久（owner 手動開通）；> 0 且已過期就不算付費，
+    與 dashboard profile.js 的判定一致（不要只靠排程刪列）。
+    """
     conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-    cursor.execute("SELECT 1 FROM paid_features WHERE guild_id = ? AND feature = ?", (str(guild_id), feature))
-    row = cursor.fetchone(); conn.close()
-    return row is not None
+    try:
+        cursor.execute(
+            "SELECT COALESCE(expires_at, 0) FROM paid_features "
+            "WHERE guild_id = ? AND feature = ?",
+            (str(guild_id), feature),
+        )
+        row = cursor.fetchone()
+    except sqlite3.OperationalError:
+        # 舊 DB 還沒有 expires_at 欄：退回存在即付費（ensure_column 會補欄）
+        cursor.execute(
+            "SELECT 1 FROM paid_features WHERE guild_id = ? AND feature = ?",
+            (str(guild_id), feature),
+        )
+        row = cursor.fetchone()
+        conn.close()
+        return row is not None
+    conn.close()
+    if row is None:
+        return False
+    expires_at = int(row[0] or 0)
+    return expires_at == 0 or expires_at > int(time.time())
+
+
+def can_disable_autoreply67_free(guild_id) -> bool:
+    """內建 67 回覆「關閉」統一規則（Discord 新/舊面板、官網付款共用）：
+    關閉是付費功能 — 67silent 白名單、autoreply67_off 付費期內、或
+    Server Coin unlimited 的服可免費關；其餘必須在官網用 Server Coin 購買
+    （coin_payments 佇列）。開啟永遠免費。預設（無列）= 開啟。
+    """
+    gid = str(guild_id)
+    if is_paid_guild(gid, "67silent"):
+        return True
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT expires_at FROM paid_features WHERE guild_id = ? AND feature = ?",
+            (gid, AUTOREPLY67_OFF_FEATURE),
+        )
+        row = cursor.fetchone()
+        conn.close()
+        if row and int(row[0] or 0) > int(time.time()):
+            return True
+    except Exception:
+        pass
+    try:
+        return bool(servercoin_is_unlimited(gid))
+    except Exception:
+        return False
 
 def _parse_emojis_json(raw) -> list[str]:
     """auto_reactions.emojis 是 JSON array（unicode 或 <:name:id>）；壞資料回空 list。"""
@@ -7372,6 +8076,58 @@ def apply_dashboard_sync(sync: dict):
         return
     auto_map = {}  # auto_reactions 改走 Turso 直拉（sync_meta scope='auto_reaction'），不再吃 KV heartbeat pending，避免舊資料蓋掉新規則
     time_map = sync.get("time_messages") or {}
+    # 舊版官網 AI/Warn 只寫 KV pending；新版已改走 Turso + fastpull。
+    # 這裡只吸收部署前遺留的 pending，避免離線期間的儲存被丟棄。
+    ai_map = sync.get("ai_settings") or {}
+    warn_map = sync.get("warn") or {}
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        touched = []
+        for guild_id, cfg in ai_map.items():
+            if not isinstance(cfg, dict):
+                continue
+            gid = str(guild_id)
+            en = 0 if cfg.get("enabled") in (0, "0", False) else 1
+            only = 1 if cfg.get("only_selected") in (1, "1", True) else 0
+            ch = str(cfg.get("channel_id") or "").strip() or None
+            cur.execute(
+                "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'ai67', ?) "
+                "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled",
+                (gid, en),
+            )
+            cur.execute(
+                "INSERT INTO ai_settings (guild_id, only_selected, channel_id) VALUES (?, ?, ?) "
+                "ON CONFLICT(guild_id) DO UPDATE SET only_selected = excluded.only_selected, "
+                "channel_id = excluded.channel_id",
+                (gid, only, ch),
+            )
+            touched.append(gid)
+        for guild_id, cfg in warn_map.items():
+            if not isinstance(cfg, dict):
+                continue
+            gid = str(guild_id)
+            st = cfg.get("settings") if isinstance(cfg.get("settings"), dict) else cfg
+            dash = 0 if st.get("dashboard_enabled", st.get("enabled")) in (0, "0", False) else 1
+            reply = 0 if st.get("reply_allowed") in (0, "0", False) else 1
+            ch = str(st.get("reply_channel_id") or "").strip() or None
+            cur.execute(
+                "INSERT INTO warn_settings (guild_id, dashboard_enabled, reply_allowed, reply_channel_id) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT(guild_id) DO UPDATE SET "
+                "dashboard_enabled = excluded.dashboard_enabled, "
+                "reply_allowed = excluded.reply_allowed, "
+                "reply_channel_id = excluded.reply_channel_id",
+                (gid, dash, reply, ch),
+            )
+            touched.append(gid)
+        conn.commit()
+        conn.close()
+        for gid in touched:
+            schedule_settings_sync(gid)
+        if touched:
+            logger.info(f"[dashboard-sync] applied legacy AI/Warn guilds={touched}")
+    except Exception as e:
+        logger.warning(f"[dashboard-sync] ai/warn legacy: {e}")
 
     # Auto reactions
     try:
@@ -7670,7 +8426,8 @@ def is_guild_bot_profile_active(guild_id) -> bool:
     """付費 + enabled 才把 profile 套到 Discord。"""
     if not is_paid_guild(guild_id, "67profile"):
         return False
-    *_, enabled = get_guild_bot_profile(guild_id)
+    # tuple 順序：(nick, bio, font_id, effect_id, colors, enabled, ai_persona)
+    *_, enabled, _persona = get_guild_bot_profile(guild_id)
     return bool(enabled)
 
 def set_guild_bot_profile_enabled(guild_id, enabled: bool, *, updated_by: str = "bot") -> None:
@@ -7819,17 +8576,177 @@ async def _patch_guild_profile(guild: discord.Guild, **fields):
             }.get(ext, "image/png")
             payload[key] = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
     if not payload:
-        return
+        return None
     route = discord.http.Route(
         "PATCH", "/guilds/{guild_id}/members/@me", guild_id=guild.id
     )
-    await bot.http.request(route, json=payload)
+    return await bot.http.request(route, json=payload)
+
+
+_PROFILE_CDN_HOSTS = ("cdn.discordapp.com", "media.discordapp.net", "cdn.discord.com")
+
+def _profile_image_base_url(url: str) -> str:
+    """CDN URL 去掉 query（size 等）後比較是否同一張圖。"""
+    return (url or "").split("?", 1)[0].strip()
+
+def get_guild_bot_profile_images(guild_id) -> tuple[str, str]:
+    """(avatar_url, banner_url)；舊 DB 無欄位時回 ('', '')。"""
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT COALESCE(avatar_url, ''), COALESCE(banner_url, '') "
+            "FROM guild_bot_profile WHERE guild_id = ?",
+            (str(guild_id),),
+        )
+        row = cur.fetchone()
+        conn.close()
+        if not row:
+            return "", ""
+        return (row[0] or ""), (row[1] or "")
+    except Exception:
+        return "", ""
+
+def set_guild_bot_profile_image(guild_id, field: str, url: str) -> None:
+    """把已套用到 Discord 的 avatar/banner CDN URL 存回本機並 push Turso，
+    dashboard GET 才不會顯示舊值、bot 也不會重複上傳同一張。"""
+    if field not in ("avatar_url", "banner_url"):
+        return
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        cur.execute(
+            f"INSERT INTO guild_bot_profile (guild_id, {field}) VALUES (?, ?) "
+            f"ON CONFLICT(guild_id) DO UPDATE SET {field} = excluded.{field}",
+            (str(guild_id), url or ""),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.warning(f"profile image store guild={guild_id}: {e}")
+        return
+    try:
+        push_guild_bot_profile_to_turso(str(guild_id))
+    except Exception as e:
+        logger.warning(f"[Turso] profile image push: {e}")
+
+def _guild_member_image_url(guild_id, bot_id, field: str, hash_value) -> str:
+    if not hash_value:
+        return ""
+    ext = "gif" if str(hash_value).startswith("a_") else "png"
+    kind = "avatars" if field == "avatar_url" else "banners"
+    return (
+        f"https://cdn.discordapp.com/guilds/{guild_id}/users/{bot_id}/"
+        f"{kind}/{hash_value}.{ext}?size=256"
+    )
+
+async def _profile_image_bytes(value: str) -> tuple[bytes, str] | None:
+    """stored avatar/banner 值（data: URL 或 Discord CDN URL）→ (bytes, ext)。
+    非 Discord CDN 的 http URL 一律拒絕，避免 bot 被當 SSRF 跳板。"""
+    v = (value or "").strip()
+    if not v:
+        return None
+    if v.startswith("data:"):
+        m = re.match(r"data:image/(png|jpe?g|gif|webp);base64,([A-Za-z0-9+/=\s]+)$", v)
+        if not m:
+            return None
+        try:
+            raw = base64.b64decode(m.group(2), validate=False)
+        except Exception:
+            return None
+        ext = "jpg" if m.group(1) in ("jpg", "jpeg") else m.group(1)
+        if _validate_profile_image(raw, f"x.{ext}", f"image/{m.group(1)}"):
+            return None
+        return raw, ext
+    from urllib.parse import urlparse
+    u = urlparse(v)
+    if u.scheme != "https" or (u.hostname or "") not in _PROFILE_CDN_HOSTS:
+        return None
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(
+                v, timeout=aiohttp.ClientTimeout(total=15)
+            ) as resp:
+                if resp.status != 200:
+                    return None
+                raw = await resp.content.read(_PROFILE_MAX_BYTES + 1)
+    except Exception:
+        return None
+    ext = _image_ext(u.path or "x.png")
+    if _validate_profile_image(raw, f"x.{ext}", None):
+        return None
+    return raw, ext
+
+async def apply_guild_bot_profile_images(guild: discord.Guild) -> None:
+    """把 stored avatar/banner 套到 Discord；與現值相同就跳過（不重複上傳）。
+    空值 = 不動（清空只由 dashboard 明確清除或關閉 enabled 的 revert 處理，
+    避免誤清 Modal 上傳、但 stored 還沒記錄的舊圖）。"""
+    avatar_url, banner_url = get_guild_bot_profile_images(guild.id)
+    me = guild.me
+    for field, stored in (("avatar", avatar_url), ("banner", banner_url)):
+        v = (stored or "").strip()
+        if not v:
+            continue
+        current = ""
+        global_url = ""
+        if me is not None:
+            guild_asset = getattr(me, "guild_avatar", None) if field == "avatar" else getattr(me, "guild_banner", None)
+            if guild_asset is not None:
+                current = str(guild_asset.url)
+            global_asset = getattr(me, "avatar", None) if field == "avatar" else getattr(me, "banner", None)
+            if global_asset is not None:
+                global_url = str(global_asset.url)
+        base = _profile_image_base_url(v)
+        if base and base == _profile_image_base_url(current):
+            continue
+        if base and not current and base == _profile_image_base_url(global_url):
+            continue  # 存的是全域圖 = 繼承，不必上傳成 guild 圖
+        got = await _profile_image_bytes(v)
+        if got is None:
+            logger.warning(f"profile {field} guild={guild.id}: stored image unusable")
+            continue
+        try:
+            resp = await _patch_guild_profile(guild, **{field: got})
+        except Exception as e:
+            logger.warning(f"profile {field} guild={guild.id}: {e}")
+            continue
+        # 套用成功：把 Discord 新 CDN URL 存回，取代 data: blob / 舊 URL
+        if isinstance(resp, dict) and resp.get(field) and me is not None:
+            set_guild_bot_profile_image(
+                guild.id,
+                f"{field}_url",
+                _guild_member_image_url(guild.id, me.id, f"{field}_url", resp[field]),
+            )
+
+async def revert_guild_bot_profile_from_discord(guild: discord.Guild) -> None:
+    """關閉 enabled 時把 Discord 外觀還原：nick/bio/avatar/banner 清掉（回到全域），
+    display-name style 回預設（font 11 / effect 1 / 白色）。
+    限制：自訂前的原始 nick/style 沒有被記錄，無法還原成「自訂前」的值，
+    只能還原成全域/預設；stored 設定本身保留，重新開啟會再套用。"""
+    if guild is None:
+        return
+    me = guild.me
+    if me is not None:
+        try:
+            await me.edit(nick=None)
+        except (discord.Forbidden, discord.HTTPException) as e:
+            logger.warning(f"profile revert nick guild={guild.id}: {e}")
+    await _patch_guild_profile(
+        guild,
+        nick=None,
+        bio=None,
+        avatar=None,
+        banner=None,
+        display_name_font_id=11,
+        display_name_effect_id=1,
+        display_name_colors=[0xFFFFFF],
+    )
 
 async def apply_guild_display_name_style(guild: discord.Guild) -> None:
     """把本機存的 font/effect/colors 打到該服 bot member。"""
     if guild is None:
         return
-        nick, bio, font_id, effect_id, colors, enabled, _persona = get_guild_bot_profile(guild.id)
+    nick, bio, font_id, effect_id, colors, enabled, _persona = get_guild_bot_profile(guild.id)
     colors = _normalize_style_colors(effect_id, colors)
     await _patch_guild_profile(
         guild,
@@ -7844,7 +8761,7 @@ async def apply_guild_bot_profile_to_discord(guild: discord.Guild) -> None:
         return
     if not is_guild_bot_profile_active(guild.id):
         return
-        nick, bio, font_id, effect_id, colors, enabled, _persona = get_guild_bot_profile(guild.id)
+    nick, bio, font_id, effect_id, colors, enabled, _persona = get_guild_bot_profile(guild.id)
     me = guild.me
     if me is not None:
         try:
@@ -7859,6 +8776,10 @@ async def apply_guild_bot_profile_to_discord(guild: discord.Guild) -> None:
         await apply_guild_display_name_style(guild)
     except Exception as e:
         logger.warning(f"profile style guild={guild.id}: {e}")
+    try:
+        await apply_guild_bot_profile_images(guild)
+    except Exception as e:
+        logger.warning(f"profile images guild={guild.id}: {e}")
 
 async def check_streak_roles(member: discord.Member, streak_count: int):
     """達成連擊天數時發放對應身分組"""
@@ -8899,7 +9820,6 @@ class SixSevenBot(commands.Bot):
     async def setup_hook(self):
         self.rotate_status.start()
         self.add_view(KuanleeCheckinView())  # 🎯 每日關心 Kuanlee 按鈕重啟後依然有效
-        asyncio.create_task(asyncio.to_thread(pull_settings_from_turso))
         if hasattr(self, "status_heartbeat") and not self.status_heartbeat.is_running():
             self.status_heartbeat.start()
         self.check_time_announcements.start()
@@ -8946,19 +9866,28 @@ class SixSevenBot(commands.Bot):
 #                 logger.warning(f"[Lavalink] connect failed: {e}")
 
         if turso_enabled():
-            try:
-                turso_ensure_schema()
-                if not self.turso_progress_sync.is_running():
-                    self.turso_progress_sync.start()
-                if not self.turso_settings_pull.is_running():
-                    self.turso_settings_pull.start()
-                if not self.turso_automute_fastpull.is_running():
-                    self.turso_automute_fastpull.start()
-                # 啟動：先推本機備份 → Turso，再拉 Turso（Dashboard）→ 本機
-                asyncio.create_task(asyncio.to_thread(sync_settings_to_turso))
-                asyncio.create_task(asyncio.to_thread(pull_settings_from_turso))
-            except Exception as e:
-                logger.warning(f"[Turso] setup skip: {e}")
+            # 開機先 pull 後 push（同一條鏈依序跑），迴圈等開機同步完成才啟動，
+            # 避免 push/pull 併發把官網離線期間的編輯刪掉/蓋掉（B-22）。
+            asyncio.create_task(self._boot_turso_then_start_loops())
+
+    async def _boot_turso_then_start_loops(self):
+        jobs = []
+        try:
+            jobs = await asyncio.to_thread(_boot_turso_sync)
+        except Exception as e:
+            logger.warning(f"[Turso] boot sync: {e}")
+        try:
+            if not self.turso_progress_sync.is_running():
+                self.turso_progress_sync.start()
+            if not self.turso_settings_pull.is_running():
+                self.turso_settings_pull.start()
+            if not self.turso_automute_fastpull.is_running():
+                self.turso_automute_fastpull.start()
+        except Exception as e:
+            logger.warning(f"[Turso] loop start: {e}")
+        if jobs:
+            await self.wait_until_ready()
+            await _announce_auto_ban_jobs(jobs)
 
     @tasks.loop(seconds=10)
     async def rotate_status(self):
@@ -9316,13 +10245,17 @@ class SixSevenBot(commands.Bot):
         except Exception as e:
             logger.warning(f"[Turso] profile pull: {e}")
             profile_gids = []
-        for gid in profile_gids or []:
+        for gid, prev_enabled, now_enabled in profile_gids or []:
             try:
                 guild = self.get_guild(int(gid))
                 if guild is None:
                     continue
                 if not is_guild_bot_profile_active(gid):
-                    # 遠端關掉：只更新本機，不強制清 nick（避免誤傷）
+                    # 遠端存檔把 enabled 關掉（或付費到期）→ 還原 Discord 外觀。
+                    # 只在 pull 有套用新列時跑一次，不會反覆清掉之後手動設的 nick。
+                    if not now_enabled and prev_enabled != 0:
+                        await revert_guild_bot_profile_from_discord(guild)
+                        logger.info(f"[Profile] reverted (disabled) guild={gid}")
                     continue
                 await apply_guild_bot_profile_to_discord(guild)
                 logger.info(f"[Profile] applied from turso guild={gid}")
@@ -9674,8 +10607,14 @@ class WelcomeConfigView(ui.View):
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
         cursor.execute("SELECT w_title, w_desc, g_title, g_desc FROM welcome WHERE guild_id = ?", (str(interaction.guild_id),))
         row = cursor.fetchone()
-        if row: cursor.execute("UPDATE welcome SET channel_id = ? WHERE guild_id = ?", (str(cid), str(interaction.guild_id)))
-        else: cursor.execute("INSERT INTO welcome VALUES (?, ?, '', '', '', '')", (str(interaction.guild_id), str(cid)))
+        _now_ms = int(time.time() * 1000)
+        try:
+            if row: cursor.execute("UPDATE welcome SET channel_id = ?, updated_at = ? WHERE guild_id = ?", (str(cid), _now_ms, str(interaction.guild_id)))
+            else: cursor.execute("INSERT INTO welcome (guild_id, channel_id, w_title, w_desc, g_title, g_desc, updated_at) VALUES (?, ?, '', '', '', '', ?)", (str(interaction.guild_id), str(cid), _now_ms))
+        except sqlite3.OperationalError:
+            # 極舊本地 DB 尚無 updated_at 欄（init_db 補欄前）時的後備，仍用具名欄位
+            if row: cursor.execute("UPDATE welcome SET channel_id = ? WHERE guild_id = ?", (str(cid), str(interaction.guild_id)))
+            else: cursor.execute("INSERT INTO welcome (guild_id, channel_id, w_title, w_desc, g_title, g_desc) VALUES (?, ?, '', '', '', '')", (str(interaction.guild_id), str(cid)))
         conn.commit(); conn.close()
         schedule_welcome_push(interaction.guild_id)
         new_view = WelcomeConfigView(interaction.guild_id)
@@ -9687,6 +10626,11 @@ class WelcomeConfigView(ui.View):
         cursor.execute("DELETE FROM welcome_roles WHERE guild_id = ?", (str(interaction.guild_id),))
         for role in select.values:
             cursor.execute("INSERT OR IGNORE INTO welcome_roles (guild_id, role_id) VALUES (?, ?)", (str(interaction.guild_id), str(role.id)))
+        try:
+            # roles 變更也 bump welcome.updated_at，push 帶新時間戳、pull 不回滾
+            cursor.execute("UPDATE welcome SET updated_at = ? WHERE guild_id = ?", (int(time.time() * 1000), str(interaction.guild_id)))
+        except sqlite3.OperationalError:
+            pass
         conn.commit(); conn.close()
         schedule_welcome_push(interaction.guild_id)
         new_view = WelcomeConfigView(interaction.guild_id)
@@ -10019,10 +10963,28 @@ class AutoMuteModal(ui.Modal, title="Add Banned Word"):
 
         conn = sqlite3.connect(DB_PATH)
         cursor = conn.cursor()
-        cursor.execute(
-            "INSERT OR REPLACE INTO mutes VALUES (?, ?, ?)",
-            (str(interaction.guild_id), self.word.value, self.time.value),
-        )
+        # 本地 mutes 有第 4 欄 delete_message，無欄名 INSERT 只給 3 值會欄數不符拋錯。
+        # 具名欄位 + ON CONFLICT 只更新 duration：新規則的 delete_message 用全服
+        # automute_delete 開關當預設（無列 = 開），既有規則保留原本 per-rule 值不被蓋。
+        try:
+            cursor.execute(
+                "INSERT INTO mutes (guild_id, banned_word, duration_str, delete_message) "
+                "VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(guild_id, banned_word) DO UPDATE SET duration_str = excluded.duration_str",
+                (
+                    str(interaction.guild_id),
+                    self.word.value,
+                    self.time.value,
+                    1 if is_automute_delete_enabled(interaction.guild_id) else 0,
+                ),
+            )
+        except sqlite3.OperationalError:
+            # 極舊本地 DB 尚無 delete_message 欄時的後備
+            cursor.execute(
+                "INSERT INTO mutes (guild_id, banned_word, duration_str) VALUES (?, ?, ?) "
+                "ON CONFLICT(guild_id, banned_word) DO UPDATE SET duration_str = excluded.duration_str",
+                (str(interaction.guild_id), self.word.value, self.time.value),
+            )
         conn.commit()
         conn.close()
 
@@ -10490,11 +11452,15 @@ class TimeMessageConfigView(ui.View):
             all_rows = cursor.fetchall()
             conn.close()
             lines = []
-            for t_time, msg, cid in all_rows:
+            for t_time, msg, cid, tz in all_rows:
                 channel = bot.get_channel(int(cid))
                 if channel and channel.guild.id == self.guild_id:
                     short_msg = msg[:30] + "..." if len(msg) > 30 else msg
-                    lines.append(f"{t_time} UTC → #{channel.name} | {short_msg}")
+                    _tz = int(tz or 0)
+                    _local = _utc_hhmm_to_local(t_time or "", _tz) or t_time
+                    lines.append(
+                        f"{_local} UTC{_tz:+d} ({t_time} UTC) → #{channel.name} | {short_msg}"
+                    )
             sched_text = "\n".join(lines) if lines else "Not set"
             embed.description = (
                 f"Status: **on**\n\n"
@@ -11239,6 +12205,7 @@ class StreaksNumberModal(ui.Modal, title="Set Daily Streaks Message Count"):
             (str(self.view.guild_id), val)
         )
         conn.commit(); conn.close()
+        schedule_settings_sync(self.view.guild_id)
         embed = self.view.build_embed(interaction.guild)
         await interaction.response.edit_message(embed=embed, view=self.view)
 
@@ -11261,6 +12228,7 @@ class StreaksNicknameModal(ui.Modal, title="Set Nickname Emoji Condition"):
             (str(self.view.guild_id), int(self.threshold.value), self.emoji.value)
         )
         conn.commit(); conn.close()
+        schedule_settings_sync(self.view.guild_id)
         embed = self.view.build_embed(interaction.guild)
         await interaction.response.edit_message(embed=embed, view=self.view)
 
@@ -11286,6 +12254,7 @@ class StreaksChannelSelectView(ui.View):
             (str(self.guild_id), str(cid))
         )
         conn.commit(); conn.close()
+        schedule_settings_sync(self.guild_id)
         embed = self.parent_view.build_embed(interaction.guild)
         await interaction.response.edit_message(embed=embed, view=self.parent_view)
 
@@ -11310,6 +12279,7 @@ class StreaksRoleModal(ui.Modal, title="Set streak requirement for role"):
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
         cursor.execute("INSERT OR REPLACE INTO streaks_roles (guild_id, streak_count, role_id) VALUES (?, ?, ?)", (str(interaction.guild_id), count, str(self.role.id)))
         conn.commit(); conn.close()
+        schedule_settings_sync(interaction.guild_id)
         await interaction.response.send_message(f"✅ **{self.role.name}** will be given at a **{count}**-day streak, and removed automatically if the streak breaks.", ephemeral=True)
 
 
@@ -11417,7 +12387,7 @@ class CountingMuteDurationModal(ui.Modal, title="Set Mute Duration for Wrong Num
             (str(interaction.guild_id), self.duration.value)
         )
         conn.commit(); conn.close()
-        push_counting_settings_to_turso(str(interaction.guild_id))
+        push_counting_settings_to_turso(str(interaction.guild_id), include_settings=True)
         new_view = CountingConfigView(interaction.guild_id)
         await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
 
@@ -11485,7 +12455,7 @@ class CountingConfigView(ui.View):
             (str(interaction.guild_id), str(cid))
         )
         conn.commit(); conn.close()
-        push_counting_settings_to_turso(str(interaction.guild_id))
+        push_counting_settings_to_turso(str(interaction.guild_id), include_settings=True)
         new_view = CountingConfigView(interaction.guild_id)
         await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
 
@@ -11498,6 +12468,7 @@ class CountingConfigView(ui.View):
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
         cursor.execute("UPDATE counting_settings SET current_count = 0, last_user_id = NULL WHERE guild_id = ?", (str(interaction.guild_id),))
         conn.commit(); conn.close()
+        push_counting_settings_to_turso(str(interaction.guild_id), include_settings=True)
         new_view = CountingConfigView(interaction.guild_id)
         await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
 
@@ -11536,7 +12507,7 @@ class ProfileEditModal(ui.Modal, title="67+profile"):
     def __init__(self, guild_id: int):
         super().__init__()
         self.guild_id = guild_id
-        prev_nick, prev_bio = get_guild_bot_profile(guild_id)
+        prev_nick, prev_bio, *_ = get_guild_bot_profile(guild_id)
         self.name_field.component.default = prev_nick or ""
         self.bio_field.component.default = prev_bio or ""
 
@@ -11595,10 +12566,21 @@ class ProfileEditModal(ui.Modal, title="67+profile"):
                     )
                     continue
                 try:
-                    await _patch_guild_profile(
+                    resp = await _patch_guild_profile(
                         interaction.guild,
                         **{field_name: (data, _image_ext(att.filename or "x.png"))},
                     )
+                    if isinstance(resp, dict) and resp.get(field_name):
+                        set_guild_bot_profile_image(
+                            interaction.guild_id,
+                            f"{field_name}_url",
+                            _guild_member_image_url(
+                                interaction.guild_id,
+                                interaction.guild.me.id,
+                                f"{field_name}_url",
+                                resp[field_name],
+                            ),
+                        )
                 except Exception as e:
                     await interaction.followup.send(
                         f"❌ {field_name}: {e}", ephemeral=True
@@ -11671,18 +12653,19 @@ class ProfileSettingsView(ui.View):
             return await interaction.response.send_message(
                 "Seems u haven't buy 67+profile", ephemeral=True
             )
-        *_, cur = get_guild_bot_profile(interaction.guild_id)
+        *_, cur, _persona = get_guild_bot_profile(interaction.guild_id)
         set_guild_bot_profile_enabled(interaction.guild_id, not cur, updated_by=str(interaction.user.id))
         if is_guild_bot_profile_active(interaction.guild_id):
             try:
-                await apply_guild_display_name_style(interaction.guild)
-                nick, bio, *_ = get_guild_bot_profile(interaction.guild_id)
-                me = interaction.guild.me
-                if me is not None:
-                    await me.edit(nick=nick or None)
-                await _patch_guild_profile(interaction.guild, nick=nick or None, bio=bio or None)
+                await apply_guild_bot_profile_to_discord(interaction.guild)
             except Exception as e:
                 logger.warning(f"profile apply on enable: {e}")
+        elif cur:
+            # 剛關閉：還原 Discord 外觀（stored 設定保留，重開再套用）
+            try:
+                await revert_guild_bot_profile_from_discord(interaction.guild)
+            except Exception as e:
+                logger.warning(f"profile revert on disable: {e}")
         await interaction.response.edit_message(
             embed=ProfileSettingsView(interaction.guild_id).build_embed(interaction.guild),
             view=ProfileSettingsView(interaction.guild_id),
@@ -11826,6 +12809,12 @@ class SettingsSelect(ui.Select):
 
             if key == "autoreply":
                 cur = is_autoreply_enabled(gid)
+                # 關閉是付費功能（與舊面板/官網同一規則）；開啟免費
+                if cur and not can_disable_autoreply67_free(gid):
+                    return await interaction.response.send_message(
+                        "Seems u haven't buy 67+Silent — turn it off from the dashboard with Server Coins.",
+                        ephemeral=True,
+                    )
                 set_feature_enabled(gid, "autoreply67", not cur)
                 state = "ON" if not cur else "OFF"
                 await interaction.response.edit_message(
@@ -12027,8 +13016,8 @@ class SettingsView(ui.View):
         currently_on = is_autoreply_enabled(interaction.guild_id)
 
         if currently_on:
-            # 🎯 要關閉之前，先檢查這個伺服器有沒有在付費白名單裡
-            if not is_paid_guild(interaction.guild_id, "67silent"):
+            # 🎯 要關閉之前，先檢查付費資格（與新面板/官網同一規則）
+            if not can_disable_autoreply67_free(interaction.guild_id):
                 return await interaction.response.send_message("Seems u haven't buy 67+Silent", ephemeral=True)
             set_feature_enabled(interaction.guild_id, "autoreply67", False)
         else:
@@ -12077,6 +13066,7 @@ def set_ai_only_selected(guild_id, enabled: bool):
     )
     conn.commit()
     conn.close()
+    schedule_settings_sync(guild_id)
 
 
 def set_ai_channel(guild_id, channel_id: str | None):
@@ -12089,6 +13079,7 @@ def set_ai_channel(guild_id, channel_id: str | None):
     )
     conn.commit()
     conn.close()
+    schedule_settings_sync(guild_id)
 
 # =================================================================
 # 🚀 6. SLASH COMMANDS
@@ -17239,8 +18230,8 @@ async def set_level_cmd(
     current_67 = row[0] if row else 0
 
     cursor.execute(
-        "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)",
-        (gid, str(user.id), 0, level, current_67),
+        "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (gid, str(user.id), 0, level, current_67, int(time.time() * 1000)),
     )
     
     conn.commit()
@@ -18530,6 +19521,27 @@ async def auto_ban_announce(
     view = build_auto_ban_notice_view()
     await channel.send(view=view, allowed_mentions=SAFE_MENTIONS)
 
+async def _announce_auto_ban_jobs(jobs) -> None:
+    """pull_auto_ban_from_turso 回傳的 [(guild_id, ban_channel_id)] → 貼公告卡。"""
+    for gid, ch_id in jobs or []:
+        try:
+            guild = bot.get_guild(int(gid))
+            if guild is None:
+                continue
+            ch = guild.get_channel(int(ch_id))
+            if ch is None:
+                try:
+                    ch = await guild.fetch_channel(int(ch_id))
+                except Exception:
+                    continue
+            if not isinstance(ch, (discord.TextChannel, discord.Thread)):
+                continue
+            await auto_ban_announce(ch, set_by=None)
+            logger.info(f"[Auto-ban] announced guild={gid} channel={ch_id}")
+        except Exception as e:
+            logger.warning(f"[Auto-ban] announce failed {gid}/{ch_id}: {e}")
+
+
 async def auto_ban_apply_and_announce(
     guild: discord.Guild,
     ban_channel: discord.TextChannel,
@@ -19062,6 +20074,7 @@ async def on_message(message: discord.Message):
                     )
                     conn.commit()
                     conn.close()
+                    schedule_settings_sync(gid)
 
                     channel = bot.get_channel(int(srow[1]))
                     if channel is None:
@@ -20130,8 +21143,8 @@ async def on_message(message: discord.Message):
         for _attempt in range(5):
             try:
                 cursor.execute(
-                    "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)",
-                    (gid, uid, new_xp, new_lvl, count_67),
+                    "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (gid, uid, new_xp, new_lvl, count_67, int(time.time() * 1000)),
                 )
                 conn.commit()
                 break

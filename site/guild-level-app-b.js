@@ -7,6 +7,7 @@ document.getElementById("btnExportJson").onclick = async function () {
         {
           version: 1,
           type: "67-level-board",
+          xp_semantics: "within_level", // xp = progress in current level; total_xp = cumulative
           guild_id: guildId,
           entries: entries,
           exported_at: new Date().toISOString(),
@@ -24,7 +25,7 @@ document.getElementById("btnExportJson").onclick = async function () {
 document.getElementById("btnExportCsv").onclick = async function () {
   try {
     const entries = await loadBoard();
-    let csv = "user_id,level,xp,count_67\n";
+    let csv = "user_id,level,xp,count_67,total_xp\n";
     entries.forEach(function (r) {
       csv +=
         r.user_id +
@@ -34,6 +35,8 @@ document.getElementById("btnExportCsv").onclick = async function () {
         r.xp +
         "," +
         (r.count_67 || 0) +
+        "," +
+        (r.total_xp != null ? r.total_xp : "") +
         "\n";
     });
     downloadBlob("67-levels-" + guildId + ".csv", csv, "text/csv");
@@ -45,7 +48,7 @@ document.getElementById("btnExportCsv").onclick = async function () {
 document.getElementById("btnExportTxt").onclick = async function () {
   try {
     const entries = await loadBoard();
-    let t = "# user_id,level,xp,count_67\n";
+    let t = "# user_id,level,xp,count_67,total_xp\n";
     entries.forEach(function (r) {
       t +=
         r.user_id +
@@ -55,6 +58,8 @@ document.getElementById("btnExportTxt").onclick = async function () {
         r.xp +
         "," +
         (r.count_67 || 0) +
+        "," +
+        (r.total_xp != null ? r.total_xp : "") +
         "\n";
     });
     downloadBlob("67-levels-" + guildId + ".txt", t, "text/plain");
@@ -106,7 +111,7 @@ document.getElementById("btnImport").onclick = async function () {
       (data.mode || mode) +
       ")." +
       unmatched +
-      " Bot needs Turso levels pull to show in /level.";
+      " Bot applies it within a few seconds.";
     toast("Imported " + (data.imported || 0) + " players");
   } catch (e) {
     toast("Network error", true);

@@ -103,11 +103,13 @@ function parseColors(raw) {
   }
 }
 
-function normalizeStyle(fontId, effectId, colors) {
+export function normalizeStyle(fontId, effectId, colors) {
   let fid = parseInt(fontId, 10);
-  if (!Number.isFinite(fid)) fid = 11;
+  // 白名單：與 bot DISPLAY_NAME_FONTS / DISPLAY_NAME_EFFECTS 一致，
+  // 直打 API 寫任意 id 會讓 Discord PATCH 失敗，先夾回預設。
+  if (!PROFILE_FONTS.some((f) => f.id === fid)) fid = 11;
   let eid = parseInt(effectId, 10);
-  if (!Number.isFinite(eid)) eid = 1;
+  if (!PROFILE_EFFECTS.some((e) => e.id === eid)) eid = 1;
   let cols = Array.isArray(colors) ? colors.map((n) => Number(n) & 0xffffff) : [];
   if (eid === 2) {
     while (cols.length < 2) cols.push(0xffffff);
@@ -121,67 +123,134 @@ function normalizeStyle(fontId, effectId, colors) {
 }
 
 /**
- * Paid gate for 67profile.
- * Order: Turso paid_features → KV → soft allow if unknown
+ * Paid gate for 67profile — 與 bot is_paid_guild 完全一致：
+ * 只認 paid_features.feature = '67profile' 精確字串；
+ * expires_at = 0/NULL 為永久，> 0 且已過期不算付費。
+ * 查不到 / Turso 未設定 / 查詢失敗一律不放行（fail closed），
+ * 不接受舊別名字串、不看 KV、未知不放行。
  */
-async function isProfilePaid(env, guildId) {
-  if (!guildId) return false;
-  let sawDefiniteNo = false;
+export function profilePaidExpiresOk(expiresAt, nowSec = Math.floor(Date.now() / 1000)) {
+  const exp = Number(expiresAt || 0);
+  if (!Number.isFinite(exp) || exp === 0) return true;
+  return exp > nowSec;
+}
 
-  if (tursoConfigured(env)) {
-    try {
-      await ensureGuildBotProfileSchema(env);
-      for (const feat of ["67profile", "profile", "customise_profile", "customize_profile"]) {
-        const r = await tursoExecute(
-          env,
-          "SELECT 1 FROM paid_features WHERE guild_id = ? AND feature = ? LIMIT 1",
-          [String(guildId), feat]
-        );
-        if (r.rows && r.rows.length) return true;
-      }
-      sawDefiniteNo = true;
-    } catch (_) {}
+export async function isProfilePaid(env, guildId) {
+  if (!guildId || !tursoConfigured(env)) return false;
+  try {
+    await ensureGuildBotProfileSchema(env);
+    const r = await tursoExecute(
+      env,
+      "SELECT COALESCE(expires_at, 0) AS expires_at FROM paid_features " +
+        "WHERE guild_id = ? AND feature = '67profile' LIMIT 1",
+      [String(guildId)]
+    );
+    if (!r.rows || !r.rows.length) return false;
+    const o = rowToObj(r.columns, r.rows[0]);
+    return profilePaidExpiresOk(o.expires_at);
+  } catch (_) {
+    return false;
   }
+}
 
-  if (env.STATUS_KV) {
+const PROFILE_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
+const PROFILE_IMAGE_MIMES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/** avatar/banner 值驗證：空字串（清除）、Discord CDN URL、或 data: 圖片（≤2MB、magic bytes 對得上）。 */
+export function validateProfileImageValue(value) {
+  const v = String(value || "").trim();
+  if (!v) return null;
+  if (v.startsWith("data:")) {
+    const m = v.match(/^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=\s]+)$/);
+    if (!m) return "image_data_url_invalid";
+    const b64 = m[2].replace(/\s/g, "");
+    if (Math.floor((b64.length * 3) / 4) > PROFILE_IMAGE_MAX_BYTES) {
+      return "image_too_large";
+    }
+    let head = "";
     try {
-      const raw = await env.STATUS_KV.get("paid_features:" + guildId);
-      if (raw) {
-        const o = JSON.parse(raw);
-        if (o && typeof o === "object") {
-          if (
-            o["67profile"] === true ||
-            o.profile === true ||
-            o.customise_profile === true ||
-            o.customize_profile === true
-          ) {
-            return true;
-          }
-          if (
-            o["67profile"] === false ||
-            o.profile === false ||
-            o.customise_profile === false ||
-            o.customize_profile === false
-          ) {
-            return false;
-          }
-          if (Array.isArray(o.features)) {
-            const hit = o.features.some((f) =>
-              ["67profile", "profile", "customise_profile", "customize_profile"].includes(
-                String(f)
-              )
-            );
-            if (hit) return true;
-          }
-        }
-      }
-      if (!raw && !sawDefiniteNo) return true;
-      if (!raw && sawDefiniteNo) return false;
-    } catch (_) {}
+      head = atob(b64.slice(0, 24));
+    } catch (_) {
+      return "image_data_url_invalid";
+    }
+    const bytes = [...head].map((c) => c.charCodeAt(0));
+    const magicOk =
+      (m[1] === "image/png" && bytes[0] === 0x89 && bytes[1] === 0x50) ||
+      (m[1] === "image/jpeg" && bytes[0] === 0xff && bytes[1] === 0xd8) ||
+      (m[1] === "image/gif" && head.startsWith("GIF8")) ||
+      (m[1] === "image/webp" && head.startsWith("RIFF") && head.slice(8, 12) === "WEBP");
+    return magicOk ? null : "image_header_mismatch";
   }
+  return isDiscordCdnUrl(v) ? null : "image_must_be_discord_cdn";
+}
 
-  if (sawDefiniteNo) return false;
-  return true;
+function imageBaseUrl(url) {
+  return String(url || "").split("?")[0].trim();
+}
+
+function bytesToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+
+/** Discord CDN URL / data: URL → Discord PATCH 用的 data URI；失敗回 null。 */
+async function profileImageDataUri(value) {
+  const v = String(value || "").trim();
+  if (!v) return null;
+  if (v.startsWith("data:")) return v;
+  if (!isDiscordCdnUrl(v)) return null;
+  try {
+    const res = await fetch(v);
+    if (!res.ok) return null;
+    const buf = await res.arrayBuffer();
+    if (!buf.byteLength || buf.byteLength > PROFILE_IMAGE_MAX_BYTES) return null;
+    let mime = (res.headers.get("content-type") || "").split(";")[0].trim();
+    if (!PROFILE_IMAGE_MIMES.includes(mime)) {
+      const ext = (new URL(v).pathname.split(".").pop() || "").toLowerCase();
+      mime = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[ext] || "";
+    }
+    if (!mime) return null;
+    return `data:${mime};base64,${bytesToBase64(buf)}`;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** bot 全域 + guild 內 avatar/banner 現值（判斷是否真的有改、Restore 是否等於全域）。 */
+async function loadBotGuildImages(env, guildId) {
+  const botToken = env.DISCORD_BOT_TOKEN || env.BOT_TOKEN || "";
+  if (!botToken) return null;
+  const headers = { Authorization: `Bot ${botToken}` };
+  try {
+    const meRes = await fetch("https://discord.com/api/v10/users/@me", { headers });
+    if (!meRes.ok) return null;
+    const botUser = await meRes.json();
+    const out = {
+      botId: botUser.id,
+      globalAvatar: avatarUrl(botUser.id, botUser.avatar, null) || "",
+      globalBanner: bannerUrl(botUser.id, botUser.banner) || "",
+      guildAvatar: "",
+      guildBanner: "",
+    };
+    const memRes = await fetch(
+      `https://discord.com/api/v10/guilds/${guildId}/members/${botUser.id}`,
+      { headers }
+    );
+    if (memRes.ok) {
+      const mem = await memRes.json();
+      if (mem.avatar) out.guildAvatar = avatarUrl(botUser.id, mem.avatar, guildId) || "";
+      if (mem.banner) {
+        out.guildBanner = `https://cdn.discordapp.com/guilds/${guildId}/users/${botUser.id}/banners/${mem.banner}.${mem.banner.startsWith("a_") ? "gif" : "png"}?size=600`;
+      }
+    }
+    return out;
+  } catch (_) {
+    return null;
+  }
 }
 
 async function loadTursoProfile(env, guildId) {
@@ -193,7 +262,9 @@ async function loadTursoProfile(env, guildId) {
             COALESCE(level_bg_url, '') AS level_bg_url,
             COALESCE(level_watermark, 1) AS level_watermark,
             COALESCE(level_accent, '') AS level_accent,
-            COALESCE(level_board_bg_url, '') AS level_board_bg_url
+            COALESCE(level_board_bg_url, '') AS level_board_bg_url,
+            COALESCE(avatar_url, '') AS avatar_url,
+            COALESCE(banner_url, '') AS banner_url
      FROM guild_bot_profile WHERE guild_id = ?`,
     [String(guildId)]
   );
@@ -205,12 +276,14 @@ async function loadTursoProfile(env, guildId) {
     bio: o.bio != null ? String(o.bio) : "",
     ...style,
     colors_json: JSON.stringify(style.colors),
-    enabled: o.enabled === false || o.enabled === 0 || o.enabled === "0" ? 0 : 1,
+    enabled: o.enabled === 1 || o.enabled === "1" || o.enabled === true ? 1 : 0,
     ai_persona: o.ai_persona != null ? String(o.ai_persona) : "",
     level_bg_url: o.level_bg_url != null ? String(o.level_bg_url) : "",
     level_watermark: o.level_watermark === 0 || o.level_watermark === "0" || o.level_watermark === false ? 0 : 1,
     level_accent: o.level_accent != null ? String(o.level_accent) : "",
     level_board_bg_url: o.level_board_bg_url != null ? String(o.level_board_bg_url) : "",
+    avatar_url: o.avatar_url != null ? String(o.avatar_url) : "",
+    banner_url: o.banner_url != null ? String(o.banner_url) : "",
     updated_at: o.updated_at != null ? String(o.updated_at) : null,
     updated_by: o.updated_by != null ? String(o.updated_by) : null,
   };
@@ -225,8 +298,9 @@ async function saveTursoProfile(env, guildId, data, sessionId) {
     `INSERT INTO guild_bot_profile (
        guild_id, nick, bio, font_id, effect_id, colors_json,
        enabled, updated_at, updated_by,
-       ai_persona, level_bg_url, level_watermark, level_accent, level_board_bg_url
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ai_persona, level_bg_url, level_watermark, level_accent, level_board_bg_url,
+       avatar_url, banner_url
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(guild_id) DO UPDATE SET
        nick = excluded.nick,
        bio = excluded.bio,
@@ -240,7 +314,9 @@ async function saveTursoProfile(env, guildId, data, sessionId) {
        level_bg_url = excluded.level_bg_url,
        level_watermark = excluded.level_watermark,
        level_accent = excluded.level_accent,
-       level_board_bg_url = excluded.level_board_bg_url`,
+       level_board_bg_url = excluded.level_board_bg_url,
+       avatar_url = excluded.avatar_url,
+       banner_url = excluded.banner_url`,
     [
       String(guildId),
       data.nick || "",
@@ -256,6 +332,8 @@ async function saveTursoProfile(env, guildId, data, sessionId) {
       data.level_watermark === 0 || data.level_watermark === false ? 0 : 1,
       data.level_accent != null ? String(data.level_accent).slice(0, 7) : "",
       data.level_board_bg_url != null ? String(data.level_board_bg_url).slice(0, 500) : "",
+      data.avatar_url != null ? String(data.avatar_url) : "",
+      data.banner_url != null ? String(data.banner_url) : "",
     ]
   );
   try {
@@ -414,6 +492,10 @@ export async function onRequestGet(context) {
             level_watermark = stored.level_watermark === 0 ? 0 : 1;
             level_accent = stored.level_accent || "";
             level_board_bg_url = stored.level_board_bg_url || "";
+            // stored avatar/banner 優先：未開啟時存的待套用編輯、或已套用的 CDN URL，
+            // 重整後都要看得到（以前只顯示 Discord 現值，編輯會「還原」）。
+            if (stored.avatar_url) avatar_url = stored.avatar_url;
+            if (stored.banner_url) banner_url = stored.banner_url;
           }
         } catch (_) {
           source = "turso_error";
@@ -423,22 +505,9 @@ export async function onRequestGet(context) {
       bio = globalBio;
     }
 
-    let paid = false;
-    try {
-      paid = guildId ? await isProfilePaid(env, guildId) : false;
-    } catch (_) {
-      paid = true;
-    }
-
-    // Soft-on:已付費 + 已有自訂 nick/bio → 官網當開著
-    if (paid && !enabled && guildId) {
-      const nickCustom = hasGuildNick && name && name !== globalName;
-      const bioCustom = !!(bio && bio.trim() && bio !== globalBio);
-      if (nickCustom || bioCustom) {
-        enabled = 1;
-        source = (source || "discord") + "_soft_on";
-      }
-    }
+    // 付費判定 fail closed；enabled 只看 stored 值（不再 soft-on，
+    // 否則關閉後一存檔就被寫回開啟，toggle 語意壞掉）。
+    const paid = guildId ? await isProfilePaid(env, guildId) : false;
 
     return new Response(
       JSON.stringify({
@@ -571,26 +640,26 @@ export async function onRequestPost(context) {
       body.colors != null ? body.colors : prev?.colors
     );
 
-    const avatar_url = body.avatar_url != null ? String(body.avatar_url).trim() : null;
-    const banner_url = body.banner_url != null ? String(body.banner_url).trim() : null;
-
-    if (avatar_url && !avatar_url.startsWith("data:") && !isDiscordCdnUrl(avatar_url)) {
-      return new Response(
-        JSON.stringify({
-          error: "avatar_must_be_discord_cdn",
-          message: "Avatar URL must be a Discord CDN link.",
-        }),
-        { status: 400, headers: { "content-type": "application/json" } }
-      );
-    }
-    if (banner_url && !banner_url.startsWith("data:") && !isDiscordCdnUrl(banner_url)) {
-      return new Response(
-        JSON.stringify({
-          error: "banner_must_be_discord_cdn",
-          message: "Banner URL must be a Discord CDN link.",
-        }),
-        { status: 400, headers: { "content-type": "application/json" } }
-      );
+    // avatar/banner：缺席保留舊值；空字串 = 清除 guild 圖（回到全域）；
+    // 等於全域圖的 URL 視為繼承（Restore 按鈕送的就是全域 URL）。
+    const avatarIn =
+      body.avatar_url != null ? String(body.avatar_url).trim() : prev?.avatar_url ?? "";
+    const bannerIn =
+      body.banner_url != null ? String(body.banner_url).trim() : prev?.banner_url ?? "";
+    for (const [field, value] of [["avatar", avatarIn], ["banner", bannerIn]]) {
+      const err = validateProfileImageValue(value);
+      if (err) {
+        return new Response(
+          JSON.stringify({
+            error: `${field}_${err}`,
+            message:
+              err === "image_too_large"
+                ? `${field} image is too large (max 2MB).`
+                : `${field} must be a Discord CDN link or an uploaded png/jpg/gif/webp image.`,
+          }),
+          { status: 400, headers: { "content-type": "application/json" } }
+        );
+      }
     }
 
     const ai_persona =
@@ -642,63 +711,155 @@ export async function onRequestPost(context) {
       );
     }
 
-    const saved = await saveTursoProfile(
-      env,
-      guildId,
-      {
-        nick: name,
-        bio,
-        enabled,
-        font_id: styleIn.font_id,
-        effect_id: styleIn.effect_id,
-        colors: styleIn.colors,
-        ai_persona,
-        level_bg_url,
-        level_board_bg_url,
-        level_watermark,
-        level_accent,
-      },
-      session.id
-    );
-
+    // 先存 Turso（待套用編輯也要持久化），再依 enabled 決定 PATCH / 還原。
+    // 付費已在上方用與 bot 相同的規則驗過；未開啟時絕不 PATCH Discord。
     const botToken = env.DISCORD_BOT_TOKEN || env.BOT_TOKEN || "";
-    let nickApplied = false;
-    let styleApplied = false;
-    if (enabled && botToken) {
-      const patchBody = {
-        nick: name || null,
-        display_name_font_id: styleIn.font_id,
-        display_name_effect_id: styleIn.effect_id,
-        display_name_colors: styleIn.colors,
-      };
-      try {
-        const patch = await fetch(
-          `https://discord.com/api/v10/guilds/${guildId}/members/@me`,
-          {
-            method: "PATCH",
-            headers: {
-              Authorization: `Bot ${botToken}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(patchBody),
-          }
-        );
-        if (patch.ok) {
-          nickApplied = true;
-          styleApplied = true;
+    const current = botToken ? await loadBotGuildImages(env, guildId) : null;
+    const storedAvatar =
+      avatarIn && imageBaseUrl(avatarIn) === imageBaseUrl(current?.globalAvatar)
+        ? ""
+        : avatarIn;
+    const storedBanner =
+      bannerIn && imageBaseUrl(bannerIn) === imageBaseUrl(current?.globalBanner)
+        ? ""
+        : bannerIn;
+
+    const profileData = {
+      nick: name,
+      bio,
+      enabled,
+      font_id: styleIn.font_id,
+      effect_id: styleIn.effect_id,
+      colors: styleIn.colors,
+      ai_persona,
+      level_bg_url,
+      level_board_bg_url,
+      level_watermark,
+      level_accent,
+      avatar_url: storedAvatar,
+      banner_url: storedBanner,
+    };
+    let saved = await saveTursoProfile(env, guildId, profileData, session.id);
+
+    const applied = {
+      nick: false, bio: false, style: false,
+      avatar: false, banner: false, reverted: false,
+    };
+    let warning = "";
+    const patchDiscord = async (patchBody) => {
+      const patch = await fetch(
+        `https://discord.com/api/v10/guilds/${guildId}/members/@me`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bot ${botToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(patchBody),
         }
-      } catch (_) {}
+      );
+      return patch.ok;
+    };
+
+    if (!botToken) {
+      warning = "Saved, but no bot token is configured to apply it on Discord.";
+    } else if (enabled) {
+      try {
+        const ok = await patchDiscord({
+          nick: name || null,
+          bio: bio || null,
+          display_name_font_id: styleIn.font_id,
+          display_name_effect_id: styleIn.effect_id,
+          display_name_colors: styleIn.colors,
+        });
+        applied.nick = applied.bio = applied.style = ok;
+        if (!ok) warning = "Saved, but Discord rejected the nickname/bio/style update.";
+      } catch (_) {
+        warning = "Saved, but applying nickname/bio/style on Discord failed.";
+      }
+
+      // avatar/banner 與 Discord 現值不同才上傳（避免每次存檔重傳同一張）
+      const imagePatch = {};
+      const imageFields = [
+        ["avatar", storedAvatar, current?.guildAvatar || ""],
+        ["banner", storedBanner, current?.guildBanner || ""],
+      ];
+      for (const [field, stored, guildCurrent] of imageFields) {
+        if (!stored) {
+          if (guildCurrent) imagePatch[field] = null; // 明確清除 / Restore
+          else applied[field] = true; // 本來就繼承全域，無事可做
+        } else if (imageBaseUrl(stored) === imageBaseUrl(guildCurrent)) {
+          applied[field] = true;
+        } else {
+          const dataUri = await profileImageDataUri(stored);
+          if (dataUri) imagePatch[field] = dataUri;
+          else warning = warning || `Saved, but the ${field} image could not be fetched for Discord.`;
+        }
+      }
+      if (Object.keys(imagePatch).length) {
+        try {
+          const ok = await patchDiscord(imagePatch);
+          for (const field of Object.keys(imagePatch)) applied[field] = ok;
+          if (!ok) {
+            warning = warning || "Saved, but Discord rejected the avatar/banner update.";
+          } else {
+            // 套用成功：stored 換成 Discord 新 CDN URL（不再留 data: blob），
+            // bot pull 到的也是 CDN URL，不會重複上傳。
+            const after = await loadBotGuildImages(env, guildId);
+            if (after) {
+              let changed = false;
+              if ("avatar" in imagePatch && profileData.avatar_url !== after.guildAvatar) {
+                profileData.avatar_url = after.guildAvatar;
+                changed = true;
+              }
+              if ("banner" in imagePatch && profileData.banner_url !== after.guildBanner) {
+                profileData.banner_url = after.guildBanner;
+                changed = true;
+              }
+              if (changed) {
+                saved = await saveTursoProfile(env, guildId, profileData, session.id);
+              }
+            }
+          }
+        } catch (_) {
+          warning = warning || "Saved, but applying avatar/banner on Discord failed.";
+        }
+      }
+    } else if (prev?.enabled) {
+      // 剛關閉 enabled（transition 才還原，避免之後手動設的 nick 被無關存檔清掉；
+      // legacy 無 prev 列的情況由 bot pull 套用 disabled 列時還原）：還原 Discord 外觀（nick/bio/avatar/banner 清掉回到全域、
+      // style 回預設）。stored 設定保留，重新開啟會再套用。
+      // 限制：自訂前的原始值未被記錄，只能還原成全域/預設。
+      try {
+        applied.reverted = await patchDiscord({
+          nick: null,
+          bio: null,
+          avatar: null,
+          banner: null,
+          display_name_font_id: 11,
+          display_name_effect_id: 1,
+          display_name_colors: [0xffffff],
+        });
+        if (!applied.reverted) {
+          warning = "Saved as disabled, but Discord rejected reverting the profile.";
+        }
+      } catch (_) {
+        warning = "Saved as disabled, but reverting the Discord profile failed.";
+      }
     }
 
     return new Response(
       JSON.stringify({
         ok: true,
         source: "turso",
-        applied: { nick: nickApplied, style: styleApplied },
+        applied,
+        ...(warning ? { warning } : {}),
         guild_id: guildId,
         enabled: saved.enabled ? 1 : 0,
         name: saved.nick || name,
         bio: saved.bio || bio,
+        avatar_url: profileData.avatar_url || "",
+        banner_url: profileData.banner_url || "",
         font_id: styleIn.font_id,
         effect_id: styleIn.effect_id,
         colors: styleIn.colors,

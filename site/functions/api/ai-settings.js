@@ -1,11 +1,24 @@
 import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
+import {
+  tursoConfigured,
+  tursoBatch,
+  tursoExecute,
+  ensureAiSettingsSchema,
+  readFeatureToggle,
+  touchSyncMeta,
+} from "../_lib/turso.js";
 
-function kvKey(guildId) {
-  return "ai_settings:" + guildId;
-}
-
-const PENDING_KEY = "sync_pending";
+/**
+ * 67+AI dashboard ↔ bot (Turso, same tables the bot reads):
+ * - enabled        → feature_toggles feature='ai67' (no row = ON, bot is_ai_enabled)
+ * - only_selected  → ai_settings.only_selected
+ * - channel_id     → ai_settings.channel_id
+ * Save touches sync_meta scope='ai_settings'; the bot fastpulls
+ * feature_toggles + ai_settings within a few seconds. GET reads Turso, so
+ * changes made in Discord /settings show up here too.
+ * (Previously this only wrote Cloudflare KV, which the bot never read.)
+ */
 
 async function requireSession(request, env) {
   const raw = getCookie(request, "session");
@@ -39,48 +52,52 @@ function normalize(raw) {
   };
 }
 
+function rowObj(columns, row) {
+  const o = {};
+  (columns || []).forEach((c, i) => {
+    o[c] = Array.isArray(row) ? row[i] : row[c];
+  });
+  return o;
+}
+
 async function loadGuild(env, guildId) {
-  if (!env.STATUS_KV) return normalize({});
-  const raw = await env.STATUS_KV.get(kvKey(guildId));
-  if (!raw) return normalize({});
-  try {
-    return normalize(JSON.parse(raw));
-  } catch {
-    return normalize({});
-  }
+  await ensureAiSettingsSchema(env);
+  const enabled = await readFeatureToggle(env, guildId, "ai67", 1);
+  const r = await tursoExecute(
+    env,
+    "SELECT only_selected, channel_id FROM ai_settings WHERE guild_id = ?",
+    [String(guildId)]
+  );
+  const row = (r.rows || [])[0];
+  if (!row) return normalize({ enabled });
+  const o = rowObj(r.columns, row);
+  return normalize({
+    enabled,
+    only_selected: o.only_selected,
+    channel_id: o.channel_id || "",
+  });
 }
 
-async function saveGuild(env, guildId, data, sessionId) {
-  const payload = {
-    ...normalize(data),
-    updated_at: Date.now(),
-    updated_by: String(sessionId || ""),
-  };
-  await env.STATUS_KV.put(kvKey(guildId), JSON.stringify(payload));
-  return payload;
-}
-
-async function markPending(env, guildId, payload) {
-  let pending = {
-    auto_reactions: {},
-    time_messages: {},
-    counting: {},
-    streaks: {},
-    auto_mute: {},
-    ai_settings: {},
-  };
-  try {
-    const raw = await env.STATUS_KV.get(PENDING_KEY);
-    if (raw) pending = { ...pending, ...JSON.parse(raw) };
-    if (!pending.ai_settings) pending.ai_settings = {};
-  } catch (_) {}
-  pending.ai_settings[guildId] = {
-    enabled: payload.enabled,
-    only_selected: payload.only_selected,
-    channel_id: payload.channel_id || "",
-  };
-  pending.updated_at = Date.now();
-  await env.STATUS_KV.put(PENDING_KEY, JSON.stringify(pending));
+async function saveGuild(env, guildId, data) {
+  const n = normalize(data);
+  await ensureAiSettingsSchema(env);
+  await tursoBatch(env, [
+    {
+      sql:
+        "INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'ai67', ?) " +
+        "ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled",
+      args: [String(guildId), n.enabled],
+    },
+    {
+      sql:
+        "INSERT INTO ai_settings (guild_id, enabled, only_selected, channel_id) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT(guild_id) DO UPDATE SET enabled = excluded.enabled, " +
+        "only_selected = excluded.only_selected, channel_id = excluded.channel_id",
+      args: [String(guildId), n.enabled, n.only_selected, n.channel_id || null],
+    },
+  ]);
+  await touchSyncMeta(env, "ai_settings", guildId, "dashboard");
+  return n;
 }
 
 export async function onRequestGet(context) {
@@ -96,21 +113,21 @@ export async function onRequestGet(context) {
     return json({ error: "forbidden" }, 403);
   }
 
-  if (!env.STATUS_KV) {
+  if (!tursoConfigured(env)) {
     return json({
       ok: true,
       guild_id: guildId,
       ...normalize({}),
-      warning: "no_kv",
+      warning: "no_turso",
       source: "empty",
     });
   }
 
   try {
     const data = await loadGuild(env, guildId);
-    return json({ ok: true, guild_id: guildId, ...data, source: "kv" });
+    return json({ ok: true, guild_id: guildId, ...data, source: "turso" });
   } catch (e) {
-    return json({ error: "kv_read_failed", message: String(e) }, 500);
+    return json({ error: "turso_read_failed", message: String(e) }, 500);
   }
 }
 
@@ -133,28 +150,29 @@ export async function onRequestPost(context) {
     return json({ error: "forbidden" }, 403);
   }
 
-  if (!env.STATUS_KV) {
-    return json({ error: "no_kv", message: "STATUS_KV binding missing" }, 500);
+  if (!tursoConfigured(env)) {
+    return json(
+      { error: "no_turso", message: "TURSO_DATABASE_URL / TURSO_AUTH_TOKEN missing" },
+      500
+    );
   }
 
   try {
-    const next = normalize({
+    const saved = await saveGuild(env, guildId, {
       enabled: body.enabled,
       only_selected: body.only_selected,
       channel_id: body.channel_id,
     });
-    const saved = await saveGuild(env, guildId, next, session.id);
-    await markPending(env, guildId, saved);
     return json({
       ok: true,
       guild_id: guildId,
       enabled: saved.enabled,
       only_selected: saved.only_selected,
       channel_id: saved.channel_id,
-      source: "kv",
+      source: "turso",
       updated_by: String(session.id),
     });
   } catch (e) {
-    return json({ error: "kv_write_failed", message: String(e) }, 500);
+    return json({ error: "turso_write_failed", message: String(e) }, 500);
   }
 }

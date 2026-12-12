@@ -95,6 +95,23 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 .price-note .coin-bal{margin-left:auto;color:var(--muted);font-size:.8rem;white-space:nowrap}
 .price-note.short{background:rgba(255,120,140,.08);border-color:rgba(255,120,140,.35);color:#ffb0b8}
 .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap}
+/* Payment confirmation — same presentation as guild-auto-reply.html offModal */
+.confirm-price{display:flex;align-items:center;gap:8px;background:#0e1014;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.confirm-price .material-symbols-outlined{color:#e8c268;font-size:22px}
+.confirm-price b{color:#fff;font-size:1.05rem}
+.confirm-balance{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#0e1014;border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:.9rem;color:var(--muted)}
+.confirm-balance b{color:#fff;font-size:1rem}
+.confirm-balance.low b{color:#ff9aaa}
+.confirm-body{color:#b5bac1;font-size:.9rem;line-height:1.5;margin-bottom:14px}
+.tx-list{display:flex;flex-direction:column;gap:6px;margin-bottom:14px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#0e1014}
+.tx-row{display:grid;grid-template-columns:1fr 78px 92px;gap:8px;align-items:center;font-size:.8rem;color:var(--muted)}
+.tx-row span:nth-child(2){text-align:right}
+.tx-row span:nth-child(3){text-align:right}
+.tx-row .tx-paid{color:#7ddb9a}.tx-row .tx-insufficient{color:#ff9aaa}.tx-row .tx-pending{color:#e8c268}
+.tx-empty{font-size:.8rem;color:var(--muted)}
+.page-loading{position:fixed;inset:0;z-index:400;background:rgba(10,2,4,.72);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:var(--muted);font-size:.95rem;text-align:center;padding:0 24px}
+.page-loading[hidden]{display:none!important}
+.page-loading .spinner{width:34px;height:34px}
 .modal-actions .spacer{flex:1}
 .btn-primary,.btn-secondary,.btn-danger{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:9px 15px;border:1px solid transparent;border-radius:10px;font:inherit;font-weight:600;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .15s ease}
 .btn-primary{background:#248046;color:#fff}
@@ -175,6 +192,21 @@ body.modal-open{overflow:hidden}
   </div>
 </div>
 
+<div class="modal-root" id="payModal" aria-hidden="true">
+  <div class="modal-backdrop" id="payBackdrop"></div>
+  <div class="modal-sheet" role="alertdialog" aria-modal="true" aria-labelledby="payTitle">
+    <div class="modal-title" id="payTitle">Pay for extra log rules?</div>
+    <div class="confirm-price"><span class="material-symbols-outlined" aria-hidden="true">paid</span><span><b id="payPrice">–</b> server coins this month</span></div>
+    <div class="confirm-balance" id="payBalance"><span>Server wallet</span><b>–</b></div>
+    <p class="confirm-body" id="payBody"></p>
+    <div class="tx-list" id="payHistory"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn-secondary" id="payCancel">Cancel</button>
+      <button type="button" class="btn-primary" id="payConfirm">Pay &amp; save</button>
+    </div>
+  </div>
+</div>
+
 <div class="unsaved-bar" id="unsavedBar">
   <span>Careful – you have unsaved changes!</span>
   <div>
@@ -183,6 +215,7 @@ body.modal-open{overflow:hidden}
   </div>
 </div>
 <div class="toast" id="toast"></div>
+<div class="page-loading" id="pageLoading" hidden><div class="spinner" aria-hidden="true"></div><span id="pageLoadingText">Processing…</span></div>
 
 <script src="/shared-nav.js"></script>
 <script>
@@ -194,7 +227,7 @@ const KIND_LABEL={join_leave:"Join / Leave",mute:"Mute / Unmute",edit:"Edit",del
 const KIND_ICON={join_leave:"person_add",mute:"voice_over_off",edit:"edit",delete:"delete"};
 let items=[];let savedItems=[];let enabled=0;let savedEnabled=0;let channels=[];
 let freeLimit=3;let extraPrice=5;let balance=0;let unlimited=false;
-let editIndex=-1;
+let editIndex=-1;let baseVersion=0;let payments=[];let polling=false;
 function toast(msg,isErr){const t=document.getElementById("toast");t.textContent=msg;t.classList.toggle("err",!!isErr);t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2800);}
 function cloneRules(arr){return JSON.parse(JSON.stringify(arr||[]));}
 function snap(){return JSON.stringify({enabled:Number(enabled)?1:0,items});}
@@ -296,26 +329,96 @@ document.getElementById("editDelete").onclick=function(){
   closeModal("editModal");paint();
 };
 document.getElementById("btnReset").onclick=function(){items=cloneRules(savedItems);enabled=savedEnabled;paint();};
+/* ---- Paid extra rules: same confirmation flow as guild-auto-reply.html
+        "Turn off built-in 67 reply" (offModal → Processing payment → poll) ---- */
+function fmtDate(ts){ts=Number(ts)||0;if(ts>1e11)ts=Math.floor(ts/1000);if(!ts)return "—";const d=new Date(ts*1000);return d.toLocaleDateString();}
+function renderPayHistory(){const box=document.getElementById("payHistory");if(!payments.length){box.innerHTML='<div class="tx-empty">No transactions yet</div>';return;}box.innerHTML=payments.slice(0,5).map(p=>{const st=p.status==="paid"?"Paid":(p.status==="insufficient"?"Insufficient":"Pending");return '<div class="tx-row"><span>'+fmtDate(p.updated_at)+'</span><span>'+(p.amount>0?p.amount+" coins":"free")+'</span><span class="tx-'+p.status+'">'+st+'</span></div>';}).join("");}
+function newPaidCount(){
+  const savedIds=new Set(savedItems.map(r=>Number(r.id)||0));
+  let rank=0,count=0;
+  for(const r of items){if(!r.kinds||!r.kinds.length)continue;rank++;if(rank>freeLimit&&!savedIds.has(Number(r.id)||0))count++;}
+  return count;
+}
+function openPayModal(count){
+  const total=count*extraPrice;
+  document.getElementById("payPrice").textContent=String(total);
+  const bal=document.getElementById("payBalance");
+  bal.innerHTML="<span>Server wallet</span><b>"+(unlimited?"Unlimited":balance+" coins")+"</b>";
+  bal.classList.toggle("low",!unlimited&&balance<total);
+  document.getElementById("payBody").textContent=
+    "The first "+freeLimit+" log rules are free. "+count+" extra rule"+(count===1?"":"s")+
+    " cost"+(count===1?"s":"")+" "+extraPrice+" server coins each for 30 days. "+
+    "Server Coins belong to the server, not to any member; the amount is deducted from the server's coin wallet. "+
+    "After 30 days each extra rule auto-renews from the server wallet while the balance is enough; otherwise the rule is cancelled.";
+  renderPayHistory();
+  openModal("payModal");
+}
+function showPageLoading(text){document.getElementById("pageLoadingText").textContent=text||"Processing…";document.getElementById("pageLoading").hidden=false;}
+function hidePageLoading(){document.getElementById("pageLoading").hidden=true;}
+async function pollPayment(){
+  if(polling)return null;polling=true;
+  let out=null;
+  for(let k=0;k<14;k++){
+    await new Promise(r=>setTimeout(r,3000));
+    try{
+      const res=await fetch("/api/log?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});
+      const data=await res.json().catch(()=>({}));
+      if(res.ok){
+        payments=Array.isArray(data.payments)?data.payments:[];
+        if(Array.isArray(data.rules)){items=data.rules;savedItems=cloneRules(items);}
+        if(typeof data.version!=="undefined")baseVersion=Number(data.version)||0;
+        if(typeof data.balance==="number")balance=data.balance;
+        if(data.unlimited===true)unlimited=true;
+        const latest=payments[0]||null;
+        if(latest&&(latest.status==="paid"||latest.status==="insufficient")){out=latest;break;}
+      }
+    }catch(e){}
+  }
+  polling=false;paint();return out;
+}
+document.getElementById("payCancel").onclick=()=>{closeModal("payModal");};
+document.getElementById("payBackdrop").onclick=()=>{closeModal("payModal");};
+document.getElementById("payConfirm").onclick=async()=>{
+  closeModal("payModal");
+  showPageLoading("Processing payment…");
+  const data=await doSave();
+  if(!data||data.payment_status!=="pending"){hidePageLoading();return;}
+  const result=await pollPayment();
+  hidePageLoading();
+  if(result&&result.status==="paid")toast(result.amount>0?("Paid "+result.amount+" server coins — extra log rules are active for 30 days"):"Extra log rules are active");
+  else if(result&&result.status==="insufficient")toast("Not enough server coins: need "+result.amount,true);
+  else toast("Still processing — check back in a moment",true);
+};
 document.getElementById("btnSave").onclick=async function(){
+  const count=newPaidCount();
+  if(count>0){openPayModal(count);return;}
+  await doSave();
+};
+async function doSave(){
   const btn=document.getElementById("btnSave");btn.disabled=true;
   try{
     const res=await fetch("/api/log",{
       method:"POST",credentials:"include",headers:{"content-type":"application/json"},
-      body:JSON.stringify({guild_id:guildId,action:"save",enabled:Number(enabled)?1:0,
+      body:JSON.stringify({guild_id:guildId,action:"save",base_version:baseVersion,enabled:Number(enabled)?1:0,
         rules:items.map(r=>({id:r.id||0,channel_id:r.channel_id,kinds:r.kinds&&r.kinds.length?[r.kinds[0]]:[],enabled:Number(r.enabled)?1:0}))})
     });
     const data=await res.json().catch(()=>({}));
-    if(!res.ok){toast(data.message||data.error||"Save failed",true);btn.disabled=false;return;}
+    if(!res.ok){toast(data.message||data.error||"Save failed",true);btn.disabled=false;return null;}
     items=Array.isArray(data.rules)?data.rules:items;
+    if(typeof data.version!=="undefined")baseVersion=Number(data.version)||0;
     savedItems=cloneRules(items);
     enabled=Number(data.enabled)?1:0;savedEnabled=enabled;
     if(typeof data.balance==="number")balance=data.balance;
     if(data.unlimited===true)unlimited=true;
-    toast(data.payment_status==="pending"?"Saved — payment queued for extra rules.":"Saved");
+    if(Array.isArray(data.payments))payments=data.payments;
+    if(data.payment_status!=="pending")toast("Saved");
     paint();
+    btn.disabled=false;
+    return data;
   }catch(e){toast("Network error",true);}
   btn.disabled=false;
-};
+  return null;
+}
 (async function init(){
   let me={};
   try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Log"}))||{};}catch(e){}
@@ -331,11 +434,13 @@ document.getElementById("btnSave").onclick=async function(){
     const gr=await grRes.json().catch(()=>({}));
     if(!lrRes.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(lr.error||lrRes.status)+")</span>";return;}
     items=Array.isArray(lr.rules)?lr.rules:[];
+    baseVersion=Number(lr.version)||0;
     savedItems=cloneRules(items);
     channels=Array.isArray(gr.channels)?gr.channels:[];
     freeLimit=Number(lr.free_limit)||3;
     extraPrice=Number(lr.extra_price)||5;
     balance=Number(lr.balance)||0;
+    payments=Array.isArray(lr.payments)?lr.payments:[];
     unlimited=lr.unlimited===true;
     enabled=Number(lr.enabled)?1:0;
     savedEnabled=enabled;

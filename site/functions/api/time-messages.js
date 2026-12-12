@@ -28,8 +28,10 @@ function json(data, status = 200) {
  *   pull (every 120s) both cover it, so changes flow both ways.
  * - the on/off switch is feature_toggles "timemsg" (same as the /settings
  *   toggle; no row = off, matching bot is_feature_enabled).
- * - time_message_meta is a dashboard-owned side table (per-rule tz for
- *   display); the bot sync loops only touch known tables.
+ * - tz 的唯一真相是 announcements.tz（bot 面板讀寫同一欄，time 存 UTC）。
+ *   舊版 dashboard 把 tz 存 side table time_message_meta；ensure 時把舊值
+ *   遷移到 announcements.tz 並刪掉已遷移的 meta 列，之後不再寫 meta，
+ *   跨邊編輯不會再位移 8 小時。
  * - guild ownership of announcements is resolved by channel_id, the same
  *   way the bot apply_dashboard_sync does it.
  */
@@ -41,7 +43,8 @@ async function ensureTimeMessageSchema(env) {
         "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
         "time TEXT, " +
         "message TEXT, " +
-        "channel_id TEXT)",
+        "channel_id TEXT, " +
+        "tz INTEGER DEFAULT 0)",
     },
     {
       sql:
@@ -68,6 +71,30 @@ async function ensureTimeMessageSchema(env) {
         "PRIMARY KEY (scope, guild_id))",
     },
   ]);
+  // 舊表補 tz 欄（不帶 DEFAULT，讓既有列先是 NULL 才能分辨未遷移）；
+  // 已有欄位時 ALTER 會失敗，吞掉即可。
+  try {
+    await tursoExecute(env, "ALTER TABLE announcements ADD COLUMN tz INTEGER");
+  } catch (_) {}
+  // 遷移舊 meta tz → announcements.tz（canonical）：tz 為 NULL，或舊表補欄
+  // 預設 0 但 meta 有非 0 值時，以 meta 為準搬入；搬完刪 meta 列，
+  // 避免 stale meta 日後回蓋 bot 面板改過的 tz。meta 不存在時吞錯。
+  try {
+    await tursoExecute(
+      env,
+      "UPDATE announcements SET tz = CAST((SELECT m.tz FROM time_message_meta m " +
+        "WHERE m.announcement_id = announcements.id) AS INTEGER) " +
+        "WHERE EXISTS (SELECT 1 FROM time_message_meta m " +
+        "WHERE m.announcement_id = announcements.id " +
+        "AND m.tz IS NOT NULL AND TRIM(CAST(m.tz AS TEXT)) != '') " +
+        "AND (announcements.tz IS NULL OR announcements.tz = 0)"
+    );
+    await tursoExecute(
+      env,
+      "DELETE FROM time_message_meta WHERE announcement_id IN " +
+        "(SELECT id FROM announcements WHERE tz IS NOT NULL)"
+    );
+  } catch (_) {}
 }
 
 /** Text channels (type 0 / 5) of the guild via bot token, same as /api/guild-resources. Returns null on failure. */
@@ -157,18 +184,11 @@ export async function onRequestGet(context) {
     // bot is_feature_enabled: no "timemsg" row = off
     const enabled = await readFeatureToggle(env, guildId, "timemsg");
 
-    const [annRes, metaRes] = await tursoBatch(env, [
-      { sql: "SELECT id, time, message, channel_id FROM announcements ORDER BY id" },
-      {
-        sql: "SELECT announcement_id, tz FROM time_message_meta WHERE guild_id = ?",
-        args: [String(guildId)],
-      },
-    ]);
-
-    const tzMap = new Map();
-    for (const row of metaRes.rows || []) {
-      tzMap.set(Number(row[0]), row[1] == null ? "" : String(row[1]));
-    }
+    // tz 只讀 canonical announcements.tz（ensure 已把舊 meta 遷移進來）
+    const annRes = await tursoExecute(
+      env,
+      "SELECT id, time, message, channel_id, tz FROM announcements ORDER BY id"
+    );
 
     const items = (annRes.rows || [])
       .filter((row) => channelSet.has(String(row[3])))
@@ -179,7 +199,7 @@ export async function onRequestGet(context) {
           time: String(row[1] || ""),
           message: String(row[2] || ""),
           channel_id: String(row[3]),
-          tz: tzMap.has(id) ? tzMap.get(id) : "",
+          tz: row[4] == null ? "0" : String(row[4]),
         };
       });
 
@@ -244,10 +264,10 @@ export async function onRequestPost(context) {
     const gid = String(guildId);
 
     // row-level diff：先讀現有列，只寫有變動的（不再整批 DELETE 重插）
-    const [annRes, metaRes] = await tursoBatch(env, [
-      { sql: "SELECT id, time, message, channel_id FROM announcements" },
-      { sql: "SELECT announcement_id, tz FROM time_message_meta WHERE guild_id = ?", args: [gid] },
-    ]);
+    const annRes = await tursoExecute(
+      env,
+      "SELECT id, time, message, channel_id, tz FROM announcements"
+    );
     const exAnn = new Map();
     for (const row of annRes.rows || []) {
       if (channelSet.has(String(row[3]))) {
@@ -255,23 +275,19 @@ export async function onRequestPost(context) {
           time: String(row[1] || ""),
           message: String(row[2] || ""),
           channel_id: String(row[3]),
+          tz: row[4] == null ? "0" : String(row[4]),
         });
       }
     }
-    const exTz = new Map(
-      (metaRes.rows || []).map((row) => [Number(row[0]), row[1] == null ? "" : String(row[1])])
-    );
 
     const maxRes = await tursoExecute(env, "SELECT COALESCE(MAX(id), 0) FROM announcements");
     let nextId = Number((maxRes.rows && maxRes.rows[0] && maxRes.rows[0][0]) || 0);
 
     const stmts = [];
+    // tz 與 time/message/channel 一起寫 canonical announcements 列（time 存 UTC 不變）
     const annUpsert =
-      "INSERT INTO announcements (id, time, message, channel_id) VALUES (?, ?, ?, ?) " +
-      "ON CONFLICT(id) DO UPDATE SET time = excluded.time, message = excluded.message, channel_id = excluded.channel_id";
-    const metaUpsert =
-      "INSERT INTO time_message_meta (announcement_id, guild_id, tz) VALUES (?, ?, ?) " +
-      "ON CONFLICT(announcement_id) DO UPDATE SET tz = excluded.tz, guild_id = excluded.guild_id";
+      "INSERT INTO announcements (id, time, message, channel_id, tz) VALUES (?, ?, ?, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET time = excluded.time, message = excluded.message, channel_id = excluded.channel_id, tz = excluded.tz";
     const usedIds = new Set();
     for (const r of items) {
       let id = Number(r.id) || 0;
@@ -282,12 +298,21 @@ export async function onRequestPost(context) {
       }
       usedIds.add(id);
       const ex = exAnn.get(id);
-      if (!ex || ex.time !== r.time || ex.message !== r.message || ex.channel_id !== r.channel_id) {
-        stmts.push({ sql: annUpsert, args: [id, r.time, r.message, r.channel_id] });
+      const tzVal = r.tz === "" || r.tz == null ? 0 : Number(r.tz);
+      if (
+        !ex ||
+        ex.time !== r.time ||
+        ex.message !== r.message ||
+        ex.channel_id !== r.channel_id ||
+        Number(ex.tz) !== tzVal
+      ) {
+        stmts.push({ sql: annUpsert, args: [id, r.time, r.message, r.channel_id, tzVal] });
       }
-      if ((exTz.get(id) || "") !== (r.tz || "")) {
-        stmts.push({ sql: metaUpsert, args: [id, gid, r.tz] });
-      }
+      // 清掉該列可能殘留的舊 meta，避免遷移邏輯日後誤判
+      stmts.push({
+        sql: "DELETE FROM time_message_meta WHERE announcement_id = ?",
+        args: [id],
+      });
     }
     for (const id of exAnn.keys()) {
       if (!usedIds.has(id)) {

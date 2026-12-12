@@ -31,10 +31,77 @@ async function ensureLevelsTable(env) {
         xp INTEGER DEFAULT 0,
         level INTEGER DEFAULT 1,
         count_67 INTEGER DEFAULT 0,
+        updated_at INTEGER DEFAULT 0,
         PRIMARY KEY (guild_id, user_id)
       )`,
     },
+    {
+      // Import staging: rows land here first (chunked); the swap into levels
+      // is a few statements in one batch and the sync_meta marker is only
+      // touched afterwards, so the bot never consumes a half-written import
+      // and its progress sync never sees staging rows.
+      sql: `CREATE TABLE IF NOT EXISTS levels_import_staging (
+        guild_id TEXT,
+        user_id TEXT,
+        xp INTEGER DEFAULT 0,
+        level INTEGER DEFAULT 1,
+        count_67 INTEGER DEFAULT 0,
+        updated_at INTEGER DEFAULT 0,
+        PRIMARY KEY (guild_id, user_id)
+      )`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS sync_meta (
+        scope TEXT NOT NULL,
+        guild_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        source TEXT,
+        PRIMARY KEY (scope, guild_id)
+      )`,
+    },
   ]);
+  try {
+    await tursoExecute(env, "ALTER TABLE levels ADD COLUMN updated_at INTEGER DEFAULT 0");
+  } catch (_) {}
+}
+
+/**
+ * XP semantics (bot main.py): levels.xp is progress WITHIN the current level
+ * (0 <= xp < xpNeeded(level) on the normal curve), level starts at 1.
+ * Arcane-style boards carry CUMULATIVE total XP instead. Imports convert
+ * cumulative -> (level, within-level xp) here, before writing Turso, so
+ * Turso / export / bot all share the bot semantics. Export entries carry
+ * xp (within-level), total_xp (cumulative on the normal curve) and
+ * xp_semantics: "within_level" so a re-import is unambiguous.
+ * The imported level is authoritative: within-level xp is
+ * clamp(total - cumulativeXpToLevel(level), 0, xpNeeded(level) - 1).
+ * (Admin-curve users may differ; import cannot know admin status.)
+ */
+export function xpNeeded(level) {
+  const l = Math.max(1, Math.floor(level) || 1);
+  return 5 * l * l + 50 * l + 100;
+}
+
+/** Cumulative XP needed to REACH `level` from level 1 / xp 0. */
+export function cumulativeXpToLevel(level) {
+  const l = Math.max(1, Math.floor(level) || 1);
+  const n = l - 1;
+  // sum_{i=1}^{n} (5i^2 + 50i + 100)
+  return Math.round((5 * n * (n + 1) * (2 * n + 1)) / 6 + 25 * n * (n + 1) + 100 * n);
+}
+
+export function convertCumulativeXp(level, totalXp) {
+  const lvl = Math.min(100000, Math.max(1, Math.floor(level) || 1));
+  const total = Math.max(0, Math.floor(totalXp) || 0);
+  const within = total - cumulativeXpToLevel(lvl);
+  return {
+    level: lvl,
+    xp: Math.min(xpNeeded(lvl) - 1, Math.max(0, within)),
+  };
+}
+
+export function totalXpOf(level, xpWithin) {
+  return cumulativeXpToLevel(level) + Math.max(0, Math.floor(xpWithin) || 0);
 }
 
 function rowToObj(columns, row) {
@@ -45,22 +112,47 @@ function rowToObj(columns, row) {
   return o;
 }
 
-function normalizeEntry(r) {
+export function normalizeEntry(r) {
   const user_id = String(
     r.user_id || r.id || r.userId || r.uid || (r.user && (r.user.id || r.user_id)) || ""
   ).trim();
   if (!/^\d{5,20}$/.test(user_id)) return null;
   let level = parseInt(r.level ?? r.lvl ?? r.rank, 10);
-  if (!Number.isFinite(level) || level < 0) level = 1;
-  if (level > 100000) level = 100000;
-  let xp = parseInt(r.xp ?? r.exp ?? r.total_xp, 10);
-  if (!Number.isFinite(xp) || xp < 0) xp = 0;
-  let count_67 = parseInt(r.count_67 ?? r.message_count ?? r.messages ?? 0, 10);
-  if (!Number.isFinite(count_67) || count_67 < 0) count_67 = 0;
+  if (!Number.isFinite(level)) level = 1;
+  level = Math.min(100000, Math.max(1, level)); // bot levels start at 1 (Arcane 0 -> 1)
+
+  // Resolve XP to bot semantics (within-level). Explicit markers win:
+  // xp_semantics "within_level"/"cumulative", or a total_xp field.
+  // Otherwise heuristic: xp >= xpNeeded(level) cannot be within-level
+  // progress, so it must be a cumulative total (Arcane-style).
+  let xp;
+  const totalRaw = r.total_xp ?? r.cumulative_xp;
+  const xpRaw = parseInt(r.xp ?? r.exp, 10);
+  if (r.xp_semantics === "within_level" && Number.isFinite(xpRaw)) {
+    xp = Math.max(0, xpRaw);
+  } else if (totalRaw != null && Number.isFinite(parseInt(totalRaw, 10))) {
+    ({ level, xp } = convertCumulativeXp(level, parseInt(totalRaw, 10)));
+  } else if (r.xp_semantics === "cumulative" && Number.isFinite(xpRaw)) {
+    ({ level, xp } = convertCumulativeXp(level, xpRaw));
+  } else if (Number.isFinite(xpRaw) && xpRaw >= xpNeeded(level)) {
+    ({ level, xp } = convertCumulativeXp(level, xpRaw));
+  } else {
+    xp = Number.isFinite(xpRaw) ? Math.max(0, xpRaw) : 0;
+  }
+
+  // count_67 unknown (name-based Arcane rows, entries without the field)
+  // stays null so merge/replace preserves the existing count instead of
+  // wiping it to 0. An explicit value (including 0) is honoured.
+  const countRaw = r.count_67 ?? r.message_count ?? r.messages;
+  let count_67 = null;
+  if (countRaw != null && countRaw !== "") {
+    const c = parseInt(countRaw, 10);
+    count_67 = Number.isFinite(c) ? Math.max(0, c) : null;
+  }
   return { user_id, xp, level, count_67 };
 }
 
-function normalizeList(list) {
+export function normalizeList(list) {
   if (!Array.isArray(list)) return [];
   const out = [];
   const seen = new Set();
@@ -72,7 +164,7 @@ function normalizeList(list) {
     out.push(e);
   }
   out.sort((a, b) => b.level - a.level || b.xp - a.xp);
-  return out.slice(0, 1000);
+  return out.slice(0, 10000);
 }
 
 function parseJsonBoard(text) {
@@ -99,7 +191,16 @@ function parseDelimitedBoard(text) {
     const parts = line.split(/[,;\t|]/).map((p) => p.trim().replace(/^"|"$/g, ""));
     if (parts.length < 2) continue;
     if (/^\d{5,20}$/.test(parts[0])) {
-      rows.push({ user_id: parts[0], level: parts[1], xp: parts[2] || 0, count_67: parts[3] || 0 });
+      rows.push({
+        user_id: parts[0],
+        level: parts[1],
+        xp: parts[2] || 0,
+        count_67: parts[3] !== undefined && parts[3] !== "" ? parts[3] : null,
+        // Own CSV/TXT export: 5th column total_xp, xp is within-level.
+        ...(parts[4] !== undefined && parts[4] !== ""
+          ? { total_xp: parts[4], xp_semantics: "within_level" }
+          : {}),
+      });
     }
   }
   const entries = normalizeList(rows);
@@ -139,7 +240,12 @@ async function entriesFromText(env, guildId, text) {
     return { error: resolved.error, message: resolved.message || resolved.error, unmatched: resolved.unmatched || [] };
   }
   return {
-    entries: resolved.matched || [],
+    // Arcane xp is a cumulative total and carries no count_67.
+    entries: (resolved.matched || [])
+      .map((m) =>
+        normalizeEntry({ user_id: m.user_id, level: m.level, total_xp: m.xp, count_67: null })
+      )
+      .filter(Boolean),
     meta: {
       source: "names",
       parsed: named.length,
@@ -161,21 +267,47 @@ export async function onRequestGet(context) {
   if (!tursoConfigured(env)) return json({ ok: true, guild_id: guildId, entries: [], warning: "turso_not_configured" });
   try {
     await ensureLevelsTable(env);
-    const rr = await tursoExecute(
-      env,
-      `SELECT user_id, xp, level, count_67 FROM levels WHERE guild_id = ? ORDER BY level DESC, xp DESC LIMIT 1000`,
-      [guildId]
-    );
-    const entries = (rr.rows || []).map((row) => {
-      const o = rowToObj(rr.columns, row);
-      return {
-        user_id: String(o.user_id),
-        xp: parseInt(o.xp, 10) || 0,
-        level: parseInt(o.level, 10) || 1,
-        count_67: parseInt(o.count_67, 10) || 0,
-      };
+    // Page through the whole board (previously silently truncated at 1000).
+    const entries = [];
+    const PAGE = 1000;
+    const CAP = 50000;
+    let truncated = false;
+    for (let offset = 0; ; offset += PAGE) {
+      const rr = await tursoExecute(
+        env,
+        `SELECT user_id, xp, level, count_67 FROM levels WHERE guild_id = ?
+         ORDER BY level DESC, xp DESC, user_id ASC LIMIT ? OFFSET ?`,
+        [guildId, PAGE, offset]
+      );
+      const rows = rr.rows || [];
+      for (const row of rows) {
+        const o = rowToObj(rr.columns, row);
+        const level = Math.max(1, parseInt(o.level, 10) || 1);
+        const xp = Math.max(0, parseInt(o.xp, 10) || 0);
+        entries.push({
+          user_id: String(o.user_id),
+          xp, // within-level progress (bot semantics)
+          total_xp: totalXpOf(level, xp),
+          xp_semantics: "within_level",
+          level,
+          count_67: parseInt(o.count_67, 10) || 0,
+        });
+      }
+      if (rows.length < PAGE) break;
+      if (entries.length >= CAP) {
+        truncated = true;
+        break;
+      }
+    }
+    return json({
+      ok: true,
+      guild_id: guildId,
+      entries,
+      count: entries.length,
+      truncated,
+      xp_semantics: "within_level",
+      source: "turso",
     });
-    return json({ ok: true, guild_id: guildId, entries, count: entries.length, source: "turso" });
   } catch (e) {
     return json({ error: "turso_read_failed", message: String(e && e.message ? e.message : e) }, 500);
   }
@@ -233,25 +365,78 @@ export async function onRequestPost(context) {
   if (!tursoConfigured(env)) return json({ error: "turso_not_configured" }, 500);
   try {
     await ensureLevelsTable(env);
-    const stmts = [];
-    if (mode === "replace") stmts.push({ sql: "DELETE FROM levels WHERE guild_id = ?", args: [guildId] });
-    for (const e of entries) {
-      stmts.push({
-        sql: mode === "merge"
-          ? `INSERT INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(guild_id, user_id) DO UPDATE SET xp = excluded.xp, level = excluded.level, count_67 = excluded.count_67`
-          : `INSERT INTO levels (guild_id, user_id, xp, level, count_67) VALUES (?, ?, ?, ?, ?)`,
-        args: [guildId, e.user_id, e.xp, e.level, e.count_67 || 0],
+    const importTs = Date.now();
+
+    // Preserve count_67 where the import does not know it (name-based rows).
+    if (entries.some((e) => e.count_67 == null)) {
+      const existing = new Map();
+      for (let offset = 0; ; offset += 1000) {
+        const rr = await tursoExecute(
+          env,
+          "SELECT user_id, count_67 FROM levels WHERE guild_id = ? ORDER BY user_id ASC LIMIT ? OFFSET ?",
+          [guildId, 1000, offset]
+        );
+        const rows = rr.rows || [];
+        for (const row of rows) {
+          const o = rowToObj(rr.columns, row);
+          existing.set(String(o.user_id), parseInt(o.count_67, 10) || 0);
+        }
+        if (rows.length < 1000) break;
+      }
+      for (const e of entries) {
+        if (e.count_67 == null) e.count_67 = existing.get(e.user_id) || 0;
+      }
+    }
+    for (const e of entries) if (e.count_67 == null) e.count_67 = 0;
+
+    // Stage first (chunked), then swap in one small batch, then touch the
+    // marker. The bot only consumes an import whose marker is newer than
+    // the last one it applied, and its progress sync refuses to push levels
+    // while an import is pending — imported rows can no longer be deleted
+    // or overwritten before the bot applies them. Mode rides in `source`
+    // (dashboard_import:replace|merge) so the bot knows whether rows absent
+    // from the import must be removed locally.
+    await tursoExecute(env, "DELETE FROM levels_import_staging WHERE guild_id = ?", [guildId]);
+    const stage = entries.map((e) => ({
+      sql: `INSERT INTO levels_import_staging (guild_id, user_id, xp, level, count_67, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id, user_id) DO UPDATE SET
+              xp = excluded.xp, level = excluded.level,
+              count_67 = excluded.count_67, updated_at = excluded.updated_at`,
+      args: [guildId, e.user_id, e.xp, e.level, e.count_67, importTs],
+    }));
+    for (let i = 0; i < stage.length; i += 40) await tursoBatch(env, stage.slice(i, i + 40));
+
+    const swap = [];
+    if (mode === "replace") {
+      swap.push({
+        sql: `DELETE FROM levels WHERE guild_id = ? AND user_id NOT IN
+              (SELECT user_id FROM levels_import_staging WHERE guild_id = ?)`,
+        args: [guildId, guildId],
       });
     }
-    for (let i = 0; i < stmts.length; i += 40) await tursoBatch(env, stmts.slice(i, i + 40));
-    const updated_at = await touchSyncMeta(env, "levels", guildId, "dashboard_import");
+    swap.push({
+      sql: `INSERT INTO levels (guild_id, user_id, xp, level, count_67, updated_at)
+            SELECT guild_id, user_id, xp, level, count_67, updated_at
+            FROM levels_import_staging WHERE guild_id = ?
+            ON CONFLICT(guild_id, user_id) DO UPDATE SET
+              xp = excluded.xp, level = excluded.level,
+              count_67 = excluded.count_67, updated_at = excluded.updated_at`,
+      args: [guildId],
+    });
+    swap.push({
+      sql: "DELETE FROM levels_import_staging WHERE guild_id = ?",
+      args: [guildId],
+    });
+    await tursoBatch(env, swap);
+    const updated_at = await touchSyncMeta(env, "levels", guildId, "dashboard_import:" + mode);
     return json({
       ok: true,
       guild_id: guildId,
       mode,
       imported: entries.length,
       updated_at,
+      xp_semantics: "within_level",
       sample: entries.slice(0, 8),
       ...meta,
     });

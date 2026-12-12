@@ -160,6 +160,9 @@ async function ensureEconomyGamesSchema(env) {
         "eco_rob_enabled INTEGER DEFAULT 1, " +
         "eco_balance_enabled INTEGER DEFAULT 1, " +
         "min_bet INTEGER DEFAULT 10, " +
+        // max_bet 為 inert 欄位（上限一律 floor(balance/2)）；建表帶上它，
+        // 避免 dashboard 先建表時 bot generic pull 因缺欄整表失敗
+        "max_bet INTEGER DEFAULT 1000, " +
         "cooldown_seconds INTEGER DEFAULT 5, " +
         "daily_amount INTEGER DEFAULT 100, " +
         "work_jobs TEXT, " +
@@ -189,6 +192,7 @@ async function ensureEconomyGamesSchema(env) {
     "ALTER TABLE economy_games ADD COLUMN eco_rob_enabled INTEGER DEFAULT 1",
     "ALTER TABLE economy_games ADD COLUMN eco_balance_enabled INTEGER DEFAULT 1",
     "ALTER TABLE economy_games ADD COLUMN min_bet INTEGER DEFAULT 10",
+    "ALTER TABLE economy_games ADD COLUMN max_bet INTEGER DEFAULT 1000",
     "ALTER TABLE economy_games ADD COLUMN cooldown_seconds INTEGER DEFAULT 5",
     "ALTER TABLE economy_games ADD COLUMN daily_amount INTEGER DEFAULT 100",
     "ALTER TABLE economy_games ADD COLUMN work_jobs TEXT",

@@ -95,8 +95,8 @@
 
       <div class="card">
         <div class="field-label">Progress</div>
-        <p class="hint">Live count stays on the bot host. Dashboard can request a reset (queued for the bot).</p>
-        <p class="stat">Next number target after reset: <span id="countLabel">1</span></p>
+        <p class="hint">Current count is pushed by the bot. Reset applies on the bot within a few seconds of saving.</p>
+        <p class="stat">Current count: <span id="countLabel">0</span> · Next: <span id="nextLabel">1 or -1</span></p>
         <button type="button" class="btn danger" id="btnResetCount" style="margin-top:12px">Reset count</button>
       </div>
     </div>
@@ -154,7 +154,6 @@
         enabled: counting.enabled,
         channel_id: counting.channel_id,
         mute_duration: counting.mute_duration,
-        current_count: counting.current_count,
         pendingReset: pendingReset,
       });
     }
@@ -184,9 +183,10 @@
       document.getElementById("f-channel").value = counting.channel_id || "";
       document.getElementById("channelLabel").textContent = channelName(counting.channel_id);
       document.getElementById("f-mute").value = counting.mute_duration || "10m";
-      document.getElementById("countLabel").textContent = String(
-        (Number(counting.current_count) || 0) + 1
-      );
+      const cur = Number(counting.current_count) || 0;
+      document.getElementById("countLabel").textContent = String(cur);
+      document.getElementById("nextLabel").textContent =
+        cur > 0 ? String(cur + 1) : cur < 0 ? String(cur - 1) : "1 or -1";
       paintEnabled();
       updateBar();
     }
@@ -260,7 +260,8 @@
     document.getElementById("btnResetCount").onclick = function () {
       pendingReset = true;
       counting.current_count = 0;
-      document.getElementById("countLabel").textContent = "1";
+      document.getElementById("countLabel").textContent = "0";
+      document.getElementById("nextLabel").textContent = "1 or -1";
       updateBar();
       toast("Reset queued — Save Changes to apply");
     };
@@ -271,7 +272,6 @@
       counting.enabled = o.enabled;
       counting.channel_id = o.channel_id;
       counting.mute_duration = o.mute_duration;
-      counting.current_count = o.current_count;
       pendingReset = false;
       syncFormFromState();
     };
@@ -287,7 +287,6 @@
             enabled: counting.enabled,
             channel_id: counting.channel_id,
             mute_duration: counting.mute_duration,
-            current_count: counting.current_count,
           },
         };
         if (pendingReset) body.action = "reset_count";

@@ -270,13 +270,16 @@ export async function ensureGuildBotProfileSchema(env) {
         level_bg_url TEXT DEFAULT '',
         level_watermark INTEGER DEFAULT 1,
         level_accent TEXT DEFAULT '',
-        level_board_bg_url TEXT DEFAULT ''
+        level_board_bg_url TEXT DEFAULT '',
+        avatar_url TEXT DEFAULT '',
+        banner_url TEXT DEFAULT ''
       )`,
     },
     {
       sql: `CREATE TABLE IF NOT EXISTS paid_features (
         guild_id TEXT,
         feature TEXT,
+        expires_at INTEGER DEFAULT 0,
         PRIMARY KEY (guild_id, feature)
       )`,
     },
@@ -302,6 +305,9 @@ export async function ensureGuildBotProfileSchema(env) {
     "ALTER TABLE guild_bot_profile ADD COLUMN level_watermark INTEGER DEFAULT 1",
     "ALTER TABLE guild_bot_profile ADD COLUMN level_accent TEXT DEFAULT ''",
     "ALTER TABLE guild_bot_profile ADD COLUMN level_board_bg_url TEXT DEFAULT ''",
+    "ALTER TABLE guild_bot_profile ADD COLUMN avatar_url TEXT DEFAULT ''",
+    "ALTER TABLE guild_bot_profile ADD COLUMN banner_url TEXT DEFAULT ''",
+    "ALTER TABLE paid_features ADD COLUMN expires_at INTEGER DEFAULT 0",
   ]) {
     try {
       await tursoExecute(env, col);
@@ -337,15 +343,19 @@ export async function ensureFeatureTogglesSchema(env) {
   ]);
 }
 
-/** No row → 0 (matches bot is_feature_enabled). */
-export async function readFeatureToggle(env, guildId, feature) {
+/**
+ * No row → defaultValue (0 unless caller says otherwise; matches bot
+ * is_feature_enabled). Default-on features (autoreply67, ai67) pass 1 so the
+ * dashboard shows the same state the bot actually runs with.
+ */
+export async function readFeatureToggle(env, guildId, feature, defaultValue = 0) {
   await ensureFeatureTogglesSchema(env);
   const r = await tursoExecute(
     env,
     "SELECT enabled FROM feature_toggles WHERE guild_id = ? AND feature = ?",
     [String(guildId), String(feature)]
   );
-  if (!r.rows || !r.rows[0]) return 0;
+  if (!r.rows || !r.rows[0]) return defaultValue ? 1 : 0;
   const cols = r.columns || [];
   const row = r.rows[0];
   let en;
@@ -369,4 +379,98 @@ export async function writeFeatureToggle(env, guildId, feature, enabled) {
     [String(guildId), String(feature), en]
   );
   return en;
+}
+
+/** sync_meta version for snapshot-save guards (0 = never touched). */
+export async function readSyncVersion(env, scope, guildId) {
+  try {
+    const r = await tursoExecute(
+      env,
+      "SELECT updated_at FROM sync_meta WHERE scope = ? AND guild_id = ?",
+      [String(scope), String(guildId)]
+    );
+    const row = (r.rows || [])[0];
+    if (!row) return 0;
+    const cols = r.columns || [];
+    const i = cols.indexOf("updated_at");
+    const v = Array.isArray(row) ? row[i >= 0 ? i : 0] : row.updated_at;
+    return Number(v) || 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+const SYNC_META_DDL = `CREATE TABLE IF NOT EXISTS sync_meta (
+  scope TEXT NOT NULL,
+  guild_id TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  source TEXT,
+  PRIMARY KEY (scope, guild_id)
+)`;
+
+/**
+ * 67+AI — aligned with bot: master switch is feature_toggles 'ai67'
+ * (no row = ON, bot is_ai_enabled); only_selected/channel_id live in
+ * ai_settings. The enabled column mirrors the toggle for readability;
+ * the bot's generic pull selects only its local columns and ignores it.
+ */
+export async function ensureAiSettingsSchema(env) {
+  await tursoBatch(env, [
+    {
+      sql: `CREATE TABLE IF NOT EXISTS ai_settings (
+        guild_id TEXT PRIMARY KEY,
+        enabled INTEGER DEFAULT 1,
+        only_selected INTEGER DEFAULT 0,
+        channel_id TEXT
+      )`,
+    },
+    { sql: SYNC_META_DDL },
+  ]);
+  for (const col of [
+    "ALTER TABLE ai_settings ADD COLUMN enabled INTEGER DEFAULT 1",
+    "ALTER TABLE ai_settings ADD COLUMN only_selected INTEGER DEFAULT 0",
+    "ALTER TABLE ai_settings ADD COLUMN channel_id TEXT",
+  ]) {
+    try {
+      await tursoExecute(env, col);
+    } catch (_) {}
+  }
+  await ensureFeatureTogglesSchema(env);
+}
+
+/** Warn — aligned with bot warn_settings / warns (stats read from warns). */
+export async function ensureWarnSchema(env) {
+  await tursoBatch(env, [
+    {
+      sql: `CREATE TABLE IF NOT EXISTS warn_settings (
+        guild_id TEXT PRIMARY KEY,
+        dashboard_enabled INTEGER DEFAULT 1,
+        reply_allowed INTEGER DEFAULT 1,
+        reply_channel_id TEXT
+      )`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS warns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        warner_id TEXT NOT NULL,
+        message TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        dm_message_id TEXT,
+        reply_text TEXT,
+        reply_at TEXT
+      )`,
+    },
+    { sql: SYNC_META_DDL },
+  ]);
+  for (const col of [
+    "ALTER TABLE warn_settings ADD COLUMN dashboard_enabled INTEGER DEFAULT 1",
+    "ALTER TABLE warn_settings ADD COLUMN reply_allowed INTEGER DEFAULT 1",
+    "ALTER TABLE warn_settings ADD COLUMN reply_channel_id TEXT",
+  ]) {
+    try {
+      await tursoExecute(env, col);
+    } catch (_) {}
+  }
 }

@@ -91,13 +91,19 @@ export async function onRequestPost(context) {
     (sync.auto_reactions ||
       sync.time_messages ||
       sync.levelup ||
-      sync.level_roles)
+      sync.level_roles ||
+      sync.ai_settings ||
+      sync.warn)
   ) {
     out.sync = {
       auto_reactions: sync.auto_reactions || {},
       time_messages: sync.time_messages || {},
       levelup: sync.levelup || {},
       level_roles: sync.level_roles || {},
+      // Legacy KV pending from before AI/Warn moved to Turso; forward so a
+      // save made while the bot was offline is not silently dropped.
+      ai_settings: sync.ai_settings || {},
+      warn: sync.warn || {},
     };
   }
 

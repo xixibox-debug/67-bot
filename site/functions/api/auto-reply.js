@@ -6,6 +6,7 @@ import {
   tursoExecute,
   ensureFeatureTogglesSchema,
   readFeatureToggle,
+  readSyncVersion,
 } from "../_lib/turso.js";
 
 async function requireSession(request, env) {
@@ -239,7 +240,10 @@ export async function onRequestGet(context) {
   const gid = String(guildId);
   try {
     await ensureAutoReplySchema(env);
-    const enabled = await readFeatureToggle(env, gid, "autoreply67");
+    // Built-in 67 reply is default ON in the bot (is_autoreply_enabled:
+    // no row = enabled); the dashboard must show the same.
+    const enabled = await readFeatureToggle(env, gid, "autoreply67", 1);
+    const version = await readSyncVersion(env, "auto_reply_rules", gid);
     const [r, price, payment, paidUntil, payments] = await Promise.all([
       tursoExecute(
         env,
@@ -262,7 +266,7 @@ export async function onRequestGet(context) {
         return { keyword, mode, enabled: re === 0 || re === "0" || re === false ? 0 : 1, responses };
       })
       .filter((x) => x.keyword && x.responses.length);
-    return json({ ok: true, guild_id: gid, enabled, rules, price, payment, paid_until: paidUntil, payments });
+    return json({ ok: true, guild_id: gid, enabled, rules, version, price, payment, paid_until: paidUntil, payments });
   } catch (e) {
     return json({ error: "turso_read_failed", message: String(e) }, 500);
   }
@@ -298,7 +302,26 @@ export async function onRequestPost(context) {
   try {
     await ensureAutoReplySchema(env);
 
-    // 內建 67 回覆：關閉要扣幣（走 coin_payments 佇列，bot 執行）；打開免費
+    // Snapshot guard: a stale page must not overwrite a newer save
+    // (checked before any write, including queueing a payment).
+    if (body.base_version !== undefined && body.base_version !== null) {
+      const curVersion = await readSyncVersion(env, "auto_reply_rules", gid);
+      if (Number(body.base_version) !== curVersion) {
+        return json(
+          {
+            error: "version_conflict",
+            message: "Settings changed elsewhere — reload the page and try again.",
+            version: curVersion,
+          },
+          409
+        );
+      }
+    }
+
+    // 內建 67 回覆：關閉要扣幣（走 coin_payments 佇列，bot 執行）；打開免費。
+    // 注意：不可在此 return — 同一請求帶的 rules 編輯必須一起存（B-14）。
+    let paymentPending = false;
+    let paymentPrice = null;
     if (body.builtin_off_request) {
       const cur = await readPrice(env, gid);
       // 明確帶 price（含 0 = 付費期內免費）就用帶的值；沒帶才用當月價格
@@ -321,7 +344,9 @@ export async function onRequestPost(context) {
           args: [gid, now],
         },
       ]);
-      return json({ ok: true, payment_pending: true, price });
+      paymentPending = true;
+      paymentPrice = price;
+      // fall through: save rules from the same request below
     }
     if (body.builtin_on) {
       const now = Date.now();
@@ -403,8 +428,17 @@ export async function onRequestPost(context) {
     }
     }
 
-    const enabled = await readFeatureToggle(env, gid, "autoreply67");
-    return json({ ok: true, guild_id: gid, enabled, rules });
+    const enabled = await readFeatureToggle(env, gid, "autoreply67", 1);
+    const version = await readSyncVersion(env, "auto_reply_rules", gid);
+    return json({
+      ok: true,
+      guild_id: gid,
+      enabled,
+      rules,
+      version,
+      payment_pending: paymentPending,
+      price: paymentPrice,
+    });
   } catch (e) {
     return json({ error: "turso_write_failed", message: String(e) }, 500);
   }

@@ -412,11 +412,24 @@ document.getElementById("btnSave").addEventListener("click", async function () {
   const btn = document.getElementById("btnSave");
   btn.disabled = true;
   try {
+    // Jobs are fixed built-ins: names are display-only on this page and must
+    // NOT be sent — the API rejects name/name_en (not configurable) with 400.
+    // Send only the id-keyed numeric overrides.
+    const payload = Object.assign({}, economyGames, {
+      work_jobs: economyGames.work_jobs.map(function (job) {
+        return {
+          id: job.id,
+          success_prob: job.success_prob,
+          pay_min: job.pay_min,
+          pay_max: job.pay_max,
+        };
+      }),
+    });
     const res = await fetch("/api/economy", {
       method: "POST",
       credentials: "include",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ guild_id: guildId, economy_games: economyGames }),
+      body: JSON.stringify({ guild_id: guildId, economy_games: payload }),
     });
     const data = await res.json().catch(function () { return {}; });
     if (!res.ok) {

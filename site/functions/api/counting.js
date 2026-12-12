@@ -33,10 +33,17 @@ function json(data, status = 200) {
  * - the on/off switch is feature_toggles "counting" (same table the bot's
  *   is_feature_enabled reads; no row = off). feature_toggles is in the bot's
  *   generic settings sync, so it flows both ways.
- * - sync_meta scope "counting" is touched on every dashboard save.
- * - reset_count zeroes the dashboard-side count row (the live count on the
- *   bot host is reset via /settings -> Counting; the bot deliberately never
- *   syncs current_count/last_user_id).
+ * - sync_meta scope "counting" is touched on every dashboard save; the bot
+ *   fastpulls it (~3s) and also pulls on the 120s loop.
+ * - Progress is bot-owned: the bot pushes current_count/last_user_id to
+ *   Turso when they change (throttled), so GET shows the real progress.
+ *   A normal dashboard save NEVER writes current_count/last_user_id (the
+ *   page's loaded snapshot may be stale and must not rewind live counting).
+ * - Reset is explicit: reset_count stamps reset_requested_at (ms) and zeroes
+ *   the Turso progress for display; the bot applies the reset locally iff
+ *   reset_requested_at is newer than the last reset it applied, then pushes
+ *   the zeroed progress back. Counting messages between the reset request
+ *   and the bot pull are discarded (the explicit reset wins).
  */
 async function ensureCountingSchema(env) {
   await tursoBatch(env, [
@@ -60,12 +67,14 @@ async function ensureCountingSchema(env) {
     },
   ]);
   await ensureFeatureTogglesSchema(env);
-  try {
-    await tursoExecute(
-      env,
-      "ALTER TABLE counting_settings ADD COLUMN mute_duration TEXT DEFAULT '10m'"
-    );
-  } catch (_) {}
+  for (const col of [
+    "ALTER TABLE counting_settings ADD COLUMN mute_duration TEXT DEFAULT '10m'",
+    "ALTER TABLE counting_settings ADD COLUMN reset_requested_at INTEGER DEFAULT 0",
+  ]) {
+    try {
+      await tursoExecute(env, col);
+    } catch (_) {}
+  }
 }
 
 /** Same shape as Discord /settings Counting (live progress stays on the bot host). */
@@ -81,14 +90,16 @@ function normalize(raw) {
   let mute_duration = String(o.mute_duration || "10m").trim().slice(0, 20);
   if (!mute_duration) mute_duration = "10m";
 
+  // Counting runs in either direction (1,2,3… or -1,-2,-3…): keep the sign.
   let current_count = parseInt(o.current_count, 10);
-  if (!Number.isFinite(current_count) || current_count < 0) current_count = 0;
+  if (!Number.isFinite(current_count)) current_count = 0;
 
   return {
     enabled,
     channel_id,
     mute_duration,
     current_count,
+    last_user_id: o.last_user_id ? String(o.last_user_id) : null,
     reset_requested_at: o.reset_requested_at != null ? Number(o.reset_requested_at) || 0 : 0,
   };
 }
@@ -112,11 +123,12 @@ async function fetchGuildTextChannels(env, guildId) {
 async function loadCountingRow(env, guildId) {
   const r = await tursoExecute(
     env,
-    "SELECT channel_id, mute_duration, current_count FROM counting_settings WHERE guild_id = ?",
+    "SELECT channel_id, mute_duration, current_count, last_user_id, reset_requested_at FROM counting_settings WHERE guild_id = ?",
     [String(guildId)]
   );
   const row = r.rows && r.rows[0];
-  if (!row) return { channel_id: "", mute_duration: "10m", current_count: 0 };
+  if (!row)
+    return { channel_id: "", mute_duration: "10m", current_count: 0, last_user_id: null, reset_requested_at: 0 };
   const cols = r.columns || [];
   const get = (name, idx) =>
     Array.isArray(row) ? (cols.indexOf(name) >= 0 ? row[cols.indexOf(name)] : row[idx]) : row[name];
@@ -124,6 +136,8 @@ async function loadCountingRow(env, guildId) {
     channel_id: String(get("channel_id", 0) || ""),
     mute_duration: String(get("mute_duration", 1) || "10m"),
     current_count: parseInt(get("current_count", 2), 10) || 0,
+    last_user_id: get("last_user_id", 3) ? String(get("last_user_id", 3)) : null,
+    reset_requested_at: parseInt(get("reset_requested_at", 4), 10) || 0,
   };
 }
 
@@ -158,7 +172,7 @@ export async function onRequestGet(context) {
     return json({
       ok: true,
       guild_id: guildId,
-      counting: normalize({ enabled, ...row, reset_requested_at: 0 }),
+      counting: normalize({ enabled, ...row }),
       source: "turso",
     });
   } catch (e) {
@@ -193,24 +207,32 @@ export async function onRequestPost(context) {
   }
 
   try {
+    await ensureCountingSchema(env);
     const incoming = body.counting && typeof body.counting === "object" ? body.counting : body;
     const prevRow = await loadCountingRow(env, guildId);
     const prevEnabled = await readFeatureToggle(env, guildId, "counting");
 
+    // Progress (current_count/last_user_id) is bot-owned and deliberately NOT
+    // taken from the request: the page snapshot may be stale, and writing it
+    // back would rewind live counting / clear last_user_id. The response
+    // echoes the bot-pushed progress currently in Turso.
     const next = normalize({
       enabled: incoming.enabled !== undefined ? incoming.enabled : prevEnabled,
       channel_id: incoming.channel_id !== undefined ? incoming.channel_id : prevRow.channel_id,
       mute_duration:
         incoming.mute_duration !== undefined ? incoming.mute_duration : prevRow.mute_duration,
-      current_count:
-        incoming.current_count !== undefined ? incoming.current_count : prevRow.current_count,
-      reset_requested_at: 0,
+      current_count: prevRow.current_count,
+      last_user_id: prevRow.last_user_id,
+      reset_requested_at: prevRow.reset_requested_at,
     });
 
     const reset = body.action === "reset_count" || incoming.reset_count === true;
     if (reset) {
       next.current_count = 0;
-      next.reset_requested_at = Date.now();
+      next.last_user_id = null;
+      // Monotonic marker: the bot applies a reset iff this is newer than the
+      // last one it applied, so replays / normal saves never re-reset.
+      next.reset_requested_at = Math.max(Date.now(), prevRow.reset_requested_at + 1);
     }
 
     // channel must belong to this guild (same check as /api/time-messages)
@@ -233,25 +255,31 @@ export async function onRequestPost(context) {
       }
     }
 
-    await ensureCountingSchema(env);
     const gid = String(guildId);
 
     const stmts = [
-      {
-        sql:
-          "INSERT INTO counting_settings (guild_id, channel_id, mute_duration, current_count, last_user_id) " +
-          "VALUES (?, ?, ?, ?, ?) " +
-          "ON CONFLICT(guild_id) DO UPDATE SET " +
-          "channel_id = excluded.channel_id, mute_duration = excluded.mute_duration, " +
-          "current_count = excluded.current_count, last_user_id = excluded.last_user_id",
-        args: [
-          gid,
-          next.channel_id,
-          next.mute_duration,
-          reset ? 0 : next.current_count,
-          null,
-        ],
-      },
+      reset
+        ? {
+            // Explicit reset: stamp the marker and zero the displayed
+            // progress. The bot pull applies it locally (fastpull ~3s).
+            sql:
+              "INSERT INTO counting_settings (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at) " +
+              "VALUES (?, ?, ?, 0, NULL, ?) " +
+              "ON CONFLICT(guild_id) DO UPDATE SET " +
+              "channel_id = excluded.channel_id, mute_duration = excluded.mute_duration, " +
+              "current_count = 0, last_user_id = NULL, " +
+              "reset_requested_at = excluded.reset_requested_at",
+            args: [gid, next.channel_id, next.mute_duration, next.reset_requested_at],
+          }
+        : {
+            // Normal save: settings only — progress columns untouched.
+            sql:
+              "INSERT INTO counting_settings (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at) " +
+              "VALUES (?, ?, ?, 0, NULL, 0) " +
+              "ON CONFLICT(guild_id) DO UPDATE SET " +
+              "channel_id = excluded.channel_id, mute_duration = excluded.mute_duration",
+            args: [gid, next.channel_id, next.mute_duration],
+          },
     ];
     stmts.push({
       sql:

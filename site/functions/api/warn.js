@@ -1,11 +1,22 @@
 import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
+import {
+  tursoConfigured,
+  tursoExecute,
+  ensureWarnSchema,
+  touchSyncMeta,
+} from "../_lib/turso.js";
 
-function kvKey(guildId) {
-  return "warn:" + guildId;
-}
-
-const PENDING_KEY = "sync_pending";
+/**
+ * Warn dashboard ↔ bot (Turso, same tables the bot reads):
+ * - settings → warn_settings (dashboard_enabled / reply_allowed / reply_channel_id)
+ * - stats    → aggregated live from the warns table the bot writes
+ * Save touches sync_meta scope='warn'; the bot fastpulls warn_settings
+ * within a few seconds. GET reads Turso, so Discord /settings changes and
+ * real warn history show up here.
+ * (Previously this only wrote Cloudflare KV placeholders, which the bot
+ * never read and which always showed stats 0/—.)
+ */
 
 async function requireSession(request, env) {
   const raw = getCookie(request, "session");
@@ -41,66 +52,84 @@ function normalizeSettings(raw) {
   };
 }
 
-function normalizeStats(raw) {
-  const o = raw && typeof raw === "object" ? raw : {};
+function rowObj(columns, row) {
+  const o = {};
+  (columns || []).forEach((c, i) => {
+    o[c] = Array.isArray(row) ? row[i] : row[c];
+  });
+  return o;
+}
+
+async function loadSettings(env, guildId) {
+  const r = await tursoExecute(
+    env,
+    "SELECT dashboard_enabled, reply_allowed, reply_channel_id FROM warn_settings WHERE guild_id = ?",
+    [String(guildId)]
+  );
+  const row = (r.rows || [])[0];
+  if (!row) return normalizeSettings({});
+  return normalizeSettings(rowObj(r.columns, row));
+}
+
+/** Real stats from warns (mirrors bot get_warn_stats). IDs, not names:
+ *  the API has no member cache; highest_user carries "<id> (<count>)". */
+async function loadStats(env, guildId) {
+  const gid = String(guildId);
+  const [totalR, topR, latestR] = await Promise.all([
+    tursoExecute(env, "SELECT COUNT(*) AS total FROM warns WHERE guild_id = ?", [gid]),
+    tursoExecute(
+      env,
+      "SELECT target_id, COUNT(*) AS c FROM warns WHERE guild_id = ? " +
+        "GROUP BY target_id ORDER BY c DESC LIMIT 1",
+      [gid]
+    ),
+    tursoExecute(
+      env,
+      "SELECT target_id, warner_id FROM warns WHERE guild_id = ? ORDER BY id DESC LIMIT 1",
+      [gid]
+    ),
+  ]);
+  const totalRow = (totalR.rows || [])[0];
+  const total = totalRow
+    ? Math.max(0, parseInt(rowObj(totalR.columns, totalRow).total, 10) || 0)
+    : 0;
+  const topRow = (topR.rows || [])[0];
+  const top = topRow ? rowObj(topR.columns, topRow) : null;
+  const latestRow = (latestR.rows || [])[0];
+  const latest = latestRow ? rowObj(latestR.columns, latestRow) : null;
+  const highestCount = top ? parseInt(top.c, 10) || 0 : 0;
   return {
-    total: Math.max(0, parseInt(o.total, 10) || 0),
-    highest_user: String(o.highest_user || "").slice(0, 100),
-    latest_from: String(o.latest_from || "").slice(0, 100),
-    latest_to: String(o.latest_to || "").slice(0, 100),
+    total,
+    highest_user: top ? String(top.target_id) + " (" + highestCount + ")" : "",
+    highest_user_id: top ? String(top.target_id) : "",
+    highest_count: highestCount,
+    latest_from: latest ? String(latest.warner_id) : "",
+    latest_to: latest ? String(latest.target_id) : "",
   };
 }
 
 async function loadGuild(env, guildId) {
-  if (!env.STATUS_KV) {
-    return { settings: normalizeSettings({}), stats: normalizeStats({}) };
-  }
-  const raw = await env.STATUS_KV.get(kvKey(guildId));
-  if (!raw) {
-    return { settings: normalizeSettings({}), stats: normalizeStats({}) };
-  }
-  try {
-    const parsed = JSON.parse(raw);
-    return {
-      settings: normalizeSettings(parsed.settings || parsed),
-      stats: normalizeStats(parsed.stats || {}),
-    };
-  } catch {
-    return { settings: normalizeSettings({}), stats: normalizeStats({}) };
-  }
+  await ensureWarnSchema(env);
+  const [settings, stats] = await Promise.all([
+    loadSettings(env, guildId),
+    loadStats(env, guildId),
+  ]);
+  return { settings, stats };
 }
 
-async function saveGuild(env, guildId, settings, stats, sessionId) {
-  const payload = {
-    settings: normalizeSettings(settings),
-    stats: normalizeStats(stats),
-    updated_at: Date.now(),
-    updated_by: String(sessionId || ""),
-  };
-  await env.STATUS_KV.put(kvKey(guildId), JSON.stringify(payload));
-  return payload;
-}
-
-async function markPending(env, guildId, payload) {
-  let pending = {
-    auto_reactions: {},
-    time_messages: {},
-    counting: {},
-    streaks: {},
-    auto_mute: {},
-    ai_settings: {},
-    warn: {},
-  };
-  try {
-    const raw = await env.STATUS_KV.get(PENDING_KEY);
-    if (raw) pending = { ...pending, ...JSON.parse(raw) };
-    if (!pending.warn) pending.warn = {};
-  } catch (_) {}
-  pending.warn[guildId] = {
-    settings: payload.settings,
-  };
-  pending.updated_at = Date.now();
-  await env.STATUS_KV.put(PENDING_KEY, JSON.stringify(pending));
+async function saveSettings(env, guildId, settings) {
+  const n = normalizeSettings(settings);
+  await ensureWarnSchema(env);
+  await tursoExecute(
+    env,
+    "INSERT INTO warn_settings (guild_id, dashboard_enabled, reply_allowed, reply_channel_id) " +
+      "VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT(guild_id) DO UPDATE SET dashboard_enabled = excluded.dashboard_enabled, " +
+      "reply_allowed = excluded.reply_allowed, reply_channel_id = excluded.reply_channel_id",
+    [String(guildId), n.dashboard_enabled, n.reply_allowed, n.reply_channel_id || null]
+  );
+  await touchSyncMeta(env, "warn", guildId, "dashboard");
+  return n;
 }
 
 export async function onRequestGet(context) {
@@ -116,13 +145,13 @@ export async function onRequestGet(context) {
     return json({ error: "forbidden" }, 403);
   }
 
-  if (!env.STATUS_KV) {
+  if (!tursoConfigured(env)) {
     return json({
       ok: true,
       guild_id: guildId,
       settings: normalizeSettings({}),
-      stats: normalizeStats({}),
-      warning: "no_kv",
+      stats: { total: 0, highest_user: "", latest_from: "", latest_to: "" },
+      warning: "no_turso",
       source: "empty",
     });
   }
@@ -134,10 +163,10 @@ export async function onRequestGet(context) {
       guild_id: guildId,
       settings,
       stats,
-      source: "kv",
+      source: "turso",
     });
   } catch (e) {
-    return json({ error: "kv_read_failed", message: String(e) }, 500);
+    return json({ error: "turso_read_failed", message: String(e) }, 500);
   }
 }
 
@@ -160,26 +189,25 @@ export async function onRequestPost(context) {
     return json({ error: "forbidden" }, 403);
   }
 
-  if (!env.STATUS_KV) {
-    return json({ error: "no_kv", message: "STATUS_KV binding missing" }, 500);
+  if (!tursoConfigured(env)) {
+    return json(
+      { error: "no_turso", message: "TURSO_DATABASE_URL / TURSO_AUTH_TOKEN missing" },
+      500
+    );
   }
 
   try {
-    const prev = await loadGuild(env, guildId);
-    const settings = normalizeSettings(body.settings || body);
-    // stats only from bot later; keep previous on dashboard save
-    const stats = prev.stats;
-    const saved = await saveGuild(env, guildId, settings, stats, session.id);
-    await markPending(env, guildId, saved);
+    const settings = await saveSettings(env, guildId, body.settings || body);
+    const stats = await loadStats(env, guildId);
     return json({
       ok: true,
       guild_id: guildId,
-      settings: saved.settings,
-      stats: saved.stats,
-      source: "kv",
+      settings,
+      stats,
+      source: "turso",
       updated_by: String(session.id),
     });
   } catch (e) {
-    return json({ error: "kv_write_failed", message: String(e) }, 500);
+    return json({ error: "turso_write_failed", message: String(e) }, 500);
   }
 }

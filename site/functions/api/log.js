@@ -5,6 +5,7 @@ import {
   tursoBatch,
   tursoExecute,
   touchSyncMeta,
+  readSyncVersion,
   readFeatureToggle,
   writeFeatureToggle,
   ensureFeatureTogglesSchema,
@@ -103,6 +104,28 @@ async function readRules(env, gid) {
   }));
 }
 
+async function readPayments(env, gid, limit) {
+  try {
+    const r = await tursoExecute(
+      env,
+      "SELECT id, status, amount, note, updated_at FROM coin_payments " +
+        "WHERE guild_id = ? AND kind = 'log_rule_extra' ORDER BY id DESC LIMIT ?",
+      [gid, limit || 8]
+    );
+    const cols = r.columns || [];
+    const idx = (n) => cols.indexOf(n);
+    return (r.rows || []).map((row) => ({
+      id: row[idx("id")],
+      status: String(row[idx("status")] ?? "pending"),
+      amount: Number(row[idx("amount")] ?? 0) || 0,
+      note: String(row[idx("note")] ?? ""),
+      updated_at: Number(row[idx("updated_at")] ?? 0) || 0,
+    }));
+  } catch (_) {
+    return [];
+  }
+}
+
 async function readBalance(env, gid) {
   try {
     const r = await tursoExecute(
@@ -160,11 +183,15 @@ export async function onRequestGet(context) {
     const rules = await readRules(env, guildId);
     const { balance, unlimited } = await readBalance(env, guildId);
     const enabled = await readFeatureToggle(env, guildId, LOG_FEATURE);
+    const version = await readSyncVersion(env, "log_rules", guildId);
+    const payments = await readPayments(env, guildId, 8);
     return json({
       ok: true,
       guild_id: guildId,
       enabled,
       rules,
+      version,
+      payments,
       free_limit: LOG_RULES_FREE_LIMIT,
       extra_price: LOG_RULE_EXTRA_PRICE,
       balance,
@@ -204,6 +231,20 @@ export async function onRequestPost(context) {
     const now = Date.now();
 
     if (action === "save") {
+      // Snapshot guard: a stale page must not overwrite a newer save.
+      if (body.base_version !== undefined && body.base_version !== null) {
+        const curVersion = await readSyncVersion(env, "log_rules", gid);
+        if (Number(body.base_version) !== curVersion) {
+          return json(
+            {
+              error: "version_conflict",
+              message: "Settings changed elsewhere — reload the page and try again.",
+              version: curVersion,
+            },
+            409
+          );
+        }
+      }
       const en = body.enabled === true || body.enabled === 1 || body.enabled === "1" ? 1 : 0;
 
       const incoming = Array.isArray(body.rules) ? body.rules : [];
@@ -290,14 +331,25 @@ export async function onRequestPost(context) {
         }
       }
 
+      // Order matters: log_rules first so the bot pulls the new rule before
+      // it processes the payment queue; coin_payments touch is what makes
+      // the bot run _process_coin_payments promptly (was missing → paid
+      // rules sat pending until restart / an auto-reply payment).
       await touchSyncMeta(env, "log_rules", gid, "dashboard");
+      if (payment_status === "pending") {
+        await touchSyncMeta(env, "coin_payments", gid, "dashboard");
+      }
       await touchSyncMeta(env, "feature_toggles", gid, "dashboard");
       const rules = await readRules(env, gid);
       const { balance, unlimited } = await readBalance(env, gid);
+      const version = await readSyncVersion(env, "log_rules", gid);
+      const payments = await readPayments(env, gid, 8);
       return json({
         ok: true,
         enabled: en,
         rules,
+        version,
+        payments,
         payment_status,
         free_limit: LOG_RULES_FREE_LIMIT,
         extra_price: LOG_RULE_EXTRA_PRICE,
