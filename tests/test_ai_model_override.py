@@ -142,7 +142,7 @@ class FlowAuditTest(unittest.TestCase):
     def test_error_container_before_cooldown_and_status(self):
         err = SRC.index("AIModelNotFoundView(message.author.id")
         cooldown = SRC.index("if user_id in ai_cooldowns:")
-        progress = SRC.index("progress_task = asyncio.create_task(_maybe_send_progress())")
+        progress = SRC.index("_ai_progress_loop(message.reply, ai_status, progress_holder)")
         self.assertLess(err, cooldown)
         self.assertLess(err, progress)
 

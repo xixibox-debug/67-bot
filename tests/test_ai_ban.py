@@ -98,7 +98,7 @@ class EnforcementGateTest(unittest.TestCase):
     def test_on_message_gate_before_cooldown_and_status(self):
         gate = SRC.index("if trigger_ai and ai_ban_is_banned(message.author.id):")
         cooldown = SRC.index("ai_cooldowns[user_id] = current_time")
-        progress = SRC.index("_maybe_send_progress")
+        progress = SRC.index("_ai_progress_loop(message.reply")
         self.assertLess(gate, cooldown)
         self.assertLess(gate, progress)
         # Banned branch replies with the shared error text + SAFE_MENTIONS

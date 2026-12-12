@@ -5401,6 +5401,61 @@ def _ai_progress_view(phase: str, tool: str = "", elapsed: float | None = None,
     return view
 
 
+async def _ai_progress_loop(send, ai_status: dict, holder: dict):
+    """67+AI 狀態訊息生命週期（主流程與 follow-up 共用同一套）。
+
+    send：async callable，接受 (view=, mention_author=False,
+    allowed_mentions=AI_NO_PING_MENTIONS) 並回傳訊息（message.reply
+    或等價包裝）。先發 Connecting，之後每 5 秒依 ai_status 的
+    phase/tool/first_token edit 同一則（Thinking/Generating 附量化
+    經過時間）。send 與每次 edit 都帶 AI_NO_PING_MENTIONS：
+    edit 未給 allowed_mentions 時 Discord 會以預設值重新判定提及，
+    把 reply 的 replied-user 提及重新套上（黃底+ping）。
+    硬上限 15 分鐘；清理（cancel + delete）由 _stop_ai_progress 負責。
+    """
+    try:
+        holder["msg"] = await send(
+            view=_ai_progress_view(ai_status.get("phase") or "connecting",
+                                   ai_status.get("tool") or ""),
+            mention_author=False,
+            allowed_mentions=AI_NO_PING_MENTIONS,
+        )
+        _progress_deadline = time.monotonic() + 900
+        while holder.get("msg") is not None and time.monotonic() < _progress_deadline:
+            await asyncio.sleep(5)
+            phase = ai_status.get("phase")
+            el = time.monotonic() - ai_status.get("t0", time.monotonic())
+            try:
+                await holder["msg"].edit(
+                    view=_ai_progress_view(phase, ai_status.get("tool") or "",
+                                           elapsed=el,
+                                           first_token=ai_status.get("first_token")),
+                    allowed_mentions=AI_NO_PING_MENTIONS,
+                )
+            except Exception:
+                pass
+    except asyncio.CancelledError:
+        return
+    except Exception:
+        holder["msg"] = None
+
+
+async def _stop_ai_progress(task, holder: dict):
+    """停止狀態訊息任務並刪除狀態訊息（成功/失敗都呼叫，不留孤兒訊息）。"""
+    if task is not None and not task.done():
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
+    msg = holder.pop("msg", None) if holder else None
+    if msg is not None:
+        try:
+            await msg.delete()
+        except Exception:
+            pass
+
+
 async def _stream_once(
     client,
     kwargs: dict,
@@ -7116,67 +7171,91 @@ class AIFollowupButton(ui.Button):
                 await interaction.followup.send("❌ AI unavailable.", ephemeral=True)
                 return
 
-            ai_reply, tool_embeds, tool_views, _ts_fu = await run_agent_completion(
-                client,
-                model,
-                ai_messages,
-                guild,
-                author,
-                use_tools=False,
-                max_tokens=2000,
-                # 🎯 follow-up 若落在 Gemini，思考一樣開最高
-                reasoning_effort="high" if (model or "").lower().startswith("gemini") else None,
-            )
-            if not ai_reply:
-                await interaction.followup.send("❌ Empty reply.", ephemeral=True)
-                return
-
-            body, _ = parse_ai_followups(ai_reply)
-            wm_text = (
-                "-# <:67_plus_AI:1553035960961466368> **67+AI** (follow-up)｜"
-                "[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
-            )
-            # follow-up 回答的 Thought 行帶 Jump Back 連結跳回含按鈕的原回答：
-            # '[Jump Back](url)｜****Thought for {dur}****'（無 -#；dur 沿用量化文字）。
-            # 來源訊息 id 不明或思考 <1 秒（原本就不顯示 Thought 行）時維持舊行為。
-            _src_id = getattr(view, "source_message_id", None)
-            _chan_id = getattr(channel, "id", None)
-            _dur = _fmt_thought_dur(_ts_fu)
-            if _dur and _src_id and _chan_id:
-                _jump_url = (
-                    "https://discord.com/channels/"
-                    f"{guild.id if guild else '@me'}/{_chan_id}/{_src_id}"
-                )
-                _think_line = f"[Jump Back]({_jump_url})｜****Thought for {_dur}****"
-            else:
-                _think_line = _fmt_thought_secs(_ts_fu)
-            v, files = build_ai_reply_view_and_files(
-                body or ai_reply,
-                wm_text,
-                think_text=_think_line,
-            )
+            # 🎯 follow-up 跟主流程一樣跳 Connecting→Thinking→Generating
+            # 狀態訊息（同一套 _ai_progress_loop、量化計時、send/edit 都不提及）。
+            # 回覆對象比照回答：提問者原訊息優先，其次原回答，找不到就直接發頻道。
+            ai_status = {"phase": "connecting", "t0": time.monotonic(),
+                         "chars": 0, "tool": ""}
+            progress_holder = {}
             if question_msg is not None:
-                kw = {"view": v, "allowed_mentions": AI_PING_MENTIONS}
-                if files:
-                    kw["files"] = files
-                sent = await question_msg.reply(mention_author=True, **kw)
+                _progress_send = question_msg.reply
+            elif from_msg is not None:
+                _progress_send = from_msg.reply
             else:
-                # 找不到提問者原訊息（被刪等）時的 fallback：回答是 Components V2 LayoutView，
-                # 不能用 content 帶提及，改在 view 尾端加一則提及 TextDisplay（可見多一行 @提問者）。
-                v.add_item(ui.TextDisplay(f"<@{author.id}>"))
-                kw = {
-                    "view": v,
-                    "allowed_mentions": discord.AllowedMentions(
-                        users=[author], roles=False, everyone=False, replied_user=False
-                    ),
-                }
-                if files:
-                    kw["files"] = files
-                if from_msg is not None:
-                    sent = await from_msg.reply(mention_author=False, **kw)
+                async def _progress_send(view=None, mention_author=False,
+                                         allowed_mentions=None):
+                    return await channel.send(
+                        view=view, allowed_mentions=allowed_mentions)
+            progress_task = asyncio.create_task(
+                _ai_progress_loop(_progress_send, ai_status, progress_holder)
+            )
+            try:
+                ai_reply, tool_embeds, tool_views, _ts_fu = await run_agent_completion(
+                    client,
+                    model,
+                    ai_messages,
+                    guild,
+                    author,
+                    use_tools=False,
+                    max_tokens=2000,
+                    # 🎯 follow-up 若落在 Gemini，思考一樣開最高
+                    reasoning_effort="high" if (model or "").lower().startswith("gemini") else None,
+                    status_slot=ai_status,
+                )
+                if not ai_reply:
+                    await _stop_ai_progress(progress_task, progress_holder)
+                    await interaction.followup.send("❌ Empty reply.", ephemeral=True)
+                    return
+
+                body, _ = parse_ai_followups(ai_reply)
+                wm_text = (
+                    "-# <:67_plus_AI:1553035960961466368> **67+AI** (follow-up)｜"
+                    "[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
+                )
+                # follow-up 回答的 Thought 行帶 Jump Back 連結跳回含按鈕的原回答：
+                # '-# [Jump Back](url)｜****Thought for {dur}****'（-# 小字；dur 沿用量化文字）。
+                # 來源訊息 id 不明或思考 <1 秒（原本就不顯示 Thought 行）時維持舊行為。
+                _src_id = getattr(view, "source_message_id", None)
+                _chan_id = getattr(channel, "id", None)
+                _dur = _fmt_thought_dur(_ts_fu)
+                if _dur and _src_id and _chan_id:
+                    _jump_url = (
+                        "https://discord.com/channels/"
+                        f"{guild.id if guild else '@me'}/{_chan_id}/{_src_id}"
+                    )
+                    _think_line = f"-# [Jump Back]({_jump_url})｜****Thought for {_dur}****"
                 else:
-                    sent = await channel.send(**kw)
-            _cache_bot_message(sent, (body or ai_reply)[:AI_REPLY_MAX_CHARS], source="ai")
+                    _think_line = _fmt_thought_secs(_ts_fu)
+                v, files = build_ai_reply_view_and_files(
+                    body or ai_reply,
+                    wm_text,
+                    think_text=_think_line,
+                )
+                await _stop_ai_progress(progress_task, progress_holder)
+                if question_msg is not None:
+                    kw = {"view": v, "allowed_mentions": AI_PING_MENTIONS}
+                    if files:
+                        kw["files"] = files
+                    sent = await question_msg.reply(mention_author=True, **kw)
+                else:
+                    # 找不到提問者原訊息（被刪等）時的 fallback：回答是 Components V2 LayoutView，
+                    # 不能用 content 帶提及，改在 view 尾端加一則提及 TextDisplay（可見多一行 @提問者）。
+                    v.add_item(ui.TextDisplay(f"<@{author.id}>"))
+                    kw = {
+                        "view": v,
+                        "allowed_mentions": discord.AllowedMentions(
+                            users=[author], roles=False, everyone=False, replied_user=False
+                        ),
+                    }
+                    if files:
+                        kw["files"] = files
+                    if from_msg is not None:
+                        sent = await from_msg.reply(mention_author=False, **kw)
+                    else:
+                        sent = await channel.send(**kw)
+                _cache_bot_message(sent, (body or ai_reply)[:AI_REPLY_MAX_CHARS], source="ai")
+            finally:
+                await _stop_ai_progress(progress_task, progress_holder)
         except Exception as e:
             logger.warning(f"followup button: {e}")
             try:
@@ -20575,7 +20654,7 @@ async def on_message(message: discord.Message):
 
         ai_cooldowns[user_id] = current_time
 
-        progress_msg = None
+        progress_holder = {}
         progress_task = None
         # 🎯 串流即時狀態：_stream_once 寫入，進度任務每 5 秒讀取更新「那一則」
         ai_status = {"phase": "connecting", "t0": time.monotonic(), "chars": 0, "tool": ""}
@@ -20586,40 +20665,9 @@ async def on_message(message: discord.Message):
                 user_id,
             )
 
-            async def _maybe_send_progress():
-                nonlocal progress_msg
-                try:
-                    # 🎯 要開始呼叫模型時直接發一則：非提及回覆，無配色 Container 內顯示 Connecting
-                    progress_msg = await message.reply(
-                        view=_ai_progress_view(ai_status.get("phase") or "connecting",
-                                               ai_status.get("tool") or ""),
-                        mention_author=False,
-                        allowed_mentions=AI_NO_PING_MENTIONS,
-                    )
-                    # 🎯 串流進度：每 5 秒依 ai_status 即時更新那一則（Thinking/Writing 附經過時間）
-                    # 🎯 硬上限 15 分鐘：模型鬼打牆時秒數不會一直加（finally 仍會清掉這一則）
-                    _progress_deadline = time.monotonic() + 900
-                    while progress_msg is not None and time.monotonic() < _progress_deadline:
-                        await asyncio.sleep(5)
-                        phase = ai_status.get("phase")
-                        el = time.monotonic() - ai_status.get("t0", time.monotonic())
-                        try:
-                            # 🎯 edit 也必須帶 AI_NO_PING_MENTIONS：Discord 在 edit 未給
-                            #    allowed_mentions 時會以預設值重新判定提及，reply 訊息的
-                            #    replied-user 提及會被重新套上（黃底+ping），導致只有
-                            #    Connecting 不提及、Thinking/Generating 卻提及。
-                            await progress_msg.edit(
-                                view=_ai_progress_view(phase, ai_status.get("tool") or "", elapsed=el,
-                                                       first_token=ai_status.get("first_token")),
-                                allowed_mentions=AI_NO_PING_MENTIONS,
-                            )
-                        except Exception:
-                            pass
-                except asyncio.CancelledError:
-                    return
-                except Exception:
-                    progress_msg = None
-            progress_task = asyncio.create_task(_maybe_send_progress())
+            progress_task = asyncio.create_task(
+                _ai_progress_loop(message.reply, ai_status, progress_holder)
+            )
 
             async with message.channel.typing():
 
@@ -21292,19 +21340,8 @@ async def on_message(message: discord.Message):
                         view.add_item(ui.TextDisplay("\u200b"))
                         for container in tool_views:
                             view.add_item(container)
-                        if progress_task is not None and not progress_task.done():
-                            progress_task.cancel()
-                            try:
-                                await progress_task
-                            except (asyncio.CancelledError, Exception):
-                                pass
-                            progress_task = None
-                        if progress_msg is not None:
-                            try:
-                                await progress_msg.delete()
-                            except Exception:
-                                pass
-                            progress_msg = None
+                        await _stop_ai_progress(progress_task, progress_holder)
+                        progress_task = None
                         sent = await message.reply(
                             view=view, allowed_mentions=AI_PING_MENTIONS,
                             mention_author=True,
@@ -21327,19 +21364,8 @@ async def on_message(message: discord.Message):
                                 logger.warning(f"followup view: {fe}")
 
                     elif tool_embeds:
-                        if progress_task is not None and not progress_task.done():
-                            progress_task.cancel()
-                            try:
-                                await progress_task
-                            except (asyncio.CancelledError, Exception):
-                                pass
-                            progress_task = None
-                        if progress_msg is not None:
-                            try:
-                                await progress_msg.delete()
-                            except Exception:
-                                pass
-                            progress_msg = None
+                        await _stop_ai_progress(progress_task, progress_holder)
+                        progress_task = None
                         sent = await message.reply(
                             content=ai_reply,
                             embeds=tool_embeds[:10],
@@ -21393,19 +21419,8 @@ async def on_message(message: discord.Message):
                         }
                         if table_files:
                             send_kw["files"] = table_files
-                        if progress_task is not None and not progress_task.done():
-                            progress_task.cancel()
-                            try:
-                                await progress_task
-                            except (asyncio.CancelledError, Exception):
-                                pass
-                            progress_task = None
-                        if progress_msg is not None:
-                            try:
-                                await progress_msg.delete()
-                            except Exception:
-                                pass
-                            progress_msg = None
+                        await _stop_ai_progress(progress_task, progress_holder)
+                        progress_task = None
                         sent = await message.reply(**send_kw)
                         _cache_bot_message(
                             sent,
@@ -21430,18 +21445,8 @@ async def on_message(message: discord.Message):
                 pass
 
         finally:
-            if progress_task is not None and not progress_task.done():
-                progress_task.cancel()
-                try:
-                    await progress_task
-                except (asyncio.CancelledError, Exception):
-                    pass
-            if progress_msg is not None:
-                try:
-                    await progress_msg.delete()
-                except Exception:
-                    pass
-                progress_msg = None
+            await _stop_ai_progress(progress_task, progress_holder)
+            progress_task = None
             if "active_ai_tasks" in globals() and message.id in globals()["active_ai_tasks"]:
                 globals()["active_ai_tasks"].pop(message.id, None)
 

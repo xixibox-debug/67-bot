@@ -35,10 +35,10 @@ def _is_name(node, name):
 
 
 class StatusSendEditAuditTest(unittest.TestCase):
-    def test_progress_view_only_used_in_maybe_send_progress(self):
-        """_ai_progress_view 的所有呼叫點都必須在 _maybe_send_progress 內
+    def test_progress_view_only_used_in_progress_loop(self):
+        """_ai_progress_view 的所有呼叫點都必須在 _ai_progress_loop 內（主流程與 follow-up 共用）
         （狀態訊息只有一個 send 點與一個 edit 點，沒有第二條路徑）。"""
-        owner = _find_func("_maybe_send_progress")
+        owner = _find_func("_ai_progress_loop")
         inside = {id(n) for n in ast.walk(owner)}
         uses = [
             n for n in ast.walk(TREE)
@@ -49,11 +49,10 @@ class StatusSendEditAuditTest(unittest.TestCase):
             self.assertIn(id(u), inside)
 
     def test_status_send_no_ping(self):
-        owner = _find_func("_maybe_send_progress")
+        owner = _find_func("_ai_progress_loop")
         sends = [
             n for n in ast.walk(owner)
-            if isinstance(n, ast.Call)
-            and isinstance(n.func, ast.Attribute) and n.func.attr == "reply"
+            if isinstance(n, ast.Call) and _is_name(n.func, "send")
         ]
         self.assertEqual(len(sends), 1)
         call = sends[0]
@@ -64,7 +63,7 @@ class StatusSendEditAuditTest(unittest.TestCase):
 
     def test_status_edit_no_ping(self):
         """回歸點：edit 必須帶 allowed_mentions=AI_NO_PING_MENTIONS。"""
-        owner = _find_func("_maybe_send_progress")
+        owner = _find_func("_ai_progress_loop")
         edits = [
             n for n in ast.walk(owner)
             if isinstance(n, ast.Call)
