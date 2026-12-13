@@ -65,6 +65,18 @@ h1{font-family:Chillax,Outfit,system-ui,sans-serif;font-size:28px;line-height:36
 @media(max-width:760px){.tab-panel{width:calc(100vw - 32px)}}
 .tab-viewport.is-switching .tab-panel{position:absolute;top:0;left:0;right:0;will-change:transform,opacity,filter}
 .tab-panel.is-leaving{pointer-events:none}
+/* Radial edge fade ("add a little radial"): while switching, a radial mask
+   dissolves the panel edges outward from the center instead of ending in a
+   hard line. --tab-edge is the opaque stop; setTab animates it via WAAPI
+   (incoming 30%->70% = edges materialize, outgoing 70%->30% = edges
+   dissolve). 70% is past the corners, i.e. fully opaque, and the mask only
+   exists under .is-switching, so the settled panel never carries a mask.
+   Browsers without @property skip the mask entirely (see setTab JS). */
+@property --tab-edge{syntax:"<percentage>";inherits:false;initial-value:70%}
+.tab-viewport.is-switching .tab-panel{
+  -webkit-mask-image:radial-gradient(ellipse 115% 95% at 50% 50%,#000 var(--tab-edge),transparent calc(var(--tab-edge) + 40%));
+  mask-image:radial-gradient(ellipse 115% 95% at 50% 50%,#000 var(--tab-edge),transparent calc(var(--tab-edge) + 40%));
+}
 @media(prefers-reduced-motion:reduce){
   .tab-indicator{transition:none}
 }
@@ -386,9 +398,13 @@ body.modal-open{overflow:hidden}
   const viewport = document.getElementById("tabViewport");
   const svg = document.getElementById("calloutLines");
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  // Radial edge fade needs @property so --tab-edge can animate smoothly;
+  // without it the mask would flip discretely, so skip the mask there.
+  const edgeFade = typeof window.CSSPropertyRule !== "undefined";
   let current = "profile";
   let switching = false;
   let switchToken = 0;
+  let pendingSwitch = null;
 
   function positionIndicator(btn) {
     if (!indicator || !btn) return;
@@ -448,6 +464,7 @@ body.modal-open{overflow:hidden}
 
   function finishSwitch(showEl, hideEl, toProfile) {
     switching = false;
+    pendingSwitch = null;
     if (hideEl) {
       hideEl.hidden = true;
       hideEl.classList.remove("is-leaving");
@@ -501,6 +518,7 @@ body.modal-open{overflow:hidden}
     }
 
     switching = true;
+    pendingSwitch = { showEl: showEl, hideEl: hideEl, toProfile: toProfile };
     const startH = viewport.offsetHeight;
     showEl.hidden = false;
     showEl.removeAttribute("aria-hidden");
@@ -530,6 +548,20 @@ body.modal-open{overflow:hidden}
         { height: endH + "px" }
       ], opts)
     ];
+    if (edgeFade) {
+      // Radial dissolve: incoming edges materialize from the center out,
+      // outgoing edges dissolve outward. Removed with .is-switching.
+      try { anims.push(
+        showEl.animate([
+          { "--tab-edge": "30%" },
+          { "--tab-edge": "70%" }
+        ], opts),
+        hideEl.animate([
+          { "--tab-edge": "70%" },
+          { "--tab-edge": "30%" }
+        ], opts)
+      ); } catch (e) { /* mask is decorative; never break the switch */ }
+    }
     Promise.allSettled(anims.map(function (a) { return a.finished; })).then(function () {
       if (token !== switchToken) return;
       finishSwitch(showEl, hideEl, toProfile);
@@ -586,7 +618,13 @@ body.modal-open{overflow:hidden}
     if (current === "profile" && !switching) drawLines();
   }
 
-  window.addEventListener("resize", refreshChrome);
+  window.addEventListener("resize", function () {
+    if (switching && pendingSwitch) {
+      switchToken++;
+      finishSwitch(pendingSwitch.showEl, pendingSwitch.hideEl, pendingSwitch.toProfile);
+    }
+    refreshChrome();
+  });
 
   function whenMainVisible(cb) {
     const main = document.getElementById("mainContent");
