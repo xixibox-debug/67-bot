@@ -46,7 +46,7 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 #loadingBox[hidden],#mainContent[hidden],[hidden]{display:none!important}
 .locked-banner{margin:16px 0 0;padding:12px 14px;border-radius:16px;background:var(--surface-low);border:1px solid var(--outline);color:#ffb4ab;font-size:13px;line-height:1.45}
 .tabs-bar{position:relative;display:inline-flex;align-self:flex-start;padding:4px;border-radius:16px;background:var(--surface-low);border:1px solid var(--outline);gap:4px;margin:16px 0 24px}
-.tab-indicator{position:absolute;top:4px;bottom:4px;left:0;border-radius:12px;background:var(--btn);pointer-events:none;opacity:0;transition:transform .26s cubic-bezier(.22,1,.36,1),width .26s cubic-bezier(.22,1,.36,1),opacity .12s ease}
+.tab-indicator{position:absolute;top:4px;bottom:4px;left:0;border-radius:12px;background:var(--btn);pointer-events:none;opacity:0;transition:transform .49s cubic-bezier(.22,1,.36,1),width .49s cubic-bezier(.22,1,.36,1),opacity .12s ease}
 /* First-paint fallback: until JS has measured and positioned the sliding
    indicator (.indicator-ready), the selected tab itself carries the blue
    background, so the blue is there on first load even before/without JS
@@ -580,16 +580,41 @@ body.modal-open{overflow:hidden}
     if (toProfile) drawLines();
     const endH = showEl.offsetHeight;
     const dist = Math.round(Math.min(72, window.innerWidth * 0.14));
-    const opts = { duration: 340, easing: "cubic-bezier(.22,1,.36,1)", fill: "both" };
+    const opts = { duration: 490, easing: "cubic-bezier(.22,1,.36,1)", fill: "both" };
+    // Velocity blur: separate linear-timed filter animations whose blur
+    // follows the slide's speed - ramping to a 12px peak early/mid-flight
+    // (peak velocity) and easing back to perfectly sharp (blur 0) as the
+    // incoming panel settles; the outgoing panel blurs up as it leaves.
+    // Keyframe offsets are real-time fractions, so easing is linear here
+    // (the curve lives in the keyframe values). Animations are cancelled
+    // in finishSwitch, so no filter remains on the settled panel.
+    const blurOpts = { duration: 490, easing: "linear", fill: "both" };
     const anims = [
       showEl.animate([
-        { transform: "translateX(" + dir * dist + "px)", opacity: 0, filter: "blur(14px)" },
-        { transform: "translateX(0px)", opacity: 1, filter: "blur(0px)" }
+        { transform: "translateX(" + dir * dist + "px)", opacity: 0 },
+        { transform: "translateX(0px)", opacity: 1 }
       ], opts),
       hideEl.animate([
-        { transform: "translateX(0px)", opacity: 1, filter: "blur(0px)" },
-        { transform: "translateX(" + -dir * dist + "px)", opacity: 0, filter: "blur(14px)" }
+        { transform: "translateX(0px)", opacity: 1 },
+        { transform: "translateX(" + -dir * dist + "px)", opacity: 0 }
       ], opts),
+      showEl.animate([
+        { filter: "blur(8px)", offset: 0 },
+        { filter: "blur(12px)", offset: 0.12 },
+        { filter: "blur(9px)", offset: 0.25 },
+        { filter: "blur(5px)", offset: 0.4 },
+        { filter: "blur(2px)", offset: 0.6 },
+        { filter: "blur(0.6px)", offset: 0.8 },
+        { filter: "blur(0px)", offset: 1 }
+      ], blurOpts),
+      hideEl.animate([
+        { filter: "blur(0px)", offset: 0 },
+        { filter: "blur(5px)", offset: 0.12 },
+        { filter: "blur(9px)", offset: 0.25 },
+        { filter: "blur(11px)", offset: 0.4 },
+        { filter: "blur(12px)", offset: 0.6 },
+        { filter: "blur(12px)", offset: 1 }
+      ], blurOpts),
       viewport.animate([
         { height: startH + "px" },
         { height: endH + "px" }
