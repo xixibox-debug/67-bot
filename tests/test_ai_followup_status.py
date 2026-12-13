@@ -106,6 +106,14 @@ def _build_namespace(events, *, banned=False, run_impl=None):
         "parse_ai_followups": lambda text: (text, []),
         "_cache_bot_message": lambda *a, **k: events.append(("cache", None, {})),
         "_mark_ai_followup_clicked": lambda view, btn: events.append(("mark", None, {})),
+        # Phase 2 持久歷史 stub：記錄讀/存，ban 時不應被呼叫
+        "ai_conv_build_prompt_messages": lambda gid, uid, **k: (
+            events.append(("conv_load", (gid, uid), {})),
+            [{"role": "assistant", "content": "persistent history"}],
+        )[1],
+        "ai_conv_append_turn": lambda *a, **k: events.append(
+            ("conv_append", a, k)),
+        "ai_conv_assistant_text": lambda text, **k: text,
     }
 
     async def _edit_clicked(interaction, view):
@@ -152,6 +160,7 @@ def _make_interaction(events, channel, author_id=111):
             return FakeMsg(events, "followup")
 
     return type("I", (), {
+        "id": 3003,
         "response": Resp(), "followup": Followup(),
         "guild": type("G", (), {"id": 777})(),
         "channel": channel,
@@ -201,7 +210,10 @@ class FollowupStatusFlowTest(unittest.IsolatedAsyncioTestCase):
         events = []
         question, answer, channel = self._setup_msgs(events)
 
+        seen_messages = []
+
         async def run_impl(client, model, messages, guild, author, **kw):
+            seen_messages.extend(messages)
             slot = kw.get("status_slot")
             assert slot is not None, "follow-up must pass status_slot"
             await asyncio.sleep(0.03)  # Connecting 先顯示，開流後才 Thinking
@@ -218,6 +230,11 @@ class FollowupStatusFlowTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.05)
 
         kinds = [e[0] for e in events]
+        # 持久歷史在 system 之後、追問標籤之前；成功後存一輪
+        self.assertEqual(seen_messages[0]["role"], "system")
+        self.assertEqual(seen_messages[1]["content"], "persistent history")
+        self.assertIn("Tell me more", seen_messages[2]["content"])
+        self.assertIn("conv_append", kinds)
         # 狀態訊息：回覆提問者原訊息、Connecting、不提及
         status_send = next(e for e in events if e[0] == "question.reply")
         self.assertIn("Connecting to model", _view_text(status_send[2]["view"]))
@@ -262,6 +279,9 @@ class FollowupStatusFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(replies[0][1], ns["AI_ERROR_TEXT"])
         self.assertFalse(any("Connecting" in _view_text(e[2].get("view"))
                              for e in replies if e[2].get("view")))
+        # ban 先擋：不讀也不存持久歷史
+        self.assertNotIn("conv_load", [e[0] for e in events])
+        self.assertNotIn("conv_append", [e[0] for e in events])
 
     async def test_error_cleans_up_status(self):
         events = []
