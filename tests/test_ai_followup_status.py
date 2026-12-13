@@ -25,6 +25,7 @@ WANT_ASSIGN = {
     "AI_LOADING_EMOJI", "AI_PROGRESS_LABEL", "AI_LANGUAGE_PROMPT",
     "AI_TOOL_LABELS", "AI_FILE_MAX_CHARS", "AI_FILE_SUMMARY_MAX_CHARS",
     "AI_READ_TOOLS_PROMPT",  # Phase 3 follow-up prompt
+    "AI_MEMORY_PROMPT",  # Phase 5 follow-up prompt
     "_CJK_RE",
 }
 WANT_FUNC = {
@@ -115,6 +116,9 @@ def _build_namespace(events, *, banned=False, run_impl=None):
         "ai_conv_append_turn": lambda *a, **k: events.append(
             ("conv_append", a, k)),
         "ai_conv_assistant_text": lambda text, **k: text,
+        # Phase 5 個人記憶 stub：記錄注入查詢，ban 時不應被呼叫
+        "ai_memory_prompt_block": lambda uid, query="": (
+            events.append(("memory_load", (uid,), {})), "")[1],
     }
 
     async def _edit_clicked(interaction, view):
