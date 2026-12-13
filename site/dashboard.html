@@ -28,6 +28,7 @@
       --r-btn: 14px;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    [hidden] { display: none !important; }
     html, body {
       min-height: 100%; min-height: 100dvh;
       font-family: Ubuntu, system-ui, sans-serif;
@@ -129,13 +130,69 @@
       cursor: pointer;
       color: inherit;
       font: inherit;
-      transition: background .15s, border-color .15s, transform .15s;
     }
-    .guild-card:hover {
-      background: var(--surface);
-      border-color: rgba(88, 101, 242, .4);
+    /* Servers section: hidden until fully loaded, then one fade-in */
+    .servers-enter {
+      opacity: 0;
+      transform: translateY(12px);
+      filter: blur(6px);
+    }
+    .servers-enter.in {
+      opacity: 1;
+      transform: none;
+      filter: none;
+      transition: opacity .45s ease, transform .45s cubic-bezier(.22, 1, .36, 1), filter .45s ease;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .servers-enter { transform: none; filter: none; }
+      .servers-enter.in { transition: opacity .2s ease; }
+    }
+    .guild-card {
+      transition: background .18s, border-color .18s, transform .18s, box-shadow .18s;
     }
     .guild-card:active { transform: scale(.985); }
+    .guild-action {
+      transition: background .15s, border-color .15s, color .15s, transform .15s, box-shadow .15s, filter .15s;
+    }
+    .guild-action .material-symbols-outlined { transition: transform .15s, color .15s; }
+    @media (hover: hover) and (pointer: fine) {
+      /* Hovering the card itself: gentle lift + border glow */
+      .guild-card:hover {
+        background: var(--surface);
+        border-color: rgba(247, 176, 184, .45);
+        transform: translateY(-3px);
+        box-shadow: 0 14px 34px rgba(0, 0, 0, .38);
+      }
+      /* Hovering the Configure/Add button: card settles back, button takes over */
+      .guild-card:has(.guild-action:hover) {
+        background: rgba(29, 8, 13, .92);
+        border-color: var(--line);
+        transform: none;
+        box-shadow: none;
+      }
+      .guild-action:hover {
+        background: var(--btn);
+        border-color: transparent;
+        color: #fff;
+        transform: translateY(-1px);
+        box-shadow: 0 8px 22px rgba(88, 101, 242, .45);
+      }
+      .guild-action:hover .material-symbols-outlined {
+        color: #fff;
+        transform: translateX(3px);
+      }
+      .guild-action.add:hover {
+        filter: brightness(1.18);
+        box-shadow: 0 8px 26px rgba(88, 101, 242, .65);
+      }
+      .guild-action.add:hover .material-symbols-outlined { transform: rotate(90deg); }
+    }
+    .guild-card:focus-visible {
+      outline: 2px solid var(--nav);
+      outline-offset: 3px;
+      background: var(--surface);
+      border-color: rgba(247, 176, 184, .45);
+    }
     .guild-icon {
       width: 64px;
       height: 64px;
@@ -243,7 +300,25 @@
       transition: background .15s;
     }
     .guild-row:last-child { border-bottom: none; }
-    .guild-row:hover, .guild-row:active { background: var(--surface); }
+    .guild-row:active { background: var(--surface); }
+    .guild-row-chev { transition: background .15s, color .15s, transform .15s, box-shadow .15s, filter .15s; }
+    @media (hover: hover) and (pointer: fine) {
+      .guild-row:hover { background: var(--surface); }
+      .guild-row:has(.guild-row-chev:hover) { background: transparent; }
+      .guild-row-chev:hover {
+        background: var(--btn);
+        border-color: transparent;
+        color: #fff;
+        transform: scale(1.08);
+        box-shadow: 0 6px 18px rgba(88, 101, 242, .5);
+      }
+      .guild-row-chev.add:hover { filter: brightness(1.18); }
+    }
+    .guild-row:focus-visible {
+      outline: 2px solid var(--nav);
+      outline-offset: -2px;
+      background: var(--surface);
+    }
     .guild-row-left {
       display: flex;
       align-items: center;
@@ -329,9 +404,9 @@
 
     function escapeHtml(s) {
       return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
-        if (c === "&") return "&";
-        if (c === "<") return "<";
-        if (c === ">") return ">";
+        if (c === "&") return "&amp;";
+        if (c === "<") return "&lt;";
+        if (c === ">") return "&gt;";
         if (c === '"') return "&quot;";
         return "&#39;";
       });
@@ -379,6 +454,31 @@
       return '<div class="' + cls + ' ph" aria-hidden="true">' + escapeHtml(initials(g.name)) + '</div>';
     }
 
+    function preloadIcons(guilds) {
+      var urls = guilds.map(iconUrl).filter(Boolean);
+      if (!urls.length) return Promise.resolve();
+      var loads = urls.map(function (url) {
+        return new Promise(function (resolve) {
+          var img = new Image();
+          img.onload = img.onerror = function () { resolve(); };
+          img.src = url;
+        });
+      });
+      // Cap the wait so a slow CDN never blocks the list.
+      var cap = new Promise(function (resolve) { setTimeout(resolve, 1500); });
+      return Promise.race([Promise.all(loads), cap]);
+    }
+
+    function revealServers() {
+      ["guildGrid", "guildListM"].forEach(function (id) {
+        var el = document.getElementById(id);
+        el.classList.add("servers-enter");
+        el.hidden = false;
+        void el.offsetWidth; // commit start state before transitioning
+        el.classList.add("in");
+      });
+    }
+
     function renderGuilds(guilds) {
       var stateBox = document.getElementById("stateBox");
       var grid = document.getElementById("guildGrid");
@@ -389,8 +489,10 @@
 
       if (!guilds.length) {
         stateBox.hidden = false;
-        stateBox.className = "state-box";
+        stateBox.className = "state-box servers-enter";
         stateBox.textContent = "No servers with Manage Server permission.";
+        void stateBox.offsetWidth;
+        stateBox.classList.add("in");
         grid.hidden = true;
         listM.hidden = true;
         grid.innerHTML = "";
@@ -398,9 +500,11 @@
         return;
       }
 
-      stateBox.hidden = true;
-      grid.hidden = false;
-      listM.hidden = false;
+      // Build while hidden; reveal only once everything is ready.
+      grid.hidden = true;
+      listM.hidden = true;
+      grid.classList.remove("servers-enter", "in");
+      listM.classList.remove("servers-enter", "in");
 
       grid.innerHTML = guilds.map(function (g) {
         var active = isBotActive(g);
@@ -453,10 +557,17 @@
       }
       bind(grid);
       bind(listM);
+
+      return preloadIcons(guilds).then(function () {
+        stateBox.hidden = true;
+        revealServers();
+      });
     }
 
     async function loadGuilds() {
       var stateBox = document.getElementById("stateBox");
+      document.getElementById("guildGrid").hidden = true;
+      document.getElementById("guildListM").hidden = true;
       stateBox.hidden = false;
       stateBox.className = "state-box";
       stateBox.innerHTML = '<div class="spin" aria-hidden="true"></div>Loading servers…';
@@ -476,7 +587,7 @@
         document.getElementById("guildCount").textContent = "—";
         return;
       }
-      renderGuilds(Array.isArray(data.guilds) ? data.guilds : []);
+      await renderGuilds(Array.isArray(data.guilds) ? data.guilds : []);
     }
 
     async function main() {
