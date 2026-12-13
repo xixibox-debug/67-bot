@@ -14,9 +14,15 @@ async function fetchBotGuildIds(env) {
     const url = new URL("https://discord.com/api/v10/users/@me/guilds");
     url.searchParams.set("limit", "200");
     if (after) url.searchParams.set("after", after);
-    const res = await fetch(url.toString(), {
-      headers: { Authorization: `Bot ${botToken}` },
-    });
+    let res;
+    try {
+      res = await fetch(url.toString(), {
+        headers: { Authorization: `Bot ${botToken}` },
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch {
+      break;
+    }
     if (!res.ok) break;
     const batch = await res.json();
     if (!Array.isArray(batch) || !batch.length) break;

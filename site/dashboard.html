@@ -332,7 +332,7 @@
         if (c === "&") return "&";
         if (c === "<") return "<";
         if (c === ">") return ">";
-        if (c === '"') return """;
+        if (c === '"') return "&quot;";
         return "&#39;";
       });
     }
@@ -367,7 +367,7 @@
         return u;
       }
       return "https://discord.com/oauth2/authorize?client_id=" + encodeURIComponent(BOT_CLIENT_ID) +
-        "&permissions=8&scope=bot%20applications.commands&guild_id=" + encodeURIComponent(g.id) +
+        "&permissions=1103743020151&scope=bot%20applications.commands&guild_id=" + encodeURIComponent(g.id) +
         "&disable_guild_select=true";
     }
 
@@ -461,9 +461,12 @@
       stateBox.className = "state-box";
       stateBox.innerHTML = '<div class="spin" aria-hidden="true"></div>Loading servers…';
 
-      var data = await fetch("/api/guilds", { cache: "no-store", credentials: "include" })
+      var ctrl = ("AbortController" in window) ? new AbortController() : null;
+      var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 15000) : null;
+      var data = await fetch("/api/guilds", { cache: "no-store", credentials: "include", signal: ctrl ? ctrl.signal : undefined })
         .then(function (r) { return r.json(); })
         .catch(function () { return null; });
+      if (timer) clearTimeout(timer);
 
       if (!data || data.error) {
         stateBox.className = "state-box err";
