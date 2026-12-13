@@ -46,7 +46,13 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
 #loadingBox[hidden],#mainContent[hidden],[hidden]{display:none!important}
 .locked-banner{margin:16px 0 0;padding:12px 14px;border-radius:16px;background:var(--surface-low);border:1px solid var(--outline);color:#ffb4ab;font-size:13px;line-height:1.45}
 .tabs-bar{position:relative;display:inline-flex;align-self:flex-start;padding:4px;border-radius:16px;background:var(--surface-low);border:1px solid var(--outline);gap:4px;margin:16px 0 24px}
-.tab-indicator{position:absolute;top:4px;bottom:4px;left:0;border-radius:12px;background:var(--btn);pointer-events:none;transition:transform .26s cubic-bezier(.22,1,.36,1),width .26s cubic-bezier(.22,1,.36,1)}
+.tab-indicator{position:absolute;top:4px;bottom:4px;left:0;border-radius:12px;background:var(--btn);pointer-events:none;opacity:0;transition:transform .26s cubic-bezier(.22,1,.36,1),width .26s cubic-bezier(.22,1,.36,1),opacity .12s ease}
+/* First-paint fallback: until JS has measured and positioned the sliding
+   indicator (.indicator-ready), the selected tab itself carries the blue
+   background, so the blue is there on first load even before/without JS
+   measurement. Once ready, the indicator takes over seamlessly. */
+.tabs-bar:not(.indicator-ready) .tab-btn[aria-selected="true"]{background:var(--btn)}
+.tabs-bar.indicator-ready .tab-indicator{opacity:1}
 .tab-btn{position:relative;z-index:1;border:none;background:transparent;color:var(--on-surface-variant);font:inherit;font-weight:500;font-size:13px;padding:8px 16px;border-radius:12px;cursor:pointer;transition:color .22s}
 .tab-btn[aria-selected="true"]{color:#fff}
 .tab-btn:hover{color:#fff}
@@ -113,6 +119,14 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:
   .profile-stage-grid{grid-template-columns:220px minmax(420px,1fr) 220px;gap:72px}
   .callout-col.left{padding:48px 0 64px}
   .callout-col.right{padding:0 0 8px}
+}
+@media(min-width:560px){
+  /* Callouts are pulled out at this width, so they are the only edit
+     entry: profile-card elements are display-only (no pointer cursor,
+     no edit badges / hover hints). Direct tap-to-edit is mobile-only. */
+  .profile-card .banner,.profile-card .avatar-hit,.profile-card .name-hit,.profile-card .bio-hit{cursor:default}
+  .profile-card .edit-pen,.profile-card .edit-hint{display:none}
+  .profile-card .name-hit:hover,.profile-card .bio-hit:hover{border-color:var(--outline)}
 }
 @media(max-width:559px){
   /* Mobile: no callout cards, no leader lines - the profile card alone,
@@ -436,8 +450,13 @@ body.modal-open{overflow:hidden}
 
   function positionIndicator(btn) {
     if (!indicator || !btn) return;
+    // Never measure while mainContent is still hidden (data loading):
+    // offsetWidth would be 0 and the blue background would vanish.
+    if (!btn.offsetWidth) return;
     indicator.style.width = btn.offsetWidth + "px";
     indicator.style.transform = "translateX(" + btn.offsetLeft + "px)";
+    const bar = indicator.parentElement;
+    if (bar) bar.classList.add("indicator-ready");
   }
 
   function drawLines() {
@@ -642,28 +661,49 @@ body.modal-open{overflow:hidden}
     refreshChrome();
   });
 
-  function whenMainVisible(cb) {
-    const main = document.getElementById("mainContent");
-    if (main && !main.hidden) { cb(); return; }
-    if (!main) { setTimeout(cb, 500); return; }
-    const obs = new MutationObserver(function () {
-      if (!main.hidden) {
-        obs.disconnect();
-        requestAnimationFrame(function () { requestAnimationFrame(cb); });
-      }
+  // First-load init. Root cause of the missing blue tab background +
+  // leader lines: the old code waited for mainContent to unhide but gave
+  // up after 4s (disconnecting its observer and measuring while hidden,
+  // which set the indicator width to 0 and skipped line drawing). If the
+  // profile API took longer than that, nothing ever redrew after reveal.
+  // Now: a persistent observer (never gives up), ResizeObserver on the
+  // tab bar + stage (fires on reveal, data-driven geometry changes,
+  // font/image load, resize), plus load/fonts hooks. refreshChrome is
+  // idempotent and cheap, and positionIndicator refuses 0-width reads.
+  let chromeQueued = false;
+  function queueChrome() {
+    if (chromeQueued) return;
+    chromeQueued = true;
+    requestAnimationFrame(function () {
+      chromeQueued = false;
+      refreshChrome();
     });
-    obs.observe(main, { attributes: true, attributeFilter: ["hidden"] });
-    setTimeout(function () { try { obs.disconnect(); } catch (e) {} cb(); }, 4000);
   }
-
-  whenMainVisible(function () {
-    refreshChrome();
-    setTimeout(refreshChrome, 120);
-    setTimeout(refreshChrome, 400);
-  });
+  const mainEl = document.getElementById("mainContent");
+  if (mainEl && window.MutationObserver) {
+    new MutationObserver(function () {
+      if (!mainEl.hidden) {
+        queueChrome();
+        setTimeout(queueChrome, 120);
+        setTimeout(queueChrome, 400);
+      }
+    }).observe(mainEl, { attributes: true, attributeFilter: ["hidden"] });
+  }
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(queueChrome);
+    const bar = document.querySelector(".tabs-bar");
+    if (bar) ro.observe(bar);
+    if (panelProfile) ro.observe(panelProfile);
+  }
+  window.addEventListener("load", queueChrome);
   if (document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(function () { whenMainVisible(refreshChrome); });
+    document.fonts.ready.then(queueChrome);
   }
+  const pvAvatarImg = document.getElementById("pvAvatar");
+  if (pvAvatarImg) pvAvatarImg.addEventListener("load", queueChrome);
+  queueChrome();
+  setTimeout(queueChrome, 120);
+  setTimeout(queueChrome, 400);
 })();
 </script>
 </body>

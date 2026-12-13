@@ -465,10 +465,30 @@ async function refreshStatus() {
     });
     document.querySelectorAll("[data-feature]").forEach(el => {
       el.addEventListener("click", () => {
+        // Where the four callouts are pulled out (>=560px) they are the
+        // only edit entry; tapping profile-card elements directly is a
+        // mobile-only (<560px) affordance.
+        const inCard = el.closest && el.closest(".profile-card");
+        if (inCard && window.matchMedia("(min-width: 560px)").matches) return;
         if (!paid) { toast("Not unlocked for this server", true); return; }
         openModal(el.getAttribute("data-feature"));
       });
     });
+    // Keep card-element tooltips honest across the breakpoint: no
+    // "Edit ..." title where direct tap-to-edit is disabled.
+    const cardMq = window.matchMedia("(min-width: 560px)");
+    const syncCardTitles = () => {
+      document.querySelectorAll(".profile-card [data-feature]").forEach(el => {
+        if (cardMq.matches) {
+          if (el.title) el.dataset.editTitle = el.title;
+          el.removeAttribute("title");
+        } else if (el.dataset.editTitle) {
+          el.title = el.dataset.editTitle;
+        }
+      });
+    };
+    if (cardMq.addEventListener) cardMq.addEventListener("change", syncCardTitles);
+    syncCardTitles();
     $("modalClose")?.addEventListener("click", closeModal);
     $("modalBackdrop")?.addEventListener("click", closeModal);
     $("modalRestore")?.addEventListener("click", () => {
