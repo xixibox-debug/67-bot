@@ -22,7 +22,7 @@ TREE = ast.parse(SRC)
 WANT_ASSIGN = {
     "SAFE_MENTIONS", "AI_NO_PING_MENTIONS", "AI_PING_MENTIONS",
     "AI_ERROR_TEXT", "AI_REPLY_MAX_CHARS",
-    "AI_LOADING_EMOJI", "AI_PROGRESS_LABEL",
+    "AI_LOADING_EMOJI", "AI_PROGRESS_LABEL", "AI_LANGUAGE_PROMPT",
 }
 WANT_FUNC = {
     "_fmt_elapsed", "_ai_progress_view", "_ai_progress_loop",
