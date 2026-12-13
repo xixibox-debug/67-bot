@@ -6866,6 +6866,33 @@ async def _stop_ai_progress(task, holder: dict):
             pass
 
 
+def ai_first_token_timeout(provider: str, *, override: bool = False,
+                           followup: bool = False) -> float:
+    """各路徑「等第一個進度」的逾時（秒）。
+
+    Gemini 全系列思考開最高（reasoning high），開流/首 token 本來就慢：
+    cascade 維持 60s（五台輪巡不能每台等太久），follow-up 90s，
+    m. 指定（override，含 Hydrogen）是使用者明選的單台，給 120s
+    容納長思考。NVIDIA override 90s（Step 5 等大型推理模型）；
+    NVIDIA cascade 的 per-model 逾時由呼叫端依模型決定，不走這裡。
+    """
+    if provider == "gemini":
+        if override:
+            return 120.0
+        if followup:
+            return 90.0
+        return 60.0
+    if provider == "nvidia":
+        return 90.0 if override else 20.0
+    return 60.0 if override else 20.0
+
+
+def ai_total_timeout(provider: str, *, override: bool = False) -> float:
+    """單次串流請求的總時長上限（秒）：override Gemini 長思考+生成給 300s，
+    其餘 240s。穩定輸出中的串流也受此上限，避免無限拖。"""
+    return 300.0 if (override and provider == "gemini") else 240.0
+
+
 async def _stream_once(
     client,
     kwargs: dict,
@@ -6875,24 +6902,27 @@ async def _stream_once(
 ):
     """
     串流請求。
-    - 開流：最多 min(25, first_token_timeout)
+    - 開流：與首進度共用 first_token_timeout 預算（Gemini 思考 high
+      開流本身就可能等很久，不再另外用 40s 上限砍掉）。
     - 任一進度（reasoning_content / <think> / 可見正文 / tool_calls）後：
       改為「閒置」判斷——只要持續有片段進來（穩定輸出 token）就不會被
       Timeout 切掉；只有連續 45s 收不到任何片段（串流停擺）才丟 TimeoutError。
-      total_timeout 不再用來砍還在穩定輸出的串流。
+    - 總時長上限 total_timeout：超過就丟 TimeoutError，避免無限拖。
     回傳 (content, calls, assistant_msg, think_secs)。
     """
     loop = asyncio.get_running_loop()
     start = loop.time()
+    _model = kwargs.get("model") or "?"
 
-    _open_timeout = min(40.0, first_token_timeout)
+    _open_timeout = first_token_timeout
     try:
         stream = await asyncio.wait_for(
             client.chat.completions.create(stream=True, **kwargs),
             timeout=_open_timeout,
         )
     except (TimeoutError, asyncio.TimeoutError):
-        raise TimeoutError(f"開流逾時（{_open_timeout:.0f}s 沒連上模型）")
+        raise TimeoutError(
+            f"開流逾時（{_open_timeout:.0f}s 沒連上模型, model={_model}）")
 
     # 🎯 HTTP 200、串流已開 → 切到 Thinking（計時從這一刻開始；重連/換模型就重來）
     if status_slot is not None and status_slot.get("phase") != "thinking":
@@ -6909,6 +6939,9 @@ async def _stream_once(
     try:
         while True:
             elapsed = loop.time() - start
+            if elapsed >= total_timeout:
+                raise TimeoutError(
+                    f"串流總時長逾時（{total_timeout:.0f}s, model={_model}）")
             if not got_progress:
                 limit = first_token_timeout - elapsed
             else:
@@ -6916,19 +6949,23 @@ async def _stream_once(
                 # 穩定輸出 token 的串流不會被總時長砍掉，只在停擺 45s 時逾時
                 idle = loop.time() - last_chunk_at
                 limit = 45.0 - idle
+            limit = min(limit, total_timeout - elapsed)
             if limit <= 0:
                 raise TimeoutError(
-                    f"no progress within {first_token_timeout:.0f}s"
+                    f"no progress within {first_token_timeout:.0f}s (model={_model})"
                     if not got_progress
-                    else "stream stalled (45s 無新片段)"
+                    else f"stream stalled (45s 無新片段, model={_model})"
                 )
             try:
                 chunk = await asyncio.wait_for(it.__anext__(), timeout=limit)
             except StopAsyncIteration:
                 break
             except (TimeoutError, asyncio.TimeoutError):
+                if loop.time() - start >= total_timeout:
+                    raise TimeoutError(
+                        f"串流總時長逾時（{total_timeout:.0f}s, model={_model}）")
                 raise TimeoutError(
-                    f"串流無回應逾時（{limit:.0f}s 沒收到新片段）"
+                    f"串流無回應逾時（{limit:.0f}s 沒收到新片段, model={_model}）"
                 )
             last_chunk_at = loop.time()  # 🎯 任何片段（含 keep-alive）都算串流還活著
 
@@ -7031,6 +7068,7 @@ async def run_agent_completion(
     use_tools: bool,
     max_tokens: int = None,
     first_token_timeout: float = 20.0,
+    total_timeout: float = 240.0,
     channel=None,
     status_slot: dict | None = None,
     reasoning_effort: str | None = None,
@@ -7153,7 +7191,9 @@ async def run_agent_completion(
                 kw2["extra_body"] = merged
             try:
                 if use_stream:
-                    return await _stream_once(client, kw2, first_token_timeout, status_slot=status_slot)
+                    return await _stream_once(client, kw2, first_token_timeout,
+                                              total_timeout=total_timeout,
+                                              status_slot=status_slot)
                 _t0 = time.monotonic()
                 # 🎯 開始呼叫模型 → Thinking（計時從這一刻開始；換模型重來）
                 if status_slot is not None and status_slot.get("phase") != "thinking":
@@ -10031,6 +10071,9 @@ class AIFollowupButton(ui.Button):
                     allow_search_tool=True,
                     file_slot=ai_file_slot,
                     max_tokens=2000,
+                    first_token_timeout=ai_first_token_timeout(
+                        "gemini" if (model or "").lower().startswith("gemini")
+                        else "nvidia", followup=True),
                     # 🎯 follow-up 若落在 Gemini，思考一樣開最高
                     reasoning_effort="high" if (model or "").lower().startswith("gemini") else None,
                     status_slot=ai_status,
@@ -23912,6 +23955,9 @@ async def on_message(message: discord.Message):
                         "groq": groq_client,
                     }.get(_ov_provider)
                     if _ov_client is not None:
+                        _ov_first_timeout = ai_first_token_timeout(
+                            _ov_provider, override=True)
+                        _ov_t0 = time.monotonic()
                         try:
                             logger.info(f"🤖 [m. override/{_ov_provider}] ({_ov_model})...")
                             ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
@@ -23922,7 +23968,9 @@ async def on_message(message: discord.Message):
                                 message.author,
                                 use_tools,
                                 max_tokens=8000 if _ov_provider == "gemini" else (600 if _ov_provider == "groq" else 2000),
-                                first_token_timeout=90 if _ov_provider == "nvidia" else 60,
+                                first_token_timeout=_ov_first_timeout,
+                                total_timeout=ai_total_timeout(
+                                    _ov_provider, override=True),
                                 # 🎯 Gemini（含 override-only 的 4 Hydrogen）思考一律開最高
                                 reasoning_effort="high" if _ov_provider == "gemini" else None,
                                 channel=message.channel,
@@ -23952,7 +24000,12 @@ async def on_message(message: discord.Message):
                             else:
                                 ai_reply = None
                         except Exception as ov_err:
-                            logger.warning(f"⚠️ m. override ({_ov_model}) 失敗: {ov_err!r}")
+                            logger.warning(
+                                f"⚠️ m. override ({_ov_model}) 失敗: {ov_err!r} "
+                                f"[provider={_ov_provider} "
+                                f"first_token_timeout={_ov_first_timeout:.0f}s "
+                                f"phase={ai_status.get('phase')} "
+                                f"elapsed={time.monotonic() - _ov_t0:.0f}s]")
                             ai_reply = None
 
                 # ───【防線 A：非 Agent → NVIDIA】───
@@ -24092,8 +24145,9 @@ async def on_message(message: discord.Message):
                                 # Gemini 3 thinking token 計入 maxOutputTokens：2000 會被硬切，
                                 # 放寬到 8000 讓長回覆不再結尾被截斷
                                 max_tokens=8000,
-                                # 串流：第一個 chunk 最多等 60s（Gemini 開流偏慢）
-                                first_token_timeout=60,
+                                # 串流：第一個進度最多等 60s（Gemini 思考 high 開流偏慢；
+                                # cascade 五台輪巡維持 60，不跟 override 的 120）
+                                first_token_timeout=ai_first_token_timeout("gemini"),
                                 # 🎯 Gemini 全系列：reasoning 開到最高（模型不接受就自動降級）
                                 reasoning_effort="high",
                                 # 不要再傳 enable_google_search；相容端點無效
