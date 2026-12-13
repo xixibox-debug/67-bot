@@ -382,7 +382,7 @@
       </button>
     </div>
 
-    <div class="meta-row">
+    <div class="meta-row servers-enter" id="metaRow">
       <span class="meta-label">Your servers</span>
       <span class="meta-count" id="guildCount">—</span>
     </div>
@@ -470,7 +470,7 @@
     }
 
     function revealServers() {
-      ["guildGrid", "guildListM"].forEach(function (id) {
+      ["metaRow", "guildGrid", "guildListM"].forEach(function (id) {
         var el = document.getElementById(id);
         el.classList.add("servers-enter");
         el.hidden = false;
@@ -491,8 +491,11 @@
         stateBox.hidden = false;
         stateBox.className = "state-box servers-enter";
         stateBox.textContent = "No servers with Manage Server permission.";
+        var metaRow = document.getElementById("metaRow");
+        metaRow.classList.add("servers-enter");
         void stateBox.offsetWidth;
         stateBox.classList.add("in");
+        metaRow.classList.add("in");
         grid.hidden = true;
         listM.hidden = true;
         grid.innerHTML = "";
@@ -568,6 +571,7 @@
       var stateBox = document.getElementById("stateBox");
       document.getElementById("guildGrid").hidden = true;
       document.getElementById("guildListM").hidden = true;
+      document.getElementById("metaRow").classList.remove("in");
       stateBox.hidden = false;
       stateBox.className = "state-box";
       stateBox.innerHTML = '<div class="spin" aria-hidden="true"></div>Loading servers…';
