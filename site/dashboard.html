@@ -266,6 +266,7 @@
       font-size: .92rem;
     }
     .state-box.err { color: #ffb0b8; border-color: #5a3038; background: #2a1a1e; }
+    .state-box.loading { background: transparent; border-color: transparent; box-shadow: none; }
     .spin {
       width: 26px; height: 26px;
       border: 3px solid #2a2d36;
@@ -387,7 +388,7 @@
       <span class="meta-count" id="guildCount">—</span>
     </div>
 
-    <div id="stateBox" class="state-box" role="status">
+    <div id="stateBox" class="state-box loading" role="status">
       <div class="spin" aria-hidden="true"></div>
       Loading servers…
     </div>
@@ -395,7 +396,7 @@
     <div id="guildGrid" class="guild-grid" hidden></div>
     <div id="guildListM" class="guild-list-m" hidden></div>
 
-    <p class="hint">Only servers where your Discord account has <strong>Manage Server</strong> permission are shown.</p>
+    <p class="hint servers-enter" id="hintLine">Only servers where your Discord account has <strong>Manage Server</strong> permission are shown.</p>
   </div>
 
   <script src="/shared-nav.js"></script>
@@ -470,7 +471,7 @@
     }
 
     function revealServers() {
-      ["metaRow", "guildGrid", "guildListM"].forEach(function (id) {
+      ["metaRow", "guildGrid", "guildListM", "hintLine"].forEach(function (id) {
         var el = document.getElementById(id);
         el.classList.add("servers-enter");
         el.hidden = false;
@@ -492,10 +493,13 @@
         stateBox.className = "state-box servers-enter";
         stateBox.textContent = "No servers with Manage Server permission.";
         var metaRow = document.getElementById("metaRow");
+        var hintLine = document.getElementById("hintLine");
         metaRow.classList.add("servers-enter");
+        hintLine.classList.add("servers-enter");
         void stateBox.offsetWidth;
         stateBox.classList.add("in");
         metaRow.classList.add("in");
+        hintLine.classList.add("in");
         grid.hidden = true;
         listM.hidden = true;
         grid.innerHTML = "";
@@ -572,8 +576,9 @@
       document.getElementById("guildGrid").hidden = true;
       document.getElementById("guildListM").hidden = true;
       document.getElementById("metaRow").classList.remove("in");
+      document.getElementById("hintLine").classList.remove("in");
       stateBox.hidden = false;
-      stateBox.className = "state-box";
+      stateBox.className = "state-box loading";
       stateBox.innerHTML = '<div class="spin" aria-hidden="true"></div>Loading servers…';
 
       var ctrl = ("AbortController" in window) ? new AbortController() : null;
