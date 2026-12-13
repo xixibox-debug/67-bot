@@ -48,45 +48,26 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.75rem;font-weight:600;co
 .tab-btn{position:relative;z-index:1;border:none;background:transparent;color:var(--muted);font:inherit;font-weight:500;font-size:.88rem;padding:8px 16px;border-radius:8px;cursor:pointer;transition:color .15s}
 .tab-btn[aria-selected="true"]{color:#fff}
 .tab-btn:hover{color:#fff}
-.panels-viewport{
-  /* 裁切邊界 = 可視範圍，不是單一卡片物件尺寸 */
-  overflow:hidden;
-  width:100%;
-  position:relative;
+@keyframes slideFromRight{
+  from{opacity:0;transform:translateX(28px)}
+  to{opacity:1;transform:translateX(0)}
 }
-.panels-track{
-  display:flex;
-  flex-direction:row;
-  flex-wrap:nowrap;
-  width:100%;
-  transform:translateX(0);
-  transition:transform .34s cubic-bezier(.22,1,.36,1);
-  will-change:transform;
-  align-items:flex-start;
+@keyframes slideFromLeft{
+  from{opacity:0;transform:translateX(-28px)}
+  to{opacity:1;transform:translateX(0)}
 }
-.panels-track.is-other{
-  transform:translateX(-100%);
+.panel-slide-right{animation:slideFromRight .26s cubic-bezier(.22,1,.36,1) both}
+.panel-slide-left{animation:slideFromLeft .26s cubic-bezier(.22,1,.36,1) both}
+@media(prefers-reduced-motion:reduce){
+  .panel-slide-right,.panel-slide-left{animation:none}
+  .tab-indicator{transition:none}
 }
-.panels-track > .panel-slide{
-  flex:0 0 100%;
-  width:100%;
-  min-width:100%;
-  max-width:100%;
-  box-sizing:border-box;
-  padding:0;
-  opacity:1;
-  transition:opacity .22s ease;
-}
-.panels-track > .panel-slide[aria-hidden="true"]{
-  opacity:0;
-  pointer-events:none;
-  user-select:none;
-}
-.profile-stage{position:relative}
+.profile-stage{position:relative;padding-top:4px}
+#panelOther{padding-top:4px}
 .callout-lines{display:none;position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5;color:rgba(190,194,255,.7)}
 @media(min-width:1024px){.callout-lines{display:block}}
 .profile-stage-grid{display:grid;grid-template-columns:1fr;gap:20px;align-items:stretch}
-@media(min-width:1024px){.profile-stage-grid{grid-template-columns:200px minmax(380px,1fr) 200px;gap:48px}}
+@media(min-width:1024px){.profile-stage-grid{grid-template-columns:220px minmax(380px,1fr) 220px;gap:64px}}
 .callout-col{display:none;flex-direction:column;justify-content:space-between;padding:40px 0 48px;position:relative;z-index:6}
 @media(min-width:1024px){.callout-col{display:flex}}
 .callout{width:100%;text-align:left;padding:14px;border-radius:12px;background:rgba(29,8,13,.92);border:1px solid var(--outline);color:inherit;font:inherit;cursor:pointer;transition:border-color .15s,background .15s}
@@ -136,7 +117,8 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.75rem;font-weight:600;co
   gap:16px;
   align-items:stretch;
   width:100%;
-  margin:0;
+  max-width:920px;
+  margin:0 auto;
   box-sizing:border-box;
 }
 .other-stack > .feature-card{
@@ -242,8 +224,7 @@ body.modal-open{overflow:hidden}
       <button type="button" class="tab-btn" role="tab" id="tabProfile" aria-selected="true" aria-controls="panelProfile" data-tab="profile">Bot Profile</button>
       <button type="button" class="tab-btn" role="tab" id="tabOther" aria-selected="false" aria-controls="panelOther" data-tab="other">Other settings</button>
     </div>
-    <div class="panels-viewport"><div class="panels-track" id="panelsTrack" data-tab="profile">
-    <div id="panelProfile" class="panel-slide profile-stage" role="tabpanel" aria-labelledby="tabProfile" aria-hidden="false">
+    <div id="panelProfile" class="profile-stage" role="tabpanel" aria-labelledby="tabProfile">
       <svg class="callout-lines" id="calloutLines" aria-hidden="true"></svg>
       <div class="profile-stage-grid">
         <div class="callout-col">
@@ -298,7 +279,7 @@ body.modal-open{overflow:hidden}
         </div>
       </div>
     </div>
-    <div id="panelOther" class="panel-slide" role="tabpanel" aria-labelledby="tabOther" aria-hidden="true">
+    <div id="panelOther" role="tabpanel" aria-labelledby="tabOther" hidden>
       <div class="other-stack">
         <div class="feature-card">
           <div class="feature-title">Level Card</div>
@@ -331,8 +312,6 @@ body.modal-open{overflow:hidden}
         </div>
       </div>
     </div>
-    </div>
-    </div>
   </div>
 </div>
 <div class="modal-root" id="modalRoot" aria-hidden="true">
@@ -362,11 +341,9 @@ body.modal-open{overflow:hidden}
 (function () {
   const tabBtns = document.querySelectorAll(".tab-btn");
   const indicator = document.getElementById("tabIndicator");
-  const track = document.getElementById("panelsTrack");
   const panelProfile = document.getElementById("panelProfile");
   const panelOther = document.getElementById("panelOther");
   const svg = document.getElementById("calloutLines");
-  const viewport = document.querySelector(".panels-viewport");
   let current = "profile";
 
   function positionIndicator(btn) {
@@ -376,8 +353,11 @@ body.modal-open{overflow:hidden}
   }
 
   function drawLines() {
-    if (!svg || !panelProfile) return;
-    if (current !== "profile" || window.matchMedia("(max-width: 1023px)").matches) {
+    if (!svg || !panelProfile || panelProfile.hidden) {
+      if (svg) svg.innerHTML = "";
+      return;
+    }
+    if (window.matchMedia("(max-width: 1023px)").matches) {
       svg.innerHTML = "";
       return;
     }
@@ -422,30 +402,30 @@ body.modal-open{overflow:hidden}
     });
   }
 
-  function syncViewportHeight() {
-    if (!viewport || !panelProfile || !panelOther) return;
-    var h = Math.max(panelProfile.scrollHeight || 0, panelOther.scrollHeight || 0);
-    if (h > 0) viewport.style.minHeight = h + "px";
-  }
-
   function setTab(next) {
     if (!next || next === current) return;
     current = next;
-    var toProfile = next === "profile";
+    const toProfile = next === "profile";
+    const slideClass = toProfile ? "panel-slide-left" : "panel-slide-right";
+
     tabBtns.forEach(function (b) {
-      var on = b.getAttribute("data-tab") === next;
+      const on = b.getAttribute("data-tab") === next;
       b.setAttribute("aria-selected", String(on));
       if (on) positionIndicator(b);
     });
-    if (panelProfile) panelProfile.setAttribute("aria-hidden", String(!toProfile));
-    if (panelOther) panelOther.setAttribute("aria-hidden", String(toProfile));
-    if (track) {
-      track.setAttribute("data-tab", next);
-      void track.offsetWidth;
-      if (toProfile) track.classList.remove("is-other");
-      else track.classList.add("is-other");
+
+    const showEl = toProfile ? panelProfile : panelOther;
+    const hideEl = toProfile ? panelOther : panelProfile;
+    if (hideEl) {
+      hideEl.hidden = true;
+      hideEl.classList.remove("panel-slide-left", "panel-slide-right");
     }
-    syncViewportHeight();
+    if (showEl) {
+      showEl.hidden = false;
+      showEl.classList.remove("panel-slide-left", "panel-slide-right");
+      void showEl.offsetWidth;
+      showEl.classList.add(slideClass);
+    }
     if (toProfile) requestAnimationFrame(drawLines);
     else if (svg) svg.innerHTML = "";
   }
@@ -456,8 +436,8 @@ body.modal-open{overflow:hidden}
     });
   });
 
-  var persona = document.getElementById("personaInput");
-  var personaCount = document.getElementById("personaCount");
+  const persona = document.getElementById("personaInput");
+  const personaCount = document.getElementById("personaCount");
   function syncPersonaCount() {
     if (persona && personaCount) personaCount.textContent = (persona.value || "").length + " / 500";
   }
@@ -467,20 +447,18 @@ body.modal-open{overflow:hidden}
   }
 
   function refreshChrome() {
-    var active = document.querySelector('.tab-btn[aria-selected="true"]') || document.getElementById("tabProfile");
+    const active = document.querySelector('.tab-btn[aria-selected="true"]') || document.getElementById("tabProfile");
     positionIndicator(active);
-    syncViewportHeight();
     if (current === "profile") drawLines();
   }
 
   window.addEventListener("resize", refreshChrome);
 
-  // mainContent 初始 hidden，過早量寬會讓指示條變 0 寬；等顯示後再量
   function whenMainVisible(cb) {
-    var main = document.getElementById("mainContent");
+    const main = document.getElementById("mainContent");
     if (main && !main.hidden) { cb(); return; }
     if (!main) { setTimeout(cb, 500); return; }
-    var obs = new MutationObserver(function () {
+    const obs = new MutationObserver(function () {
       if (!main.hidden) {
         obs.disconnect();
         requestAnimationFrame(function () { requestAnimationFrame(cb); });
