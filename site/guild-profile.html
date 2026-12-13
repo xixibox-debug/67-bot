@@ -90,8 +90,10 @@ h1{font-family:Chillax,Outfit,system-ui,sans-serif;font-size:28px;line-height:36
    instead of collapsing - callout width, gap, card internals and type all
    shrink fluidly (clamp/vw) so tablet / landscape-phone widths (~560-1199)
    keep the flanking callouts + leader lines, reaching the exact prototype
-   geometry (220 / 1fr / 220, gap 72) at >=1200. Only genuinely narrow
-   portrait widths (<560) stack, with compact 2-up callouts. */
+   geometry (220 / 1fr / 220, gap 72) at >=1200. On narrow portrait
+   widths (<560) there are no callouts at all: just the profile card
+   full width, tapping its elements (banner/avatar/name/bio, which
+   carry the edit handlers + visible edit badges) opens the editor. */
 @media(min-width:560px){
   .callout-lines{display:block}
   .profile-stage-grid{
@@ -118,10 +120,12 @@ h1{font-family:Chillax,Outfit,system-ui,sans-serif;font-size:28px;line-height:36
   .callout-col.right{padding:0 0 8px}
 }
 @media(max-width:559px){
-  .callout-col{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-  .profile-stage-grid .callout{padding:12px;border-radius:14px}
-  .profile-stage-grid .callout-title span:first-child{font-size:14px;line-height:20px}
-  .profile-stage-grid .callout p{font-size:12px;line-height:17px}
+  /* Mobile: no callout cards, no leader lines - the profile card alone,
+     full width; its own elements are the edit targets. Callouts stay in
+     the DOM (IDs/JS intact) but display:none removes them from layout,
+     tab order and hit-testing. */
+  .callout-col,.callout-lines{display:none}
+  .profile-stage-grid{grid-template-columns:minmax(0,1fr);gap:0}
   .profile-card{width:100%;margin-inline:auto}
 }
 .callout{width:100%;text-align:left;padding:16px;border-radius:16px;background:var(--surface-low);border:1px solid var(--outline);color:inherit;font:inherit;cursor:pointer;transition:border-color .12s,background .12s}
