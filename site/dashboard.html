@@ -7,88 +7,464 @@
   <meta name="theme-color" content="#f7b0b8" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <link rel="icon" href="/67-logo.png" type="image/png" />
-  <link href="https://api.fontshare.com/v2/css?f[]=chillax@200,300,400,500,600,700&display=swap" rel="stylesheet" />
+  <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
   <link rel="stylesheet" href="/shared-nav.css" />
+  <link rel="stylesheet" href="/tap-reset.css" />
   <style>
     :root {
-      --nav: #f7b0b8; --nav-text: #2a1f20; --bg0: #1a0508; --btn: #5b4dff;
-      --text: #e8eaed; --muted: #9aa0a6; --card: #16181d; --line: #2a2d36; --radius-bar: 28px;
+      --nav: #f7b0b8;
+      --bg0: #1a0508;
+      --text: #e8eaed;
+      --muted: #9aa0a6;
+      --card: #1d080d;
+      --line: #4a212b;
+      --btn: #5865f2;
+      --surface: #260c12;
+      --surface-high: #321219;
+      --r-card: 32px;
+      --r-item: 24px;
+      --r-btn: 14px;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      min-height: 100%; min-height: 100dvh; font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
+      min-height: 100%; min-height: 100dvh;
+      font-family: Ubuntu, system-ui, sans-serif;
+      color: var(--text);
       background: radial-gradient(120% 90% at 50% 20%, #3a1018 0%, var(--bg0) 55%, #0a0204 100%);
       background-attachment: fixed;
       background-color: #0a0204;
     }
-    h1 { font-family: Chillax, system-ui, sans-serif; }
+    h1 {
+      font-family: Chillax, system-ui, sans-serif;
+      font-size: 1.75rem;
+      font-weight: 600;
+      color: #fff;
+      margin: 0;
+    }
     a { color: inherit; text-decoration: none; }
-    .material-symbols-outlined { font-family: "Material Symbols Outlined"; font-size: 24px; line-height: 1; display: inline-block; }
-    .wrap { max-width: 720px; margin: 0 auto; padding: 28px 18px 64px; }
-    h1 { margin: 0 0 8px; font-size: 1.5rem; color: #fff; }
-    .sub { color: var(--muted); margin: 0 0 20px; }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
-    .guild { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 10px; cursor: pointer; }
-    .guild:hover { background: #1e2128; }
-    .guild + .guild { border-top: 1px solid var(--line); }
-    .icon { width: 40px; height: 40px; border-radius: 50%; background: #2a2d36; object-fit: cover; }
-    .name { font-weight: 600; color: #fff; }
-    .err, .empty { color: var(--muted); padding: 16px; }
+    .material-symbols-outlined {
+      font-family: "Material Symbols Outlined";
+      font-size: 20px;
+      line-height: 1;
+      display: inline-block;
+      vertical-align: middle;
+    }
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 28px 20px 80px;
+    }
+    .head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+    .sub {
+      color: var(--muted);
+      font-size: .95rem;
+      margin-top: 6px;
+      line-height: 1.4;
+    }
+    .btn-refresh {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border-radius: var(--r-btn);
+      border: 1px solid var(--line);
+      background: rgba(29, 8, 13, .92);
+      color: var(--muted);
+      font: inherit;
+      font-weight: 500;
+      font-size: .88rem;
+      cursor: pointer;
+      transition: background .15s, color .15s, border-color .15s;
+      flex-shrink: 0;
+    }
+    .btn-refresh:hover {
+      color: #fff;
+      background: var(--surface);
+      border-color: rgba(88, 101, 242, .45);
+    }
+    .btn-refresh .material-symbols-outlined { font-size: 18px; }
+    .meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+      padding: 0 2px;
+    }
+    .meta-label, .meta-count {
+      font-size: .82rem;
+      color: var(--muted);
+    }
+    .meta-count {
+      font-variant-numeric: tabular-nums;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: .8rem;
+    }
+    /* Desktop: square cards */
+    .guild-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+      align-items: stretch;
+    }
+    .guild-card {
+      aspect-ratio: 1 / 1;
+      width: 100%;
+      text-align: left;
+      padding: 18px;
+      border-radius: var(--r-card);
+      background: rgba(29, 8, 13, .92);
+      border: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      cursor: pointer;
+      color: inherit;
+      font: inherit;
+      transition: background .15s, border-color .15s, transform .15s;
+    }
+    .guild-card:hover {
+      background: var(--surface);
+      border-color: rgba(88, 101, 242, .4);
+    }
+    .guild-card:active { transform: scale(.985); }
+    .guild-icon {
+      width: 64px;
+      height: 64px;
+      border-radius: 16px;
+      object-fit: cover;
+      border: 1px solid var(--line);
+      background: var(--surface-high);
+      flex-shrink: 0;
+    }
+    .guild-icon.ph {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: Chillax, system-ui, sans-serif;
+      font-weight: 700;
+      font-size: 1.25rem;
+      color: #fff;
+    }
+    .guild-body { min-width: 0; }
+    .guild-name {
+      font-family: Chillax, system-ui, sans-serif;
+      font-weight: 700;
+      font-size: 1.15rem;
+      color: #fff;
+      line-height: 1.25;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .guild-role {
+      display: block;
+      margin-top: 4px;
+      font-size: .82rem;
+      color: var(--muted);
+    }
+    .guild-action {
+      width: 100%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-radius: calc(var(--r-card) - 14px);
+      background: var(--surface-high);
+      border: 1px solid var(--line);
+      font-weight: 500;
+      font-size: .88rem;
+      color: #fff;
+    }
+    .guild-action .material-symbols-outlined { font-size: 18px; color: var(--muted); }
+    .hint {
+      margin-top: 18px;
+      font-size: .84rem;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .hint strong { color: #fff; font-weight: 500; }
+    .state-box {
+      padding: 28px 18px;
+      border-radius: var(--r-card);
+      background: rgba(29, 8, 13, .92);
+      border: 1px solid var(--line);
+      color: var(--muted);
+      text-align: center;
+      font-size: .92rem;
+    }
+    .state-box.err { color: #ffb0b8; border-color: #5a3038; background: #2a1a1e; }
+    .spin {
+      width: 26px; height: 26px;
+      border: 3px solid #2a2d36;
+      border-top-color: var(--nav);
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+      margin: 0 auto 10px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Mobile list */
+    .guild-list-m {
+      display: none;
+      border-radius: var(--r-card);
+      background: rgba(29, 8, 13, .92);
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+    .guild-row {
+      width: 100%;
+      text-align: left;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border: none;
+      border-bottom: 1px solid var(--line);
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+      transition: background .15s;
+    }
+    .guild-row:last-child { border-bottom: none; }
+    .guild-row:hover, .guild-row:active { background: var(--surface); }
+    .guild-row-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .guild-row .guild-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      font-size: .95rem;
+    }
+    .guild-row .guild-name {
+      font-size: 1rem;
+      -webkit-line-clamp: 1;
+    }
+    .guild-row-chev {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--surface-high);
+      border: 1px solid var(--line);
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 900px) {
+      .guild-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .wrap { padding: 20px 14px 100px; }
+      h1 { font-size: 1.45rem; }
+      .head { margin-bottom: 16px; }
+      .btn-refresh span:not(.material-symbols-outlined) { display: none; }
+      .btn-refresh { padding: 10px; width: 42px; height: 42px; justify-content: center; border-radius: 14px; }
+      .guild-grid { display: none; }
+      .guild-list-m { display: block; }
+      .meta-label { font-size: .78rem; }
+    }
   </style>
 </head>
 <body class="is-logged-in">
   <div id="nav-root"></div>
   <div class="wrap">
-    <h1>Dashboard</h1>
-    <p class="sub">Servers you can manage with 67</p>
-    <div class="card" id="list"><div class="empty">Loading…</div></div>
+    <div class="head">
+      <div>
+        <h1>Dashboard</h1>
+        <p class="sub">Servers you can manage with 67.</p>
+      </div>
+      <button type="button" class="btn-refresh" id="btnRefresh" aria-label="Refresh server list">
+        <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
+        <span id="refreshLabel">Refresh</span>
+      </button>
+    </div>
+
+    <div class="meta-row">
+      <span class="meta-label">Your servers</span>
+      <span class="meta-count" id="guildCount">—</span>
+    </div>
+
+    <div id="stateBox" class="state-box" role="status">
+      <div class="spin" aria-hidden="true"></div>
+      Loading servers…
+    </div>
+
+    <div id="guildGrid" class="guild-grid" hidden></div>
+    <div id="guildListM" class="guild-list-m" hidden></div>
+
+    <p class="hint">Only servers where your Discord account has <strong>Manage Server</strong> permission are shown.</p>
   </div>
+
   <script src="/shared-nav.js"></script>
   <script>
     function escapeHtml(s) {
-      return String(s).replace(/[&<>"']/g, function (c) {
-        if (c === "&") return "\u0026amp;";
-        if (c === "<") return "\u0026lt;";
-        if (c === ">") return "\u0026gt;";
-        if (c === '"') return "\u0026quot;";
-        return "\u0026#39;";
+      return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+        if (c === "&") return "&";
+        if (c === "<") return "<";
+        if (c === ">") return ">";
+        if (c === '"') return """;
+        return "&#39;";
       });
     }
+
+    function initials(name) {
+      var s = String(name || "?").trim();
+      if (!s) return "?";
+      var parts = s.split(/\s+/).filter(Boolean);
+      if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase().slice(0, 2);
+      return s.slice(0, 2).toUpperCase();
+    }
+
+    function iconUrl(g) {
+      if (g && g.icon) return "https://cdn.discordapp.com/icons/" + g.id + "/" + g.icon + ".png?size=128";
+      return "";
+    }
+
+    function roleLabel(g) {
+      if (g && g.owner) return "Owner";
+      return "Manage Server";
+    }
+
+    function guildHref(g) {
+      var u = "/guild.html?id=" + encodeURIComponent(g.id) +
+        "&name=" + encodeURIComponent(g.name || "");
+      if (g.icon) u += "&icon=" + encodeURIComponent(String(g.icon));
+      return u;
+    }
+
+    function renderIconHtml(g, cls) {
+      var url = iconUrl(g);
+      if (url) {
+        return '<img class="' + cls + '" src="' + escapeHtml(url) + '" alt="" />';
+      }
+      return '<div class="' + cls + ' ph" aria-hidden="true">' + escapeHtml(initials(g.name)) + '</div>';
+    }
+
+    function renderGuilds(guilds) {
+      var stateBox = document.getElementById("stateBox");
+      var grid = document.getElementById("guildGrid");
+      var listM = document.getElementById("guildListM");
+      var countEl = document.getElementById("guildCount");
+
+      countEl.textContent = guilds.length + (guilds.length === 1 ? " server" : " servers");
+
+      if (!guilds.length) {
+        stateBox.hidden = false;
+        stateBox.className = "state-box";
+        stateBox.textContent = "No servers with Manage Server permission.";
+        grid.hidden = true;
+        listM.hidden = true;
+        grid.innerHTML = "";
+        listM.innerHTML = "";
+        return;
+      }
+
+      stateBox.hidden = true;
+      grid.hidden = false;
+      listM.hidden = false;
+
+      grid.innerHTML = guilds.map(function (g) {
+        return (
+          '<button type="button" class="guild-card" data-href="' + escapeHtml(guildHref(g)) + '">' +
+            '<div>' + renderIconHtml(g, "guild-icon") + '</div>' +
+            '<div class="guild-body">' +
+              '<span class="guild-name">' + escapeHtml(g.name) + '</span>' +
+              '<span class="guild-role">' + escapeHtml(roleLabel(g)) + '</span>' +
+            '</div>' +
+            '<span class="guild-action"><span>Configure</span><span class="material-symbols-outlined" aria-hidden="true">chevron_right</span></span>' +
+          '</button>'
+        );
+      }).join("");
+
+      listM.innerHTML = guilds.map(function (g) {
+        return (
+          '<button type="button" class="guild-row" data-href="' + escapeHtml(guildHref(g)) + '">' +
+            '<div class="guild-row-left">' +
+              renderIconHtml(g, "guild-icon") +
+              '<div class="guild-body">' +
+                '<span class="guild-name">' + escapeHtml(g.name) + '</span>' +
+                '<span class="guild-role">' + escapeHtml(roleLabel(g)) + '</span>' +
+              '</div>' +
+            '</div>' +
+            '<span class="guild-row-chev" aria-hidden="true"><span class="material-symbols-outlined">chevron_right</span></span>' +
+          '</button>'
+        );
+      }).join("");
+
+      function bind(root) {
+        root.querySelectorAll("[data-href]").forEach(function (el) {
+          el.addEventListener("click", function () {
+            location.href = el.getAttribute("data-href");
+          });
+        });
+      }
+      bind(grid);
+      bind(listM);
+    }
+
+    async function loadGuilds() {
+      var stateBox = document.getElementById("stateBox");
+      stateBox.hidden = false;
+      stateBox.className = "state-box";
+      stateBox.innerHTML = '<div class="spin" aria-hidden="true"></div>Loading servers…';
+
+      var data = await fetch("/api/guilds", { cache: "no-store", credentials: "include" })
+        .then(function (r) { return r.json(); })
+        .catch(function () { return null; });
+
+      if (!data || data.error) {
+        stateBox.className = "state-box err";
+        stateBox.textContent = "Could not load servers. Try login again.";
+        document.getElementById("guildGrid").hidden = true;
+        document.getElementById("guildListM").hidden = true;
+        document.getElementById("guildCount").textContent = "—";
+        return;
+      }
+      renderGuilds(Array.isArray(data.guilds) ? data.guilds : []);
+    }
+
     async function main() {
       var me = {};
       try {
         if (window.Nav67 && Nav67.mount) me = (await Nav67.mount()) || {};
-        else me = await fetch("/api/me", { cache: "no-store", credentials: "include" }).then(function(r){ return r.json(); });
+        else me = await fetch("/api/me", { cache: "no-store", credentials: "include" }).then(function (r) { return r.json(); });
       } catch (e) {}
-      if (!me.loggedIn) { location.href = "/api/me?go=login"; return; }
+      if (!me.loggedIn) {
+        location.href = "/api/me?go=login";
+        return;
+      }
 
-      var box = document.getElementById("list");
-      var data = await fetch("/api/guilds", { cache: "no-store", credentials: "include" })
-        .then(function(r){ return r.json(); }).catch(function(){ return null; });
-      if (!data || data.error) {
-        box.innerHTML = '<div class="err">Could not load servers. Try login again.</div>';
-        return;
-      }
-      if (!data.guilds.length) {
-        box.innerHTML = '<div class="empty">No servers with Manage Server permission.</div>';
-        return;
-      }
-      box.innerHTML = data.guilds.map(function(g) {
-        var iconUrl = g.icon ? "https://cdn.discordapp.com/icons/" + g.id + "/" + g.icon + ".png?size=64" : "";
-        var img = iconUrl ? '<img class="icon" src="' + iconUrl + '" alt="" />' : '<div class="icon"></div>';
-        var iconHash = g.icon ? String(g.icon) : "";
-        return '<div class="guild" data-id="' + g.id + '" data-name="' + escapeHtml(g.name) + '" data-icon="' + escapeHtml(iconHash) + '">' + img + '<div class="name">' + escapeHtml(g.name) + "</div></div>";
-      }).join("");
-      box.querySelectorAll(".guild").forEach(function(el) {
-        el.addEventListener("click", function() {
-          var u = "/guild.html?id=" + encodeURIComponent(el.dataset.id) +
-            "&name=" + encodeURIComponent(el.dataset.name || "");
-          if (el.dataset.icon) u += "&icon=" + encodeURIComponent(el.dataset.icon);
-          location.href = u;
-        });
+      var btn = document.getElementById("btnRefresh");
+      var label = document.getElementById("refreshLabel");
+      btn.addEventListener("click", async function () {
+        label.textContent = "Updating…";
+        btn.disabled = true;
+        await loadGuilds();
+        label.textContent = "Updated";
+        btn.disabled = false;
+        setTimeout(function () { label.textContent = "Refresh"; }, 1200);
       });
+
+      await loadGuilds();
     }
     main();
   </script>
