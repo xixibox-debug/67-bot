@@ -26,6 +26,7 @@ WANT_ASSIGN = {
     "AI_TOOL_LABELS", "AI_FILE_MAX_CHARS", "AI_FILE_SUMMARY_MAX_CHARS",
     "AI_READ_TOOLS_PROMPT",  # Phase 3 follow-up prompt
     "AI_MEMORY_PROMPT",  # Phase 5 follow-up prompt
+    "AI_SEARCH_PROMPT",  # search_web follow-up prompt
     "_CJK_RE",
 }
 WANT_FUNC = {

@@ -26,6 +26,12 @@ ALICE = 111
 BOB = 222
 
 WANT_ASSIGN = {
+    "AI_READ_RESULT_MAX_CHARS",
+    # search_web 工具（run_agent_completion 執行分支會查）
+    "AI_SEARCH_WEB_TOOL_NAME", "AI_SEARCH_SUMMARY_MAX_CHARS",
+    "AI_SEARCH_MAX_CITATIONS", "AI_SEARCH_DEFAULT_RESULTS",
+    "AI_SEARCH_MAX_RESULTS", "AI_SEARCH_TIMEOUT_SEC",
+    "AI_SEARCH_TIME_RANGES", "AI_SEARCH_PROMPT", "SEARCH_WEB_TOOL",
     "AI_REPLY_MAX_CHARS", "AI_FILE_MAX_CHARS", "AI_FILE_SUMMARY_MAX_CHARS",
     "_CJK_RE", "SEND_AS_FILE_TOOL", "AGENT_TOOLS",
     "AI_READ_TOOL_NAMES", "AI_MANAGEMENT_TOOL_NAMES", "AI_TOOL_MAX_ROUNDS",
@@ -40,6 +46,9 @@ WANT_ASSIGN = {
     "_AI_MEMORY_SECRET_RES", "_AI_MEMORY_INSTRUCTION_RES", "MEMORY_TOOLS",
 }
 WANT_FUNC = {
+    "_ai_search_clamp_results", "_ai_search_normalize_time_range",
+    "_ai_search_result", "_format_search_web_data",
+    "_tavily_search_raw", "execute_search_web_tool",
     "_ai_file_note", "ai_answer_summary", "sanitize_ai_filename",
     "validate_send_as_file_args", "_ai_tool_label", "run_agent_completion",
     "_ai_memory_conn", "_ai_memory_is_banned", "_ai_memory_normalize_key",

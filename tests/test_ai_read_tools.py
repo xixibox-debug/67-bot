@@ -22,6 +22,11 @@ SRC = MAIN.read_text(encoding="utf-8")
 TREE = ast.parse(SRC)
 
 WANT_ASSIGN = {
+    # search_web 工具（run_agent_completion 執行分支會查）
+    "AI_SEARCH_WEB_TOOL_NAME", "AI_SEARCH_SUMMARY_MAX_CHARS",
+    "AI_SEARCH_MAX_CITATIONS", "AI_SEARCH_DEFAULT_RESULTS",
+    "AI_SEARCH_MAX_RESULTS", "AI_SEARCH_TIMEOUT_SEC",
+    "AI_SEARCH_TIME_RANGES", "AI_SEARCH_PROMPT", "SEARCH_WEB_TOOL",
     "SAFE_MENTIONS", "AI_NO_PING_MENTIONS", "AI_PING_MENTIONS",
     "AI_REPLY_MAX_CHARS", "AI_FILE_MAX_CHARS", "AI_FILE_SUMMARY_MAX_CHARS",
     "_CJK_RE", "SEND_AS_FILE_TOOL", "AGENT_TOOLS", "READ_TOOLS",
@@ -40,6 +45,9 @@ WANT_ASSIGN = {
     "_AI_READ_TOOL_IMPL", "AI_TOOL_LABELS", "_NV_FAMILY_KEYS",
 }
 WANT_FUNC = {
+    "_ai_search_clamp_results", "_ai_search_normalize_time_range",
+    "_ai_search_result", "_format_search_web_data",
+    "_tavily_search_raw", "execute_search_web_tool",
     "_ai_file_note", "ai_answer_summary", "sanitize_ai_filename",
     "make_ai_answer_file", "validate_send_as_file_args",
     "_ai_tool_label", "run_agent_completion",

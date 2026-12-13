@@ -445,7 +445,7 @@ class SourceAuditTest(unittest.TestCase):
         self.assertNotIn('ai_reply[:3597]', SRC)
 
     def test_prompt_mentions_file_and_command_rendering(self):
-        self.assertIn("READ-ONLY + FILE + MEMORY TOOLS ONLY", SRC)
+        self.assertIn("READ-ONLY + FILE + MEMORY + SEARCH TOOLS ONLY", SRC)
         self.assertIn("never invent command ids", SRC.lower())
 
 
