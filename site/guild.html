@@ -3,202 +3,153 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Server settings · 67</title>
+  <title>Server settings · 67 Bot</title>
   <meta name="theme-color" content="#f7b0b8" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <link rel="icon" href="/67-logo.png" type="image/png" />
   <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&family=Ubuntu+Mono:wght@400;700&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
   <link rel="stylesheet" href="/shared-nav.css" />
+  <link rel="stylesheet" href="/tap-reset.css" />
   <style>
-    :root {
-      --nav: #f7b0b8; --nav-text: #2a1f20; --bg0: #1a0508; --btn: #5b4dff;
-      --text: #e8eaed; --muted: #9aa0a6; --card: #16181d; --line: #2a2d36; --radius-bar: 28px;
+    :root{
+      --nav:#f7b0b8; --bg0:#1a0508; --text:#f5ecee; --muted:#e5cdd2; --muted2:#bfa6ac;
+      --card:#1d080d; --surface:#260c12; --surface-high:#321219; --surface-highest:#3f1922;
+      --line:#4a212b; --btn:#f7b0b8; --btn-deep:#f191a0; --on-btn:#2a1f20;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body {
-      min-height: 100%; min-height: 100dvh; font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
-      background: radial-gradient(120% 90% at 50% 20%, #3a1018 0%, var(--bg0) 55%, #0a0204 100%);
-      background-attachment: fixed; background-color: #0a0204;
+    *{box-sizing:border-box;margin:0;padding:0}
+    [hidden]{display:none!important}
+    html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);
+      background:radial-gradient(120% 90% at 50% 20%,#3a1018 0%,var(--bg0) 55%,#0a0204 100%);
+      background-attachment:fixed;background-color:#0a0204}
+    a{color:inherit;text-decoration:none}
+    button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+    .material-symbols-outlined{font-family:"Material Symbols Outlined";font-size:20px;line-height:1;display:inline-block;vertical-align:middle}
+    /* Standard guild header: title 28px/600 Chillax, 48px below nav, 32px sides */
+    .wrap{max-width:1024px;margin:0 auto;padding:48px 32px 96px}
+    h1{font-family:Chillax,system-ui,sans-serif;font-size:1.75rem;font-weight:600;line-height:1.29;color:#fff;margin:0}
+    .enter{opacity:0;transform:translateY(12px);filter:blur(6px);pointer-events:none;
+      transition:opacity .45s ease,transform .45s cubic-bezier(.22,1,.36,1),filter .45s ease}
+    .enter.in{opacity:1;transform:none;filter:none;pointer-events:auto}
+    @media (prefers-reduced-motion:reduce){.enter{transform:none;filter:none;transition:opacity .2s ease}}
+    .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:64px 16px;color:var(--muted2);font-size:.92rem}
+    .spin{width:26px;height:26px;border:3px solid #3f1922;border-top-color:var(--nav);border-radius:50%;animation:spin .7s linear infinite}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    .back-link{display:inline-flex;align-items:center;gap:4px;font-size:.85rem;font-weight:500;color:var(--muted);margin-bottom:12px}
+    .back-link:hover{color:#fff}
+    .back-link .material-symbols-outlined{font-size:18px}
+    .head-row{display:flex;align-items:center;justify-content:space-between;gap:24px}
+    .guild-id{font-family:"Ubuntu Mono",ui-monospace,monospace;font-size:.82rem;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+    .guild-head{display:flex;align-items:center;gap:16px;min-width:0}
+    .guild-icon{width:48px;height:48px;border-radius:16px;object-fit:cover;border:1px solid var(--line);background:var(--surface-high);flex-shrink:0}
+    .guild-icon.ph{display:flex;align-items:center;justify-content:center;font-family:Chillax,system-ui,sans-serif;font-weight:700;font-size:1.1rem;color:#fff}
+    .head-tools{display:flex;align-items:center;gap:12px;flex-shrink:0}
+    .coin{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:16px;background:var(--card);border:1px solid var(--line)}
+    .coin .material-symbols-outlined{color:var(--nav);font-size:22px}
+    .coin b{font-family:"Ubuntu Mono",ui-monospace,monospace;font-size:.85rem;font-variant-numeric:tabular-nums}
+    .coin span{font-size:.78rem;font-weight:500;color:var(--muted)}
+    .view-toggle{position:relative;display:inline-flex;padding:4px;border-radius:16px;background:var(--card);border:1px solid var(--line);gap:4px}
+    .view-indicator{position:absolute;top:4px;bottom:4px;left:0;border-radius:12px;background:var(--btn);pointer-events:none;opacity:0;
+      transition:transform .3s cubic-bezier(.22,1,.36,1),width .3s cubic-bezier(.22,1,.36,1),opacity .12s ease}
+    .view-toggle:not(.indicator-ready) .view-btn[aria-pressed="true"]{background:var(--btn)}
+    .view-toggle.indicator-ready .view-indicator{opacity:1}
+    .view-btn{position:relative;z-index:1;display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:12px;
+      font-size:.85rem;font-weight:500;color:var(--muted);transition:color .15s}
+    .view-btn[aria-pressed="true"]{color:var(--on-btn)}
+    .view-btn .material-symbols-outlined{font-size:18px}
+    .cats{display:flex;flex-direction:column;gap:40px;margin-top:32px}
+    .cat-head{display:flex;align-items:center;justify-content:space-between;padding:0 4px;margin-bottom:16px}
+    .cat-title{font-size:.85rem;font-weight:500;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+    .arrows{display:flex;gap:4px}
+    .arrow-btn{width:32px;height:32px;border-radius:8px;background:var(--card);border:1px solid var(--line);color:var(--muted);
+      display:flex;align-items:center;justify-content:center;transition:background .15s,color .15s,opacity .15s}
+    .arrow-btn:hover:not(:disabled){background:var(--surface);color:#fff}
+    .arrow-btn:disabled{opacity:.4;cursor:default}
+    .track{display:flex;gap:24px;overflow-x:auto;scroll-behavior:smooth;scroll-snap-type:x mandatory;scrollbar-width:none;
+      margin:0 -32px;padding:4px 32px;scroll-padding-left:32px}
+    .track::-webkit-scrollbar{display:none}
+    .track.mask-right{-webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 112px),transparent 100%);mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 112px),transparent 100%)}
+    .track.mask-both{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 112px,#000 calc(100% - 112px),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 112px,#000 calc(100% - 112px),transparent 100%)}
+    .track.mask-left{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 112px,#000 100%);mask-image:linear-gradient(to right,transparent 0,#000 112px,#000 100%)}
+    .mod-card{flex:0 0 304px;width:304px;min-width:304px;aspect-ratio:1/1;scroll-snap-align:start;text-align:left;
+      padding:24px;border-radius:16px;background:var(--card);border:1px solid var(--line);
+      display:flex;flex-direction:column;justify-content:space-between;
+      transition:background .18s,border-color .18s,transform .18s,box-shadow .18s}
+    .mod-card.soon{opacity:.45;cursor:not-allowed}
+    .mod-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+    .mod-ico{width:56px;height:56px;border-radius:16px;background:var(--surface-high);border:1px solid var(--line);
+      display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0}
+    .mod-ico .material-symbols-outlined{font-size:28px}
+    .badge{padding:4px 10px;border-radius:999px;background:var(--surface-highest);color:var(--muted);font-size:.78rem;font-weight:500;flex-shrink:0}
+    .mod-name{font-family:Chillax,system-ui,sans-serif;font-size:1.375rem;font-weight:600;line-height:1.35;color:#fff;display:block}
+    .mod-desc{font-size:.82rem;color:var(--muted);margin-top:4px;display:block;line-height:1.45}
+    .mod-action{width:100%;display:inline-flex;align-items:center;justify-content:space-between;padding:10px 14px;border-radius:12px;
+      background:var(--surface-high);border:1px solid var(--line);font-size:.85rem;font-weight:500;color:#fff;
+      transition:background .15s,border-color .15s,color .15s,transform .15s,box-shadow .15s}
+    .mod-action .material-symbols-outlined{font-size:18px;transition:transform .15s}
+    .mod-action.soon-bar{background:rgba(63,25,34,.5);color:var(--muted)}
+    @media (hover:hover) and (pointer:fine){
+      .mod-card:not(.soon):hover{background:var(--surface);border-color:rgba(247,176,184,.45);transform:translateY(-3px);box-shadow:0 14px 34px rgba(0,0,0,.38)}
+      .mod-card:has(.mod-action:hover){background:var(--card);border-color:var(--line);transform:none;box-shadow:none}
+      .mod-action:hover{background:var(--btn);border-color:transparent;color:var(--on-btn);transform:translateY(-1px);box-shadow:0 8px 22px rgba(247,176,184,.32)}
+      .mod-action:hover .material-symbols-outlined{transform:translateX(3px)}
     }
-    h1, .cat-title { font-family: Chillax, system-ui, sans-serif; }
-    a { color: inherit; text-decoration: none; }
-    .material-symbols-outlined { font-family: "Material Symbols Outlined"; font-size: 22px; line-height: 1; }
-    .wrap { max-width: 720px; margin: 0 auto; padding: 24px 18px 64px; }
-    h1 { font-size: 1.45rem; color: #fff; margin-bottom: 4px; }
-    .sub { color: var(--muted); margin-bottom: 22px; font-size: .92rem; }
-    .cat { margin-bottom: 22px; }
-    .cat-title {
-      font-size: .78rem; letter-spacing: .06em; text-transform: uppercase;
-      color: var(--muted); margin-bottom: 10px; padding-left: 4px;
-    }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
-    .row {
-      display: flex; align-items: center; gap: 12px; padding: 14px 14px;
-      cursor: pointer; border: none; background: transparent; width: 100%;
-      color: inherit; text-align: left; font: inherit;
-    }
-    .row:hover { background: #1e2128; }
-    .row + .row { border-top: 1px solid var(--line); }
-    .row-ico {
-      width: 36px; height: 36px; border-radius: 10px; background: #22252c;
-      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-    }
-    .row-body { flex: 1; min-width: 0; }
-    .row-title { font-weight: 600; color: #fff; }
-    .row-desc { font-size: .82rem; color: var(--muted); margin-top: 2px; }
-    .row-chev { color: var(--muted); }
-    .soon { opacity: .45; pointer-events: none; }
-    .badge {
-      font-size: .7rem; padding: 2px 8px; border-radius: 999px;
-      background: #2a2d36; color: var(--muted); margin-left: 8px;
+    .mod-card:focus-visible,.row:focus-visible{outline:2px solid var(--nav);outline-offset:3px}
+    .list-card{border-radius:20px;background:var(--card);border:1px solid var(--line);overflow:hidden;display:flex;flex-direction:column}
+    .row{width:100%;display:flex;align-items:center;gap:12px;padding:14px 16px;text-align:left;transition:background .15s}
+    .row + .row{border-top:1px solid var(--line)}
+    .row:hover:not(.soon){background:var(--surface)}
+    .row:active:not(.soon){background:var(--surface)}
+    .row.soon{opacity:.45;cursor:not-allowed}
+    .row-ico{width:36px;height:36px;border-radius:8px;background:var(--surface-high);border:1px solid var(--line);
+      display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0}
+    .row-ico .material-symbols-outlined{font-size:20px}
+    .row-title{flex:1;min-width:0;font-weight:700;font-size:1rem;color:#fff;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .row-chev{color:var(--muted);font-size:22px;flex-shrink:0}
+    body[data-view="blocks"] .view-list{display:none}
+    body[data-view="list"] .view-blocks{display:none}
+    body[data-view="list"] .arrows{display:none}
+    @media (max-width:760px){
+      .wrap{padding:32px 16px 80px}
+      .head-row{flex-direction:column;align-items:flex-start;gap:16px}
+      .view-toggle{display:none}
+      .view-blocks{display:none!important}
+      .view-list{display:flex!important}
+      .arrows{display:none!important}
+      .cats{gap:24px;margin-top:24px}
+      .cat-title{font-size:.78rem}
+      .guild-icon{width:44px;height:44px}
     }
   </style>
 </head>
-<body class="is-logged-in">
+<body class="is-logged-in" data-view="blocks">
   <div id="nav-root"></div>
   <div class="wrap">
-    <h1 id="guildName">Server settings</h1>
-    <p class="sub" id="guildIdLabel"></p>
-    <div class="cat">
-      <div class="cat-title">Server</div>
-      <div class="card">
-        <button type="button" class="row" data-href="welcome">
-          <div class="row-ico"><span class="material-symbols-outlined">waving_hand</span></div>
-          <div class="row-body">
-            <div class="row-title">Welcome / Goodbye</div>
+    <div class="loading-box" id="loadingBox" role="status"><div class="spin" aria-hidden="true"></div><span>Loading server…</span></div>
+    <div id="pageContent" class="enter" hidden>
+      <a class="back-link" href="/dashboard.html"><span class="material-symbols-outlined" aria-hidden="true">arrow_back</span><span>All servers</span></a>
+      <div class="head-row">
+        <div class="guild-head">
+          <span id="guildIconWrap"></span>
+          <div>
+            <h1 id="guildName">Server settings</h1>
+            <p class="guild-id" id="guildIdLabel"></p>
           </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-        <button type="button" class="row" data-href="profile">
-          <div class="row-ico"><span class="material-symbols-outlined">badge</span></div>
-          <div class="row-body">
-            <div class="row-title">Customize profile</div>
+        </div>
+        <div class="head-tools">
+          <div class="coin" aria-label="Server Coins balance">
+            <span class="material-symbols-outlined" aria-hidden="true">toll</span>
+            <b id="coinBalance">–</b><span>Server Coins</span>
           </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
+          <div class="view-toggle" id="viewToggle" role="group" aria-label="Layout view">
+            <span class="view-indicator" id="viewIndicator" aria-hidden="true"></span>
+            <button type="button" class="view-btn" data-view-btn="blocks" aria-pressed="true"><span class="material-symbols-outlined" aria-hidden="true">grid_view</span><span>Blocks</span></button>
+            <button type="button" class="view-btn" data-view-btn="list" aria-pressed="false"><span class="material-symbols-outlined" aria-hidden="true">view_list</span><span>List</span></button>
+          </div>
+        </div>
       </div>
-    </div>
-    <div class="cat">
-      <div class="cat-title">Activity</div>
-      <div class="card">
-        <button type="button" class="row" data-href="level">
-          <div class="row-ico"><span class="material-symbols-outlined">military_tech</span></div>
-          <div class="row-body">
-            <div class="row-title">Level system</div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-        <button type="button" class="row" data-href="streaks">
-          <div class="row-ico"><span class="material-symbols-outlined">local_fire_department</span></div>
-          <div class="row-body">
-            <div class="row-title">Streaks</div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-      </div>
-    </div>
-    <div class="cat">
-      <div class="cat-title">Entertainment</div>
-      <div class="card">
-        <button type="button" class="row" data-href="counting">
-          <div class="row-ico"><span class="material-symbols-outlined">pin</span></div>
-          <div class="row-body">
-            <div class="row-title">Counting</div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-        <button type="button" class="row" data-href="ai">
-          <div class="row-ico"><span class="material-symbols-outlined">smart_toy</span></div>
-          <div class="row-body">
-            <div class="row-title">67+AI</div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-        <button type="button" class="row" data-href="auto-reply">
-          <div class="row-ico"><span class="material-symbols-outlined">reply</span></div>
-          <div class="row-body">
-            <div class="row-title">Auto reply</div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-        <button type="button" class="row" data-href="economy">
-          <div class="row-ico"><span class="material-symbols-outlined">savings</span></div>
-          <div class="row-body">
-            <div class="row-title">Economy & Items</div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-        <button type="button" class="row soon" disabled aria-disabled="true">
-          <div class="row-ico"><span class="material-symbols-outlined">face_retouching_off</span></div>
-          <div class="row-body">
-            <div class="row-title">Counterfeit <span class="badge">Coming Soon</span></div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-      </div>
-    </div>
-    <div class="cat">
-      <div class="cat-title">Moderation</div>
-      <div class="card">
-        <button type="button" class="row" data-href="auto-mute">
-          <div class="row-ico"><span class="material-symbols-outlined">volume_off</span></div>
-          <div class="row-body">
-            <div class="row-title">Auto mute</div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-        <button type="button" class="row" data-href="auto-ban">
-          <div class="row-ico"><span class="material-symbols-outlined">gavel</span></div>
-          <div class="row-body">
-            <div class="row-title">Auto ban</div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-        <button type="button" class="row" data-href="auto-reaction">
-          <div class="row-ico"><span class="material-symbols-outlined">add_reaction</span></div>
-          <div class="row-body">
-            <div class="row-title">Auto reaction</div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-        <button type="button" class="row soon" disabled aria-disabled="true">
-          <div class="row-ico"><span class="material-symbols-outlined">mood</span></div>
-          <div class="row-body">
-            <div class="row-title">Reaction Roles <span class="badge">Coming Soon</span></div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-        <button type="button" class="row" data-href="time-message">
-          <div class="row-ico"><span class="material-symbols-outlined">schedule</span></div>
-          <div class="row-body">
-            <div class="row-title">Time message</div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-        <button type="button" class="row" data-href="warn">
-          <div class="row-ico"><span class="material-symbols-outlined">warning</span></div>
-          <div class="row-body">
-            <div class="row-title">Warn</div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-        <button type="button" class="row" data-href="log">
-          <div class="row-ico"><span class="material-symbols-outlined">receipt_long</span></div>
-          <div class="row-body">
-            <div class="row-title">Log</div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-        <button type="button" class="row soon" disabled aria-disabled="true">
-          <div class="row-ico"><span class="material-symbols-outlined">mail</span></div>
-          <div class="row-body">
-            <div class="row-title">Mod mail <span class="badge">Coming Soon</span></div>
-          </div>
-          <span class="material-symbols-outlined row-chev">chevron_right</span>
-        </button>
-      </div>
+      <div class="cats" id="catsRoot"></div>
     </div>
   </div>
   <script src="/shared-nav.js"></script>
@@ -209,47 +160,158 @@
     const guildIcon = params.get("icon") || "";
     document.getElementById("guildName").textContent = guildName;
     document.getElementById("guildIdLabel").textContent = guildId ? "ID · " + guildId : "";
+    document.title = guildName + " · Server settings · 67 Bot";
 
-    function q() {
-      return "id=" + encodeURIComponent(guildId) +
-        "&name=" + encodeURIComponent(guildName) +
-        (guildIcon ? "&icon=" + encodeURIComponent(guildIcon) : "");
-    }
-
-    (async function () {
-      var me = {};
-      try {
-        if (window.Nav67 && Nav67.mount) {
-          me = (await Nav67.mount({
-            mode: "guild",
-            guildId: guildId,
-            guildIcon: guildIcon,
-            guildName: guildName,
-          })) || {};
-        }
-      } catch (e) {}
-      if (!me.loggedIn) { location.href = "/api/me?go=login"; return; }
+    function escapeHtml(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+    (function renderGuildIcon(){
+      var wrap=document.getElementById("guildIconWrap");
+      if(guildId&&guildIcon){
+        wrap.innerHTML='<img class="guild-icon" src="https://cdn.discordapp.com/icons/'+encodeURIComponent(guildId)+'/'+encodeURIComponent(guildIcon)+'.png?size=128" alt="" />';
+      }else{
+        var parts=guildName.trim().split(/\s+/).filter(Boolean);
+        var ini=(parts.length>=2?parts[0][0]+parts[1][0]:guildName.slice(0,2)).toUpperCase();
+        wrap.innerHTML='<span class="guild-icon ph" aria-hidden="true">'+escapeHtml(ini)+'</span>';
+      }
     })();
 
-    document.querySelectorAll(".row[data-href]").forEach(function (el) {
-      el.addEventListener("click", function () {
-        var href = el.dataset.href;
-        if (href === "profile") location.href = "/guild-profile.html?" + q();
-        if (href === "welcome") location.href = "/guild-welcome.html?" + q();
-        if (href === "auto-reaction") location.href = "/guild-auto-reaction.html?" + q();
-        if (href === "time-message") location.href = "/guild-time-message.html?" + q();
-        if (href === "level") location.href = "/guild-level.html?" + q();
-        if (href === "counting") location.href = "/guild-counting.html?" + q();
-        if (href === "economy") location.href = "/guild-economy.html?" + q();
-        if (href === "streaks") location.href = "/guild-streaks.html?" + q();
-        if (href === "auto-mute") location.href = "/guild-auto-mute.html?" + q();
-        if (href === "auto-ban") location.href = "/guild-auto-ban.html?" + q();
-        if (href === "ai") location.href = "/guild-ai.html?" + q();
-        if (href === "warn") location.href = "/guild-warn.html?" + q();
-        if (href === "log") location.href = "/guild-log.html?" + q();
-        if (href === "auto-reply") location.href = "/guild-auto-reply.html?" + q();
+    const CATEGORIES=[
+      {name:"Server",items:[
+        {id:"welcome",title:"Welcome / Goodbye",desc:"Join & leave greetings",icon:"waving_hand"},
+        {id:"profile",title:"Customize profile",desc:"Bot avatar, banner & persona",icon:"badge"}]},
+      {name:"Activity",items:[
+        {id:"level",title:"Level system",desc:"XP rates & role rewards",icon:"military_tech"},
+        {id:"streaks",title:"Streaks",desc:"Daily chat & voice streaks",icon:"local_fire_department"}]},
+      {name:"Entertainment",items:[
+        {id:"counting",title:"Counting",desc:"Number channel & saves",icon:"pin"},
+        {id:"ai",title:"67+AI",desc:"AI chat & channel rules",icon:"smart_toy"},
+        {id:"auto-reply",title:"Auto reply",desc:"Keyword triggers & replies",icon:"reply"},
+        {id:"economy",title:"Economy & Items",desc:"Currency, shop & drops",icon:"savings"},
+        {id:"counterfeit",title:"Counterfeit",desc:"Impersonation mini-game",icon:"face_retouching_off",soon:true}]},
+      {name:"Moderation",items:[
+        {id:"auto-mute",title:"Auto mute",desc:"Spam & timeout rules",icon:"volume_off"},
+        {id:"auto-ban",title:"Auto ban",desc:"Raid & link protection",icon:"gavel"},
+        {id:"auto-reaction",title:"Auto reaction",desc:"Auto emoji per channel",icon:"add_reaction"},
+        {id:"reaction-roles",title:"Reaction Roles",desc:"Self-assignable role panels",icon:"mood",soon:true},
+        {id:"time-message",title:"Time message",desc:"Scheduled announcements",icon:"schedule"},
+        {id:"warn",title:"Warn",desc:"Warning thresholds & actions",icon:"warning"},
+        {id:"log",title:"Log",desc:"Audit & moderation logs",icon:"receipt_long"},
+        {id:"mod-mail",title:"Mod mail",desc:"DM ticket inbox for staff",icon:"mail",soon:true}]}
+    ];
+    function q(){return "id="+encodeURIComponent(guildId)+"&name="+encodeURIComponent(guildName)+(guildIcon?"&icon="+encodeURIComponent(guildIcon):"");}
+    function moduleHref(id){return "/guild-"+id+".html?"+q();}
+
+    function renderCats(){
+      var root=document.getElementById("catsRoot");
+      root.innerHTML=CATEGORIES.map(function(cat,ci){
+        var cards=cat.items.map(function(it){
+          if(it.soon)return '<button type="button" class="mod-card soon" disabled aria-disabled="true">'
+            +'<span class="mod-top"><span class="mod-ico"><span class="material-symbols-outlined" aria-hidden="true">'+it.icon+'</span></span><span class="badge">Coming Soon</span></span>'
+            +'<span><span class="mod-name">'+escapeHtml(it.title)+'</span><span class="mod-desc">'+escapeHtml(it.desc)+'</span></span>'
+            +'<span class="mod-action soon-bar"><span>Coming Soon</span><span class="material-symbols-outlined" aria-hidden="true">schedule</span></span></button>';
+          return '<button type="button" class="mod-card" data-href="'+escapeHtml(moduleHref(it.id))+'">'
+            +'<span class="mod-top"><span class="mod-ico"><span class="material-symbols-outlined" aria-hidden="true">'+it.icon+'</span></span></span>'
+            +'<span><span class="mod-name">'+escapeHtml(it.title)+'</span><span class="mod-desc">'+escapeHtml(it.desc)+'</span></span>'
+            +'<span class="mod-action"><span>Configure</span><span class="material-symbols-outlined" aria-hidden="true">chevron_right</span></span></button>';
+        }).join("");
+        var rows=cat.items.map(function(it){
+          if(it.soon)return '<button type="button" class="row soon" disabled aria-disabled="true">'
+            +'<span class="row-ico"><span class="material-symbols-outlined" aria-hidden="true">'+it.icon+'</span></span>'
+            +'<span class="row-title">'+escapeHtml(it.title)+'<span class="badge">Coming Soon</span></span>'
+            +'<span class="material-symbols-outlined row-chev" aria-hidden="true">chevron_right</span></button>';
+          return '<button type="button" class="row" data-href="'+escapeHtml(moduleHref(it.id))+'">'
+            +'<span class="row-ico"><span class="material-symbols-outlined" aria-hidden="true">'+it.icon+'</span></span>'
+            +'<span class="row-title">'+escapeHtml(it.title)+'</span>'
+            +'<span class="material-symbols-outlined row-chev" aria-hidden="true">chevron_right</span></button>';
+        }).join("");
+        var arrows=cat.items.length>3
+          ? '<span class="arrows"><button type="button" class="arrow-btn" data-scroll="-1" data-track="'+ci+'" aria-label="Scroll '+escapeHtml(cat.name)+' left"><span class="material-symbols-outlined" aria-hidden="true">chevron_left</span></button>'
+            +'<button type="button" class="arrow-btn" data-scroll="1" data-track="'+ci+'" aria-label="Scroll '+escapeHtml(cat.name)+' right"><span class="material-symbols-outlined" aria-hidden="true">chevron_right</span></button></span>'
+          : "";
+        return '<section class="cat"><div class="cat-head"><h2 class="cat-title">'+escapeHtml(cat.name)+'</h2>'+arrows+'</div>'
+          +'<div class="track view-blocks" data-track-el="'+ci+'">'+cards+'</div>'
+          +'<div class="list-card view-list">'+rows+'</div></section>';
+      }).join("");
+      root.querySelectorAll("[data-href]").forEach(function(el){
+        el.addEventListener("click",function(){location.href=el.getAttribute("data-href");});
+      });
+      root.querySelectorAll("[data-scroll]").forEach(function(btn){
+        btn.addEventListener("click",function(){
+          var track=root.querySelector('[data-track-el="'+btn.getAttribute("data-track")+'"]');
+          if(track)track.scrollBy({left:328*Number(btn.getAttribute("data-scroll")),behavior:"smooth"});
+        });
+      });
+      root.querySelectorAll(".track").forEach(function(track){
+        function sync(){
+          var atStart=track.scrollLeft<=2;
+          var atEnd=track.scrollLeft+track.clientWidth>=track.scrollWidth-2;
+          var ci=track.getAttribute("data-track-el");
+          root.querySelectorAll('[data-track="'+ci+'"]').forEach(function(b){
+            var dis=Number(b.getAttribute("data-scroll"))<0?atStart:atEnd;
+            b.disabled=dis;
+          });
+          track.classList.remove("mask-right","mask-both","mask-left");
+          if(atStart&&!atEnd)track.classList.add("mask-right");
+          else if(!atStart&&!atEnd)track.classList.add("mask-both");
+          else if(!atStart&&atEnd)track.classList.add("mask-left");
+        }
+        track.addEventListener("scroll",sync,{passive:true});
+        requestAnimationFrame(sync);
+      });
+    }
+    renderCats();
+
+    // View toggle with sliding indicator (first-load safe: CSS fallback + measure after layout/fonts, reject 0 width)
+    var toggle=document.getElementById("viewToggle");
+    var indicator=document.getElementById("viewIndicator");
+    function positionIndicator(){
+      var active=toggle.querySelector('[aria-pressed="true"]');
+      if(!active||!active.offsetWidth)return;
+      indicator.style.width=active.offsetWidth+"px";
+      indicator.style.transform="translateX("+active.offsetLeft+"px)";
+      toggle.classList.add("indicator-ready");
+    }
+    toggle.querySelectorAll("[data-view-btn]").forEach(function(btn){
+      btn.addEventListener("click",function(){
+        if(btn.getAttribute("aria-pressed")==="true")return;
+        toggle.querySelectorAll("[data-view-btn]").forEach(function(b){b.setAttribute("aria-pressed",String(b===btn));});
+        document.body.setAttribute("data-view",btn.getAttribute("data-view-btn"));
+        positionIndicator();
       });
     });
+    window.addEventListener("resize",positionIndicator);
+    requestAnimationFrame(positionIndicator);
+    if(document.fonts&&document.fonts.ready)document.fonts.ready.then(positionIndicator);
+
+    async function loadCoinBalance(){
+      if(!guildId)return;
+      try{
+        var res=await fetch("/api/auto-reply?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});
+        var data=await res.json().catch(function(){return {};});
+        if(res.ok&&data.price&&typeof data.price.balance!=="undefined"){
+          var bal=Number(data.price.balance);
+          document.getElementById("coinBalance").textContent=bal<0?"Unlimited":bal.toLocaleString("en-US");
+        }
+      }catch(e){}
+    }
+
+    (async function init(){
+      var me={};
+      try{
+        if(window.Nav67&&Nav67.mount){
+          me=(await Nav67.mount({mode:"guild",guildId:guildId,guildIcon:guildIcon,guildName:guildName}))||{};
+        }
+      }catch(e){}
+      if(!me.loggedIn){location.href="/api/me?go=login";return;}
+      // Fade in only once loaded (auth + coin balance, capped so a slow API never blocks)
+      await Promise.race([loadCoinBalance(),new Promise(function(r){setTimeout(r,2500);})]);
+      document.getElementById("loadingBox").hidden=true;
+      var content=document.getElementById("pageContent");
+      content.hidden=false;
+      void content.offsetWidth;
+      content.classList.add("in");
+      positionIndicator();
+      requestAnimationFrame(positionIndicator);
+    })();
   </script>
 </body>
 </html>
