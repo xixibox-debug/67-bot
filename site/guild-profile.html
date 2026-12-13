@@ -447,6 +447,7 @@ body.modal-open{overflow:hidden}
   let switching = false;
   let switchToken = 0;
   let pendingSwitch = null;
+  let switchWidth = 0;
 
   function positionIndicator(btn) {
     if (!indicator || !btn) return;
@@ -523,6 +524,8 @@ body.modal-open{overflow:hidden}
       viewport.classList.remove("is-switching");
       viewport.style.height = "";
     }
+    const activeBtn = document.querySelector('.tab-btn[aria-selected="true"]');
+    if (activeBtn) positionIndicator(activeBtn);
     if (toProfile) requestAnimationFrame(drawLines);
     else if (svg) svg.innerHTML = "";
   }
@@ -565,6 +568,7 @@ body.modal-open{overflow:hidden}
     }
 
     switching = true;
+    switchWidth = window.innerWidth;
     pendingSwitch = { showEl: showEl, hideEl: hideEl, toProfile: toProfile };
     const startH = viewport.offsetHeight;
     showEl.hidden = false;
@@ -580,60 +584,57 @@ body.modal-open{overflow:hidden}
     if (toProfile) drawLines();
     const endH = showEl.offsetHeight;
     const dist = Math.round(Math.min(72, window.innerWidth * 0.14));
-    const opts = { duration: 490, easing: "cubic-bezier(.22,1,.36,1)", fill: "both" };
-    // Velocity blur: separate linear-timed filter animations whose blur
-    // follows the slide's speed - ramping to a 12px peak early/mid-flight
-    // (peak velocity) and easing back to perfectly sharp (blur 0) as the
-    // incoming panel settles; the outgoing panel blurs up as it leaves.
-    // Keyframe offsets are real-time fractions, so easing is linear here
-    // (the curve lives in the keyframe values). Animations are cancelled
-    // in finishSwitch, so no filter remains on the settled panel.
-    const blurOpts = { duration: 490, easing: "linear", fill: "both" };
-    const anims = [
-      showEl.animate([
-        { transform: "translateX(" + dir * dist + "px)", opacity: 0 },
-        { transform: "translateX(0px)", opacity: 1 }
-      ], opts),
-      hideEl.animate([
-        { transform: "translateX(0px)", opacity: 1 },
-        { transform: "translateX(" + -dir * dist + "px)", opacity: 0 }
-      ], opts),
-      showEl.animate([
-        { filter: "blur(8px)", offset: 0 },
-        { filter: "blur(12px)", offset: 0.12 },
-        { filter: "blur(9px)", offset: 0.25 },
-        { filter: "blur(5px)", offset: 0.4 },
-        { filter: "blur(2px)", offset: 0.6 },
-        { filter: "blur(0.6px)", offset: 0.8 },
-        { filter: "blur(0px)", offset: 1 }
-      ], blurOpts),
-      hideEl.animate([
-        { filter: "blur(0px)", offset: 0 },
-        { filter: "blur(5px)", offset: 0.12 },
-        { filter: "blur(9px)", offset: 0.25 },
-        { filter: "blur(11px)", offset: 0.4 },
-        { filter: "blur(12px)", offset: 0.6 },
-        { filter: "blur(12px)", offset: 1 }
-      ], blurOpts),
-      viewport.animate([
-        { height: startH + "px" },
-        { height: endH + "px" }
-      ], opts)
-    ];
-    if (edgeFade) {
-      // Radial dissolve: incoming edges materialize from the center out,
-      // outgoing edges dissolve outward. Removed with .is-switching.
-      try { anims.push(
-        showEl.animate([
-          { "--tab-edge": "30%" },
-          { "--tab-edge": "70%" }
-        ], opts),
-        hideEl.animate([
-          { "--tab-edge": "70%" },
-          { "--tab-edge": "30%" }
-        ], opts)
-      ); } catch (e) { /* mask is decorative; never break the switch */ }
+    // ONE animation per panel carrying transform+opacity+filter (and the
+    // radial --tab-edge when supported). The previous build split filter
+    // into a second concurrent animate() on the same element; in the
+    // user's browser the whole switch then rendered with no animation at
+    // all. A single animation cannot lose properties to compositing
+    // between sibling animations. The cubic-bezier(.22,1,.36,1) slide
+    // curve is baked into the keyframe values (progress column), so the
+    // animation itself is linear-timed and the velocity-blur keyframes
+    // (12px peak at peak speed, sharp on settle) share the same offsets.
+    const offsets = [0, 0.12, 0.25, 0.4, 0.6, 0.8, 1];
+    const progress = [0, 0.4663, 0.7649, 0.9171, 0.9837, 0.9985, 1];
+    const blurIn = [8, 12, 9, 5, 2, 0.6, 0];
+    const blurOut = [0, 5, 9, 11, 12, 12, 12];
+    function panelFrames(incoming, withEdge) {
+      return offsets.map(function (offset, i) {
+        const pr = progress[i];
+        const frame = incoming ? {
+          transform: "translateX(" + (dir * dist * (1 - pr)).toFixed(1) + "px)",
+          opacity: pr,
+          filter: "blur(" + blurIn[i] + "px)",
+          offset: offset
+        } : {
+          transform: "translateX(" + (-dir * dist * pr).toFixed(1) + "px)",
+          opacity: 1 - pr,
+          filter: "blur(" + blurOut[i] + "px)",
+          offset: offset
+        };
+        if (withEdge) {
+          frame["--tab-edge"] = (incoming ? 30 + 40 * pr : 70 - 40 * pr).toFixed(1) + "%";
+        }
+        return frame;
+      });
     }
+    const opts = { duration: 490, easing: "linear", fill: "both" };
+    let anims;
+    try {
+      anims = [
+        showEl.animate(panelFrames(true, edgeFade), opts),
+        hideEl.animate(panelFrames(false, edgeFade), opts)
+      ];
+    } catch (e) {
+      // Custom-property keyframes rejected: retry without the radial
+      // mask values; the slide/fade/velocity-blur must never break.
+      anims = [
+        showEl.animate(panelFrames(true, false), opts),
+        hideEl.animate(panelFrames(false, false), opts)
+      ];
+    }
+    anims.push(viewport.animate(offsets.map(function (offset, i) {
+      return { height: (startH + (endH - startH) * progress[i]).toFixed(1) + "px", offset: offset };
+    }), opts));
     Promise.allSettled(anims.map(function (a) { return a.finished; })).then(function () {
       if (token !== switchToken) return;
       finishSwitch(showEl, hideEl, toProfile);
@@ -680,8 +681,17 @@ body.modal-open{overflow:hidden}
 
   window.addEventListener("resize", function () {
     if (switching && pendingSwitch) {
-      switchToken++;
-      finishSwitch(pendingSwitch.showEl, pendingSwitch.hideEl, pendingSwitch.toProfile);
+      // The height animation itself can toggle the page scrollbar, which
+      // fires resize with a ~15px width change; snapping the switch shut
+      // on that killed the animation outright (the 490ms build appeared
+      // to have no animation at all). Only a real resize/orientation
+      // change (large width delta) snaps to the settled state.
+      if (Math.abs(window.innerWidth - switchWidth) > 80) {
+        switchToken++;
+        finishSwitch(pendingSwitch.showEl, pendingSwitch.hideEl, pendingSwitch.toProfile);
+      } else {
+        return;
+      }
     }
     refreshChrome();
   });
