@@ -86,6 +86,7 @@ def _build_namespace(events, *, banned=False, run_impl=None):
         "os": os, "logger": logging.getLogger("test"),
         "ai_ban_is_banned": lambda uid: banned,
         "ai_developer_context": lambda uid: "",
+        "ai_language_prompt": lambda uid=None: "",
         "nvidia_client": object(), "gemini_client": None,
         "parse_ai_followups": lambda text: (text, []),
         "_cache_bot_message": lambda *a, **k: events.append(("cache", None, {})),
