@@ -30,7 +30,7 @@ WANT_ASSIGN = {
     "_CJK_RE",
 }
 WANT_FUNC = {
-    "_fmt_elapsed", "_ai_progress_view", "_ai_progress_loop",
+    "_fmt_elapsed", "_fmt_actual_secs", "_ai_progress_view", "_ai_progress_loop",
     "_stop_ai_progress", "_fmt_thought_dur", "_fmt_thought_secs",
     "_ai_tool_label", "_ai_file_note", "ai_answer_summary",
     "sanitize_ai_filename", "make_ai_answer_file",
@@ -262,12 +262,12 @@ class FollowupStatusFlowTest(unittest.IsolatedAsyncioTestCase):
         answer_send = events[answer_idx]
         self.assertIs(answer_send[2]["mention_author"], True)
         self.assertIs(answer_send[2]["allowed_mentions"], ns["AI_PING_MENTIONS"])
-        # Jump Back 行：-# 前綴、量化秒數（17 -> 15s）
+        # Jump Back 行：-# 前綴、實際秒數（17 -> 17s，不量化）
         think = next(e[1] for e in events if e[0] == "build_view")
         self.assertEqual(
             think,
             "-# [Jump Back](https://discord.com/channels/777/555/2002)"
-            "｜****Thought for 15s****",
+            "｜****Thought for 17s****",
         )
 
     async def test_banned_no_status(self):

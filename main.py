@@ -4723,15 +4723,16 @@ def render_table_png(
 
 
 def _fmt_thought_dur(sec) -> str:
-    """思考時長量化文字（如 '15s' / '1m 5s'）；不到 1 秒或無資料回空字串。
-    顯示秒數一律量化為 5 的倍數（最小 5）。"""
+    """思考時長實際秒數文字（如 '17s' / '1m 5s'）；不到 1 秒或無資料回空字串。
+    Thought for 顯示實際量測值（四捨五入到整數秒），不量化為 5 的倍數；
+    量化只用在等待中的 Thinking/Generating 計時器（_fmt_elapsed）。"""
     try:
         sec = float(sec)
     except (TypeError, ValueError):
         return ""
     if sec < 1:
         return ""
-    total = max(5, (int(sec) // 5) * 5)
+    total = int(sec + 0.5)
     m, s = divmod(total, 60)
     return f"{m}m {s}s" if m else f"{s}s"
 
@@ -4769,14 +4770,14 @@ def build_ai_reply_view_and_files(
 
     # 🎯 回覆本文上方：思考時長小字（有才加）
     if has_fu:
-        # 指定格式 '-# ****Thought for {seconds} seconds****'：秒數沿用 _fmt_thought_secs
-        # 的量化規則（5 的倍數、最小 5），以整數總秒數呈現；<1 秒比照舊行為不顯示。
+        # 指定格式 '-# ****Thought for {seconds} seconds****'：實際思考秒數
+        # （四捨五入整數，不量化），整數總秒數呈現；<1 秒比照舊行為不顯示。
         try:
             _ts = float(think_secs)
         except (TypeError, ValueError):
             _ts = 0.0
         if _ts >= 1:
-            _q = max(5, (int(_ts) // 5) * 5)
+            _q = int(_ts + 0.5)
             view.add_item(ui.TextDisplay(f"-# ****Thought for {_q} seconds****"))
     elif think_text:
         view.add_item(ui.TextDisplay(think_text))
@@ -6720,9 +6721,25 @@ AI_PROGRESS_LABEL = {
 }
 
 def _fmt_elapsed(sec: float) -> str:
-    """秒數 → 1m50s / 45s 格式。顯示值一律量化為 5 的倍數（最小 5）。"""
+    """等待中計時器秒數 → 1m50s / 45s 格式。顯示值一律量化為完整
+    5 的倍數（最小 5）：只用在 Thinking/Generating 等待計時，
+    First token 與 Thought for 用 _fmt_actual_secs / _fmt_thought_dur。"""
     s = max(5, (max(0, int(sec)) // 5) * 5)
     m, s = divmod(s, 60)
+    return f"{m}m{s}s" if m else f"{s}s"
+
+
+def _fmt_actual_secs(sec) -> str:
+    """實際量測秒數 → 7s / 1m23s（四捨五入整數秒，不量化；
+    >0 最小顯示 1s）。First token 專用。"""
+    try:
+        sec = float(sec)
+    except (TypeError, ValueError):
+        sec = 0.0
+    total = int(sec + 0.5) if sec > 0 else 0
+    if sec > 0:
+        total = max(1, total)
+    m, s = divmod(total, 60)
     return f"{m}m{s}s" if m else f"{s}s"
 
 # 🔧 工具執行進度：狀態訊息文字顯示正在跑哪個工具（只改既有
@@ -6768,8 +6785,9 @@ def _ai_progress_view(phase: str, tool: str = "", elapsed: float | None = None,
         # 🎯 Generating 專屬版面：Container 內三列（OSLF 指定架構）
         #    主行：loading_3 動畫 + Generating + 經過時間；小字行：First token 耗時（固定值，不跟著跳）
         _t = _fmt_elapsed(elapsed if elapsed is not None else 0)
-        _ft = _fmt_elapsed(first_token if first_token is not None
-                           else (elapsed if elapsed is not None else 0))
+        # First token 是實際量測值，不量化（量化只有等待計時器 _t）
+        _ft = _fmt_actual_secs(first_token if first_token is not None
+                               else (elapsed if elapsed is not None else 0))
         view = ui.LayoutView(timeout=None)
         view.add_item(ui.Container(
             ui.TextDisplay(f"**<a:67_plus_ai_loading_3:1573969487135506542> Generating**｜{_t}"),
@@ -6799,8 +6817,8 @@ async def _ai_progress_loop(send, ai_status: dict, holder: dict):
     send：async callable，接受 (view=, mention_author=False,
     allowed_mentions=AI_NO_PING_MENTIONS) 並回傳訊息（message.reply
     或等價包裝）。先發 Connecting，之後依 ai_status 的
-    phase/tool/first_token 變化 edit 同一則（Thinking/Generating 附量化
-    經過時間）。send 與每次 edit 都帶 AI_NO_PING_MENTIONS：
+    phase/tool/first_token 變化 edit 同一則（Thinking/Generating 等待
+    計時量化為 5 的倍數；First token 顯示實際秒數）。send 與每次 edit 都帶 AI_NO_PING_MENTIONS：
     edit 未給 allowed_mentions 時 Discord 會以預設值重新判定提及，
     把 reply 的 replied-user 提及重新套上（黃底+ping）。
     硬上限 15 分鐘；清理（cancel + delete）由 _stop_ai_progress 負責。
@@ -6812,7 +6830,7 @@ async def _ai_progress_loop(send, ai_status: dict, holder: dict):
             if phase == "writing":
                 ft = ai_status.get("first_token")
                 return (phase, _fmt_elapsed(el),
-                        _fmt_elapsed(ft if ft is not None else el))
+                        _fmt_actual_secs(ft if ft is not None else el))
             if phase in ("thinking", "tool"):
                 return (phase, ai_status.get("tool") or "", _fmt_elapsed(el))
             return (phase,)
@@ -7165,8 +7183,11 @@ async def run_agent_completion(
         ]
     elif is_nv_family:
         # m 已是 (model or "").lower()
-        if "stepfun" in m or "minimax" in m:
-            # 大型推理模型最低用 low，不要 none；拒絕就退回無 extra
+        if "stepfun" in m:
+            # Step 5 思考自動：不送 reasoning_effort，強度交給模型預設決定
+            variants = [{}]
+        elif "minimax" in m:
+            # MiniMax 維持最低 low，不要 none；拒絕就退回無 extra
             variants = [
                 {"reasoning_effort": "low"},
                 {},
@@ -7262,6 +7283,21 @@ async def run_agent_completion(
         s = s.strip()
         return s or None
 
+    # 🎯 Thought for 定義：從本次模型嘗試開始（_think_t0，含連線與
+    # 工具回合/工具執行）到「最終回答第一個可見 token」為止的實際
+    # 秒數；Generating（首 token 之後的串流生成）不計入。status_slot
+    # 的 t0+first_token 即最終回合首 token 的絕對時刻。拿不到（最終
+    # 回合無可見正文/無 status_slot）才退回各回合思考片段加總。
+    _think_t0 = time.monotonic()
+
+    def _thought_until_first_visible(segment_sum):
+        if status_slot is not None:
+            _ft = status_slot.get("first_token")
+            _t0 = status_slot.get("t0")
+            if _ft is not None and _t0:
+                return max(0.0, (_t0 + _ft) - _think_t0)
+        return segment_sum
+
     content, calls, assistant_msg, think_secs = await _request(base_kwargs)
     embeds = []
     views = []
@@ -7269,6 +7305,7 @@ async def run_agent_completion(
 
     if not calls or not allowed_tools:
         ai_reply_text = _strip_think(content)
+        think_secs = _thought_until_first_visible(think_secs)
     else:
         round_no = 0
         while True:
@@ -7376,6 +7413,8 @@ async def run_agent_completion(
                 break
             if not calls or round_no >= AI_TOOL_MAX_ROUNDS:
                 ai_reply_text = _strip_think(text)
+                # 工具回合全算思考；到最終回答首 token 為止，不含 Generating
+                think_secs = _thought_until_first_visible(think_secs)
                 break
         # 動作已經執行了，就算總結失敗也不能把結果丟掉
         if not ai_reply_text and pending_files:
@@ -10089,7 +10128,7 @@ class AIFollowupButton(ui.Button):
                     "[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
                 )
                 # follow-up 回答的 Thought 行帶 Jump Back 連結跳回含按鈕的原回答：
-                # '-# [Jump Back](url)｜****Thought for {dur}****'（-# 小字；dur 沿用量化文字）。
+                # '-# [Jump Back](url)｜****Thought for {dur}****'（-# 小字；dur 為實際思考秒數）。
                 # 來源訊息 id 不明或思考 <1 秒（原本就不顯示 Thought 行）時維持舊行為。
                 _src_id = getattr(view, "source_message_id", None)
                 _chan_id = getattr(channel, "id", None)

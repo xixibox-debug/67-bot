@@ -90,7 +90,7 @@ class HydrogenTest(unittest.TestCase):
         self.assertNotIn('"-lite" in model_name.lower()', SRC)
 
     def test_non_gemini_reasoning_unchanged(self):
-        # NVIDIA stepfun/minimax 維持 low；其他 NV 系維持關 thinking
+        # Step 5（stepfun）思考自動不送 reasoning_effort；MiniMax 維持 low；其他 NV 系關 thinking
         self.assertIn('{"reasoning_effort": "low"}', SRC)
         self.assertIn('{"chat_template_kwargs": ctk, "reasoning_effort": "none"}', SRC)
 
