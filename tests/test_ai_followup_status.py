@@ -23,11 +23,17 @@ WANT_ASSIGN = {
     "SAFE_MENTIONS", "AI_NO_PING_MENTIONS", "AI_PING_MENTIONS",
     "AI_ERROR_TEXT", "AI_REPLY_MAX_CHARS",
     "AI_LOADING_EMOJI", "AI_PROGRESS_LABEL", "AI_LANGUAGE_PROMPT",
+    "AI_TOOL_LABELS", "AI_FILE_MAX_CHARS", "AI_FILE_SUMMARY_MAX_CHARS",
+    "_CJK_RE",
 }
 WANT_FUNC = {
     "_fmt_elapsed", "_ai_progress_view", "_ai_progress_loop",
     "_stop_ai_progress", "_fmt_thought_dur", "_fmt_thought_secs",
+    "_ai_tool_label", "_ai_file_note", "ai_answer_summary",
+    "sanitize_ai_filename", "make_ai_answer_file",
+    "prepare_ai_file_delivery", "render_command_mentions",
 }
+WANT_CLASS = {"MentionResolver"}
 
 
 def _view_text(view):
@@ -81,9 +87,18 @@ def _build_namespace(events, *, banned=False, run_impl=None):
     import discord
     from discord import ui
 
+    import datetime as _dt
+    import re as _re
+
+    async def _refresh_mentions():
+        return {}
+
     ns = {
         "discord": discord, "ui": ui, "asyncio": asyncio, "time": time,
-        "os": os, "logger": logging.getLogger("test"),
+        "os": os, "re": _re, "datetime": _dt,
+        "logger": logging.getLogger("test"),
+        "bot": type("B", (), {"get_user": staticmethod(lambda uid: None)})(),
+        "refresh_ai_command_mentions": _refresh_mentions,
         "ai_ban_is_banned": lambda uid: banned,
         "ai_developer_context": lambda uid: "",
         "ai_language_prompt": lambda uid=None: "",
@@ -114,6 +129,8 @@ def _build_namespace(events, *, banned=False, run_impl=None):
             nodes.append(node)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
                 and node.name in WANT_FUNC:
+            nodes.append(node)
+        elif isinstance(node, ast.ClassDef) and node.name in WANT_CLASS:
             nodes.append(node)
         elif isinstance(node, ast.ClassDef) and node.name == "AIFollowupButton":
             nodes.append(node)

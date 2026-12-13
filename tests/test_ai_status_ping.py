@@ -90,10 +90,11 @@ class StatusSendEditAuditTest(unittest.TestCase):
                     if isinstance(k, ast.Constant) and k.value == "allowed_mentions" \
                             and _is_name(v, "AI_PING_MENTIONS"):
                         dict_sites += 1
-        # kwarg 形式：tool_views / tool_embeds 最終回答 + follow-up ban 錯誤回覆
-        self.assertEqual(kw_sites, 3)
-        # dict 形式：general 最終回答 send_kw + follow-up 回答 kw
-        self.assertEqual(dict_sites, 2)
+        # kwarg 形式：follow-up ban 錯誤回覆
+        # （tool_views / tool_embeds 最終回答改走 dict 形式以便附檔案）
+        self.assertEqual(kw_sites, 1)
+        # dict 形式：tool_views / tool_embeds / general 最終回答 + follow-up 回答
+        self.assertEqual(dict_sites, 4)
         self.assertIn('"mention_author": True', SRC)
 
 
