@@ -136,16 +136,20 @@
       opacity: 0;
       transform: translateY(12px);
       filter: blur(6px);
+      pointer-events: none;
+      transition: opacity .45s ease, transform .45s cubic-bezier(.22, 1, .36, 1), filter .45s ease;
     }
     .servers-enter.in {
       opacity: 1;
       transform: none;
       filter: none;
-      transition: opacity .45s ease, transform .45s cubic-bezier(.22, 1, .36, 1), filter .45s ease;
+      pointer-events: auto;
+    }
+    .servers-enter.fade-out {
+      transition-duration: .3s;
     }
     @media (prefers-reduced-motion: reduce) {
-      .servers-enter { transform: none; filter: none; }
-      .servers-enter.in { transition: opacity .2s ease; }
+      .servers-enter { transform: none; filter: none; transition: opacity .2s ease; }
     }
     .guild-card {
       transition: background .18s, border-color .18s, transform .18s, box-shadow .18s;
@@ -196,7 +200,7 @@
     .guild-icon {
       width: 52px;
       height: 52px;
-      border-radius: 14px;
+      border-radius: 8px; /* concentric: card r24 - 16px gap */
       object-fit: cover;
       border: 1px solid var(--line);
       background: var(--surface-high);
@@ -211,7 +215,7 @@
       font-size: 1.25rem;
       color: #fff;
     }
-    .guild-body { min-width: 0; }
+    .guild-body { min-width: 0; margin-bottom: 10px; } /* owner/role -> button gap: 10 card gap + 10 = 20px */
     .guild-name {
       font-family: Chillax, system-ui, sans-serif;
       font-weight: 700;
@@ -288,7 +292,7 @@
     .guild-row {
       width: 100%;
       text-align: left;
-      padding: 12px 14px;
+      padding: 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -330,7 +334,7 @@
     .guild-row .guild-icon {
       width: 42px;
       height: 42px;
-      border-radius: 12px;
+      border-radius: 10px; /* concentric: list r24 - 14px gap */
       font-size: .95rem;
     }
     .guild-row .guild-name {
@@ -378,7 +382,7 @@
         <h1>Dashboard</h1>
         <p class="sub">Servers you can manage with 67.</p>
       </div>
-      <button type="button" class="btn-refresh" id="btnRefresh" aria-label="Refresh server list">
+      <button type="button" class="btn-refresh servers-enter" id="btnRefresh" aria-label="Refresh server list">
         <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
         <span id="refreshLabel">Refresh</span>
       </button>
@@ -472,7 +476,7 @@
     }
 
     function revealServers() {
-      ["metaRow", "guildGrid", "guildListM", "hintLine"].forEach(function (id) {
+      ["btnRefresh", "metaRow", "guildGrid", "guildListM", "hintLine"].forEach(function (id) {
         var el = document.getElementById(id);
         el.classList.add("servers-enter");
         el.hidden = false;
@@ -495,12 +499,15 @@
         stateBox.textContent = "No servers with Manage Server permission.";
         var metaRow = document.getElementById("metaRow");
         var hintLine = document.getElementById("hintLine");
+        var btnRefresh = document.getElementById("btnRefresh");
+        btnRefresh.classList.add("servers-enter");
         metaRow.classList.add("servers-enter");
         hintLine.classList.add("servers-enter");
         void stateBox.offsetWidth;
         stateBox.classList.add("in");
         metaRow.classList.add("in");
         hintLine.classList.add("in");
+        btnRefresh.classList.add("in");
         grid.hidden = true;
         listM.hidden = true;
         grid.innerHTML = "";
@@ -572,12 +579,32 @@
       });
     }
 
+    function hideServers() {
+      var ids = ["btnRefresh", "metaRow", "guildGrid", "guildListM", "hintLine"];
+      var anyVisible = ids.some(function (id) {
+        var el = document.getElementById(id);
+        return el.classList.contains("in") && !el.hidden;
+      });
+      if (!anyVisible) return Promise.resolve();
+      ids.forEach(function (id) {
+        var el = document.getElementById(id);
+        el.classList.add("fade-out");
+        el.classList.remove("in");
+      });
+      var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      return new Promise(function (resolve) {
+        setTimeout(function () {
+          ids.forEach(function (id) { document.getElementById(id).classList.remove("fade-out"); });
+          resolve();
+        }, reduced ? 200 : 300);
+      });
+    }
+
     async function loadGuilds() {
       var stateBox = document.getElementById("stateBox");
+      await hideServers(); // refresh press: fade out, then reloading state
       document.getElementById("guildGrid").hidden = true;
       document.getElementById("guildListM").hidden = true;
-      document.getElementById("metaRow").classList.remove("in");
-      document.getElementById("hintLine").classList.remove("in");
       stateBox.hidden = false;
       stateBox.className = "state-box loading";
       stateBox.innerHTML = '<div class="spin" aria-hidden="true"></div>Loading servers…';
@@ -595,6 +622,10 @@
         document.getElementById("guildGrid").hidden = true;
         document.getElementById("guildListM").hidden = true;
         document.getElementById("guildCount").textContent = "—";
+        var btn = document.getElementById("btnRefresh");
+        btn.classList.add("servers-enter");
+        void btn.offsetWidth;
+        btn.classList.add("in");
         return;
       }
       await renderGuilds(Array.isArray(data.guilds) ? data.guilds : []);
