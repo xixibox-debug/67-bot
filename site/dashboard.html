@@ -108,7 +108,6 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: .8rem;
     }
-    /* Desktop: square cards */
     .guild-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -186,6 +185,12 @@
       font-size: .88rem;
       color: #fff;
     }
+    .guild-action.add {
+      background: var(--btn);
+      border-color: transparent;
+      color: #fff;
+    }
+    .guild-action.add .material-symbols-outlined { color: #fff; }
     .guild-action .material-symbols-outlined { font-size: 18px; color: var(--muted); }
     .hint {
       margin-top: 18px;
@@ -214,7 +219,6 @@
     }
     @keyframes spin { to { transform: rotate(360deg); } }
 
-    /* Mobile list */
     .guild-list-m {
       display: none;
       border-radius: var(--r-card);
@@ -268,6 +272,11 @@
       color: var(--muted);
       flex-shrink: 0;
     }
+    .guild-row-chev.add {
+      background: var(--btn);
+      border-color: transparent;
+      color: #fff;
+    }
 
     @media (max-width: 900px) {
       .guild-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -316,6 +325,8 @@
 
   <script src="/shared-nav.js"></script>
   <script>
+    var BOT_CLIENT_ID = "1509040704406556682";
+
     function escapeHtml(s) {
       return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
         if (c === "&") return "&";
@@ -344,11 +355,20 @@
       return "Manage Server";
     }
 
+    function isBotActive(g) {
+      return !!(g && g.botActive);
+    }
+
     function guildHref(g) {
-      var u = "/guild.html?id=" + encodeURIComponent(g.id) +
-        "&name=" + encodeURIComponent(g.name || "");
-      if (g.icon) u += "&icon=" + encodeURIComponent(String(g.icon));
-      return u;
+      if (isBotActive(g)) {
+        var u = "/guild.html?id=" + encodeURIComponent(g.id) +
+          "&name=" + encodeURIComponent(g.name || "");
+        if (g.icon) u += "&icon=" + encodeURIComponent(String(g.icon));
+        return u;
+      }
+      return "https://discord.com/oauth2/authorize?client_id=" + encodeURIComponent(BOT_CLIENT_ID) +
+        "&permissions=8&scope=bot%20applications.commands&guild_id=" + encodeURIComponent(g.id) +
+        "&disable_guild_select=true";
     }
 
     function renderIconHtml(g, cls) {
@@ -383,29 +403,38 @@
       listM.hidden = false;
 
       grid.innerHTML = guilds.map(function (g) {
+        var active = isBotActive(g);
+        var actionCls = "guild-action" + (active ? "" : " add");
+        var actionLabel = active ? "Configure" : "Add Bot";
+        var actionIcon = active ? "chevron_right" : "add";
+        var external = active ? "" : " data-external=\"1\"";
         return (
-          '<button type="button" class="guild-card" data-href="' + escapeHtml(guildHref(g)) + '">' +
+          '<button type="button" class="guild-card" data-href="' + escapeHtml(guildHref(g)) + '"' + external + '>' +
             '<div>' + renderIconHtml(g, "guild-icon") + '</div>' +
             '<div class="guild-body">' +
               '<span class="guild-name">' + escapeHtml(g.name) + '</span>' +
               '<span class="guild-role">' + escapeHtml(roleLabel(g)) + '</span>' +
             '</div>' +
-            '<span class="guild-action"><span>Configure</span><span class="material-symbols-outlined" aria-hidden="true">chevron_right</span></span>' +
+            '<span class="' + actionCls + '"><span>' + actionLabel + '</span><span class="material-symbols-outlined" aria-hidden="true">' + actionIcon + '</span></span>' +
           '</button>'
         );
       }).join("");
 
       listM.innerHTML = guilds.map(function (g) {
+        var active = isBotActive(g);
+        var chevCls = "guild-row-chev" + (active ? "" : " add");
+        var icon = active ? "chevron_right" : "add";
+        var external = active ? "" : " data-external=\"1\"";
         return (
-          '<button type="button" class="guild-row" data-href="' + escapeHtml(guildHref(g)) + '">' +
+          '<button type="button" class="guild-row" data-href="' + escapeHtml(guildHref(g)) + '"' + external + '>' +
             '<div class="guild-row-left">' +
               renderIconHtml(g, "guild-icon") +
               '<div class="guild-body">' +
                 '<span class="guild-name">' + escapeHtml(g.name) + '</span>' +
-                '<span class="guild-role">' + escapeHtml(roleLabel(g)) + '</span>' +
+                '<span class="guild-role">' + escapeHtml(roleLabel(g)) + (active ? "" : " · Bot not added") + '</span>' +
               '</div>' +
             '</div>' +
-            '<span class="guild-row-chev" aria-hidden="true"><span class="material-symbols-outlined">chevron_right</span></span>' +
+            '<span class="' + chevCls + '" aria-hidden="true"><span class="material-symbols-outlined">' + icon + '</span></span>' +
           '</button>'
         );
       }).join("");
@@ -413,7 +442,12 @@
       function bind(root) {
         root.querySelectorAll("[data-href]").forEach(function (el) {
           el.addEventListener("click", function () {
-            location.href = el.getAttribute("data-href");
+            var href = el.getAttribute("data-href");
+            if (el.getAttribute("data-external") === "1") {
+              window.open(href, "_blank", "noopener,noreferrer");
+            } else {
+              location.href = href;
+            }
           });
         });
       }
