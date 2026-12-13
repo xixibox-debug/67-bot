@@ -21,6 +21,7 @@
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{
+  overflow-x:clip;
   min-height:100%;min-height:100dvh;
   font-family:Ubuntu,system-ui,sans-serif;color:var(--text);
   background:radial-gradient(120% 90% at 50% 20%,#3a1018 0%,var(--bg0) 55%,#0a0204 100%);
@@ -28,7 +29,7 @@ html,body{
 }
 h1{font-family:Chillax,Outfit,system-ui,sans-serif;font-size:28px;line-height:36px;letter-spacing:-.3px;font-weight:600;color:#fff;margin:0}
 .material-symbols-outlined{font-family:"Material Symbols Outlined";font-size:20px;line-height:1;display:inline-block;vertical-align:middle}
-.wrap{max-width:1152px;margin:0 auto;padding:0 32px 128px;overflow-x:clip}
+.wrap{max-width:1152px;margin:0 auto;padding:0 32px 128px}
 .page-head{max-width:960px;margin:0 auto;padding:48px 0 0}
 .head-inner{max-width:960px;margin:0 auto}
 .back-link{display:inline-flex;align-items:center;gap:4px;color:var(--on-surface-variant);text-decoration:none;font-size:13px;font-weight:500;margin-bottom:16px;transition:color .12s}
@@ -54,18 +55,17 @@ h1{font-family:Chillax,Outfit,system-ui,sans-serif;font-size:28px;line-height:36
 .tab-btn{position:relative;z-index:1;border:none;background:transparent;color:var(--on-surface-variant);font:inherit;font-weight:500;font-size:13px;padding:8px 16px;border-radius:12px;cursor:pointer;transition:color .22s}
 .tab-btn[aria-selected="true"]{color:#fff}
 .tab-btn:hover{color:#fff}
-@keyframes slideFromRight{
-  from{opacity:0;transform:translateX(28px)}
-  to{opacity:1;transform:translateX(0)}
-}
-@keyframes slideFromLeft{
-  from{opacity:0;transform:translateX(-28px)}
-  to{opacity:1;transform:translateX(0)}
-}
-.panel-slide-right{animation:slideFromRight .26s cubic-bezier(.22,1,.36,1) both}
-.panel-slide-left{animation:slideFromLeft .26s cubic-bezier(.22,1,.36,1) both}
+/* Tab panels: clipping boundary stretched to the screen edge (100vw breakout
+   of the centered .wrap), so a sliding panel is only ever cut at the viewport
+   edge. The inactive panel stays opacity:0/hidden so nothing leaks in from
+   the side; on switch it slides in fast + blurred, then fades/sharpens in,
+   while the outgoing panel blurs/fades out the other way (see setTab JS). */
+.tab-viewport{position:relative;width:100vw;margin-left:calc(50% - 50vw);overflow:clip}
+.tab-panel{width:min(1088px,calc(100vw - 64px));margin-inline:auto}
+@media(max-width:760px){.tab-panel{width:calc(100vw - 32px)}}
+.tab-viewport.is-switching .tab-panel{position:absolute;top:0;left:0;right:0;will-change:transform,opacity,filter}
+.tab-panel.is-leaving{pointer-events:none}
 @media(prefers-reduced-motion:reduce){
-  .panel-slide-right,.panel-slide-left{animation:none}
   .tab-indicator{transition:none}
 }
 .profile-stage{position:relative;padding-top:16px}
@@ -254,7 +254,8 @@ body.modal-open{overflow:hidden}
       <button type="button" class="tab-btn" role="tab" id="tabOther" aria-selected="false" aria-controls="panelOther" data-tab="other">Other settings</button>
     </div>
     </div>
-    <div id="panelProfile" class="profile-stage" role="tabpanel" aria-labelledby="tabProfile">
+    <div class="tab-viewport" id="tabViewport">
+    <div id="panelProfile" class="profile-stage tab-panel" role="tabpanel" aria-labelledby="tabProfile">
       <svg class="callout-lines" id="calloutLines" aria-hidden="true"></svg>
       <div class="profile-stage-grid">
         <div class="callout-col left">
@@ -309,7 +310,7 @@ body.modal-open{overflow:hidden}
         </div>
       </div>
     </div>
-    <div id="panelOther" role="tabpanel" aria-labelledby="tabOther" hidden>
+    <div id="panelOther" class="tab-panel" role="tabpanel" aria-labelledby="tabOther" hidden aria-hidden="true" inert>
       <div class="other-stack">
         <div class="feature-card">
           <div class="feature-title">Level Card</div>
@@ -347,6 +348,7 @@ body.modal-open{overflow:hidden}
         </div>
       </div>
     </div>
+    </div>
   </div>
 </div>
 <div class="modal-root" id="modalRoot" aria-hidden="true">
@@ -381,8 +383,12 @@ body.modal-open{overflow:hidden}
   const indicator = document.getElementById("tabIndicator");
   const panelProfile = document.getElementById("panelProfile");
   const panelOther = document.getElementById("panelOther");
+  const viewport = document.getElementById("tabViewport");
   const svg = document.getElementById("calloutLines");
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let current = "profile";
+  let switching = false;
+  let switchToken = 0;
 
   function positionIndicator(btn) {
     if (!indicator || !btn) return;
@@ -440,11 +446,30 @@ body.modal-open{overflow:hidden}
     });
   }
 
+  function finishSwitch(showEl, hideEl, toProfile) {
+    switching = false;
+    if (hideEl) {
+      hideEl.hidden = true;
+      hideEl.classList.remove("is-leaving");
+    }
+    [showEl, hideEl, viewport].forEach(function (el) {
+      if (el && el.getAnimations) el.getAnimations().forEach(function (a) { a.cancel(); });
+    });
+    if (viewport) {
+      viewport.classList.remove("is-switching");
+      viewport.style.height = "";
+    }
+    if (toProfile) requestAnimationFrame(drawLines);
+    else if (svg) svg.innerHTML = "";
+  }
+
   function setTab(next) {
     if (!next || next === current) return;
     current = next;
     const toProfile = next === "profile";
-    const slideClass = toProfile ? "panel-slide-left" : "panel-slide-right";
+    // Incoming panel enters from the side its tab sits on: Other settings
+    // from the right, Bot Profile from the left; outgoing leaves opposite.
+    const dir = toProfile ? -1 : 1;
 
     tabBtns.forEach(function (b) {
       const on = b.getAttribute("data-tab") === next;
@@ -454,18 +479,61 @@ body.modal-open{overflow:hidden}
 
     const showEl = toProfile ? panelProfile : panelOther;
     const hideEl = toProfile ? panelOther : panelProfile;
-    if (hideEl) {
+    if (!showEl || !hideEl || !viewport) return;
+
+    const token = ++switchToken;
+    // Rapid re-click mid-switch: cancel in-flight animations and start the
+    // new transition from the viewport's current (mid-animation) height.
+    [showEl, hideEl, viewport].forEach(function (el) {
+      if (el.getAnimations) el.getAnimations().forEach(function (a) { a.cancel(); });
+    });
+
+    if (reduceMotion.matches || !showEl.animate) {
       hideEl.hidden = true;
-      hideEl.classList.remove("panel-slide-left", "panel-slide-right");
-    }
-    if (showEl) {
+      hideEl.setAttribute("aria-hidden", "true");
+      hideEl.inert = true;
+      hideEl.classList.remove("is-leaving");
       showEl.hidden = false;
-      showEl.classList.remove("panel-slide-left", "panel-slide-right");
-      void showEl.offsetWidth;
-      showEl.classList.add(slideClass);
+      showEl.removeAttribute("aria-hidden");
+      showEl.inert = false;
+      finishSwitch(showEl, hideEl, toProfile);
+      return;
     }
-    if (toProfile) requestAnimationFrame(drawLines);
-    else if (svg) svg.innerHTML = "";
+
+    switching = true;
+    const startH = viewport.offsetHeight;
+    showEl.hidden = false;
+    showEl.removeAttribute("aria-hidden");
+    showEl.inert = false;
+    hideEl.setAttribute("aria-hidden", "true");
+    hideEl.inert = true;
+    hideEl.classList.add("is-leaving");
+    viewport.classList.add("is-switching");
+    viewport.style.height = startH + "px";
+    // Leader lines are inside the panel, so they ride its transform; draw
+    // them now while the panel is at rest, redrawn again once settled.
+    if (toProfile) drawLines();
+    const endH = showEl.offsetHeight;
+    const dist = Math.round(Math.min(72, window.innerWidth * 0.14));
+    const opts = { duration: 340, easing: "cubic-bezier(.22,1,.36,1)", fill: "both" };
+    const anims = [
+      showEl.animate([
+        { transform: "translateX(" + dir * dist + "px)", opacity: 0, filter: "blur(14px)" },
+        { transform: "translateX(0px)", opacity: 1, filter: "blur(0px)" }
+      ], opts),
+      hideEl.animate([
+        { transform: "translateX(0px)", opacity: 1, filter: "blur(0px)" },
+        { transform: "translateX(" + -dir * dist + "px)", opacity: 0, filter: "blur(14px)" }
+      ], opts),
+      viewport.animate([
+        { height: startH + "px" },
+        { height: endH + "px" }
+      ], opts)
+    ];
+    Promise.allSettled(anims.map(function (a) { return a.finished; })).then(function () {
+      if (token !== switchToken) return;
+      finishSwitch(showEl, hideEl, toProfile);
+    });
   }
 
   tabBtns.forEach(function (btn) {
@@ -515,7 +583,7 @@ body.modal-open{overflow:hidden}
   function refreshChrome() {
     const active = document.querySelector('.tab-btn[aria-selected="true"]') || document.getElementById("tabProfile");
     positionIndicator(active);
-    if (current === "profile") drawLines();
+    if (current === "profile" && !switching) drawLines();
   }
 
   window.addEventListener("resize", refreshChrome);
