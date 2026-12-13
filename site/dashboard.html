@@ -16,14 +16,16 @@
     :root {
       --nav: #f7b0b8;
       --bg0: #1a0508;
-      --text: #e8eaed;
-      --muted: #9aa0a6;
+      --text: #f5ecee;
+      --muted: #bfa6ac;
       --card: #1d080d;
       --line: #4a212b;
-      --btn: #5865f2;
+      --btn: #f7b0b8;
+      --btn-deep: #f191a0;
+      --on-btn: #2a1f20;
       --surface: #260c12;
       --surface-high: #321219;
-      --r-card: 32px;
+      --r-card: 24px;
       --r-item: 24px;
       --r-btn: 14px;
     }
@@ -89,7 +91,7 @@
     .btn-refresh:hover {
       color: #fff;
       background: var(--surface);
-      border-color: rgba(88, 101, 242, .45);
+      border-color: rgba(247, 176, 184, .45);
     }
     .btn-refresh .material-symbols-outlined { font-size: 18px; }
     .meta-row {
@@ -112,21 +114,19 @@
     .guild-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 18px;
+      gap: 14px;
       align-items: stretch;
     }
     .guild-card {
-      aspect-ratio: 1 / 1;
       width: 100%;
       text-align: left;
-      padding: 18px;
+      padding: 16px 16px 14px;
       border-radius: var(--r-card);
       background: rgba(29, 8, 13, .92);
       border: 1px solid var(--line);
       display: flex;
       flex-direction: column;
-      justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
       cursor: pointer;
       color: inherit;
       font: inherit;
@@ -173,17 +173,17 @@
       .guild-action:hover {
         background: var(--btn);
         border-color: transparent;
-        color: #fff;
+        color: var(--on-btn);
         transform: translateY(-1px);
-        box-shadow: 0 8px 22px rgba(88, 101, 242, .45);
+        box-shadow: 0 8px 22px rgba(247, 176, 184, .32);
       }
       .guild-action:hover .material-symbols-outlined {
-        color: #fff;
+        color: var(--on-btn);
         transform: translateX(3px);
       }
       .guild-action.add:hover {
-        filter: brightness(1.18);
-        box-shadow: 0 8px 26px rgba(88, 101, 242, .65);
+        background: var(--btn-deep);
+        box-shadow: 0 8px 26px rgba(241, 145, 160, .45);
       }
       .guild-action.add:hover .material-symbols-outlined { transform: rotate(90deg); }
     }
@@ -194,9 +194,9 @@
       border-color: rgba(247, 176, 184, .45);
     }
     .guild-icon {
-      width: 64px;
-      height: 64px;
-      border-radius: 16px;
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
       object-fit: cover;
       border: 1px solid var(--line);
       background: var(--surface-high);
@@ -215,7 +215,7 @@
     .guild-name {
       font-family: Chillax, system-ui, sans-serif;
       font-weight: 700;
-      font-size: 1.15rem;
+      font-size: 1.08rem;
       color: #fff;
       line-height: 1.25;
       display: -webkit-box;
@@ -225,8 +225,8 @@
     }
     .guild-role {
       display: block;
-      margin-top: 4px;
-      font-size: .82rem;
+      margin-top: 3px;
+      font-size: .8rem;
       color: var(--muted);
     }
     .guild-action {
@@ -234,7 +234,8 @@
       display: inline-flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 14px;
+      margin-top: auto;
+      padding: 9px 12px;
       border-radius: calc(var(--r-card) - 14px);
       background: var(--surface-high);
       border: 1px solid var(--line);
@@ -245,9 +246,9 @@
     .guild-action.add {
       background: var(--btn);
       border-color: transparent;
-      color: #fff;
+      color: var(--on-btn);
     }
-    .guild-action.add .material-symbols-outlined { color: #fff; }
+    .guild-action.add .material-symbols-outlined { color: var(--on-btn); }
     .guild-action .material-symbols-outlined { font-size: 18px; color: var(--muted); }
     .hint {
       margin-top: 18px;
@@ -269,7 +270,7 @@
     .state-box.loading { background: transparent; border-color: transparent; box-shadow: none; }
     .spin {
       width: 26px; height: 26px;
-      border: 3px solid #2a2d36;
+      border: 3px solid #3f1922;
       border-top-color: var(--nav);
       border-radius: 50%;
       animation: spin .7s linear infinite;
@@ -287,7 +288,7 @@
     .guild-row {
       width: 100%;
       text-align: left;
-      padding: 14px 16px;
+      padding: 12px 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -309,11 +310,11 @@
       .guild-row-chev:hover {
         background: var(--btn);
         border-color: transparent;
-        color: #fff;
+        color: var(--on-btn);
         transform: scale(1.08);
-        box-shadow: 0 6px 18px rgba(88, 101, 242, .5);
+        box-shadow: 0 6px 18px rgba(247, 176, 184, .38);
       }
-      .guild-row-chev.add:hover { filter: brightness(1.18); }
+      .guild-row-chev.add:hover { background: var(--btn-deep); }
     }
     .guild-row:focus-visible {
       outline: 2px solid var(--nav);
@@ -351,7 +352,7 @@
     .guild-row-chev.add {
       background: var(--btn);
       border-color: transparent;
-      color: #fff;
+      color: var(--on-btn);
     }
 
     @media (max-width: 900px) {
