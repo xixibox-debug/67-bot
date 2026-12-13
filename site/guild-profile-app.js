@@ -432,7 +432,7 @@ async function refreshStatus() {
     saved = { ...state };
     document.getElementById("loadingBox").hidden = true;
     document.getElementById("mainContent").hidden = false;
-    document.getElementById("guildLabel").textContent = guildName + " · loaded";
+    document.getElementById("guildLabel").textContent = guildName;
     renderPreview();
     setInterval(refreshStatus, 60000);
     refreshStatus();
