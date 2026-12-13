@@ -23,6 +23,11 @@ WANT_ASSIGN = {
     "SAFE_MENTIONS", "AI_NO_PING_MENTIONS", "AI_PING_MENTIONS",
     "AI_REPLY_MAX_CHARS", "AI_FILE_MAX_CHARS", "AI_FILE_SUMMARY_MAX_CHARS",
     "_CJK_RE", "SEND_AS_FILE_TOOL", "AGENT_TOOLS",
+    # Phase 3：run_agent_completion 的 allowlist/回合常數
+    "READ_TOOLS", "AI_READ_TOOL_NAMES", "AI_MANAGEMENT_TOOL_NAMES",
+    "AI_TOOL_MAX_ROUNDS", "AI_READ_CHANNEL_MAX_LIMIT",
+    "AI_READ_CHANNEL_DEFAULT_LIMIT", "AI_SEARCH_MAX_MATCHES",
+    "AI_LIST_CHANNELS_MAX",
     "AI_LOADING_EMOJI", "AI_PROGRESS_LABEL", "AI_TOOL_LABELS",
     "_AI_COMMAND_MENTIONS", "_AI_COMMAND_MENTIONS_TTL", "_NV_FAMILY_KEYS",
 }
@@ -440,7 +445,7 @@ class SourceAuditTest(unittest.TestCase):
         self.assertNotIn('ai_reply[:3597]', SRC)
 
     def test_prompt_mentions_file_and_command_rendering(self):
-        self.assertIn("FILE TOOL ONLY", SRC)
+        self.assertIn("READ-ONLY + FILE TOOLS ONLY", SRC)
         self.assertIn("never invent command ids", SRC.lower())
 
 
