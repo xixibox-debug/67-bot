@@ -44,16 +44,15 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.75rem;font-weight:600;co
 #loadingBox[hidden],#mainContent[hidden],[hidden]{display:none!important}
 .locked-banner{margin-bottom:14px;padding:12px 14px;border-radius:12px;background:#2a1a1e;border:1px solid #5a3038;color:#ffb0b8;font-size:.88rem;line-height:1.4}
 .tabs-bar{position:relative;display:inline-flex;align-self:flex-start;padding:4px;border-radius:12px;background:rgba(29,8,13,.92);border:1px solid var(--outline);gap:4px;margin:12px 0 20px}
-.tab-indicator{position:absolute;top:4px;bottom:4px;left:0;border-radius:8px;background:var(--btn);pointer-events:none;transition:transform .26s cubic-bezier(.22,1,.36,1),width .26s cubic-bezier(.22,1,.36,1)}
-.tab-btn{position:relative;z-index:1;border:none;background:transparent;color:var(--muted);font:inherit;font-weight:500;font-size:.88rem;padding:8px 16px;border-radius:8px;cursor:pointer;transition:color .15s}
-.tab-btn[aria-selected="true"]{color:#fff}
+.tab-indicator{display:none}
+.tab-btn{position:relative;z-index:1;border:none;background:transparent;color:var(--muted);font:inherit;font-weight:500;font-size:.88rem;padding:8px 16px;border-radius:8px;cursor:pointer;transition:color .15s,background .15s}
+.tab-btn[aria-selected="true"]{color:#fff;background:var(--btn)}
 .tab-btn:hover{color:#fff}
 .panels-viewport{
   overflow:hidden;
   overflow-x:clip;
   width:100%;
   position:relative;
-  isolation:isolate;
 }
 .panels-track{
   display:flex;
@@ -76,14 +75,11 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.75rem;font-weight:600;co
   padding:0;
   box-sizing:border-box;
   opacity:1;
-  filter:blur(0);
-  transition:opacity .28s ease, filter .28s ease;
-  will-change:opacity,filter;
+  transition:opacity .28s ease;
+  will-change:opacity;
 }
-/* 平常隔壁完全看不見，切換時高速模糊淡出／淡入 */
 .panels-track > .panel-slide[aria-hidden="true"]{
   opacity:0;
-  filter:blur(10px);
   pointer-events:none;
   user-select:none;
 }
@@ -442,7 +438,6 @@ body.modal-open{overflow:hidden}
       b.setAttribute("aria-selected", String(on));
       if (on) positionIndicator(b);
     });
-    // 先切 aria-hidden → opacity/blur 開始淡入淡出，再滑動軌道
     if (panelProfile) panelProfile.setAttribute("aria-hidden", String(!toProfile));
     if (panelOther) panelOther.setAttribute("aria-hidden", String(toProfile));
     if (track) {
@@ -472,21 +467,32 @@ body.modal-open{overflow:hidden}
     setInterval(syncPersonaCount, 800);
   }
 
-  window.addEventListener("resize", function () {
-    positionIndicator(document.querySelector('.tab-btn[aria-selected="true"]'));
+  function refreshChrome() {
+    positionIndicator(document.querySelector('.tab-btn[aria-selected="true"]') || document.getElementById("tabProfile"));
     syncViewportHeight();
-    drawLines();
-  });
-  positionIndicator(document.getElementById("tabProfile"));
-  syncViewportHeight();
-  requestAnimationFrame(function () { syncViewportHeight(); drawLines(); });
-  setTimeout(function () { syncViewportHeight(); drawLines(); }, 400);
-  if (document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(function () {
-      positionIndicator(document.querySelector('.tab-btn[aria-selected="true"]'));
-      syncViewportHeight();
-      drawLines();
+    if (current === "profile") drawLines();
+  }
+
+  window.addEventListener("resize", refreshChrome);
+
+  var main = document.getElementById("mainContent");
+  if (main) {
+    var mo = new MutationObserver(function () {
+      if (!main.hidden) {
+        requestAnimationFrame(refreshChrome);
+        setTimeout(refreshChrome, 50);
+        setTimeout(refreshChrome, 300);
+      }
     });
+    mo.observe(main, { attributes: true, attributeFilter: ["hidden"] });
+    if (!main.hidden) refreshChrome();
+  }
+
+  positionIndicator(document.getElementById("tabProfile"));
+  requestAnimationFrame(refreshChrome);
+  setTimeout(refreshChrome, 400);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(refreshChrome);
   }
 })();
 </script>
