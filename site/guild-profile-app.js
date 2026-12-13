@@ -387,6 +387,8 @@ async function refreshStatus() {
   } catch (_) {}
 }
 (async function init() {
+  const gl = document.getElementById("guildLabel");
+  if (gl) gl.textContent = guildName + " · loading";
   if (!guildId) {
     $("loadingBox").innerHTML = "<span>Missing server id</span>";
     return;
@@ -432,7 +434,7 @@ async function refreshStatus() {
     saved = { ...state };
     document.getElementById("loadingBox").hidden = true;
     document.getElementById("mainContent").hidden = false;
-    document.getElementById("guildLabel").textContent = guildName;
+    document.getElementById("guildLabel").textContent = guildName + " · loaded";
     renderPreview();
     setInterval(refreshStatus, 60000);
     refreshStatus();

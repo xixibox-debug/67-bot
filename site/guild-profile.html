@@ -27,24 +27,19 @@ html,body{
   background:radial-gradient(120% 90% at 50% 20%,#3a1018 0%,var(--bg0) 55%,#0a0204 100%);
   background-attachment:fixed;background-color:#0a0204;
 }
-h1{font-family:Chillax,Outfit,system-ui,sans-serif;font-size:28px;line-height:36px;letter-spacing:-.3px;font-weight:600;color:#fff;margin:0}
+h1{font-family:Chillax,system-ui,sans-serif;font-size:1.35rem;color:#fff;margin:0}
 .material-symbols-outlined{font-family:"Material Symbols Outlined";font-size:20px;line-height:1;display:inline-block;vertical-align:middle}
 .wrap{max-width:1152px;margin:0 auto;padding:0 32px 128px}
 .page-head{max-width:960px;margin:0 auto;padding:48px 0 0}
 .head-inner{max-width:960px;margin:0 auto}
-.back-link{display:inline-flex;align-items:center;gap:4px;color:var(--on-surface-variant);text-decoration:none;font-size:13px;font-weight:500;margin-bottom:16px;transition:color .12s}
-.back-link:hover{color:#fff}
-.back-link .material-symbols-outlined{font-size:16px}
-.sys-pill{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:16px;background:var(--surface-low);border:1px solid var(--outline);flex-shrink:0}
-.sys-pill>span{font-size:13px;font-weight:500;color:#fff;white-space:nowrap}
-.title-row{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap}
-.sys-switch{position:relative;width:44px;height:24px;flex-shrink:0;display:inline-block}
+.title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+.sys-switch{position:relative;width:48px;height:28px;flex-shrink:0;display:inline-block}
 .sys-switch input{opacity:0;width:0;height:0;position:absolute}
-.sys-switch .track{position:absolute;inset:0;background:var(--surface-highest);border-radius:999px;transition:background .12s;cursor:pointer}
-.sys-switch .track::after{content:"";position:absolute;width:20px;height:20px;left:2px;top:2px;background:#fff;border-radius:50%;transition:transform .12s}
-.sys-switch input:checked+.track{background:var(--status-online)}
+.sys-switch .track{position:absolute;inset:0;background:#3a3d46;border-radius:999px;transition:background .25s ease;cursor:pointer}
+.sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s ease}
+.sys-switch input:checked+.track{background:#248046}
 .sys-switch input:checked+.track::after{transform:translateX(20px)}
-.sub{color:var(--on-surface-variant);font-size:15px;line-height:23px;margin-top:4px}
+.sub{color:var(--muted);font-size:.9rem}
 .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
 .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -274,26 +269,20 @@ body.modal-open{overflow:hidden}
 .toast{position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid var(--status-online);color:var(--status-online);padding:10px 16px;border-radius:12px;font-size:13px;font-weight:500;display:none;z-index:90;max-width:90%}
 .toast.show{display:block}.toast.err{background:var(--surface);border-color:#e02424;color:#ffb4ab}
 @media(max-width:760px){.wrap{padding:0 16px 128px}.page-head{padding-top:32px}}
-@media(max-width:520px){h1{font-size:26px;line-height:32px}.tabs-bar{width:100%;display:grid;grid-template-columns:1fr 1fr}.profile-body{padding:0 16px 20px}.feature-card{padding:20px}.unsaved-bar{padding:12px 16px}}
+@media(max-width:520px){.tabs-bar{width:100%;display:grid;grid-template-columns:1fr 1fr}.profile-body{padding:0 16px 20px}.feature-card{padding:20px}.unsaved-bar{padding:12px 16px}}
 </style>
 </head>
 <body class="is-logged-in">
 <div id="nav-root"></div>
 <div class="wrap">
   <div class="page-head">
-    <a class="back-link" id="backLink" href="/dashboard"><span class="material-symbols-outlined" aria-hidden="true">arrow_back</span><span id="guildLabel">Dashboard</span></a>
     <div class="title-row">
-      <div>
-        <h1>Customize profile</h1>
-        <p class="sub">Customize how 67 looks and behaves in this server.</p>
-      </div>
-      <div class="sys-pill" id="sysSwitchWrap" hidden>
-        <span>Profile override</span>
-        <label class="sys-switch" title="Enable customize profile">
-          <input type="checkbox" id="sysEnabled" /><span class="track"></span>
-        </label>
-      </div>
+      <h1>Customize profile</h1>
+      <label class="sys-switch" id="sysSwitchWrap" title="Enable customize profile" hidden>
+        <input type="checkbox" id="sysEnabled" /><span class="track"></span>
+      </label>
     </div>
+    <p class="sub" id="guildLabel">Loading…</p>
   </div>
   <div id="loadingBox" class="loading-box"><div class="spinner"></div><span>Loading profile…</span></div>
   <div id="mainContent" hidden>
@@ -613,18 +602,6 @@ body.modal-open{overflow:hidden}
     });
   });
 
-  const backLink = document.getElementById("backLink");
-  if (backLink) {
-    const q = new URLSearchParams(location.search);
-    const gid = q.get("id") || "";
-    const gname = q.get("name") || "";
-    const gicon = q.get("icon") || "";
-    if (gid) {
-      backLink.href = "/guild.html?id=" + encodeURIComponent(gid) +
-        "&name=" + encodeURIComponent(gname) +
-        (gicon ? "&icon=" + encodeURIComponent(gicon) : "");
-    }
-  }
   const modalCloseX = document.getElementById("modalCloseX");
   const modalCloseBtn = document.getElementById("modalClose");
   if (modalCloseX && modalCloseBtn) {
