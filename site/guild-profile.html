@@ -115,7 +115,9 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;li
   .profile-stage-grid .callout{padding:clamp(10px,1.5vw,16px);border-radius:clamp(12px,1.5vw,16px)}
   .profile-stage-grid .callout-title span:first-child{font-size:clamp(13px,1.6vw,16px);line-height:1.45}
   .profile-stage-grid .callout p{font-size:clamp(11px,1.3vw,13px);line-height:1.5}
-  .profile-stage .banner{height:clamp(92px,16.5vw,160px)}
+  /* Discord profile banner is 680x240 (17:6): keep that exact ratio at
+     every width instead of a fixed/clamped height. */
+  .profile-stage .banner{aspect-ratio:680/240;height:auto}
   .profile-stage .profile-body{padding:0 clamp(14px,2.2vw,24px) clamp(16px,2.2vw,24px)}
   .profile-stage .avatar-row{margin-top:calc(clamp(60px,8.5vw,88px) / -2)}
   .profile-stage .avatar-hit{width:clamp(60px,8.5vw,88px);height:clamp(60px,8.5vw,88px)}
@@ -163,7 +165,7 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;li
 .banner .edit-pen{top:10px;right:10px;width:28px;height:28px}
 .avatar-hit .edit-pen{top:0;right:0;width:24px;height:24px;background:rgba(18,4,7,.85)}
 .avatar-hit .edit-pen svg{width:12px;height:12px}
-.banner{height:160px;background:#5865f2 center/cover no-repeat;cursor:pointer;position:relative;border:none;width:100%;display:block;padding:0}
+.banner{aspect-ratio:680/240;background:#5865f2 center/cover no-repeat;cursor:pointer;position:relative;border:none;width:100%;display:block;padding:0}
 .banner.empty{background:linear-gradient(180deg,#7eb8f0 0%,#b8e0a8 45%,#6aaf5a 100%)}
 .banner .edit-hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(18,4,7,.45);opacity:0;transition:opacity .12s;color:#fff;font-size:13px;font-weight:500}
 .banner:hover .edit-hint{opacity:1}
