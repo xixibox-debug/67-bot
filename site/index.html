@@ -13,6 +13,15 @@
   <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
   <link rel="stylesheet" href="/shared-nav.css" />
+  <script>
+    /* Lock scroll + hide the v until the hero discs have dropped.
+       Reduced-motion: no lock at all. Failsafe: unlock after 8s no
+       matter what, even if the physics script fails. */
+    if (!window.matchMedia || !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      document.documentElement.classList.add("hero-locking");
+      setTimeout(function () { document.documentElement.classList.add("hero-settled"); }, 8000);
+    }
+  </script>
   <style>
     :root {
       --nav: #f7b0b8; --nav-text: #2a1f20; --bg0: #1a0508;
@@ -56,7 +65,7 @@
     .hero-copy { order: 1; width: 100%; }
     .sign {
       width: min(168px, 44vw);
-      filter: drop-shadow(0 20px 40px rgba(0,0,0,.45));
+      filter: drop-shadow(0 24px 48px rgba(0,0,0,.55)) drop-shadow(0 4px 14px rgba(0,0,0,.45));
     }
     .hero-copy h1 {
       font-family: Chillax, system-ui, sans-serif;
@@ -64,6 +73,7 @@
       line-height: 1.25; letter-spacing: -0.03em; color: #fff;
       text-wrap: balance;
       margin-bottom: 8px;
+      text-shadow: 0 3px 18px rgba(0,0,0,.65), 0 1px 4px rgba(0,0,0,.55);
     }
     .hero-actions {
       display: flex; flex-direction: column; gap: 12px;
@@ -94,6 +104,20 @@
       gap: 2px; border: none; background: transparent; color: rgba(255,255,255,.55);
       cursor: pointer; padding: 8px 16px; margin: 0 auto;
       font-family: inherit; -webkit-tap-highlight-color: transparent;
+      transition: opacity .6s ease, transform .6s ease, visibility .6s;
+    }
+    /* Until the discs finish dropping: no scrolling, no v */
+    html.hero-locking:not(.hero-settled),
+    html.hero-locking:not(.hero-settled) body {
+      overflow: hidden; overscroll-behavior: none;
+    }
+    html.hero-locking .hero-scroll {
+      opacity: 0; visibility: hidden; transform: translateY(6px);
+      pointer-events: none;
+    }
+    html.hero-locking.hero-settled .hero-scroll {
+      opacity: 1; visibility: visible; transform: none;
+      pointer-events: auto;
     }
     .hero-scroll:hover { color: #fff; }
     .hero-scroll .material-symbols-outlined {
@@ -187,15 +211,26 @@
     /* —— Hero physics logos (fall onto the marquee top line) —— */
     .hero-physics {
       position: absolute; top: 0; left: 0; width: 100%;
-      overflow: hidden; pointer-events: none; z-index: 3;
+      overflow: hidden; pointer-events: none; z-index: 1;
     }
+    /* Moving discs are background decoration: no shadow, translucent.
+       The static logo / headline / buttons sit above them and carry
+       the shadows instead. */
     .hero-physics .disc {
       position: absolute; top: 0; left: 0; border-radius: 50%;
       pointer-events: auto; touch-action: none; cursor: grab;
       user-select: none; -webkit-user-select: none;
       -webkit-user-drag: none; -webkit-tap-highlight-color: transparent;
       outline: none; will-change: transform;
-      filter: drop-shadow(0 10px 18px rgba(0,0,0,.35));
+      opacity: .55;
+    }
+    .hero {
+      position: relative; z-index: 2; pointer-events: none;
+    }
+    .hero-actions { pointer-events: none; }
+    .hero-actions .btn {
+      pointer-events: auto;
+      box-shadow: 0 14px 34px rgba(0,0,0,.45), 0 3px 10px rgba(0,0,0,.35);
     }
     .hero-physics .disc:active { cursor: grabbing; }
     /* Mobile (gyro) mode: discs never intercept touch; scroll passes through */
@@ -568,11 +603,23 @@
        Gyro mapping verified on OSLF's phone: gx=-acc.x, gy=acc.y. */
     (function () {
       "use strict";
-      if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      /* Scroll stays locked (html.hero-locking, set in <head>) until
+         every disc has dropped and settled; then unlock + show the v.
+         Failsafe below guarantees unlock even if settling never trips. */
+      var unlocked = false;
+      function unlockScroll() {
+        if (unlocked) return;
+        unlocked = true;
+        document.documentElement.classList.add("hero-settled");
+      }
+      if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        unlockScroll();
+        return;
+      }
       var screen = document.querySelector(".hero-screen");
       var layer = document.getElementById("heroPhysics");
       var marquee = document.querySelector(".marquee-wrap");
-      if (!screen || !layer || !marquee) return;
+      if (!screen || !layer || !marquee) { unlockScroll(); return; }
 
       /* Mode follows the identity the browser presents, not the
          hardware: UA / UA-CH "mobile" decides. A phone requesting the
@@ -593,6 +640,7 @@
       var discs = [];
       var running = true, visible = true, raf = 0, last = 0;
       var drag = null;
+      var total = 0, spawned = 0, calmSince = 0, lastLanding = 0;
 
       function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
       function rand(a, b) { return a + Math.random() * (b - a); }
@@ -607,16 +655,17 @@
           var d = discs[i];
           d.x = clamp(d.x, d.r, Math.max(d.r, W - d.r));
           if (d.y > floorY - d.r) d.y = floorY - d.r;
+          if (d.entered && d.y < d.r) d.y = d.r;
         }
       }
 
       function sizeFor(hero) {
-        var scale = clamp(W / 700, 0.75, 1.25);
-        if (hero) return clamp(W * 0.18, 70, 144);
+        var scale = clamp(W / 700, 0.75, 1.15);
+        if (hero) return clamp(W * 0.13, 52, 104);
         var t = Math.random();
-        if (t < 0.3) return rand(66, 92) * scale;   /* large */
-        if (t < 0.7) return rand(48, 70) * scale;   /* mid */
-        return rand(34, 52) * scale;                /* small */
+        if (t < 0.3) return rand(46, 64) * scale;   /* large */
+        if (t < 0.7) return rand(34, 50) * scale;   /* mid */
+        return rand(24, 38) * scale;                /* small */
       }
 
       function spawn(hero) {
@@ -643,13 +692,15 @@
         var disc = {
           el: img, r: r, x: bestX, y: -r - rand(0, 60),
           vx: rand(-40, 40), vy: rand(170, 330),   /* downward entry speed */
-          angle: rand(-0.4, 0.4), angVel: rand(-0.7, 0.7), contact: false
+          angle: rand(-0.4, 0.4), angVel: rand(-0.7, 0.7), contact: false,
+          entered: false, landed: false, born: performance.now()
         };
         /* Desktop mode only: phone mode is gyro-only, discs don't drag */
         if (!IS_MOBILE) {
           img.addEventListener("pointerdown", function (e) { startDrag(e, disc); });
         }
         discs.push(disc);
+        spawned++;
         place(disc);
       }
 
@@ -678,7 +729,8 @@
         drag.px = e.clientX; drag.py = e.clientY; drag.t = now;
         var d = drag.d;
         d.x = clamp(d.x + dx, d.r, Math.max(d.r, W - d.r));
-        d.y = clamp(d.y + dy, d.r * 0.4, floorY - d.r);
+        d.y = clamp(d.y + dy, d.r, Math.max(d.r, floorY - d.r));
+        d.entered = true;
         place(d);
       }
       function endDrag(e) {
@@ -703,6 +755,19 @@
           d.vx += gx * h; d.vy += gy * h;
           d.vx *= Math.exp(-0.12 * h); d.vy *= Math.exp(-0.05 * h);
           d.x += d.vx * h; d.y += d.vy * h;
+          if (!d.entered) {
+            if (d.y >= d.r) d.entered = true;
+            /* still dropping in from above: never let upward gravity
+               carry a disc back out before it has entered */
+            else if (d.y < -d.r && d.vy < 60) d.vy = 60;
+            /* wedged above the ceiling pile (gravity held upward):
+               force entry so no disc is lost off-screen */
+            if (!d.entered && performance.now() - d.born > 2500) {
+              d.entered = true;
+              if (d.y < d.r) d.y = d.r;
+              if (d.vy < 0) d.vy = 0;
+            }
+          }
           d.angVel *= Math.exp(-1.0 * h);                    /* angular damping */
           d.angVel = clamp(d.angVel, -3.2, 3.2);             /* spin cap */
           d.angle += d.angVel * h;
@@ -731,6 +796,8 @@
               if (!bDrag) b.angVel = clamp(b.angVel + vt / Math.max(b.r, 1) * 0.07, -3.2, 3.2);
             }
             a.contact = b.contact = true;
+            if (a.entered && Math.abs(a.vy) < 150) markLanded(a);
+            if (b.entered && Math.abs(b.vy) < 150) markLanded(b);
           }
         }
         /* walls + floor (the marquee top line) */
@@ -757,8 +824,9 @@
             d.angVel += (roll - d.angVel) * 0.22;
             d.vx *= Math.exp(-1.4 * h);
             d.contact = true;
+            if (d.entered) markLanded(d);
           }
-          if (d.y < d.r && gy < -200) { /* tilted: ceiling of the hero */
+          if (d.entered && d.y < d.r) { /* ceiling: nothing exits the top */
             d.y = d.r;
             if (d.vy < 0) d.vy = -d.vy * 0.55;
             d.contact = true;
@@ -770,6 +838,33 @@
         }
       }
 
+      function markLanded(d) {
+        if (!d.landed) { d.landed = true; lastLanding = performance.now(); }
+      }
+
+      /* Unlock once every disc has spawned, landed, and gone calm for
+         a moment. If gyro tilt keeps them rolling, unlock 1.5s after
+         the last first-landing instead of waiting forever; the 7s
+         failsafe at init is the hard cap. Only the initial drop locks. */
+      function checkSettled(now) {
+        if (unlocked || spawned < total) return;
+        for (var i = 0; i < discs.length; i++) {
+          if (!discs[i].landed) { calmSince = 0; return; }
+        }
+        var calm = true;
+        for (var j = 0; j < discs.length; j++) {
+          var d = discs[j];
+          if (Math.abs(d.vx) > 45 || Math.abs(d.vy) > 45) { calm = false; break; }
+        }
+        if (calm) {
+          if (!calmSince) calmSince = now;
+          if (now - calmSince >= 350) unlockScroll();
+        } else {
+          calmSince = 0;
+          if (lastLanding && now - lastLanding >= 1500) unlockScroll();
+        }
+      }
+
       function frame(now) {
         raf = 0;
         if (!running || !visible) return;
@@ -777,6 +872,7 @@
         last = now;
         step(dt / 2); step(dt / 2);
         for (var i = 0; i < discs.length; i++) place(discs[i]);
+        checkSettled(now);
         raf = requestAnimationFrame(frame);
       }
       function wake() {
@@ -830,9 +926,11 @@
       });
 
       /* —— Entrance: one big 67 first, then the rest staggered —— */
+      if (window.scrollY > 0) window.scrollTo(0, 0);
+      setTimeout(unlockScroll, 7000); /* failsafe: never trap the scroll */
       measure();
       spawn(true);
-      var total = clamp(Math.round(W / 82), 15, 25);
+      total = clamp(Math.round(W / 82), 15, 25);
       for (var n = 1; n < total; n++) {
         (function (delay) { setTimeout(function () { spawn(false); wake(); }, delay); })(350 + n * 90);
       }
