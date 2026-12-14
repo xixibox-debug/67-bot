@@ -17,7 +17,7 @@
     :root{--nav:#f7b0b8;--bg0:#1a0508;--btn:#5b4dff;--text:#e8eaed;--muted:#9aa0a6;--card:#16181d;--line:#2a2d36;--kb:0px}
     *{box-sizing:border-box;margin:0;padding:0}
     html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
-    h1{font-family:Chillax,system-ui,sans-serif;font-size:1.75rem;font-weight:600;line-height:1.29;color:#fff;margin:0}
+    h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;line-height:1.15;letter-spacing:-.01em;color:#fff;margin:0}
     .title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
     .sys-switch{position:relative;width:48px;height:28px;flex-shrink:0;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .35s ease,visibility .35s ease}
     .sys-switch.is-ready{opacity:1;visibility:visible;pointer-events:auto}
@@ -31,8 +31,8 @@
     html{scrollbar-color:#3a2a2e transparent}
     input,textarea{caret-color:var(--nav)}
     :focus-visible{outline:2px solid var(--nav);outline-offset:2px}
-    .wrap{max-width:680px;margin:0 auto;padding:48px 32px 140px}
-    .sub{color:var(--muted);font-size:.9rem;margin-bottom:22px}
+    .wrap{max-width:680px;margin:0 auto;padding:24px 18px 140px}
+    .sub{color:var(--muted);font-size:.9rem;margin-top:4px;margin-bottom:22px}
     .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 18px 20px;margin-bottom:14px;transition:opacity .28s ease,filter .28s ease}
     .sec-head{margin-bottom:16px}
     .sec-title{display:flex;align-items:center;gap:8px;font-size:1rem;font-weight:700;color:#fff;line-height:1.3}
@@ -120,7 +120,7 @@
     .picker-item .role-dot{width:10px;height:10px}
     .picker-empty{padding:14px 10px;color:var(--muted);font-size:.85rem}
     @media (prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01ms!important}}
-  @media(max-width:640px){.wrap{padding:32px 16px 140px}}
+  @media(max-width:640px){.wrap{padding:24px 18px 140px}}
 </style>
 </head>
 <body class="is-logged-in">

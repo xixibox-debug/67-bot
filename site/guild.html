@@ -26,9 +26,9 @@
     a{color:inherit;text-decoration:none}
     button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
     .material-symbols-outlined{font-family:"Material Symbols Outlined";font-size:20px;line-height:1;display:inline-block;vertical-align:middle}
-    /* Standard guild header: title 28px/600 Chillax, 48px below nav, 32px sides */
-    .wrap{max-width:1024px;margin:0 auto;padding:48px 32px 96px}
-    h1{font-family:Chillax,system-ui,sans-serif;font-size:1.75rem;font-weight:600;line-height:1.29;color:#fff;margin:0}
+    /* Standard page header (OSLF Integration compact): Chillax 1.45rem/700, tight leading, 24px below nav, 18px sides */
+    .wrap{max-width:1024px;margin:0 auto;padding:24px 18px 96px}
+    h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;line-height:1.15;letter-spacing:-.01em;color:#fff;margin:0}
     .enter{opacity:0;transform:translateY(12px);filter:blur(6px);pointer-events:none;
       transition:opacity .45s ease,transform .45s cubic-bezier(.22,1,.36,1),filter .45s ease}
     .enter.in{opacity:1;transform:none;filter:none;pointer-events:auto}
@@ -37,11 +37,13 @@
     .spin{width:26px;height:26px;border:3px solid #3f1922;border-top-color:var(--nav);border-radius:50%;animation:spin .7s linear infinite}
     @keyframes spin{to{transform:rotate(360deg)}}
     .head-row{display:flex;align-items:center;justify-content:space-between;gap:24px}
-    .guild-id{font-family:"Ubuntu Mono",ui-monospace,monospace;font-size:.82rem;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+    .guild-id{font-family:"Ubuntu Mono",ui-monospace,monospace;font-size:.82rem;color:var(--muted);margin-top:4px;font-variant-numeric:tabular-nums}
     .guild-head{display:flex;align-items:center;gap:16px;min-width:0}
     .guild-icon{width:48px;height:48px;border-radius:16px;object-fit:cover;border:1px solid var(--line);background:var(--surface-high);flex-shrink:0}
     .guild-icon.ph{display:flex;align-items:center;justify-content:center;font-family:Chillax,system-ui,sans-serif;font-weight:700;font-size:1.1rem;color:#fff}
-    .head-tools{display:flex;align-items:center;gap:12px;flex-shrink:0}
+    .head-tools{display:flex;align-items:center;gap:12px;flex-shrink:0;opacity:0;transition:opacity .45s ease}
+    body.loaded .head-tools{opacity:1}
+    .loading-box.compact{padding:40px 16px}
     .coin{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:16px;background:var(--card);border:1px solid var(--line)}
     .coin .material-symbols-outlined{color:var(--nav);font-size:22px}
     .coin b{font-family:"Ubuntu Mono",ui-monospace,monospace;font-size:.85rem;font-variant-numeric:tabular-nums}
@@ -57,14 +59,14 @@
     .view-btn .material-symbols-outlined{font-size:18px}
     .cats{display:flex;flex-direction:column;gap:40px;margin-top:32px}
     .cat-head{display:flex;align-items:center;justify-content:space-between;padding:0 4px;margin-bottom:16px}
-    .cat-title{font-size:.85rem;font-weight:500;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+    .cat-title{font-family:Chillax,system-ui,sans-serif;font-size:.85rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
     .arrows{display:flex;gap:4px}
     .arrow-btn{width:32px;height:32px;border-radius:8px;background:var(--card);border:1px solid var(--line);color:var(--muted);
       display:flex;align-items:center;justify-content:center;transition:background .15s,color .15s,opacity .15s}
     .arrow-btn:hover:not(:disabled){background:var(--surface);color:#fff}
     .arrow-btn:disabled{opacity:.4;cursor:default}
     .track{display:flex;gap:24px;overflow-x:auto;scroll-behavior:smooth;scroll-snap-type:x mandatory;scrollbar-width:none;
-      margin:0 -32px;padding:4px 32px;scroll-padding-left:32px}
+      margin:0 -18px;padding:4px 18px;scroll-padding-left:18px}
     .track::-webkit-scrollbar{display:none}
     .track.mask-right{-webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 112px),transparent 100%);mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 112px),transparent 100%)}
     .track.mask-both{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 112px,#000 calc(100% - 112px),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 112px,#000 calc(100% - 112px),transparent 100%)}
@@ -108,7 +110,7 @@
     body[data-view="list"] .view-blocks{display:none}
     body[data-view="list"] .arrows{display:none}
     @media (max-width:760px){
-      .wrap{padding:32px 16px 80px}
+      .wrap{padding:24px 18px 80px}
       .head-row{flex-direction:column;align-items:flex-start;gap:16px}
       .view-toggle{display:none}
       .view-blocks{display:none!important}
@@ -123,9 +125,7 @@
 <body class="is-logged-in" data-view="blocks">
   <div id="nav-root"></div>
   <div class="wrap">
-    <div class="loading-box" id="loadingBox" role="status"><div class="spin" aria-hidden="true"></div><span>Loading server…</span></div>
-    <div id="pageContent" class="enter" hidden>
-      <div class="head-row">
+      <div class="head-row" id="pageHead" hidden>
         <div class="guild-head">
           <span id="guildIconWrap"></span>
           <div>
@@ -145,8 +145,36 @@
           </div>
         </div>
       </div>
+    <div class="loading-box" id="loadingBox" role="status"><div class="spin" aria-hidden="true"></div><span>Loading server…</span></div>
+    <div id="pageContent" class="enter" hidden>
       <div class="cats" id="catsRoot"></div>
     </div>
+    <script>
+      // Show server name + logo immediately from URL params (like the old version),
+      // before auth/coin APIs return; without a name param keep the plain spinner.
+      (function(){
+        var q=new URLSearchParams(location.search);
+        var name=q.get("name"),id=q.get("id")||"",icon=q.get("icon")||"";
+        if(!name)return;
+        document.getElementById("guildName").textContent=name;
+        document.getElementById("guildIdLabel").textContent=id?"ID \u00b7 "+id:"";
+        var wrap=document.getElementById("guildIconWrap");
+        if(id&&icon){
+          var img=document.createElement("img");
+          img.className="guild-icon";img.alt="";
+          img.src="https://cdn.discordapp.com/icons/"+encodeURIComponent(id)+"/"+encodeURIComponent(icon)+".png?size=128";
+          wrap.appendChild(img);
+        }else{
+          var parts=name.trim().split(/\s+/).filter(Boolean);
+          var ini=(parts.length>=2?parts[0][0]+parts[1][0]:name.slice(0,2)).toUpperCase();
+          var ph=document.createElement("span");
+          ph.className="guild-icon ph";ph.setAttribute("aria-hidden","true");ph.textContent=ini;
+          wrap.appendChild(ph);
+        }
+        document.getElementById("pageHead").hidden=false;
+        document.getElementById("loadingBox").classList.add("compact");
+      })();
+    </script>
   </div>
   <script src="/shared-nav.js"></script>
   <script>
@@ -161,6 +189,7 @@
     function escapeHtml(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
     (function renderGuildIcon(){
       var wrap=document.getElementById("guildIconWrap");
+      if(wrap.firstChild)return;
       if(guildId&&guildIcon){
         wrap.innerHTML='<img class="guild-icon" src="https://cdn.discordapp.com/icons/'+encodeURIComponent(guildId)+'/'+encodeURIComponent(guildIcon)+'.png?size=128" alt="" />';
       }else{
@@ -301,6 +330,8 @@
       // Fade in only once loaded (auth + coin balance, capped so a slow API never blocks)
       await Promise.race([loadCoinBalance(),new Promise(function(r){setTimeout(r,2500);})]);
       document.getElementById("loadingBox").hidden=true;
+      document.getElementById("pageHead").hidden=false;
+      document.body.classList.add("loaded");
       var content=document.getElementById("pageContent");
       content.hidden=false;
       void content.offsetWidth;
