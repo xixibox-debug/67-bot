@@ -183,6 +183,24 @@
       to { transform: translate3d(-50%, 0, 0); }
     }
 
+
+    /* —— Hero physics logos (fall onto the marquee top line) —— */
+    .hero-physics {
+      position: absolute; top: 0; left: 0; width: 100%;
+      overflow: hidden; pointer-events: none; z-index: 3;
+    }
+    .hero-physics .disc {
+      position: absolute; top: 0; left: 0; border-radius: 50%;
+      pointer-events: auto; touch-action: none; cursor: grab;
+      user-select: none; -webkit-user-select: none;
+      -webkit-user-drag: none; -webkit-tap-highlight-color: transparent;
+      outline: none; will-change: transform;
+      filter: drop-shadow(0 10px 18px rgba(0,0,0,.35));
+    }
+    .hero-physics .disc:active { cursor: grabbing; }
+    .hero-actions, .hero-scroll { position: relative; z-index: 5; }
+    .hero-bottom { position: relative; z-index: 4; }
+
     /* —— Status —— */
     .status {
       max-width: 1120px; margin: 0 auto;
@@ -356,6 +374,7 @@
 
   <main>
     <div class="hero-screen">
+      <div class="hero-physics" id="heroPhysics" aria-hidden="true"></div>
       <section class="hero">
         <div class="hero-logo">
           <img class="sign" src="/67-logo.png" alt="67 Bot" />
@@ -535,6 +554,266 @@
           }
         }
       } catch (e) {}
+    })();
+  </script>
+  <script>
+    /* 67 physics logos: discs drop through the hero and pile on the
+       marquee's top border line. Desktop: drag + throw. Mobile:
+       gyroscope gravity (verified mapping: gx=-acc.x, gy=acc.y). */
+    (function () {
+      "use strict";
+      if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      var screen = document.querySelector(".hero-screen");
+      var layer = document.getElementById("heroPhysics");
+      var marquee = document.querySelector(".marquee-wrap");
+      if (!screen || !layer || !marquee) return;
+
+      var G = 1850;                 /* gravity px/s^2 */
+      var gx = 0, gy = G;           /* current gravity vector */
+      var W = 0, floorY = 0;        /* layer width / floor = marquee top line */
+      var discs = [];
+      var running = true, visible = true, raf = 0, last = 0;
+      var drag = null;
+
+      function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+      function rand(a, b) { return a + Math.random() * (b - a); }
+
+      function measure() {
+        var sr = screen.getBoundingClientRect();
+        var mr = marquee.getBoundingClientRect();
+        W = sr.width;
+        floorY = Math.max(120, mr.top - sr.top); /* the line above the marquee */
+        layer.style.height = floorY + "px";
+        for (var i = 0; i < discs.length; i++) {
+          var d = discs[i];
+          d.x = clamp(d.x, d.r, Math.max(d.r, W - d.r));
+          if (d.y > floorY - d.r) d.y = floorY - d.r;
+        }
+      }
+
+      function sizeFor(hero) {
+        var scale = clamp(W / 700, 0.75, 1.25);
+        if (hero) return clamp(W * 0.18, 70, 144);
+        var t = Math.random();
+        if (t < 0.3) return rand(66, 92) * scale;   /* large */
+        if (t < 0.7) return rand(48, 70) * scale;   /* mid */
+        return rand(34, 52) * scale;                /* small */
+      }
+
+      function spawn(hero) {
+        var r = sizeFor(hero);
+        /* pick the candidate x with the most clear space near the top,
+           so discs never wedge together at spawn */
+        var bestX = W / 2, bestClear = -1;
+        for (var k = 0; k < 9; k++) {
+          var cx = hero && k === 0 ? W / 2 : rand(r, Math.max(r + 1, W - r));
+          var clear = 1e9;
+          for (var i = 0; i < discs.length; i++) {
+            var d = discs[i];
+            if (d.y < r * 3) clear = Math.min(clear, Math.abs(d.x - cx) - d.r);
+          }
+          if (clear > bestClear) { bestClear = clear; bestX = cx; }
+        }
+        var img = document.createElement("img");
+        img.className = "disc";
+        img.src = "/67-logo.png";
+        img.alt = "";
+        img.draggable = false;
+        img.style.width = img.style.height = (r * 2) + "px";
+        layer.appendChild(img);
+        var disc = {
+          el: img, r: r, x: bestX, y: -r - rand(0, 60),
+          vx: rand(-40, 40), vy: rand(170, 330),   /* downward entry speed */
+          angle: rand(-0.4, 0.4), angVel: rand(-0.7, 0.7), contact: false
+        };
+        img.addEventListener("pointerdown", function (e) { startDrag(e, disc); });
+        discs.push(disc);
+        place(disc);
+      }
+
+      function place(d) {
+        d.el.style.transform =
+          "translate3d(" + (d.x - d.r) + "px," + (d.y - d.r) + "px,0) rotate(" + d.angle + "rad)";
+      }
+
+      /* —— Drag (mouse + touch). Only discs intercept; blank areas,
+             buttons and page scroll behave normally. No indicator框. —— */
+      function startDrag(e, d) {
+        e.preventDefault();
+        drag = { d: d, id: e.pointerId, px: e.clientX, py: e.clientY, t: performance.now(), vx: 0, vy: 0 };
+        d.vx = d.vy = 0;
+        try { d.el.setPointerCapture(e.pointerId); } catch (err) {}
+        d.el.addEventListener("pointermove", onDragMove);
+        d.el.addEventListener("pointerup", endDrag);
+        d.el.addEventListener("pointercancel", endDrag);
+      }
+      function onDragMove(e) {
+        if (!drag || e.pointerId !== drag.id) return;
+        var now = performance.now(), dt = Math.max(1, now - drag.t) / 1000;
+        var dx = e.clientX - drag.px, dy = e.clientY - drag.py;
+        drag.vx = drag.vx * 0.6 + (dx / dt) * 0.4;
+        drag.vy = drag.vy * 0.6 + (dy / dt) * 0.4;
+        drag.px = e.clientX; drag.py = e.clientY; drag.t = now;
+        var d = drag.d;
+        d.x = clamp(d.x + dx, d.r, Math.max(d.r, W - d.r));
+        d.y = clamp(d.y + dy, d.r * 0.4, floorY - d.r);
+        place(d);
+      }
+      function endDrag(e) {
+        if (!drag || e.pointerId !== drag.id) return;
+        var d = drag.d;
+        d.vx = clamp(drag.vx, -1600, 1600);
+        d.vy = clamp(drag.vy, -1600, 1600);
+        d.angVel = clamp(d.vx / Math.max(d.r, 1) * 0.35, -2.2, 2.2);
+        d.el.removeEventListener("pointermove", onDragMove);
+        d.el.removeEventListener("pointerup", endDrag);
+        d.el.removeEventListener("pointercancel", endDrag);
+        drag = null;
+      }
+
+      /* —— Physics step —— */
+      function step(h) {
+        var i, j, d;
+        for (i = 0; i < discs.length; i++) {
+          d = discs[i];
+          d.contact = false;
+          if (drag && drag.d === d) continue;
+          d.vx += gx * h; d.vy += gy * h;
+          d.vx *= Math.exp(-0.12 * h); d.vy *= Math.exp(-0.05 * h);
+          d.x += d.vx * h; d.y += d.vy * h;
+          d.angVel *= Math.exp(-1.0 * h);                    /* angular damping */
+          d.angVel = clamp(d.angVel, -3.2, 3.2);             /* spin cap */
+          d.angle += d.angVel * h;
+        }
+        /* pair collisions: soft restitution, small spin transfer */
+        for (i = 0; i < discs.length; i++) {
+          for (j = i + 1; j < discs.length; j++) {
+            var a = discs[i], b = discs[j];
+            var dx = b.x - a.x, dy = b.y - a.y;
+            var min = a.r + b.r, dist2 = dx * dx + dy * dy;
+            if (dist2 >= min * min || dist2 === 0) continue;
+            var dist = Math.sqrt(dist2), nx = dx / dist, ny = dy / dist;
+            var overlap = min - dist;
+            var ma = a.r * a.r, mb = b.r * b.r, mt = ma + mb;
+            var aDrag = drag && drag.d === a, bDrag = drag && drag.d === b;
+            if (!aDrag) { a.x -= nx * overlap * (mb / mt); a.y -= ny * overlap * (mb / mt); }
+            if (!bDrag) { b.x += nx * overlap * (ma / mt); b.y += ny * overlap * (ma / mt); }
+            var rvx = b.vx - a.vx, rvy = b.vy - a.vy;
+            var vn = rvx * nx + rvy * ny;
+            if (vn < 0) {
+              var imp = -(1 + 0.55) * vn / (1 / ma + 1 / mb);
+              if (!aDrag) { a.vx -= imp / ma * nx; a.vy -= imp / ma * ny; }
+              if (!bDrag) { b.vx += imp / mb * nx; b.vy += imp / mb * ny; }
+              var tx = -ny, ty = nx, vt = rvx * tx + rvy * ty;
+              if (!aDrag) a.angVel = clamp(a.angVel + vt / Math.max(a.r, 1) * 0.07, -3.2, 3.2);
+              if (!bDrag) b.angVel = clamp(b.angVel + vt / Math.max(b.r, 1) * 0.07, -3.2, 3.2);
+            }
+            a.contact = b.contact = true;
+          }
+        }
+        /* walls + floor (the marquee top line) */
+        for (i = 0; i < discs.length; i++) {
+          d = discs[i];
+          if (drag && drag.d === d) continue;
+          if (d.x < d.r) {
+            d.x = d.r;
+            if (d.vx < 0) { if (d.vx < -70) d.angVel = clamp(d.angVel + d.vy / Math.max(d.r, 1) * 0.16, -2.4, 2.4); d.vx = -d.vx * 0.6; }
+            d.contact = true;
+          } else if (d.x > W - d.r) {
+            d.x = W - d.r;
+            if (d.vx > 0) { if (d.vx > 70) d.angVel = clamp(d.angVel - d.vy / Math.max(d.r, 1) * 0.16, -2.4, 2.4); d.vx = -d.vx * 0.6; }
+            d.contact = true;
+          }
+          if (d.y > floorY - d.r) {
+            d.y = floorY - d.r;
+            if (d.vy > 0) {
+              if (d.vy > 90) d.angVel = clamp(d.angVel + d.vx / Math.max(d.r, 1) * 0.16, -2.4, 2.4);
+              d.vy = d.vy > 140 ? -d.vy * 0.55 : 0;
+            }
+            /* rolling on the floor line, capped, gentle approach */
+            var roll = clamp(d.vx / Math.max(d.r, 1), -2.6, 2.6);
+            d.angVel += (roll - d.angVel) * 0.22;
+            d.vx *= Math.exp(-1.4 * h);
+            d.contact = true;
+          }
+          if (d.y < d.r && gy < -200) { /* tilted: ceiling of the hero */
+            d.y = d.r;
+            if (d.vy < 0) d.vy = -d.vy * 0.55;
+            d.contact = true;
+          }
+          /* settle only when touching something: never freeze mid-air */
+          if (d.contact && Math.abs(d.vx) < 6 && Math.abs(d.vy) < 6 && Math.abs(gx) < 60) {
+            d.vx *= 0.8; if (d.y >= floorY - d.r - 1) d.vy = 0;
+          }
+        }
+      }
+
+      function frame(now) {
+        raf = 0;
+        if (!running || !visible) return;
+        var dt = Math.min(1 / 30, (now - last) / 1000 || 1 / 60);
+        last = now;
+        step(dt / 2); step(dt / 2);
+        for (var i = 0; i < discs.length; i++) place(discs[i]);
+        raf = requestAnimationFrame(frame);
+      }
+      function wake() {
+        if (running && visible && !raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
+      }
+
+      /* —— Gyroscope: tilt changes gravity, discs flow like water.
+             Mapping verified on OSLF's phone: gx=-acc.x, gy=acc.y. —— */
+      function onMotion(e) {
+        var acc = e.accelerationIncludingGravity;
+        if (!acc || acc.x == null) return;
+        var tx = clamp(-acc.x / 9.8, -1.2, 1.2) * G;
+        var ty = clamp(acc.y / 9.8, -1.2, 1.2) * G;
+        gx += (tx - gx) * 0.18;
+        gy += (ty - gy) * 0.18;
+        wake();
+      }
+      function enableGyro() {
+        window.addEventListener("devicemotion", onMotion, { passive: true });
+      }
+      if (typeof DeviceMotionEvent !== "undefined" &&
+          typeof DeviceMotionEvent.requestPermission === "function") {
+        /* iOS: needs a user gesture; first tap anywhere in the hero */
+        var ask = function () {
+          DeviceMotionEvent.requestPermission().then(function (res) {
+            if (res === "granted") enableGyro();
+          }).catch(function () {});
+          screen.removeEventListener("pointerdown", ask);
+        };
+        screen.addEventListener("pointerdown", ask);
+      } else if (typeof DeviceMotionEvent !== "undefined") {
+        enableGyro(); /* Android: automatic */
+      }
+
+      /* —— Lifecycle: pause off-screen / hidden tab, refloor on resize —— */
+      if ("IntersectionObserver" in window) {
+        new IntersectionObserver(function (en) {
+          visible = en[0].isIntersecting;
+          if (visible) { measure(); wake(); }
+        }, { threshold: 0.02 }).observe(screen);
+      }
+      document.addEventListener("visibilitychange", function () {
+        running = !document.hidden;
+        if (running) wake();
+      });
+      var resizeT = 0;
+      window.addEventListener("resize", function () {
+        clearTimeout(resizeT);
+        resizeT = setTimeout(function () { measure(); wake(); }, 120);
+      });
+
+      /* —— Entrance: one big 67 first, then the rest staggered —— */
+      measure();
+      spawn(true);
+      var total = clamp(Math.round(W / 82), 15, 25);
+      for (var n = 1; n < total; n++) {
+        (function (delay) { setTimeout(function () { spawn(false); wake(); }, delay); })(350 + n * 90);
+      }
+      wake();
     })();
   </script>
 </body>
