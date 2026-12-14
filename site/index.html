@@ -780,7 +780,9 @@
             var min = a.r + b.r, dist2 = dx * dx + dy * dy;
             if (dist2 >= min * min || dist2 === 0) continue;
             var dist = Math.sqrt(dist2), nx = dx / dist, ny = dy / dist;
-            var overlap = min - dist;
+            /* soft correction: full correction jams the pile solid
+               and tilt gravity can never make it slump/flow */
+            var overlap = (min - dist) * 0.8;
             var ma = a.r * a.r, mb = b.r * b.r, mt = ma + mb;
             var aDrag = drag && drag.d === a, bDrag = drag && drag.d === b;
             if (!aDrag) { a.x -= nx * overlap * (mb / mt); a.y -= ny * overlap * (mb / mt); }
@@ -788,7 +790,10 @@
             var rvx = b.vx - a.vx, rvy = b.vy - a.vy;
             var vn = rvx * nx + rvy * ny;
             if (vn < 0) {
-              var imp = -(1 + 0.55) * vn / (1 / ma + 1 / mb);
+              /* restitution only on real impacts; bouncing back on
+                 every gentle contact cancels tilt gravity in a pile */
+              var rest = vn < -160 ? 0.55 : 0.02;
+              var imp = -(1 + rest) * vn / (1 / ma + 1 / mb);
               if (!aDrag) { a.vx -= imp / ma * nx; a.vy -= imp / ma * ny; }
               if (!bDrag) { b.vx += imp / mb * nx; b.vy += imp / mb * ny; }
               var tx = -ny, ty = nx, vt = rvx * tx + rvy * ty;
@@ -822,7 +827,7 @@
             /* rolling on the floor line, capped, gentle approach */
             var roll = clamp(d.vx / Math.max(d.r, 1), -2.6, 2.6);
             d.angVel += (roll - d.angVel) * 0.22;
-            d.vx *= Math.exp(-1.4 * h);
+            d.vx *= Math.exp(-0.45 * h); /* low floor friction: bottom layer must slide when tilted */
             d.contact = true;
             if (d.entered) markLanded(d);
           }
@@ -832,8 +837,8 @@
             d.contact = true;
           }
           /* settle only when touching something: never freeze mid-air */
-          if (d.contact && Math.abs(d.vx) < 6 && Math.abs(d.vy) < 6 && Math.abs(gx) < 60) {
-            d.vx *= 0.8; if (d.y >= floorY - d.r - 1) d.vy = 0;
+          if (d.contact && Math.abs(d.vx) < 6 && Math.abs(d.vy) < 6 && Math.abs(gx) < 25) {
+            d.vx *= 0.92; if (d.y >= floorY - d.r - 1) d.vy = 0;
           }
         }
       }
@@ -868,9 +873,13 @@
       function frame(now) {
         raf = 0;
         if (!running || !visible) return;
-        var dt = Math.min(1 / 30, (now - last) / 1000 || 1 / 60);
+        /* real elapsed time (capped) with matching substeps: load-time
+           frame jank must not slow-motion the physics, or tilt input
+           in the first seconds appears to do nothing */
+        var dt = Math.min(0.05, (now - last) / 1000 || 1 / 60);
         last = now;
-        step(dt / 2); step(dt / 2);
+        var sub = Math.min(6, Math.max(2, Math.ceil(dt / (1 / 120))));
+        for (var s2 = 0; s2 < sub; s2++) step(dt / sub);
         for (var i = 0; i < discs.length; i++) place(discs[i]);
         checkSettled(now);
         raf = requestAnimationFrame(frame);
@@ -882,13 +891,25 @@
       /* —— Gyroscope (phone mode only; desktop mode never listens and
              never asks for sensor permission): tilt changes gravity,
              discs flow like water. Mapping verified: gx=-acc.x, gy=acc.y. —— */
+      var lastMotion = 0;
       function onMotion(e) {
         var acc = e.accelerationIncludingGravity;
         if (!acc || acc.x == null) return;
         var tx = clamp(-acc.x / 9.8, -1.2, 1.2) * G;
         var ty = clamp(acc.y / 9.8, -1.2, 1.2) * G;
-        gx += (tx - gx) * 0.18;
-        gy += (ty - gy) * 0.18;
+        var now = performance.now();
+        if (!lastMotion) {
+          /* first reading snaps: no ramp from assumed straight-down,
+             so a phone already tilted at load reacts immediately */
+          gx = tx; gy = ty;
+        } else {
+          /* time-based smoothing (tau 70ms): responsiveness must not
+             depend on how often the sensor fires during page load */
+          var a = 1 - Math.exp(-Math.min(100, now - lastMotion) / 70);
+          gx += (tx - gx) * a;
+          gy += (ty - gy) * a;
+        }
+        lastMotion = now;
         wake();
       }
       function enableGyro() {
