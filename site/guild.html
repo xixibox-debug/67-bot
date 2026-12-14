@@ -66,11 +66,17 @@
     .arrow-btn:hover:not(:disabled){background:var(--surface);color:#fff}
     .arrow-btn:disabled{opacity:.4;cursor:default}
     .arrow-btn:focus-visible{outline:2px solid var(--nav);outline-offset:2px;color:#fff}
-    .track{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;
+    /* No CSS scroll-snap: mandatory snap fought the arrow tween in the
+       user's browser (each frame's scrollLeft got pulled back to the
+       snap point, then jumped past halfway = "no animation"), and
+       disabling it inline mid-tween proved unreliable. Alignment is
+       done in JS instead: arrows tween to exact card positions and a
+       manual scroll settles to the nearest aligned position. */
+    .track{display:flex;gap:14px;overflow-x:auto;scroll-behavior:auto;scrollbar-width:none;
       margin:0 -18px;padding:4px 18px;scroll-padding-left:18px;scroll-padding-right:18px}
     .track::-webkit-scrollbar{display:none}
     .track.mask-both{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 40px,#000 calc(100% - 40px),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 40px,#000 calc(100% - 40px),transparent 100%)}
-    .mod-card{flex:0 0 299px;width:299px;min-width:299px;scroll-snap-align:start;text-align:left;
+    .mod-card{flex:0 0 299px;width:299px;min-width:299px;text-align:left;
       padding:16px 16px 14px;border-radius:24px;background:var(--card);border:1px solid var(--line);
       display:flex;flex-direction:column;gap:10px;
       transition:background .18s,border-color .18s,transform .18s,box-shadow .18s}
@@ -260,28 +266,37 @@
       root.querySelectorAll("[data-href]").forEach(function(el){
         el.addEventListener("click",function(){location.href=el.getAttribute("data-href");});
       });
+      function animateTrackTo(track,target){
+        var max=track.scrollWidth-track.clientWidth;
+        target=Math.max(0,Math.min(max,target));
+        if(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches){
+          if(track.__anim)cancelAnimationFrame(track.__anim);
+          track.__anim=null;track.__animating=false;track.scrollLeft=target;return;
+        }
+        if(track.__anim)cancelAnimationFrame(track.__anim);
+        var from=track.scrollLeft,dist=target-from,t0=null,dur=450;
+        if(Math.abs(dist)<1){track.__anim=null;track.__animating=false;track.scrollLeft=target;return;}
+        track.__animating=true;
+        function frame(ts){
+          if(!t0)t0=ts;
+          var p=Math.min(1,(ts-t0)/dur),e=1-Math.pow(1-p,3);
+          track.scrollLeft=from+dist*e;
+          if(p<1){track.__anim=requestAnimationFrame(frame);}
+          else{track.__anim=null;track.__animating=false;track.scrollLeft=target;}
+        }
+        track.__anim=requestAnimationFrame(frame);
+      }
       root.querySelectorAll("[data-scroll]").forEach(function(btn){
         btn.addEventListener("click",function(){
           var track=root.querySelector('[data-track-el="'+btn.getAttribute("data-track")+'"]');
           if(!track)return;
           var card=track.querySelector(".mod-card");var step=card?card.offsetWidth+14:313;
-          var max=track.scrollWidth-track.clientWidth;
-          // target is always an exact card-aligned position (multiple of step), clamped to the aligned end
-          var target=Math.round(track.scrollLeft/step)*step+step*Number(btn.getAttribute("data-scroll"));
-          target=Math.max(0,Math.min(max,target));
-          if(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches){track.scrollLeft=target;return;}
-          if(track.__anim)cancelAnimationFrame(track.__anim);
-          var from=track.scrollLeft,dist=target-from,t0=null,dur=450;
-          if(!dist)return;
-          track.style.scrollSnapType="none"; // mandatory snap would fight the tween and make it jump
-          function frame(ts){
-            if(!t0)t0=ts;
-            var p=Math.min(1,(ts-t0)/dur),e=1-Math.pow(1-p,3);
-            track.scrollLeft=from+dist*e;
-            if(p<1){track.__anim=requestAnimationFrame(frame);}
-            else{track.__anim=null;track.style.scrollSnapType="";track.scrollLeft=target;}
-          }
-          track.__anim=requestAnimationFrame(frame);
+          // Base the step on the current target while a tween is running,
+          // so rapid clicks keep advancing one card per click.
+          var base=track.__animating&&typeof track.__target==="number"?track.__target:track.scrollLeft;
+          var target=Math.round(base/step)*step+step*Number(btn.getAttribute("data-scroll"));
+          track.__target=Math.max(0,Math.min(track.scrollWidth-track.clientWidth,target));
+          animateTrackTo(track,track.__target);
         });
       });
       var syncers=[];
@@ -294,7 +309,8 @@
           if(card){
             var step=card.offsetWidth+14;
             var padR=track.clientWidth-18-(3*card.offsetWidth+2*14);
-            track.style.paddingRight=Math.max(18,padR)+"px";
+            var padPx=Math.max(18,padR);
+            if(Math.abs((parseFloat(track.style.paddingRight)||0)-padPx)>0.5)track.style.paddingRight=padPx+"px";
           }
           var atStart=track.scrollLeft<=2;
           var atEnd=track.scrollLeft+track.clientWidth>=track.scrollWidth-2;
@@ -306,7 +322,26 @@
           // Same fade on both edges whenever the track can scroll, at either end too.
           track.classList.toggle("mask-both",track.scrollWidth>track.clientWidth+2);
         }
-        track.addEventListener("scroll",sync,{passive:true});
+        track.addEventListener("scroll",function(){
+          sync();
+          if(track.__animating)return;
+          // Manual scroll (wheel/drag/trackpad): once it settles, glide
+          // to the nearest card-aligned position so three cards always
+          // line up with the columns, including at the very end.
+          clearTimeout(track.__settleTimer);
+          track.__settleTimer=setTimeout(function(){
+            if(track.__animating)return;
+            var c=track.querySelector(".mod-card");var st=c?c.offsetWidth+14:313;
+            var tgt=Math.round(track.scrollLeft/st)*st;
+            if(Math.abs(tgt-track.scrollLeft)>2){track.__target=tgt;animateTrackTo(track,tgt);}
+          },140);
+        },{passive:true});
+        ["pointerdown","wheel","touchstart"].forEach(function(ev){
+          track.addEventListener(ev,function(){
+            if(track.__anim)cancelAnimationFrame(track.__anim);
+            track.__anim=null;track.__animating=false;track.__target=track.scrollLeft;
+          },{passive:true});
+        });
         syncers.push(sync);
         requestAnimationFrame(sync);
       });
