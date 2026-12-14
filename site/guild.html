@@ -65,26 +65,29 @@
       display:flex;align-items:center;justify-content:center;transition:background .15s,color .15s,opacity .15s}
     .arrow-btn:hover:not(:disabled){background:var(--surface);color:#fff}
     .arrow-btn:disabled{opacity:.4;cursor:default}
-    .track{display:flex;gap:24px;overflow-x:auto;scroll-behavior:smooth;scroll-snap-type:x mandatory;scrollbar-width:none;
+    .arrow-btn:focus-visible{outline:2px solid var(--nav);outline-offset:2px;color:#fff}
+    .track{display:flex;gap:14px;overflow-x:auto;scroll-behavior:smooth;scroll-snap-type:x mandatory;scrollbar-width:none;
       margin:0 -18px;padding:4px 18px;scroll-padding-left:18px}
     .track::-webkit-scrollbar{display:none}
-    .track.mask-right{-webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 112px),transparent 100%);mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 112px),transparent 100%)}
-    .track.mask-both{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 112px,#000 calc(100% - 112px),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 112px,#000 calc(100% - 112px),transparent 100%)}
-    .track.mask-left{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 112px,#000 100%);mask-image:linear-gradient(to right,transparent 0,#000 112px,#000 100%)}
-    .mod-card{flex:0 0 304px;width:304px;min-width:304px;aspect-ratio:1/1;scroll-snap-align:start;text-align:left;
-      padding:24px;border-radius:16px;background:var(--card);border:1px solid var(--line);
-      display:flex;flex-direction:column;justify-content:space-between;
+    .track.mask-right{-webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 40px),transparent 100%);mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 40px),transparent 100%)}
+    .track.mask-both{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 40px,#000 calc(100% - 40px),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 40px,#000 calc(100% - 40px),transparent 100%)}
+    .track.mask-left{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 40px,#000 100%);mask-image:linear-gradient(to right,transparent 0,#000 40px,#000 100%)}
+    .mod-card{flex:0 0 299px;width:299px;min-width:299px;scroll-snap-align:start;text-align:left;
+      padding:16px 16px 14px;border-radius:24px;background:var(--card);border:1px solid var(--line);
+      display:flex;flex-direction:column;gap:10px;
       transition:background .18s,border-color .18s,transform .18s,box-shadow .18s}
     .mod-card.soon{opacity:.45;cursor:not-allowed}
     .mod-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
-    .mod-ico{width:56px;height:56px;border-radius:16px;background:var(--surface-high);border:1px solid var(--line);
+    .mod-ico{width:52px;height:52px;border-radius:8px;background:var(--surface-high);border:1px solid var(--line);
       display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0}
     .mod-ico .material-symbols-outlined{font-size:28px}
     .badge{padding:4px 10px;border-radius:999px;background:var(--surface-highest);color:var(--muted);font-size:.78rem;font-weight:500;flex-shrink:0}
-    .mod-name{font-family:Chillax,system-ui,sans-serif;font-size:1.375rem;font-weight:600;line-height:1.35;color:#fff;display:block}
-    .mod-desc{font-size:.82rem;color:var(--muted);margin-top:4px;display:block;line-height:1.45}
-    .mod-action{width:100%;display:inline-flex;align-items:center;justify-content:space-between;padding:10px 14px;border-radius:12px;
-      background:var(--surface-high);border:1px solid var(--line);font-size:.85rem;font-weight:500;color:#fff;
+    .mod-body{display:block;min-width:0;margin-bottom:10px}
+    .mod-name{font-family:Chillax,system-ui,sans-serif;font-size:1.08rem;font-weight:700;line-height:1.15;color:#fff;
+      display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+    .mod-desc{font-size:.8rem;color:var(--muted);margin-top:2px;display:block;line-height:1.2}
+    .mod-action{width:100%;display:inline-flex;align-items:center;justify-content:space-between;margin-top:auto;padding:9px 12px;border-radius:10px;
+      background:var(--surface-high);border:1px solid var(--line);font-size:.88rem;font-weight:500;color:#fff;
       transition:background .15s,border-color .15s,color .15s,transform .15s,box-shadow .15s}
     .mod-action .material-symbols-outlined{font-size:18px;transition:transform .15s}
     .mod-action.soon-bar{background:rgba(63,25,34,.5);color:var(--muted)}
@@ -231,11 +234,11 @@
         var cards=cat.items.map(function(it){
           if(it.soon)return '<button type="button" class="mod-card soon" disabled aria-disabled="true">'
             +'<span class="mod-top"><span class="mod-ico"><span class="material-symbols-outlined" aria-hidden="true">'+it.icon+'</span></span><span class="badge">Coming Soon</span></span>'
-            +'<span><span class="mod-name">'+escapeHtml(it.title)+'</span><span class="mod-desc">'+escapeHtml(it.desc)+'</span></span>'
+            +'<span class="mod-body"><span class="mod-name">'+escapeHtml(it.title)+'</span><span class="mod-desc">'+escapeHtml(it.desc)+'</span></span>'
             +'<span class="mod-action soon-bar"><span>Coming Soon</span><span class="material-symbols-outlined" aria-hidden="true">schedule</span></span></button>';
           return '<button type="button" class="mod-card" data-href="'+escapeHtml(moduleHref(it.id))+'">'
             +'<span class="mod-top"><span class="mod-ico"><span class="material-symbols-outlined" aria-hidden="true">'+it.icon+'</span></span></span>'
-            +'<span><span class="mod-name">'+escapeHtml(it.title)+'</span><span class="mod-desc">'+escapeHtml(it.desc)+'</span></span>'
+            +'<span class="mod-body"><span class="mod-name">'+escapeHtml(it.title)+'</span><span class="mod-desc">'+escapeHtml(it.desc)+'</span></span>'
             +'<span class="mod-action"><span>Configure</span><span class="material-symbols-outlined" aria-hidden="true">chevron_right</span></span></button>';
         }).join("");
         var rows=cat.items.map(function(it){
@@ -262,11 +265,13 @@
       root.querySelectorAll("[data-scroll]").forEach(function(btn){
         btn.addEventListener("click",function(){
           var track=root.querySelector('[data-track-el="'+btn.getAttribute("data-track")+'"]');
-          if(track)track.scrollBy({left:328*Number(btn.getAttribute("data-scroll")),behavior:"smooth"});
+          if(track){var card=track.querySelector(".mod-card");var step=card?card.offsetWidth+14:313;track.scrollBy({left:step*Number(btn.getAttribute("data-scroll")),behavior:"smooth"});}
         });
       });
+      var syncers=[];
       root.querySelectorAll(".track").forEach(function(track){
         function sync(){
+          if(!track.clientWidth)return; // content still hidden: measuring now would disable both arrows for good
           var atStart=track.scrollLeft<=2;
           var atEnd=track.scrollLeft+track.clientWidth>=track.scrollWidth-2;
           var ci=track.getAttribute("data-track-el");
@@ -280,8 +285,10 @@
           else if(!atStart&&atEnd)track.classList.add("mask-left");
         }
         track.addEventListener("scroll",sync,{passive:true});
+        syncers.push(sync);
         requestAnimationFrame(sync);
       });
+      window.__syncGuildTracks=function(){syncers.forEach(function(f){f();});};
     }
     renderCats();
 
@@ -301,9 +308,10 @@
         toggle.querySelectorAll("[data-view-btn]").forEach(function(b){b.setAttribute("aria-pressed",String(b===btn));});
         document.body.setAttribute("data-view",btn.getAttribute("data-view-btn"));
         positionIndicator();
+        if(window.__syncGuildTracks)requestAnimationFrame(window.__syncGuildTracks);
       });
     });
-    window.addEventListener("resize",positionIndicator);
+    window.addEventListener("resize",function(){positionIndicator();if(window.__syncGuildTracks)window.__syncGuildTracks();});
     requestAnimationFrame(positionIndicator);
     if(document.fonts&&document.fonts.ready)document.fonts.ready.then(positionIndicator);
 
@@ -336,6 +344,7 @@
       content.hidden=false;
       void content.offsetWidth;
       content.classList.add("in");
+      if(window.__syncGuildTracks){window.__syncGuildTracks();requestAnimationFrame(window.__syncGuildTracks);}
       positionIndicator();
       requestAnimationFrame(positionIndicator);
     })();
