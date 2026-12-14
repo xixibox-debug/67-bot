@@ -44,6 +44,9 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;li
 .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 #loadingBox[hidden],#mainContent[hidden],[hidden]{display:none!important}
+#mainContent{animation:profile-fade-in .55s ease both}
+@keyframes profile-fade-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){#mainContent{animation:none}}
 .locked-banner{margin:16px 0 0;padding:12px 14px;border-radius:16px;background:var(--surface-low);border:1px solid var(--outline);color:#ffb4ab;font-size:13px;line-height:1.45}
 .tabs-bar{position:relative;display:inline-flex;align-self:flex-start;padding:4px;border-radius:16px;background:var(--surface-low);border:1px solid var(--outline);gap:4px;margin:16px 0 24px}
 .tab-indicator{position:absolute;top:4px;bottom:4px;left:0;border-radius:12px;background:var(--btn);pointer-events:none;opacity:0;transition:transform .49s cubic-bezier(.22,1,.36,1),width .49s cubic-bezier(.22,1,.36,1),opacity .12s ease}
@@ -125,7 +128,8 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;li
      entry: profile-card elements are display-only (no pointer cursor,
      no edit badges / hover hints). Direct tap-to-edit is mobile-only. */
   .profile-card .banner,.profile-card .avatar-hit,.profile-card .name-hit,.profile-card .bio-hit{cursor:default}
-  .profile-card .edit-pen,.profile-card .edit-hint{display:none}
+  .profile-card .banner .edit-pen,.profile-card .avatar-hit .edit-pen,
+  .profile-card .banner .edit-hint,.profile-card .avatar-hit .edit-hint{display:none}
   .profile-card .name-hit:hover,.profile-card .bio-hit:hover{border-color:var(--outline)}
 }
 @media(max-width:559px){
@@ -137,8 +141,12 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;li
   .profile-stage-grid{grid-template-columns:minmax(0,1fr);gap:0}
   .profile-card{width:100%;margin-inline:auto}
 }
-.callout{width:100%;text-align:left;padding:16px;border-radius:16px;background:var(--surface-low);border:1px solid var(--outline);color:inherit;font:inherit;cursor:pointer;transition:border-color .12s,background .12s}
+.callout{width:100%;text-align:left;padding:16px;border-radius:16px;background:var(--surface-low);border:1px solid var(--outline);color:inherit;font:inherit;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s}
 .callout:hover{border-color:var(--btn);background:var(--surface)}
+.callout.is-hint{border-color:var(--btn);background:var(--surface);box-shadow:0 0 0 1px var(--btn),0 10px 26px rgba(0,0,0,.35)}
+.callout-lines path,.callout-lines circle{transition:stroke .15s,fill .15s}
+.callout-lines path.is-hint{stroke:var(--btn);stroke-width:2.5}
+.callout-lines circle.is-hint{fill:var(--btn)}
 .callout-title{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px}
 .callout-title span:first-child{font-weight:700;color:#fff;font-size:16px;line-height:24px}
 .callout-title .material-symbols-outlined{color:var(--on-surface-variant);font-size:16px}
@@ -323,13 +331,13 @@ body.modal-open{overflow:hidden}
           </button>
         </div>
         <div class="profile-card" id="profileCard">
-          <div class="banner empty" id="pvBanner" data-feature="banner" title="Edit banner">
+          <div class="banner empty" id="pvBanner" data-feature="banner">
             <span class="edit-pen" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"/></svg></span>
             <div class="edit-hint">Edit banner</div>
           </div>
           <div class="profile-body">
             <div class="avatar-row">
-              <div class="avatar-hit" id="pvAvatarBtn" data-feature="avatar" title="Edit avatar">
+              <div class="avatar-hit" id="pvAvatarBtn" data-feature="avatar">
                 <img id="pvAvatar" src="/67-logo.png" alt="" />
                 <span class="status-dot" id="statusDot" aria-hidden="true"></span>
                 <span class="edit-pen" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"/></svg></span>
@@ -337,7 +345,7 @@ body.modal-open{overflow:hidden}
               </div>
             </div>
             <div class="name-row">
-              <div class="name-hit" id="pvNameBtn" data-feature="name" title="Edit display name">
+              <div class="name-hit" id="pvNameBtn" data-feature="name">
                 <span class="p-name" id="pvName">67</span>
               </div>
               <span class="app-badge">APP</span>
@@ -348,7 +356,7 @@ body.modal-open{overflow:hidden}
             </div>
             <div class="bio-block">
               <div class="bio-label">Bio</div>
-              <div class="bio-hit is-empty" id="pvBio" data-feature="bio" title="Edit bio"></div>
+              <div class="bio-hit is-empty" id="pvBio" data-feature="bio"></div>
             </div>
           </div>
         </div>
@@ -498,6 +506,7 @@ body.modal-open{overflow:hidden}
       path.setAttribute("stroke-width", "1.5");
       path.setAttribute("stroke-linecap", "round");
       path.setAttribute("stroke-linejoin", "round");
+      path.setAttribute("data-feature", a.getAttribute("data-feature") || "");
       svg.appendChild(path);
       [[x1, y1, 2.5], [x2, y2, 3.5]].forEach(function (c) {
         const dot = document.createElementNS(ns, "circle");
@@ -505,6 +514,7 @@ body.modal-open{overflow:hidden}
         dot.setAttribute("cy", c[1].toFixed(1));
         dot.setAttribute("r", String(c[2]));
         dot.setAttribute("fill", "currentColor");
+        dot.setAttribute("data-feature", a.getAttribute("data-feature") || "");
         svg.appendChild(dot);
       });
     });
@@ -734,6 +744,27 @@ body.modal-open{overflow:hidden}
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(queueChrome);
   }
+  // Desktop: card elements are display-only, so hovering one lights up
+  // its callout edit card + leader line instead of showing an edit hint.
+  // Mobile (<560) keeps direct tap-to-edit and gets none of this.
+  function setHint(feature, on) {
+    if (!feature) return;
+    document.querySelectorAll('.callout[data-feature="' + feature + '"]').forEach(function (el) {
+      el.classList.toggle("is-hint", on);
+    });
+    if (svg) svg.querySelectorAll('[data-feature="' + feature + '"]').forEach(function (el) {
+      el.classList.toggle("is-hint", on);
+    });
+  }
+  const desktopMq = window.matchMedia("(min-width: 560px)");
+  document.querySelectorAll(".profile-card [data-feature], .callout[data-feature]").forEach(function (el) {
+    const feature = el.getAttribute("data-feature");
+    el.addEventListener("mouseenter", function () { if (desktopMq.matches) setHint(feature, true); });
+    el.addEventListener("mouseleave", function () { setHint(feature, false); });
+    el.addEventListener("focus", function () { if (desktopMq.matches) setHint(feature, true); });
+    el.addEventListener("blur", function () { setHint(feature, false); });
+  });
+
   const pvAvatarImg = document.getElementById("pvAvatar");
   if (pvAvatarImg) pvAvatarImg.addEventListener("load", queueChrome);
   queueChrome();
