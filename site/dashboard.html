@@ -222,7 +222,7 @@
       font-weight: 700;
       font-size: 1.08rem;
       color: #fff;
-      line-height: 1.25;
+      line-height: 1.15;
       display: -webkit-box;
       -webkit-line-clamp: 2;
       -webkit-box-orient: vertical;
@@ -230,7 +230,8 @@
     }
     .guild-role {
       display: block;
-      margin-top: 3px;
+      margin-top: 2px;
+      line-height: 1.2;
       font-size: .8rem;
       color: var(--muted);
     }
@@ -338,9 +339,20 @@
       border-radius: 10px; /* concentric: list r24 - 14px gap */
       font-size: .95rem;
     }
+    .guild-row .guild-body {
+      margin-bottom: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
     .guild-row .guild-name {
       font-size: 1rem;
+      line-height: 1.15;
       -webkit-line-clamp: 1;
+    }
+    .guild-row .guild-role {
+      margin-top: 1px;
+      line-height: 1.15;
     }
     .guild-row-chev {
       width: 36px;

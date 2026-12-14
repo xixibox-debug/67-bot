@@ -36,9 +36,6 @@
     .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:64px 16px;color:var(--muted2);font-size:.92rem}
     .spin{width:26px;height:26px;border:3px solid #3f1922;border-top-color:var(--nav);border-radius:50%;animation:spin .7s linear infinite}
     @keyframes spin{to{transform:rotate(360deg)}}
-    .back-link{display:inline-flex;align-items:center;gap:4px;font-size:.85rem;font-weight:500;color:var(--muted);margin-bottom:12px}
-    .back-link:hover{color:#fff}
-    .back-link .material-symbols-outlined{font-size:18px}
     .head-row{display:flex;align-items:center;justify-content:space-between;gap:24px}
     .guild-id{font-family:"Ubuntu Mono",ui-monospace,monospace;font-size:.82rem;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
     .guild-head{display:flex;align-items:center;gap:16px;min-width:0}
@@ -128,7 +125,6 @@
   <div class="wrap">
     <div class="loading-box" id="loadingBox" role="status"><div class="spin" aria-hidden="true"></div><span>Loading server…</span></div>
     <div id="pageContent" class="enter" hidden>
-      <a class="back-link" href="/dashboard.html"><span class="material-symbols-outlined" aria-hidden="true">arrow_back</span><span>All servers</span></a>
       <div class="head-row">
         <div class="guild-head">
           <span id="guildIconWrap"></span>
