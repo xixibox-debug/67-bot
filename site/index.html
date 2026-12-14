@@ -912,21 +912,41 @@
         lastMotion = now;
         wake();
       }
+      var gyroOn = false;
       function enableGyro() {
+        if (gyroOn) return;
+        gyroOn = true;
         window.addEventListener("devicemotion", onMotion, { passive: true });
       }
-      if (IS_MOBILE && typeof DeviceMotionEvent !== "undefined" &&
-          typeof DeviceMotionEvent.requestPermission === "function") {
-        /* iOS: needs a user gesture; first tap anywhere in the hero */
-        var ask = function () {
+      if (IS_MOBILE && typeof DeviceMotionEvent !== "undefined") {
+        /* Listen immediately on every phone. requestPermission existing
+           no longer means iOS: Chromium (2026) ships it on Android too,
+           where sensor permission is normally already granted, so
+           gating the listener on a tap made Android wait for a tap
+           before tilt did anything. */
+        enableGyro();
+        if (typeof DeviceMotionEvent.requestPermission === "function") {
+          /* Ask right away: resolves "granted" with no gesture when the
+             permission is already granted (Android default). Only when
+             it would need a prompt (iOS) does it reject/deny without
+             transient activation — then retry inside the first tap. */
+          var asking = false;
+          var ask = function () {
+            if (asking) return;
+            asking = true;
+            DeviceMotionEvent.requestPermission().then(function (res) {
+              asking = false;
+              if (res === "granted") {
+                screen.removeEventListener("pointerdown", ask);
+              }
+            }).catch(function () { asking = false; });
+          };
           DeviceMotionEvent.requestPermission().then(function (res) {
-            if (res === "granted") enableGyro();
-          }).catch(function () {});
-          screen.removeEventListener("pointerdown", ask);
-        };
-        screen.addEventListener("pointerdown", ask);
-      } else if (IS_MOBILE && typeof DeviceMotionEvent !== "undefined") {
-        enableGyro(); /* Android phone: automatic */
+            if (res !== "granted") screen.addEventListener("pointerdown", ask);
+          }).catch(function () {
+            screen.addEventListener("pointerdown", ask);
+          });
+        }
       }
 
       /* —— Lifecycle: pause off-screen / hidden tab, refloor on resize —— */
