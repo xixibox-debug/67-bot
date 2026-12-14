@@ -198,6 +198,10 @@
       filter: drop-shadow(0 10px 18px rgba(0,0,0,.35));
     }
     .hero-physics .disc:active { cursor: grabbing; }
+    /* Mobile (gyro) mode: discs never intercept touch; scroll passes through */
+    .hero-physics.gyro-mode .disc {
+      pointer-events: none; touch-action: auto; cursor: default;
+    }
     .hero-actions, .hero-scroll { position: relative; z-index: 5; }
     .hero-bottom { position: relative; z-index: 4; }
 
@@ -558,8 +562,10 @@
   </script>
   <script>
     /* 67 physics logos: discs drop through the hero and pile on the
-       marquee's top border line. Desktop: drag + throw. Mobile:
-       gyroscope gravity (verified mapping: gx=-acc.x, gy=acc.y). */
+       marquee's top border line. Input split (OSLF): phone = gyroscope
+       only, no dragging; desktop = drag + throw only, no gyroscope.
+       A phone in "desktop site" mode counts as desktop.
+       Gyro mapping verified on OSLF's phone: gx=-acc.x, gy=acc.y. */
     (function () {
       "use strict";
       if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -567,6 +573,19 @@
       var layer = document.getElementById("heroPhysics");
       var marquee = document.querySelector(".marquee-wrap");
       if (!screen || !layer || !marquee) return;
+
+      /* Mode follows the identity the browser presents, not the
+         hardware: UA / UA-CH "mobile" decides. A phone requesting the
+         desktop site sends a desktop UA (and mobile=false), so it
+         lands in desktop mode even though touch/sensors exist; a
+         touchscreen desktop likewise stays desktop. Deliberately no
+         pointer:coarse / touch / sensor-presence detection. */
+      var IS_MOBILE = (navigator.userAgentData &&
+                       typeof navigator.userAgentData.mobile === "boolean")
+        ? navigator.userAgentData.mobile
+        : /Android.*Mobile|iPhone|iPod|Windows Phone|IEMobile|BlackBerry|BB10|Opera Mini|webOS/i
+            .test(navigator.userAgent || "");
+      if (IS_MOBILE) layer.classList.add("gyro-mode");
 
       var G = 1850;                 /* gravity px/s^2 */
       var gx = 0, gy = G;           /* current gravity vector */
@@ -626,7 +645,10 @@
           vx: rand(-40, 40), vy: rand(170, 330),   /* downward entry speed */
           angle: rand(-0.4, 0.4), angVel: rand(-0.7, 0.7), contact: false
         };
-        img.addEventListener("pointerdown", function (e) { startDrag(e, disc); });
+        /* Desktop mode only: phone mode is gyro-only, discs don't drag */
+        if (!IS_MOBILE) {
+          img.addEventListener("pointerdown", function (e) { startDrag(e, disc); });
+        }
         discs.push(disc);
         place(disc);
       }
@@ -636,8 +658,8 @@
           "translate3d(" + (d.x - d.r) + "px," + (d.y - d.r) + "px,0) rotate(" + d.angle + "rad)";
       }
 
-      /* —— Drag (mouse + touch). Only discs intercept; blank areas,
-             buttons and page scroll behave normally. No indicator框. —— */
+      /* —— Drag (desktop mode only, mouse). Only discs intercept; blank
+             areas, buttons and page scroll behave normally. No indicator. —— */
       function startDrag(e, d) {
         e.preventDefault();
         drag = { d: d, id: e.pointerId, px: e.clientX, py: e.clientY, t: performance.now(), vx: 0, vy: 0 };
@@ -761,8 +783,9 @@
         if (running && visible && !raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
       }
 
-      /* —— Gyroscope: tilt changes gravity, discs flow like water.
-             Mapping verified on OSLF's phone: gx=-acc.x, gy=acc.y. —— */
+      /* —— Gyroscope (phone mode only; desktop mode never listens and
+             never asks for sensor permission): tilt changes gravity,
+             discs flow like water. Mapping verified: gx=-acc.x, gy=acc.y. —— */
       function onMotion(e) {
         var acc = e.accelerationIncludingGravity;
         if (!acc || acc.x == null) return;
@@ -775,7 +798,7 @@
       function enableGyro() {
         window.addEventListener("devicemotion", onMotion, { passive: true });
       }
-      if (typeof DeviceMotionEvent !== "undefined" &&
+      if (IS_MOBILE && typeof DeviceMotionEvent !== "undefined" &&
           typeof DeviceMotionEvent.requestPermission === "function") {
         /* iOS: needs a user gesture; first tap anywhere in the hero */
         var ask = function () {
@@ -785,8 +808,8 @@
           screen.removeEventListener("pointerdown", ask);
         };
         screen.addEventListener("pointerdown", ask);
-      } else if (typeof DeviceMotionEvent !== "undefined") {
-        enableGyro(); /* Android: automatic */
+      } else if (IS_MOBILE && typeof DeviceMotionEvent !== "undefined") {
+        enableGyro(); /* Android phone: automatic */
       }
 
       /* —— Lifecycle: pause off-screen / hidden tab, refloor on resize —— */
