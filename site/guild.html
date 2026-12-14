@@ -66,17 +66,15 @@
     .arrow-btn:hover:not(:disabled){background:var(--surface);color:#fff}
     .arrow-btn:disabled{opacity:.4;cursor:default}
     .arrow-btn:focus-visible{outline:2px solid var(--nav);outline-offset:2px;color:#fff}
-    .track{display:flex;gap:14px;overflow-x:auto;scroll-behavior:smooth;scroll-snap-type:x mandatory;scrollbar-width:none;
-      margin:0 -18px;padding:4px 18px;scroll-padding-left:18px}
+    .track{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;
+      margin:0 -18px;padding:4px 18px;scroll-padding-left:18px;scroll-padding-right:18px}
     .track::-webkit-scrollbar{display:none}
-    .track.mask-right{-webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 40px),transparent 100%);mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 40px),transparent 100%)}
     .track.mask-both{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 40px,#000 calc(100% - 40px),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 40px,#000 calc(100% - 40px),transparent 100%)}
-    .track.mask-left{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 40px,#000 100%);mask-image:linear-gradient(to right,transparent 0,#000 40px,#000 100%)}
     .mod-card{flex:0 0 299px;width:299px;min-width:299px;scroll-snap-align:start;text-align:left;
       padding:16px 16px 14px;border-radius:24px;background:var(--card);border:1px solid var(--line);
       display:flex;flex-direction:column;gap:10px;
       transition:background .18s,border-color .18s,transform .18s,box-shadow .18s}
-    .mod-card.soon{opacity:.45;cursor:not-allowed}
+    .mod-card.soon{opacity:.45;cursor:default}
     .mod-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
     .mod-ico{width:52px;height:52px;border-radius:8px;background:var(--surface-high);border:1px solid var(--line);
       display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0}
@@ -90,7 +88,7 @@
       background:var(--surface-high);border:1px solid var(--line);font-size:.88rem;font-weight:500;color:#fff;
       transition:background .15s,border-color .15s,color .15s,transform .15s,box-shadow .15s}
     .mod-action .material-symbols-outlined{font-size:18px;transition:transform .15s}
-    .mod-action.soon-bar{background:rgba(63,25,34,.5);color:var(--muted)}
+    .mod-action.soon-bar{background:rgba(63,25,34,.5);color:var(--muted);cursor:not-allowed}
     @media (hover:hover) and (pointer:fine){
       .mod-card:not(.soon):hover{background:var(--surface);border-color:rgba(247,176,184,.45);transform:translateY(-3px);box-shadow:0 14px 34px rgba(0,0,0,.38)}
       .mod-card:has(.mod-action:hover){background:var(--card);border-color:var(--line);transform:none;box-shadow:none}
@@ -265,13 +263,39 @@
       root.querySelectorAll("[data-scroll]").forEach(function(btn){
         btn.addEventListener("click",function(){
           var track=root.querySelector('[data-track-el="'+btn.getAttribute("data-track")+'"]');
-          if(track){var card=track.querySelector(".mod-card");var step=card?card.offsetWidth+14:313;track.scrollBy({left:step*Number(btn.getAttribute("data-scroll")),behavior:"smooth"});}
+          if(!track)return;
+          var card=track.querySelector(".mod-card");var step=card?card.offsetWidth+14:313;
+          var max=track.scrollWidth-track.clientWidth;
+          // target is always an exact card-aligned position (multiple of step), clamped to the aligned end
+          var target=Math.round(track.scrollLeft/step)*step+step*Number(btn.getAttribute("data-scroll"));
+          target=Math.max(0,Math.min(max,target));
+          if(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches){track.scrollLeft=target;return;}
+          if(track.__anim)cancelAnimationFrame(track.__anim);
+          var from=track.scrollLeft,dist=target-from,t0=null,dur=450;
+          if(!dist)return;
+          track.style.scrollSnapType="none"; // mandatory snap would fight the tween and make it jump
+          function frame(ts){
+            if(!t0)t0=ts;
+            var p=Math.min(1,(ts-t0)/dur),e=1-Math.pow(1-p,3);
+            track.scrollLeft=from+dist*e;
+            if(p<1){track.__anim=requestAnimationFrame(frame);}
+            else{track.__anim=null;track.style.scrollSnapType="";track.scrollLeft=target;}
+          }
+          track.__anim=requestAnimationFrame(frame);
         });
       });
       var syncers=[];
       root.querySelectorAll(".track").forEach(function(track){
         function sync(){
           if(!track.clientWidth)return; // content still hidden: measuring now would disable both arrows for good
+          // End padding: make maxScroll an exact multiple of the card step, so the last stop
+          // is three cards aligned to the columns instead of stopping mid-card at the raw end.
+          var card=track.querySelector(".mod-card");
+          if(card){
+            var step=card.offsetWidth+14;
+            var padR=track.clientWidth-18-(3*card.offsetWidth+2*14);
+            track.style.paddingRight=Math.max(18,padR)+"px";
+          }
           var atStart=track.scrollLeft<=2;
           var atEnd=track.scrollLeft+track.clientWidth>=track.scrollWidth-2;
           var ci=track.getAttribute("data-track-el");
@@ -279,10 +303,8 @@
             var dis=Number(b.getAttribute("data-scroll"))<0?atStart:atEnd;
             b.disabled=dis;
           });
-          track.classList.remove("mask-right","mask-both","mask-left");
-          if(atStart&&!atEnd)track.classList.add("mask-right");
-          else if(!atStart&&!atEnd)track.classList.add("mask-both");
-          else if(!atStart&&atEnd)track.classList.add("mask-left");
+          // Same fade on both edges whenever the track can scroll, at either end too.
+          track.classList.toggle("mask-both",track.scrollWidth>track.clientWidth+2);
         }
         track.addEventListener("scroll",sync,{passive:true});
         syncers.push(sync);
