@@ -44,8 +44,13 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;li
 .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 #loadingBox[hidden],#mainContent[hidden],[hidden]{display:none!important}
-#mainContent{animation:profile-fade-in .55s ease both}
-@keyframes profile-fade-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+/* Load fade-in: opacity ONLY, no transform, no forwards fill. The
+   previous translateY + fill:both version left a residual CSS animation
+   (transform) on #mainContent, the ancestor of the tab viewport, and the
+   tab-switch WAAPI animation stopped rendering. JS also removes this
+   animation on animationend so nothing lingers on the ancestor. */
+#mainContent{animation:profile-fade-in .55s ease backwards}
+@keyframes profile-fade-in{from{opacity:0}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){#mainContent{animation:none}}
 .locked-banner{margin:16px 0 0;padding:12px 14px;border-radius:16px;background:var(--surface-low);border:1px solid var(--outline);color:#ffb4ab;font-size:13px;line-height:1.45}
 .tabs-bar{position:relative;display:inline-flex;align-self:flex-start;padding:4px;border-radius:16px;background:var(--surface-low);border:1px solid var(--outline);gap:4px;margin:16px 0 24px}
@@ -578,6 +583,10 @@ body.modal-open{overflow:hidden}
     }
 
     switching = true;
+    // Never let the load fade-in (ancestor CSS animation) coexist with
+    // the switch WAAPI animations.
+    const mainContentEl = document.getElementById("mainContent");
+    if (mainContentEl) mainContentEl.style.animation = "none";
     switchWidth = window.innerWidth;
     pendingSwitch = { showEl: showEl, hideEl: hideEl, toProfile: toProfile };
     const startH = viewport.offsetHeight;
@@ -725,6 +734,11 @@ body.modal-open{overflow:hidden}
     });
   }
   const mainEl = document.getElementById("mainContent");
+  if (mainEl) {
+    mainEl.addEventListener("animationend", function (e) {
+      if (e.animationName === "profile-fade-in") mainEl.style.animation = "none";
+    });
+  }
   if (mainEl && window.MutationObserver) {
     new MutationObserver(function () {
       if (!mainEl.hidden) {
