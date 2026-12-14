@@ -1,4 +1,9 @@
-const ONLINE_GRACE_MS = 3 * 60 * 1000;
+// Bot heartbeats every 180s (main.py status_heartbeat). Grace must
+// exceed two intervals plus KV propagation / request jitter, or a
+// healthy bot flaps offline between beats (3min grace == one interval
+// did exactly that). One missed beat (360s gap) stays online; two
+// missed beats (~540s) correctly read offline.
+const ONLINE_GRACE_MS = 8 * 60 * 1000;
 
 function botToken(env) {
   return String(env.DISCORD_BOT_TOKEN || env.BOT_TOKEN || "").trim();
@@ -9,7 +14,9 @@ function json(data, status = 200) {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
-      "cache-control": "public, max-age=30",
+      // Never cache: a cached copy serves a stale online flag /
+      // last_seen for up to max-age past the real heartbeat.
+      "cache-control": "no-store",
     },
   });
 }

@@ -382,7 +382,9 @@
         return;
       }
 
-      var online = !!(status && status.online != null ? status.online : health.online);
+      // Either API seeing a fresh heartbeat means online; never let
+      // one endpoint's stale read override the other's fresh one.
+      var online = !!((status && status.online) || health.online);
       if (online) {
         dot.className = "dot online";
         label.textContent = "Online";
@@ -391,7 +393,7 @@
         label.textContent = "Offline";
       }
 
-      var lastSeen = (status && status.last_seen) || health.last_seen;
+      var lastSeen = Math.max((status && status.last_seen) || 0, health.last_seen || 0) || null;
       var guilds = status && (status.servers != null ? status.servers : status.guilds);
       if (guilds == null) guilds = health.guilds;
       var parts = ["Last heartbeat: " + fmtTime(lastSeen)];

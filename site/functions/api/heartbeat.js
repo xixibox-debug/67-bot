@@ -1,4 +1,6 @@
-const ONLINE_GRACE_MS = 5 * 60 * 1000;
+// Same 8min grace as status.js/health.js: bot beats every 180s, so a
+// single missed beat (360s gap) is jitter, not a restart/outage event.
+const ONLINE_GRACE_MS = 8 * 60 * 1000;
 const UPDATE_MAX_MS = 10 * 60 * 1000;
 const PENDING_KEY = "sync_pending";
 
