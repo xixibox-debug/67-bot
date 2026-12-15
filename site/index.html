@@ -31,29 +31,21 @@
       --primary: #BEC2FF;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html { scroll-behavior: smooth; }
-    /* Custom slim scrollbar in the site palette instead of the browser
-       default. scrollbar-gutter: stable reserves the gutter from the
-       first paint, so when the hero scroll lock releases and the thumb
-       appears, the layout width (pink top bar included) does not jump.
-       Pointer-fine only: phones keep their overlay scrollbar. */
-    @media (hover: hover) and (pointer: fine) {
-      html {
-        scrollbar-gutter: stable;
-        scrollbar-width: thin;
-        scrollbar-color: rgba(247,176,184,.55) #160408;
-      }
-      ::-webkit-scrollbar { width: 10px; height: 10px; }
-      ::-webkit-scrollbar-track { background: #160408; }
-      ::-webkit-scrollbar-thumb {
-        background: rgba(247,176,184,.45);
-        border: 2px solid #160408;
-        border-radius: 999px;
-        background-clip: padding-box;
-      }
-      ::-webkit-scrollbar-thumb:hover { background: rgba(247,176,184,.75); background-clip: padding-box; }
-      ::-webkit-scrollbar-thumb:active { background: #f7b0b8; background-clip: padding-box; }
-      ::-webkit-scrollbar-corner { background: #160408; }
+    html {
+      scroll-behavior: smooth;
+      /* No scrollbar at all (OSLF): hidden in every engine, and no
+         reserved gutter, so the pink top bar keeps symmetric side
+         margins and never gets compressed or left with a blank strip
+         when the hero scroll lock releases. Scrolling itself
+         (wheel / touch / keyboard) is untouched. */
+      scrollbar-width: none;          /* Firefox */
+      -ms-overflow-style: none;       /* old Edge / IE */
+    }
+    body { scrollbar-width: none; -ms-overflow-style: none; }
+    html::-webkit-scrollbar,
+    body::-webkit-scrollbar { display: none; width: 0; height: 0; }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
     }
     html, body {
       min-height: 100%; min-height: 100dvh;
@@ -562,8 +554,93 @@
 
     document.getElementById("heroScroll").addEventListener("click", function () {
       var el = document.getElementById("after-hero");
-      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (!el) return;
+      cancelSmoothWheel();
+      var reduced = window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
     });
+
+    /* Smooth wheel scrolling (desktop only). Native scroll-behavior
+       smooths anchors/programmatic scrolls but not mouse-wheel steps,
+       so wheel deltas are eased toward a target with rAF instead.
+       Deliberately hands-off everywhere else: touch keeps native
+       momentum, keyboard stays native, Ctrl+wheel zoom is untouched,
+       nested scrollable areas keep their own scrolling, and while
+       the hero discs are still dropping (scroll locked) or the user
+       prefers reduced motion this does nothing at all. Any pointer,
+       touch or key input cancels the easing immediately so disc
+       dragging never fights it. */
+    var smoothWheelRaf = 0, smoothWheelTarget = null, smoothWheelLast = 0;
+    function cancelSmoothWheel() {
+      if (smoothWheelRaf) cancelAnimationFrame(smoothWheelRaf);
+      smoothWheelRaf = 0;
+      smoothWheelTarget = null;
+      document.documentElement.style.scrollBehavior = "";
+    }
+    (function () {
+      var fine = window.matchMedia &&
+        window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+      var reduced = window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!fine || reduced) return;
+      function maxScroll() {
+        return Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      }
+      function nestedScrollable(node) {
+        for (var el = node; el && el !== document.body; el = el.parentElement) {
+          if (el.scrollHeight > el.clientHeight + 1) {
+            var oy = window.getComputedStyle(el).overflowY;
+            if (oy === "auto" || oy === "scroll") return true;
+          }
+        }
+        return false;
+      }
+      function step(now) {
+        var dt = Math.min(50, now - smoothWheelLast);
+        smoothWheelLast = now;
+        var cur = window.scrollY;
+        var diff = smoothWheelTarget - cur;
+        if (Math.abs(diff) < 0.5) {
+          window.scrollTo(0, smoothWheelTarget);
+          cancelSmoothWheel();
+          return;
+        }
+        var k = 1 - Math.exp(-dt / 90);
+        window.scrollTo(0, cur + diff * k);
+        smoothWheelRaf = requestAnimationFrame(step);
+      }
+      window.addEventListener("wheel", function (e) {
+        if (e.ctrlKey || e.metaKey || e.defaultPrevented) return;
+        if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+        var root = document.documentElement;
+        if (root.classList.contains("hero-locking") &&
+            !root.classList.contains("hero-settled")) return;
+        if (nestedScrollable(e.target)) return;
+        var delta = e.deltaY;
+        if (e.deltaMode === 1) delta *= 33;                    /* lines */
+        else if (e.deltaMode === 2) delta *= window.innerHeight * 0.9; /* pages */
+        if (!delta) return;
+        e.preventDefault();
+        if (smoothWheelTarget === null) smoothWheelTarget = window.scrollY;
+        smoothWheelTarget = Math.max(0, Math.min(maxScroll(), smoothWheelTarget + delta));
+        if (!smoothWheelRaf) {
+          /* CSS smooth would re-animate every rAF scrollTo; park it
+             for the duration of the easing, restore after. */
+          root.style.scrollBehavior = "auto";
+          smoothWheelLast = performance.now();
+          smoothWheelRaf = requestAnimationFrame(step);
+        }
+      }, { passive: false });
+      window.addEventListener("pointerdown", cancelSmoothWheel, { passive: true });
+      window.addEventListener("touchstart", cancelSmoothWheel, { passive: true });
+      window.addEventListener("keydown", cancelSmoothWheel);
+      window.addEventListener("resize", function () {
+        if (smoothWheelTarget !== null) {
+          smoothWheelTarget = Math.max(0, Math.min(maxScroll(), smoothWheelTarget));
+        }
+      });
+    })();
 
     function setText(id, v) {
       var el = document.getElementById(id);
