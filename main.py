@@ -368,11 +368,20 @@ def turso_ensure_schema():
             rob_steal_max INTEGER DEFAULT 500,
             rob_steal_fixed INTEGER DEFAULT 50,
             rob_fail_penalty INTEGER DEFAULT 100,
-            rob_steal_mode TEXT DEFAULT 'percent',
+            rob_steal_mode TEXT DEFAULT 'victim_percent',
             rob_steal_percent_min INTEGER DEFAULT 33,
             rob_steal_percent_max INTEGER DEFAULT 50,
             rob_steal_fixed_min INTEGER DEFAULT 50,
-            rob_steal_fixed_max INTEGER DEFAULT 500)""",
+            rob_steal_fixed_max INTEGER DEFAULT 500,
+            rob_steal_robber_percent_min INTEGER DEFAULT 33,
+            rob_steal_robber_percent_max INTEGER DEFAULT 50,
+            rob_fail_mode TEXT DEFAULT 'robber_percent',
+            rob_fail_fixed_min INTEGER DEFAULT 50,
+            rob_fail_fixed_max INTEGER DEFAULT 150,
+            rob_fail_robber_percent_min INTEGER DEFAULT 10,
+            rob_fail_robber_percent_max INTEGER DEFAULT 20,
+            rob_fail_victim_percent_min INTEGER DEFAULT 10,
+            rob_fail_victim_percent_max INTEGER DEFAULT 20)""",
         """CREATE TABLE IF NOT EXISTS server_stats (
             guild_id TEXT PRIMARY KEY, category_id TEXT, all_id TEXT, members_id TEXT,
             bots_id TEXT, bans_id TEXT, mutes_id TEXT)""",
@@ -459,6 +468,20 @@ def turso_ensure_schema():
             "ALTER TABLE economy_games ADD COLUMN rob_steal_percent_max INTEGER DEFAULT 50",
             "ALTER TABLE economy_games ADD COLUMN rob_steal_fixed_min INTEGER DEFAULT 50",
             "ALTER TABLE economy_games ADD COLUMN rob_steal_fixed_max INTEGER DEFAULT 500",
+            # rob 成功/失敗對稱三模式：fixed / robber_percent（偷的人餘額%）/
+            # victim_percent（被偷的人餘額%，舊 percent 即此）。失敗新欄位 ALTER
+            # 不帶 DEFAULT（NULL = 未遷移），才能分辨舊固定賠款是否曾被調過：
+            # rob_fail_penalty != 100 → 遷移為 fixed min=max=舊值；=100/缺值 →
+            # 新預設 robber_percent 10–20%。成功 robber% 欄位帶預設 33–50。
+            "ALTER TABLE economy_games ADD COLUMN rob_steal_robber_percent_min INTEGER DEFAULT 33",
+            "ALTER TABLE economy_games ADD COLUMN rob_steal_robber_percent_max INTEGER DEFAULT 50",
+            "ALTER TABLE economy_games ADD COLUMN rob_fail_mode TEXT",
+            "ALTER TABLE economy_games ADD COLUMN rob_fail_fixed_min INTEGER",
+            "ALTER TABLE economy_games ADD COLUMN rob_fail_fixed_max INTEGER",
+            "ALTER TABLE economy_games ADD COLUMN rob_fail_robber_percent_min INTEGER",
+            "ALTER TABLE economy_games ADD COLUMN rob_fail_robber_percent_max INTEGER",
+            "ALTER TABLE economy_games ADD COLUMN rob_fail_victim_percent_min INTEGER",
+            "ALTER TABLE economy_games ADD COLUMN rob_fail_victim_percent_max INTEGER",
             # 🎯 官網（site/functions/_lib/turso.js）用的欄名，保持一致才能收到後台的大榜單背景
             # B-18：level_bg_url/level_watermark/level_accent 也要補，否則 dashboard 從未開過
             # Profile 頁的環境，bot 的 pull/push SELECT/INSERT 這三欄會整段靜默失敗。
@@ -9248,11 +9271,20 @@ def init_db():
             rob_steal_max INTEGER DEFAULT 500,
             rob_steal_fixed INTEGER DEFAULT 50,
             rob_fail_penalty INTEGER DEFAULT 100,
-            rob_steal_mode TEXT DEFAULT 'percent',
+            rob_steal_mode TEXT DEFAULT 'victim_percent',
             rob_steal_percent_min INTEGER DEFAULT 33,
             rob_steal_percent_max INTEGER DEFAULT 50,
             rob_steal_fixed_min INTEGER DEFAULT 50,
-            rob_steal_fixed_max INTEGER DEFAULT 500
+            rob_steal_fixed_max INTEGER DEFAULT 500,
+            rob_steal_robber_percent_min INTEGER DEFAULT 33,
+            rob_steal_robber_percent_max INTEGER DEFAULT 50,
+            rob_fail_mode TEXT DEFAULT 'robber_percent',
+            rob_fail_fixed_min INTEGER DEFAULT 50,
+            rob_fail_fixed_max INTEGER DEFAULT 150,
+            rob_fail_robber_percent_min INTEGER DEFAULT 10,
+            rob_fail_robber_percent_max INTEGER DEFAULT 20,
+            rob_fail_victim_percent_min INTEGER DEFAULT 10,
+            rob_fail_victim_percent_max INTEGER DEFAULT 20
         )
     """)
     # rob 新結構欄位補齊（舊本地 DB 已有 economy_games 時 CREATE 不會加欄）
@@ -9264,6 +9296,16 @@ def init_db():
         ("rob_steal_percent_max", "ALTER TABLE economy_games ADD COLUMN rob_steal_percent_max INTEGER DEFAULT 50"),
         ("rob_steal_fixed_min", "ALTER TABLE economy_games ADD COLUMN rob_steal_fixed_min INTEGER DEFAULT 50"),
         ("rob_steal_fixed_max", "ALTER TABLE economy_games ADD COLUMN rob_steal_fixed_max INTEGER DEFAULT 500"),
+        ("rob_steal_robber_percent_min", "ALTER TABLE economy_games ADD COLUMN rob_steal_robber_percent_min INTEGER DEFAULT 33"),
+        ("rob_steal_robber_percent_max", "ALTER TABLE economy_games ADD COLUMN rob_steal_robber_percent_max INTEGER DEFAULT 50"),
+        # 失敗新欄位不帶 DEFAULT：NULL 代表未遷移，靠 rob_fail_penalty 判斷舊設定
+        ("rob_fail_mode", "ALTER TABLE economy_games ADD COLUMN rob_fail_mode TEXT"),
+        ("rob_fail_fixed_min", "ALTER TABLE economy_games ADD COLUMN rob_fail_fixed_min INTEGER"),
+        ("rob_fail_fixed_max", "ALTER TABLE economy_games ADD COLUMN rob_fail_fixed_max INTEGER"),
+        ("rob_fail_robber_percent_min", "ALTER TABLE economy_games ADD COLUMN rob_fail_robber_percent_min INTEGER"),
+        ("rob_fail_robber_percent_max", "ALTER TABLE economy_games ADD COLUMN rob_fail_robber_percent_max INTEGER"),
+        ("rob_fail_victim_percent_min", "ALTER TABLE economy_games ADD COLUMN rob_fail_victim_percent_min INTEGER"),
+        ("rob_fail_victim_percent_max", "ALTER TABLE economy_games ADD COLUMN rob_fail_victim_percent_max INTEGER"),
     ):
         if _col not in _eg_cols:
             cursor.execute(_ddl)
@@ -19053,15 +19095,29 @@ ECON_GAMES_DEFAULTS = {
     "daily_amount": 100,
     "work_jobs": None,
     "rob_success_chance": 33,
-    # rob 偷取結構：mode=percent 時成功隨機搶走對方餘額 percent_min–percent_max%
-    # （預設 33–50%，即 1/3 到 1/2）；mode=fixed 時隨機搶 fixed_min–fixed_max。
-    # 舊 rob_steal_percent/rob_steal_max/rob_steal_fixed 欄位 inert（不讀不寫），
-    # 既有 guild 未存新欄位時一律用此新預設，不沿用舊的低預設。
-    "rob_steal_mode": "percent",
+    # rob 成功/失敗對稱三模式：fixed（固定金額 range）/ robber_percent
+    # （偷的人餘額 % range）/ victim_percent（被偷的人餘額 % range）。
+    # 「總資產」= economy 餘額（server_coins 是伺服器池、非個人資產，不計）。
+    # 成功預設 victim_percent 33–50（1/3 到 1/2）；舊 mode="percent" 即
+    # victim_percent，rob_steal_percent_min/max 即 victim% range，無損對應。
+    # 失敗預設 robber_percent 10–20：成功率 33%、雙方餘額相等時成功期望
+    # +0.33×41.5% ≈ +13.7% 餘額，失敗期望 -0.67×15% ≈ -10.0%，淨期望
+    # 約 +3.7%——有感但不比成功還重。舊 rob_fail_penalty 僅供遷移判斷：
+    # 未存新欄位且舊值 != 100 → fixed min=max=舊值；=100/缺值 → 新預設。
+    "rob_steal_mode": "victim_percent",
     "rob_steal_percent_min": 33,
     "rob_steal_percent_max": 50,
     "rob_steal_fixed_min": 50,
     "rob_steal_fixed_max": 500,
+    "rob_steal_robber_percent_min": 33,
+    "rob_steal_robber_percent_max": 50,
+    "rob_fail_mode": "robber_percent",
+    "rob_fail_fixed_min": 50,
+    "rob_fail_fixed_max": 150,
+    "rob_fail_robber_percent_min": 10,
+    "rob_fail_robber_percent_max": 20,
+    "rob_fail_victim_percent_min": 10,
+    "rob_fail_victim_percent_max": 20,
     "rob_fail_penalty": 100,
 }
 
@@ -19098,20 +19154,46 @@ def _econ_games_normalize_settings(s: dict) -> dict:
     s["cooldown_seconds"] = max(0, _int("cooldown_seconds", 5))
     s["daily_amount"] = max(0, _int("daily_amount", 100))
     s["rob_success_chance"] = max(0, min(100, _int("rob_success_chance", 33)))
-    # rob range 夾正：mode 只接受 percent/fixed（其餘退回 percent）；百分比夾
-    # 0–100、固定金額夾 >=0；min > max 時交換（官網 API 會擋 400，bot 端防禦）。
-    s["rob_steal_mode"] = "fixed" if str(s.get("rob_steal_mode") or "").strip().lower() == "fixed" else "percent"
-    _pmin = max(0, min(100, _int("rob_steal_percent_min", 33)))
-    _pmax = max(0, min(100, _int("rob_steal_percent_max", 50)))
-    if _pmin > _pmax:
-        _pmin, _pmax = _pmax, _pmin
-    s["rob_steal_percent_min"], s["rob_steal_percent_max"] = _pmin, _pmax
-    _fmin = max(0, _int("rob_steal_fixed_min", 50))
-    _fmax = max(0, _int("rob_steal_fixed_max", 500))
-    if _fmin > _fmax:
-        _fmin, _fmax = _fmax, _fmin
-    s["rob_steal_fixed_min"], s["rob_steal_fixed_max"] = _fmin, _fmax
+    # rob 成功/失敗三模式夾正：mode 只接受 fixed/robber_percent/
+    # victim_percent（成功舊值 "percent" = victim_percent）；百分比夾 0–100、
+    # 固定金額夾 >=0；min > max 時交換（官網 API 會擋 400，bot 端防禦）。
+    def _mode(key, default):
+        m = str(s.get(key) or "").strip().lower()
+        if m == "percent":
+            m = "victim_percent"
+        return m if m in ("fixed", "robber_percent", "victim_percent") else default
+
+    def _range(min_key, max_key, dmin, dmax, percent=False):
+        lo = _int(min_key, dmin)
+        hi = _int(max_key, dmax)
+        if percent:
+            lo = max(0, min(100, lo))
+            hi = max(0, min(100, hi))
+        else:
+            lo = max(0, lo)
+            hi = max(0, hi)
+        if lo > hi:
+            lo, hi = hi, lo
+        s[min_key], s[max_key] = lo, hi
+
+    s["rob_steal_mode"] = _mode("rob_steal_mode", "victim_percent")
+    _range("rob_steal_percent_min", "rob_steal_percent_max", 33, 50, percent=True)
+    _range("rob_steal_robber_percent_min", "rob_steal_robber_percent_max", 33, 50, percent=True)
+    _range("rob_steal_fixed_min", "rob_steal_fixed_max", 50, 500)
+    # 失敗遷移：rob_fail_mode 未明確存過（欄位 NULL/缺欄，由
+    # econ_games_settings 標記）且舊固定賠款曾被調過（!= 100）→
+    # fixed min=max=舊值，不重置管理員設定；否則新預設 robber 10–20%。
+    _fail_explicit = bool(s.pop("_rob_fail_mode_explicit", False))
     s["rob_fail_penalty"] = max(0, _int("rob_fail_penalty", 100))
+    if not _fail_explicit and s["rob_fail_penalty"] != 100:
+        s["rob_fail_mode"] = "fixed"
+        s["rob_fail_fixed_min"] = s["rob_fail_penalty"]
+        s["rob_fail_fixed_max"] = s["rob_fail_penalty"]
+    else:
+        s["rob_fail_mode"] = _mode("rob_fail_mode", "robber_percent")
+    _range("rob_fail_fixed_min", "rob_fail_fixed_max", 50, 150)
+    _range("rob_fail_robber_percent_min", "rob_fail_robber_percent_max", 10, 20, percent=True)
+    _range("rob_fail_victim_percent_min", "rob_fail_victim_percent_max", 10, 20, percent=True)
     # work_jobs 保持原 TEXT（JSON），由 econ_work_jobs 解析；不是數字不夾限。
     return s
 
@@ -19126,11 +19208,11 @@ def econ_games_settings(guild_id: str) -> dict:
         cols = {c[1] for c in cur.fetchall()}
         if not cols:
             conn.close()
-            return settings
+            return _econ_games_normalize_settings(settings)
         wanted = [c for c in ECON_GAMES_DEFAULTS if c in cols]
         if not wanted:
             conn.close()
-            return settings
+            return _econ_games_normalize_settings(settings)
         cur.execute(
             f"SELECT {', '.join(wanted)} FROM economy_games WHERE guild_id = ?",
             (str(guild_id),),
@@ -19138,11 +19220,13 @@ def econ_games_settings(guild_id: str) -> dict:
         row = cur.fetchone()
         conn.close()
         if not row:
-            return settings
+            return _econ_games_normalize_settings(settings)
         for key, val in zip(wanted, row):
             if val is None:
                 continue
             settings[key] = val
+            if key == "rob_fail_mode":
+                settings["_rob_fail_mode_explicit"] = True
     except Exception as e:
         logger.warning(f"[econ-games] settings read failed: {e}")
         return dict(ECON_GAMES_DEFAULTS)
@@ -19231,39 +19315,78 @@ def econ_work_roll(job: dict, *, rand_func=random.random, randint_func=random.ra
 
 
 # ---------- /eco rob 偷竊 ----------
-def rob_steal_amount(victim_balance: int, mode: str, percent_min: int, percent_max: int,
-                     fixed_min: int, fixed_max: int, *, randint_func=random.randint) -> int:
-    """偷竊成功金額（range 結構）：
-    - mode="percent"（預設）：在 percent_min–percent_max 之間隨機抽一個百分比，
-      steal = floor(victim_balance × pct / 100)；預設 33–50（搶走 1/3 到 1/2）。
-    - mode="fixed"：在 fixed_min–fixed_max 之間隨機抽固定金額。
-    兩種模式都保證不超過被害人餘額（fixed 下限高於餘額時就搶光餘額）。
-    餘額太小：百分比取整後為 0、但 range 上限 > 0 且餘額 > 0 時至少搶 1
-    （成功卻搶 0 沒意義）；range 全為 0 時回 0（管理員刻意設定）。
-    min > max 時交換夾正；被害人餘額 0 時回 0（呼叫端另有太窮拒絕）。"""
-    victim_balance = max(0, int(victim_balance))
-    if victim_balance <= 0:
+def rob_range_amount(mode: str, fixed_min: int, fixed_max: int,
+                     robber_percent_min: int, robber_percent_max: int,
+                     victim_percent_min: int, victim_percent_max: int,
+                     robber_balance: int, victim_balance: int, cap_balance: int,
+                     *, randint_func=random.randint) -> int:
+    """rob 金額浮動 range（成功/失敗共用同一結構）：
+    - mode="fixed"：在 fixed_min–fixed_max 隨機抽固定金額。
+    - mode="robber_percent"：隨機抽百分比 × 偷的人餘額。
+    - mode="victim_percent"（含舊 "percent"）：隨機抽百分比 × 被偷的人餘額。
+    「總資產」= economy 餘額。結果夾在 [0, cap_balance]（成功 cap=victim
+    餘額、失敗 cap=robber 餘額，餘額不足就賠/搶光，不倒扣到負數）。
+    百分比取整為 0、但 range 上限 > 0 且 cap > 0 時至少 1；range 全 0
+    回 0（管理員刻意設定）。min > max 交換夾正。"""
+    cap_balance = max(0, int(cap_balance))
+    if cap_balance <= 0:
         return 0
-    if str(mode or "").strip().lower() == "fixed":
+    m = str(mode or "").strip().lower()
+    if m == "percent":
+        m = "victim_percent"
+    if m == "fixed":
         lo, hi = max(0, int(fixed_min)), max(0, int(fixed_max))
         if lo > hi:
             lo, hi = hi, lo
         amount = randint_func(lo, hi)
     else:
-        lo = max(0, min(100, int(percent_min)))
-        hi = max(0, min(100, int(percent_max)))
+        if m == "robber_percent":
+            lo, hi = int(robber_percent_min), int(robber_percent_max)
+            base = max(0, int(robber_balance))
+        else:
+            lo, hi = int(victim_percent_min), int(victim_percent_max)
+            base = max(0, int(victim_balance))
+        lo = max(0, min(100, lo))
+        hi = max(0, min(100, hi))
         if lo > hi:
             lo, hi = hi, lo
         pct = randint_func(lo, hi)
-        amount = victim_balance * pct // 100
+        amount = base * pct // 100
         if amount <= 0 and hi > 0:
             amount = 1
-    return max(0, min(int(amount), victim_balance))
+    return max(0, min(int(amount), cap_balance))
 
 
-def rob_fail_amount(my_balance: int, penalty: int) -> int:
-    """偷竊失敗損失：固定罰金，上限為自己餘額（不倒扣到負數）。"""
-    return max(0, min(int(penalty), max(0, int(my_balance))))
+def rob_steal_amount(robber_balance: int, victim_balance: int, settings: dict,
+                     *, randint_func=random.randint) -> int:
+    """偷竊成功金額：依 rob_steal_* 三模式 range，上限 victim 餘額。"""
+    return rob_range_amount(
+        settings.get("rob_steal_mode", "victim_percent"),
+        settings.get("rob_steal_fixed_min", 50),
+        settings.get("rob_steal_fixed_max", 500),
+        settings.get("rob_steal_robber_percent_min", 33),
+        settings.get("rob_steal_robber_percent_max", 50),
+        settings.get("rob_steal_percent_min", 33),
+        settings.get("rob_steal_percent_max", 50),
+        robber_balance, victim_balance, victim_balance,
+        randint_func=randint_func,
+    )
+
+
+def rob_fail_amount(robber_balance: int, victim_balance: int, settings: dict,
+                    *, randint_func=random.randint) -> int:
+    """偷竊失敗賠款：依 rob_fail_* 三模式 range，上限 robber 餘額。"""
+    return rob_range_amount(
+        settings.get("rob_fail_mode", "robber_percent"),
+        settings.get("rob_fail_fixed_min", 50),
+        settings.get("rob_fail_fixed_max", 150),
+        settings.get("rob_fail_robber_percent_min", 10),
+        settings.get("rob_fail_robber_percent_max", 20),
+        settings.get("rob_fail_victim_percent_min", 10),
+        settings.get("rob_fail_victim_percent_max", 20),
+        robber_balance, victim_balance, robber_balance,
+        randint_func=randint_func,
+    )
 
 
 def econ_rob_roll(chance: int, *, rand_func=random.random) -> bool:
@@ -20419,21 +20542,14 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
             "❌ That user is completely broke! Nothing worth stealing.", ephemeral=True
         )
 
-    # 🎰 偷竊公式（設定驅動）：成功依 rob_steal_mode 搶 range 金額——
-    # percent（預設）：隨機搶對方餘額 33–50%（1/3 到 1/2）；fixed：隨機搶
-    # fixed_min–fixed_max；都不超過對方餘額。失敗：固定扣 rob_fail_penalty，
-    # 上限為自己餘額。成功率 rob_success_chance、冷卻 3600s 維持不變。
+    # 🎰 偷竊公式（設定驅動）：成功/失敗同一套三模式 range——fixed 固定
+    # 金額、robber_percent 偷的人餘額%、victim_percent 被偷的人餘額%
+    # （成功預設 victim 33–50%，失敗預設 robber 10–20%）。成功不超過
+    # 對方餘額、失敗不超過自己餘額。成功率、冷卻 3600s 維持不變。
     success = econ_rob_roll(_rob_settings["rob_success_chance"])
 
     if success:
-        amount = rob_steal_amount(
-            target_bal,
-            _rob_settings["rob_steal_mode"],
-            _rob_settings["rob_steal_percent_min"],
-            _rob_settings["rob_steal_percent_max"],
-            _rob_settings["rob_steal_fixed_min"],
-            _rob_settings["rob_steal_fixed_max"],
-        )
+        amount = rob_steal_amount(my_bal, target_bal, _rob_settings)
         eco_save_row(
             gid,
             uid,
@@ -20465,7 +20581,7 @@ async def ecorob(interaction: discord.Interaction, user: discord.Member):
             view=view, allowed_mentions=SAFE_MENTIONS
         )
 
-    amount = rob_fail_amount(my_bal, _rob_settings["rob_fail_penalty"])
+    amount = rob_fail_amount(my_bal, target_bal, _rob_settings)
     eco_save_row(
         gid,
         uid,
