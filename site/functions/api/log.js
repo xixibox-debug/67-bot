@@ -116,22 +116,39 @@ async function canManageGuild(session, guildId) {
   }
 }
 
-async function fetchGuildTextChannels(env, guildId) {
+async function fetchGuildTextChannels(env, guildId, accessToken) {
+  // 主要用 bot token；失效/限流時改用使用者 token 備援（此 API 已驗過 owner/ADMIN/MANAGE_GUILD）。
+  const attempts = [];
   const botToken = (env.DISCORD_BOT_TOKEN || env.BOT_TOKEN || "").trim();
-  if (!botToken) return null;
-  let res;
-  try {
-    res = await fetch(
-      "https://discord.com/api/v10/guilds/" + encodeURIComponent(guildId) + "/channels",
-      { headers: { Authorization: "Bot " + botToken } }
-    );
-  } catch (_) {
-    return null;
+  if (botToken) attempts.push("Bot " + botToken);
+  if (accessToken) attempts.push("Bearer " + accessToken);
+  for (const auth of attempts) {
+    let res;
+    try {
+      res = await fetch(
+        "https://discord.com/api/v10/guilds/" + encodeURIComponent(guildId) + "/channels",
+        { headers: { Authorization: auth } }
+      );
+    } catch (_) {
+      continue;
+    }
+    if (res.status === 429 || res.status >= 500) {
+      await new Promise((r) => setTimeout(r, 700));
+      try {
+        res = await fetch(
+          "https://discord.com/api/v10/guilds/" + encodeURIComponent(guildId) + "/channels",
+          { headers: { Authorization: auth } }
+        );
+      } catch (_) {
+        continue;
+      }
+    }
+    if (!res.ok) continue;
+    const list = await res.json().catch(() => null);
+    if (!Array.isArray(list)) continue;
+    return list.filter((c) => c.type === 0 || c.type === 5).map((c) => String(c.id));
   }
-  if (!res.ok) return null;
-  const list = await res.json().catch(() => null);
-  if (!Array.isArray(list)) return null;
-  return list.filter((c) => c.type === 0 || c.type === 5).map((c) => String(c.id));
+  return null;
 }
 
 async function readRules(env, gid) {
@@ -318,7 +335,7 @@ export async function onRequestPost(context) {
       const existing = await readRules(env, gid);
       const byId = new Map(existing.map((r) => [r.id, r]));
       const keepIds = new Set();
-      const channels = await fetchGuildTextChannels(env, gid);
+      const channels = await fetchGuildTextChannels(env, gid, session.access_token);
       if (!channels) {
         return json({
           error: "channels_unavailable",

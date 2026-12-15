@@ -8,7 +8,49 @@ function json(data, status = 200) {
   });
 }
 
-/** GET /api/guild-resources?guild_id=&users=123,456 → channels + roles + emojis + resolved users (bot token) */
+/** GET /api/guild-resources?guild_id=&users=123,456 → channels + roles + emojis + resolved users
+ *  主要來源是 bot token；bot token 缺失/失效/限流時自動改用使用者 OAuth token 當備援
+ *  （此 API 前面已驗過 userCanManageGuild：owner / ADMINISTRATOR / MANAGE_GUILD）。 */
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function fetchJSON(url, headers, retries = 1) {
+  let res;
+  for (let i = 0; ; i++) {
+    try {
+      res = await fetch(url, { headers });
+    } catch (e) {
+      if (i < retries) { await sleep(600); continue; }
+      return { ok: false, status: 0, data: null, network_error: String(e) };
+    }
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      return { ok: true, status: res.status, data };
+    }
+    // 429 / 5xx：短暫等一下再試一次（Discord rate limit 的 Retry-After）
+    if (i < retries && (res.status === 429 || res.status >= 500)) {
+      let wait = 700;
+      try {
+        const j = await res.json().catch(() => null);
+        const ra = j && j.retry_after;
+        if (typeof ra === "number" && ra > 0) wait = Math.min(Math.ceil(ra * 1000) + 150, 2500);
+      } catch (_) {}
+      await sleep(wait);
+      continue;
+    }
+    return { ok: false, status: res.status, data: null };
+  }
+}
+
+async function fetchChannelRolePair(guildId, authHeader) {
+  const headers = { Authorization: authHeader };
+  const [ch, role] = await Promise.all([
+    fetchJSON(`https://discord.com/api/v10/guilds/${guildId}/channels`, headers),
+    fetchJSON(`https://discord.com/api/v10/guilds/${guildId}/roles`, headers),
+  ]);
+  return { ch, role };
+}
+
 export async function onRequestGet(context) {
   const { request, env } = context;
   const raw = getCookie(request, "session");
@@ -23,36 +65,44 @@ export async function onRequestGet(context) {
   }
 
   const botToken = (env.DISCORD_BOT_TOKEN || env.BOT_TOKEN || "").trim();
-  if (!botToken) {
-    return json(
-      {
-        error: "bot_token_missing",
-        message: "Set DISCORD_BOT_TOKEN (or BOT_TOKEN) on Cloudflare Pages",
-      },
-      500
-    );
+  const debug = { bot_status: 0, user_status: 0, bot_token_missing: false, source: "none" };
+
+  if (!botToken) debug.bot_token_missing = true;
+
+  // 1) 先試 bot token（有 emojis、使用者代稱解析）
+  let pair = botToken ? await fetchChannelRolePair(guildId, `Bot ${botToken}`) : null;
+  if (pair) debug.bot_status = pair.ch.status;
+
+  // 2) bot token 沒設或失敗 → 使用者 token 備援
+  if (!pair || !pair.ch.ok || !pair.role.ok) {
+    const userPair = await fetchChannelRolePair(guildId, `Bearer ${session.access_token}`);
+    debug.user_status = userPair.ch.status;
+    if (userPair.ch.ok && userPair.role.ok) {
+      debug.source = "user";
+      pair = userPair;
+    }
+  } else {
+    debug.source = "bot";
   }
 
-  const headers = { Authorization: `Bot ${botToken}` };
-  const [chRes, roleRes, emojiRes] = await Promise.all([
-    fetch(`https://discord.com/api/v10/guilds/${guildId}/channels`, { headers }),
-    fetch(`https://discord.com/api/v10/guilds/${guildId}/roles`, { headers }),
-    fetch(`https://discord.com/api/v10/guilds/${guildId}/emojis`, { headers }),
-  ]);
-
-  if (!chRes.ok || !roleRes.ok) {
+  if (!pair || !pair.ch.ok || !pair.role.ok) {
     return json(
       {
         error: "discord_fetch_failed",
-        channels_status: chRes.status,
-        roles_status: roleRes.status,
+        channels_status: debug.bot_status,
+        roles_status: pair ? pair.role.status : 0,
+        fallback_status: debug.user_status,
+        bot_token_missing: debug.bot_token_missing,
+        message: debug.bot_token_missing
+          ? "Set DISCORD_BOT_TOKEN (or BOT_TOKEN) on Cloudflare Pages"
+          : "Bot token and user-token fallback both failed (401 = token invalid, 403 = bot not in guild)",
       },
       400
     );
   }
 
-  const channelsRaw = await chRes.json();
-  const rolesRaw = await roleRes.json();
+  const channelsRaw = pair.ch.data;
+  const rolesRaw = pair.role.data;
 
   const channels = (Array.isArray(channelsRaw) ? channelsRaw : [])
     .filter((c) => c.type === 0 || c.type === 5)
@@ -74,15 +124,19 @@ export async function onRequestGet(context) {
     }));
 
   let emojis = [];
-  if (emojiRes && emojiRes.ok) {
-    try {
-      const emojiRaw = await emojiRes.json();
-      emojis = (Array.isArray(emojiRaw) ? emojiRaw : []).map((e) => ({
+  if (botToken && debug.source === "bot") {
+    const emojiRes = await fetchJSON(
+      `https://discord.com/api/v10/guilds/${guildId}/emojis`,
+      { Authorization: `Bot ${botToken}` },
+      0
+    );
+    if (emojiRes.ok && Array.isArray(emojiRes.data)) {
+      emojis = emojiRes.data.map((e) => ({
         id: String(e.id),
         name: e.name || "emoji",
         animated: !!e.animated,
       }));
-    } catch (_) {}
+    }
   }
 
   // Optional: resolve user mention IDs (?users=123,456) via GET /users/{id}
@@ -90,10 +144,11 @@ export async function onRequestGet(context) {
   let users = [];
   if (usersParam) {
     const ids = [...new Set(usersParam.split(",").map((s) => s.trim()).filter((s) => /^\d{5,25}$/.test(s)))].slice(0, 25);
+    const authHeader = debug.source === "bot" && botToken ? `Bot ${botToken}` : `Bearer ${session.access_token}`;
     users = await Promise.all(
       ids.map(async (id) => {
         try {
-          const uRes = await fetch(`https://discord.com/api/v10/users/${id}`, { headers });
+          const uRes = await fetch(`https://discord.com/api/v10/users/${id}`, { headers: { Authorization: authHeader } });
           if (!uRes.ok) return { id, name: null };
           const u = await uRes.json();
           return { id: String(u.id), name: u.global_name || u.username || null };
@@ -104,5 +159,5 @@ export async function onRequestGet(context) {
     );
   }
 
-  return json({ ok: true, guild_id: guildId, channels, roles, emojis, users });
+  return json({ ok: true, guild_id: guildId, channels, roles, emojis, users, resource_source: debug.source });
 }

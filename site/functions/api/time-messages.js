@@ -101,19 +101,41 @@ async function ensureTimeMessageSchema(env) {
 }
 
 /** Text channels (type 0 / 5) of the guild via bot token, same as /api/guild-resources. Returns null on failure. */
-async function fetchGuildTextChannels(env, guildId) {
+async function fetchGuildTextChannels(env, guildId, accessToken) {
+  // 主要用 bot token；失效/限流時改用使用者 token 備援（此 API 已驗過 owner/ADMIN/MANAGE_GUILD）。
+  const attempts = [];
   const botToken = (env.DISCORD_BOT_TOKEN || env.BOT_TOKEN || "").trim();
-  if (!botToken) return null;
-  const res = await fetch(
-    "https://discord.com/api/v10/guilds/" + encodeURIComponent(guildId) + "/channels",
-    { headers: { Authorization: "Bot " + botToken } }
-  );
-  if (!res.ok) return null;
-  const list = await res.json().catch(() => null);
-  if (!Array.isArray(list)) return null;
-  return list
-    .filter((c) => c.type === 0 || c.type === 5)
-    .map((c) => String(c.id));
+  if (botToken) attempts.push("Bot " + botToken);
+  if (accessToken) attempts.push("Bearer " + accessToken);
+  for (const auth of attempts) {
+    let res;
+    try {
+      res = await fetch(
+        "https://discord.com/api/v10/guilds/" + encodeURIComponent(guildId) + "/channels",
+        { headers: { Authorization: auth } }
+      );
+    } catch (_) {
+      continue;
+    }
+    if (res.status === 429 || res.status >= 500) {
+      await new Promise((r) => setTimeout(r, 700));
+      try {
+        res = await fetch(
+          "https://discord.com/api/v10/guilds/" + encodeURIComponent(guildId) + "/channels",
+          { headers: { Authorization: auth } }
+        );
+      } catch (_) {
+        continue;
+      }
+    }
+    if (!res.ok) continue;
+    const list = await res.json().catch(() => null);
+    if (!Array.isArray(list)) continue;
+    return list
+      .filter((c) => c.type === 0 || c.type === 5)
+      .map((c) => String(c.id));
+  }
+  return null;
 }
 
 function normalizeTime(t) {
@@ -171,7 +193,7 @@ export async function onRequestGet(context) {
   try {
     await ensureTimeMessageSchema(env);
 
-    const channels = await fetchGuildTextChannels(env, guildId);
+    const channels = await fetchGuildTextChannels(env, guildId, session.access_token);
     if (!channels) {
       return json({
         ok: true,
@@ -242,7 +264,7 @@ export async function onRequestPost(context) {
     const enabled = body.enabled === 0 || body.enabled === false ? 0 : 1;
     const items = normalizeItems(body.items);
 
-    const channels = await fetchGuildTextChannels(env, guildId);
+    const channels = await fetchGuildTextChannels(env, guildId, session.access_token);
     if (!channels) {
       return json(
         {
