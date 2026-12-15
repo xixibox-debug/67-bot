@@ -1,5 +1,5 @@
 import { getCookie, openSession } from "../_lib/session.js";
-import { userCanManageGuild } from "../_lib/guild-auth.js";
+import { checkCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
   ensureSchema,
@@ -14,6 +14,19 @@ async function requireSession(request, env) {
   const session = await openSession(env.SESSION_SECRET || "", raw);
   if (!session || !session.id) return null;
   return session;
+}
+
+async function requireManage(session, guildId) {
+  const auth = await checkCanManageGuild(session.access_token, guildId);
+  if (auth === "ok") return null;
+  if (auth === "forbidden") return json({ error: "forbidden" }, 403);
+  return json(
+    {
+      error: "auth_check_failed",
+      message: "Could not verify your server permission with Discord (rate limit or outage) — retry in a moment",
+    },
+    502
+  );
 }
 
 function json(data, status = 200) {
@@ -53,7 +66,9 @@ async function ensureCountingSchema(env) {
         "channel_id TEXT, " +
         "current_count INTEGER DEFAULT 0, " +
         "last_user_id TEXT, " +
-        "mute_duration TEXT DEFAULT '10m')",
+        "mute_duration TEXT DEFAULT '10m', " +
+        "allow_positive INTEGER DEFAULT 1, " +
+        "allow_negative INTEGER DEFAULT 1)",
     },
     {
       sql:
@@ -75,6 +90,8 @@ async function ensureCountingSchema(env) {
   ], [
     "ALTER TABLE counting_settings ADD COLUMN mute_duration TEXT DEFAULT '10m'",
     "ALTER TABLE counting_settings ADD COLUMN reset_requested_at INTEGER DEFAULT 0",
+    "ALTER TABLE counting_settings ADD COLUMN allow_positive INTEGER DEFAULT 1",
+    "ALTER TABLE counting_settings ADD COLUMN allow_negative INTEGER DEFAULT 1",
   ]);
 }
 
@@ -95,8 +112,16 @@ function normalize(raw) {
   let current_count = parseInt(o.current_count, 10);
   if (!Number.isFinite(current_count)) current_count = 0;
 
+  // Direction: positive only / negative only / both. Legacy NULL = allowed;
+  // both off is invalid and reads back as both on (POST rejects it outright).
+  let allow_positive = o.allow_positive === false || o.allow_positive === 0 || o.allow_positive === "0" ? 0 : 1;
+  let allow_negative = o.allow_negative === false || o.allow_negative === 0 || o.allow_negative === "0" ? 0 : 1;
+  if (!allow_positive && !allow_negative) { allow_positive = 1; allow_negative = 1; }
+
   return {
     enabled,
+    allow_positive,
+    allow_negative,
     channel_id,
     mute_duration,
     current_count,
@@ -146,12 +171,12 @@ async function fetchGuildTextChannels(env, guildId, accessToken) {
 async function loadCountingRow(env, guildId) {
   const r = await tursoExecute(
     env,
-    "SELECT channel_id, mute_duration, current_count, last_user_id, reset_requested_at FROM counting_settings WHERE guild_id = ?",
+    "SELECT channel_id, mute_duration, current_count, last_user_id, reset_requested_at, allow_positive, allow_negative FROM counting_settings WHERE guild_id = ?",
     [String(guildId)]
   );
   const row = r.rows && r.rows[0];
   if (!row)
-    return { channel_id: "", mute_duration: "10m", current_count: 0, last_user_id: null, reset_requested_at: 0 };
+    return { channel_id: "", mute_duration: "10m", current_count: 0, last_user_id: null, reset_requested_at: 0, allow_positive: 1, allow_negative: 1 };
   const cols = r.columns || [];
   const get = (name, idx) =>
     Array.isArray(row) ? (cols.indexOf(name) >= 0 ? row[cols.indexOf(name)] : row[idx]) : row[name];
@@ -161,6 +186,8 @@ async function loadCountingRow(env, guildId) {
     current_count: parseInt(get("current_count", 2), 10) || 0,
     last_user_id: get("last_user_id", 3) ? String(get("last_user_id", 3)) : null,
     reset_requested_at: parseInt(get("reset_requested_at", 4), 10) || 0,
+    allow_positive: get("allow_positive", 5),
+    allow_negative: get("allow_negative", 6),
   };
 }
 
@@ -173,9 +200,8 @@ export async function onRequestGet(context) {
   const guildId = (url.searchParams.get("guild_id") || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!(await userCanManageGuild(session.access_token, guildId))) {
-    return json({ error: "forbidden" }, 403);
-  }
+  const denied = await requireManage(session, guildId);
+  if (denied) return denied;
 
   if (!tursoConfigured(env)) {
     return json({
@@ -218,9 +244,8 @@ export async function onRequestPost(context) {
   const guildId = String(body.guild_id || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!(await userCanManageGuild(session.access_token, guildId))) {
-    return json({ error: "forbidden" }, 403);
-  }
+  const denied = await requireManage(session, guildId);
+  if (denied) return denied;
 
   if (!tursoConfigured(env)) {
     return json(
@@ -239,8 +264,19 @@ export async function onRequestPost(context) {
     // taken from the request: the page snapshot may be stale, and writing it
     // back would rewind live counting / clear last_user_id. The response
     // echoes the bot-pushed progress currently in Turso.
+    const dirOff = (v) => v === false || v === 0 || v === "0";
+    const mergedPos = incoming.allow_positive !== undefined ? incoming.allow_positive : prevRow.allow_positive;
+    const mergedNeg = incoming.allow_negative !== undefined ? incoming.allow_negative : prevRow.allow_negative;
+    if (dirOff(mergedPos) && dirOff(mergedNeg)) {
+      return json(
+        { error: "invalid_direction", message: "Keep at least one direction enabled" },
+        400
+      );
+    }
     const next = normalize({
       enabled: incoming.enabled !== undefined ? incoming.enabled : prevEnabled,
+      allow_positive: mergedPos,
+      allow_negative: mergedNeg,
       channel_id: incoming.channel_id !== undefined ? incoming.channel_id : prevRow.channel_id,
       mute_duration:
         incoming.mute_duration !== undefined ? incoming.mute_duration : prevRow.mute_duration,
@@ -286,22 +322,24 @@ export async function onRequestPost(context) {
             // Explicit reset: stamp the marker and zero the displayed
             // progress. The bot pull applies it locally (fastpull ~3s).
             sql:
-              "INSERT INTO counting_settings (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at) " +
-              "VALUES (?, ?, ?, 0, NULL, ?) " +
+              "INSERT INTO counting_settings (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at, allow_positive, allow_negative) " +
+              "VALUES (?, ?, ?, 0, NULL, ?, ?, ?) " +
               "ON CONFLICT(guild_id) DO UPDATE SET " +
               "channel_id = excluded.channel_id, mute_duration = excluded.mute_duration, " +
+              "allow_positive = excluded.allow_positive, allow_negative = excluded.allow_negative, " +
               "current_count = 0, last_user_id = NULL, " +
               "reset_requested_at = excluded.reset_requested_at",
-            args: [gid, next.channel_id, next.mute_duration, next.reset_requested_at],
+            args: [gid, next.channel_id, next.mute_duration, next.reset_requested_at, next.allow_positive, next.allow_negative],
           }
         : {
             // Normal save: settings only — progress columns untouched.
             sql:
-              "INSERT INTO counting_settings (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at) " +
-              "VALUES (?, ?, ?, 0, NULL, 0) " +
+              "INSERT INTO counting_settings (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at, allow_positive, allow_negative) " +
+              "VALUES (?, ?, ?, 0, NULL, 0, ?, ?) " +
               "ON CONFLICT(guild_id) DO UPDATE SET " +
-              "channel_id = excluded.channel_id, mute_duration = excluded.mute_duration",
-            args: [gid, next.channel_id, next.mute_duration],
+              "channel_id = excluded.channel_id, mute_duration = excluded.mute_duration, " +
+              "allow_positive = excluded.allow_positive, allow_negative = excluded.allow_negative",
+            args: [gid, next.channel_id, next.mute_duration, next.allow_positive, next.allow_negative],
           },
     ];
     stmts.push({

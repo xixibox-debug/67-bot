@@ -342,7 +342,8 @@ def turso_ensure_schema():
         """CREATE TABLE IF NOT EXISTS counting_settings (
             guild_id TEXT PRIMARY KEY, channel_id TEXT, current_count INTEGER DEFAULT 0,
             last_user_id TEXT, mute_duration TEXT DEFAULT '10m',
-            reset_requested_at INTEGER DEFAULT 0)""",
+            reset_requested_at INTEGER DEFAULT 0,
+            allow_positive INTEGER DEFAULT 1, allow_negative INTEGER DEFAULT 1)""",
         # 🎰 經濟小遊戲 + /eco 各指令開關與數值設定（官網 Economy & Items 頁寫入，bot 只讀）。
         # 欄位名 = API 欄位名（與 site/functions/api/economy.js 共用，勿改名）。
         # 缺列 = 全預設（遊戲全開、下注下限 10、上限為餘額一半、冷卻 5s、daily 100、rob 成功率 33%、預設百分比範圍 33–50%、固定金額範圍 50–500、失敗賠 100）。
@@ -496,6 +497,9 @@ def turso_ensure_schema():
             "ALTER TABLE streaks_settings ADD COLUMN notify_components TEXT",
             # 官網 Counting Reset 標記（ms）；bot pull 套用後記在本地 dashfix_sync_state
             "ALTER TABLE counting_settings ADD COLUMN reset_requested_at INTEGER DEFAULT 0",
+            # 計數方向：單切正數/負數或兩者都開（官網 Counting 頁設定，預設都開）
+            "ALTER TABLE counting_settings ADD COLUMN allow_positive INTEGER DEFAULT 1",
+            "ALTER TABLE counting_settings ADD COLUMN allow_negative INTEGER DEFAULT 1",
             # levels 列版本（ms）：官網匯入 vs 本地較新進度誰贏靠它判斷
             "ALTER TABLE levels ADD COLUMN updated_at INTEGER DEFAULT 0",
         ):
@@ -1572,13 +1576,15 @@ def push_counting_settings_to_turso(guild_id: str | None = None, include_setting
             cur = conn.cursor()
             if guild_id:
                 cur.execute(
-                    "SELECT guild_id, channel_id, mute_duration, current_count, last_user_id "
+                    "SELECT guild_id, channel_id, mute_duration, current_count, last_user_id, "
+                    "allow_positive, allow_negative "
                     "FROM counting_settings WHERE guild_id = ?",
                     (str(guild_id),),
                 )
             else:
                 cur.execute(
-                    "SELECT guild_id, channel_id, mute_duration, current_count, last_user_id "
+                    "SELECT guild_id, channel_id, mute_duration, current_count, last_user_id, "
+                    "allow_positive, allow_negative "
                     "FROM counting_settings"
                 )
             rows = cur.fetchall()
@@ -1606,7 +1612,7 @@ def push_counting_settings_to_turso(guild_id: str | None = None, include_setting
             vals = _turso_row_get(r, ["guild_id", "reset_requested_at"])
             if len(vals) == 2:
                 pending_reset[str(vals[0])] = _as_updated_at(vals[1])
-        for gid, channel_id, mute_duration, current_count, last_user_id in rows:
+        for gid, channel_id, mute_duration, current_count, last_user_id, allow_pos, allow_neg in rows:
             gid = str(gid)
             if pending_reset.get(gid, 0) > applied.get(gid, 0):
                 continue  # reset 待套用，pull 套用後會再 push 歸零進度
@@ -1614,29 +1620,35 @@ def push_counting_settings_to_turso(guild_id: str | None = None, include_setting
                 turso_execute(
                     """
                     INSERT INTO counting_settings
-                        (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at)
-                    VALUES (?, ?, ?, ?, ?, 0)
+                        (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at,
+                         allow_positive, allow_negative)
+                    VALUES (?, ?, ?, ?, ?, 0, ?, ?)
                     ON CONFLICT(guild_id) DO UPDATE SET
                       channel_id = excluded.channel_id,
                       mute_duration = excluded.mute_duration,
+                      allow_positive = excluded.allow_positive,
+                      allow_negative = excluded.allow_negative,
                       current_count = excluded.current_count,
                       last_user_id = excluded.last_user_id
                     """,
                     [gid, channel_id or "", mute_duration,
-                     int(current_count or 0), last_user_id],
+                     int(current_count or 0), last_user_id,
+                     0 if allow_pos == 0 else 1, 0 if allow_neg == 0 else 1],
                 )
             else:
                 turso_execute(
                     """
                     INSERT INTO counting_settings
-                        (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at)
-                    VALUES (?, ?, ?, ?, ?, 0)
+                        (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at,
+                         allow_positive, allow_negative)
+                    VALUES (?, ?, ?, ?, ?, 0, ?, ?)
                     ON CONFLICT(guild_id) DO UPDATE SET
                       current_count = excluded.current_count,
                       last_user_id = excluded.last_user_id
                     """,
                     [gid, channel_id or "", mute_duration,
-                     int(current_count or 0), last_user_id],
+                     int(current_count or 0), last_user_id,
+                     0 if allow_pos == 0 else 1, 0 if allow_neg == 0 else 1],
                 )
     except Exception as e:
         logger.warning(f"[Turso] push_counting: {e}")
@@ -1691,7 +1703,8 @@ def pull_counting_settings_from_turso() -> bool:
     try:
         turso_ensure_schema()
         rows = _turso_select_rows(
-            "SELECT guild_id, channel_id, mute_duration, reset_requested_at "
+            "SELECT guild_id, channel_id, mute_duration, reset_requested_at, "
+            "allow_positive, allow_negative "
             "FROM counting_settings"
         )
         if rows is None:
@@ -1703,11 +1716,16 @@ def pull_counting_settings_from_turso() -> bool:
             cur = conn.cursor()
             for r in rows:
                 vals = _turso_row_get(
-                    r, ["guild_id", "channel_id", "mute_duration", "reset_requested_at"]
+                    r, ["guild_id", "channel_id", "mute_duration", "reset_requested_at",
+                        "allow_positive", "allow_negative"]
                 )
-                if len(vals) != 4:
+                if len(vals) != 6:
                     continue
                 gid, ch, mute = str(vals[0]), vals[1], vals[2]
+                allow_pos = 0 if vals[4] == 0 else 1
+                allow_neg = 0 if vals[5] == 0 else 1
+                if not allow_pos and not allow_neg:
+                    allow_pos = allow_neg = 1
                 reset_at = _as_updated_at(vals[3])
                 do_reset = reset_at > _dashfix_state_get(conn, f"counting_reset:{gid}")
                 cur.execute(
@@ -1717,22 +1735,25 @@ def pull_counting_settings_from_turso() -> bool:
                     if do_reset:
                         cur.execute(
                             "UPDATE counting_settings SET channel_id = ?, "
-                            "mute_duration = ?, current_count = 0, last_user_id = NULL "
+                            "mute_duration = ?, allow_positive = ?, allow_negative = ?, "
+                            "current_count = 0, last_user_id = NULL "
                             "WHERE guild_id = ?",
-                            (ch or "", mute, gid),
+                            (ch or "", mute, allow_pos, allow_neg, gid),
                         )
                     else:
                         cur.execute(
                             "UPDATE counting_settings SET channel_id = ?, "
-                            "mute_duration = ? WHERE guild_id = ?",
-                            (ch or "", mute, gid),
+                            "mute_duration = ?, allow_positive = ?, allow_negative = ? "
+                            "WHERE guild_id = ?",
+                            (ch or "", mute, allow_pos, allow_neg, gid),
                         )
                 else:
                     cur.execute(
                         "INSERT INTO counting_settings "
-                        "(guild_id, channel_id, current_count, last_user_id, mute_duration) "
-                        "VALUES (?, ?, 0, NULL, ?)",
-                        (gid, ch or "", mute),
+                        "(guild_id, channel_id, current_count, last_user_id, mute_duration, "
+                        "allow_positive, allow_negative) "
+                        "VALUES (?, ?, 0, NULL, ?, ?, ?)",
+                        (gid, ch or "", mute, allow_pos, allow_neg),
                     )
                 if do_reset:
                     _dashfix_state_set(conn, f"counting_reset:{gid}", reset_at)
@@ -8863,28 +8884,37 @@ async def handle_counting_message(message: discord.Message) -> bool:
         do_fail = False
         reason = ""
         mute_dur = "10m"
+        start_hint = "1 or -1"
 
         async with get_counting_lock(message.guild.id):
             cursor.execute(
-                "SELECT current_count, last_user_id, mute_duration "
+                "SELECT current_count, last_user_id, mute_duration, "
+                "allow_positive, allow_negative "
                 "FROM counting_settings WHERE guild_id = ?",
                 (gid,),
             )
             s_row = cursor.fetchone()
-            current_count, last_user_id, mute_dur = (
-                s_row if s_row else (0, None, "10m")
+            current_count, last_user_id, mute_dur, allow_pos, allow_neg = (
+                s_row if s_row else (0, None, "10m", 1, 1)
             )
             mute_dur = mute_dur or "10m"
+            allow_pos = allow_pos != 0
+            allow_neg = allow_neg != 0
+            if not allow_pos and not allow_neg:
+                allow_pos = allow_neg = True
+            start_hint = (
+                "1 or -1" if allow_pos and allow_neg else "1" if allow_pos else "-1"
+            )
 
             if current_count == 0:
-                valid = number in (1, -1)
-                expected_hint = "1 or -1"
+                valid = (number == 1 and allow_pos) or (number == -1 and allow_neg)
+                expected_hint = start_hint
             elif current_count > 0:
-                valid = number == current_count + 1
-                expected_hint = str(current_count + 1)
+                valid = allow_pos and number == current_count + 1
+                expected_hint = str(current_count + 1) if allow_pos else start_hint
             else:
-                valid = number == current_count - 1
-                expected_hint = str(current_count - 1)
+                valid = allow_neg and number == current_count - 1
+                expected_hint = str(current_count - 1) if allow_neg else start_hint
 
             same_user = (
                 last_user_id is not None
@@ -8901,7 +8931,7 @@ async def handle_counting_message(message: discord.Message) -> bool:
                         if prev is None:
                             continue
                         exp = (prev + 1) if prev > 0 else (prev - 1) if prev < 0 else None
-                        if exp is not None and number == exp:
+                        if exp is not None and ((exp > 0 and allow_pos) or (exp < 0 and allow_neg)) and number == exp:
                             valid = True
                             current_count = prev
                             expected_hint = str(exp)
@@ -8955,7 +8985,7 @@ async def handle_counting_message(message: discord.Message) -> bool:
             try:
                 await message.channel.send(
                     f"💥 {message.author.mention} broke the count at **{number}** ({reason})! "
-                    f"Count reset to **0**. Next: **1** or **-1**."
+                    f"Count reset to **0**. Next: **{start_hint}**."
                 )
             except Exception as e:
                 logger.error(f"[Counting 重置訊息發送失敗]: {e}")
@@ -9490,9 +9520,13 @@ def init_db():
             channel_id TEXT,
             current_count INTEGER DEFAULT 0,
             last_user_id TEXT,
-            mute_duration TEXT DEFAULT '10m'
+            mute_duration TEXT DEFAULT '10m',
+            allow_positive INTEGER DEFAULT 1,
+            allow_negative INTEGER DEFAULT 1
         )
     """)
+    ensure_column(cursor, "counting_settings", "allow_positive", "INTEGER DEFAULT 1")
+    ensure_column(cursor, "counting_settings", "allow_negative", "INTEGER DEFAULT 1")
     # 📊 Server Stats 語音頻道
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS server_stats (

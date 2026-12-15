@@ -8,107 +8,188 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <link rel="icon" href="/67-logo.png" type="image/png" />
   <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&family=Ubuntu+Mono:wght@400;700&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
   <link rel="stylesheet" href="/shared-nav.css" />
   <link rel="stylesheet" href="/tap-reset.css" />
   <style>
-    :root{--nav:#f7b0b8;--bg0:#1a0508;--btn:#5b4dff;--btn-hover:#6e63ff;--text:#e8eaed;--muted:#9aa0a6;--card:#16181d;--line:#2a2d36}
+    /* Counting settings, redesigned after OSLF's Stitch prototype.
+       Corner radii + motion follow Customize Profile (guild-profile.html):
+       feature card 20px radius / 24px padding, inner surfaces 16/12/8px
+       concentric, opacity-only load fade, switch + unsaved-bar curves. */
+    :root{
+      --nav:#f7b0b8;--secondary:#f7b0b8;--bg0:#1a0508;
+      --surface:#0a0204;--surface-lowest:#120407;--surface-low:#1d080d;
+      --surface-container:#260c12;--surface-high:#321219;--surface-highest:#3f1922;
+      --text:#fff;--muted:#e5cdd2;--outline:#4a212b;--outline-strong:#a37a84;
+      --status-online:#23a55a;--error:#ffb4ab;
+    }
     *{box-sizing:border-box;margin:0;padding:0}
     html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
-    h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;line-height:1.15;letter-spacing:-.01em;color:#fff;margin:0}
-    .title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+    h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;line-height:1.15;letter-spacing:-.01em;color:#fff}
+    .material-symbols-outlined{font-family:"Material Symbols Outlined";font-weight:normal;font-style:normal;line-height:1;letter-spacing:normal;text-transform:none;display:inline-block;white-space:nowrap;direction:ltr;-webkit-font-smoothing:antialiased}
+    .wrap{max-width:768px;margin:0 auto;padding:24px 18px 140px}
+    .page-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}
+    .head-left{display:flex;align-items:center;gap:16px;min-width:0}
+    .head-icon{width:48px;height:48px;border-radius:16px;background:var(--surface-high);border:1px solid var(--outline);display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0}
+    .head-icon .material-symbols-outlined{font-size:22px}
+    .sub{color:var(--muted);font-size:13px;line-height:20px;margin-top:4px}
+    /* switch: same shape/curve as Customize Profile */
     .sys-switch{position:relative;width:48px;height:28px;flex-shrink:0}
     .sys-switch input{opacity:0;width:0;height:0;position:absolute}
     .sys-switch .track{position:absolute;inset:0;background:#3a3d46;border-radius:999px;transition:background .25s ease;cursor:pointer}
     .sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s ease}
     .sys-switch input:checked + .track{background:#248046}
     .sys-switch input:checked + .track::after{transform:translateX(20px)}
-    .material-symbols-outlined{font-family:"Material Symbols Outlined";font-size:20px;line-height:1}
-    .wrap{max-width:640px;margin:0 auto;padding:24px 18px 140px}
-    .sub{color:var(--muted);font-size:.9rem;margin-top:4px;margin-bottom:20px}
-    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px;transition:opacity .28s ease,filter .28s ease}
-    .field-label{font-size:.85rem;font-weight:600;color:#fff;margin-bottom:8px;display:block}
-    input,select{width:100%;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;margin-bottom:12px}
-    .hint{font-size:.78rem;color:var(--muted);line-height:1.4;margin-bottom:8px}
-    .btn{border:none;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer;background:var(--btn);color:#fff;font:inherit}
-    .btn.ghost{background:#1e2128;border:1px solid var(--line)}
-    .btn.danger{background:#5a2030}
-    .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
-    #loadingBox[hidden],#mainContent[hidden],.picker-sheet[hidden]{display:none!important}
-    .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
+    .sys-switch input:focus-visible + .track{outline:2px solid var(--secondary);outline-offset:2px}
+    /* load fade-in: opacity ONLY, clears itself (Profile lesson) */
+    #mainContent{animation:counting-fade-in .55s ease backwards}
+    @keyframes counting-fade-in{from{opacity:0}to{opacity:1}}
+    @media(prefers-reduced-motion:reduce){#mainContent{animation:none}.sys-switch .track,.sys-switch .track::after,.unsaved-bar,.dir-btn,.picker-panel{transition:none}}
+    .card{background:var(--surface-low);border:1px solid var(--outline);border-radius:20px;padding:24px;margin-bottom:16px;transition:opacity .38s ease,filter .38s ease}
+    #mainContent.is-disabled .card{opacity:.45;filter:grayscale(.85);pointer-events:none;user-select:none}
+    .field-label{font-size:15px;font-weight:500;color:#fff;display:block}
+    .hint{font-size:13px;line-height:20px;color:var(--muted)}
+    .hint code{font-family:"Ubuntu Mono",monospace;font-size:13px;color:#fff;background:var(--surface-high);padding:2px 6px;border-radius:6px}
+    .dir-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+    .dir-hint{font-size:13px;font-weight:500;color:var(--secondary);font-family:Chillax,Ubuntu,sans-serif}
+    .dir-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+    .dir-btn{min-height:96px;padding:16px;border-radius:16px;border:1px solid var(--outline);background:var(--surface-container);color:var(--muted);font:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;opacity:.7;transition:border-color .15s,background .15s,color .15s,opacity .15s,box-shadow .15s}
+    .dir-btn .material-symbols-outlined{font-size:34px}
+    .dir-btn span:last-child{font-size:13px;font-weight:500}
+    .dir-btn:hover{border-color:var(--outline-strong);opacity:1}
+    .dir-btn[aria-pressed="true"]{border:2px solid var(--secondary);background:var(--surface-high);color:#fff;opacity:1}
+    .dir-btn:focus-visible{outline:2px solid var(--secondary);outline-offset:2px}
+    .section{padding-bottom:24px;border-bottom:1px solid var(--outline);margin-bottom:24px}
+    .field{display:flex;flex-direction:column;gap:6px}
+    .field + .field{margin-top:24px;padding-top:24px;border-top:1px solid var(--outline)}
+    .picker-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--surface);border:1px solid var(--outline);border-radius:12px;color:#fff;padding:10px 14px;font:inherit;cursor:pointer;text-align:left;min-height:44px;transition:border-color .15s,background .15s}
+    .picker-btn:hover{border-color:var(--outline-strong)}
+    .picker-btn .chan{font-family:"Ubuntu Mono",monospace;font-size:13px}
+    .picker-btn .material-symbols-outlined{color:var(--muted);font-size:20px}
+    input[type=text],input[type=search]{width:100%;background:var(--surface-lowest);border:1px solid var(--outline);border-radius:8px;color:#fff;padding:10px 14px;font:inherit;font-size:15px;outline:none}
+    input[type=text]{font-family:"Ubuntu Mono",monospace;font-size:13px}
+    input:focus{border-color:var(--secondary)}
+    .stat{font-size:1.1rem;font-weight:700;color:#fff;margin-top:8px}
+    .btn-danger{border:1px solid var(--outline);background:#5a2030;color:#fff;border-radius:12px;padding:8px 16px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;margin-top:12px;transition:background .15s,border-color .15s}
+    .btn-danger:hover{background:#6d2739;border-color:var(--outline-strong)}
+    .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted);text-align:center}
+    .spinner{width:28px;height:28px;border:3px solid var(--surface-high);border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
     @keyframes spin{to{transform:rotate(360deg)}}
-    /* master off → grey out cards (same as level) */
-    #mainContent.is-disabled .card{
-      opacity:.45;filter:grayscale(.85);
-      pointer-events:none;user-select:none;
-    }
-    .unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);width:min(720px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;background:#1e1f22;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
+    .retry-btn{border:1px solid var(--outline);background:var(--surface-high);color:#fff;border-radius:12px;padding:8px 16px;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+    [hidden]{display:none!important}
+    /* picker: modal on desktop, bottom sheet on mobile (Profile modal radii) */
+    .picker-sheet{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:16px}
+    .picker-backdrop{position:absolute;inset:0;background:rgba(10,2,4,.58)}
+    .picker-panel{position:relative;width:min(448px,100%);max-height:min(85dvh,640px);background:var(--surface);border:1px solid var(--outline);border-radius:20px;padding:24px;display:flex;flex-direction:column;gap:16px;box-shadow:0 16px 48px rgba(0,0,0,.5);animation:picker-in .24s cubic-bezier(.2,.8,.2,1)}
+    @keyframes picker-in{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:none}}
+    .picker-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+    .picker-head h3{font-size:16px;font-weight:700;color:#fff}
+    .picker-close{width:32px;height:32px;border-radius:12px;background:var(--surface-high);border:1px solid var(--outline);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+    .picker-list{overflow:auto;display:flex;flex-direction:column;gap:4px;min-height:0}
+    .picker-item{width:100%;text-align:left;border:none;background:transparent;color:var(--muted);padding:8px 12px;border-radius:12px;cursor:pointer;font-family:"Ubuntu Mono",monospace;font-size:13px;transition:background .15s,color .15s}
+    .picker-item:hover{background:var(--surface-container);color:#fff}
+    .picker-item.active{background:var(--surface-high);color:#fff}
+    /* unsaved bar + toast: Customize Profile shapes/curves */
+    .unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);width:min(672px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:24px;padding:12px 24px;background:var(--surface);border:1px solid var(--outline);border-radius:20px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;font-size:13px;font-weight:500;color:#fff;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
     .unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
-    .unsaved-save{border:none;border-radius:999px;padding:8px 16px;background:#248046;color:#fff;font:inherit;font-weight:600;cursor:pointer}
-    .unsaved-reset{border:none;background:transparent;color:#00a8fc;font:inherit;cursor:pointer;padding:8px}
-    .toast{position:fixed;bottom:88px;left:50%;transform:translateX(-50%);background:#1e2a1e;border:1px solid #3d5a3d;color:#b6f0b6;padding:10px 16px;border-radius:10px;font-size:.9rem;display:none;z-index:90;max-width:90%}
-    .toast.show{display:block}.toast.err{background:#2a1a1e;border-color:#5a3038;color:#ffb0b8}
-    .picker-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:#0e1014;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:10px 12px;font:inherit;cursor:pointer;margin-bottom:12px;text-align:left;min-height:42px}
-    .picker-sheet{position:fixed;inset:0;z-index:80}
-    .picker-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.55)}
-    .picker-panel{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:min(520px,100%);max-height:min(70vh,520px);background:#16181d;border:1px solid var(--line);border-radius:16px 16px 0 0;display:flex;flex-direction:column;padding:12px 12px 20px}
-    .picker-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;color:#fff;font-weight:600}
-    .picker-close{border:none;background:transparent;color:var(--muted);font-size:1.4rem;cursor:pointer}
-    .picker-list{overflow:auto;flex:1}
-    .picker-item{width:100%;text-align:left;border:none;background:transparent;color:var(--text);padding:12px 10px;border-radius:8px;cursor:pointer;font:inherit}
-    .picker-item:hover,.picker-item.active{background:#1e2128}
-    .stat{font-size:1.1rem;font-weight:700;color:#fff}
-  @media(max-width:640px){.wrap{padding:24px 18px 140px}}
-</style>
+    .unsaved-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+    .unsaved-reset{border:none;background:transparent;color:var(--secondary);font:inherit;font-size:13px;font-weight:500;cursor:pointer;padding:8px}
+    .unsaved-save{border:none;border-radius:12px;padding:8px 16px;background:var(--status-online);color:#fff;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+    .unsaved-save:disabled{opacity:.6;cursor:default}
+    .toast{position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid var(--status-online);color:var(--status-online);padding:10px 16px;border-radius:12px;font-size:13px;font-weight:500;display:none;z-index:90;max-width:90%;text-align:center}
+    .toast.show{display:block}.toast.err{border-color:#5a3038;color:var(--error)}
+    @media(max-width:640px){
+      .wrap{padding:24px 18px 140px}
+      .head-icon{display:none}
+      .card{padding:16px}
+      .dir-grid{gap:8px}
+      .dir-btn{min-height:80px;padding:12px}
+      .dir-btn .material-symbols-outlined{font-size:26px}
+      .section{padding-bottom:16px;margin-bottom:16px}
+      .field + .field{margin-top:16px;padding-top:16px}
+      .picker-sheet{align-items:flex-end;padding:0}
+      .picker-panel{width:100%;max-height:min(70dvh,520px);border-radius:20px 20px 0 0;padding:16px 16px 20px}
+      .unsaved-bar{width:calc(100% - 24px);padding:12px 16px;gap:16px}
+    }
+  </style>
 </head>
 <body class="is-logged-in">
   <div id="nav-root"></div>
   <div class="wrap">
-    <div class="title-row">
-      <h1>Counting</h1>
-      <label class="sys-switch" title="Enable counting">
+    <div class="page-head">
+      <div class="head-left">
+        <div class="head-icon" aria-hidden="true"><span class="material-symbols-outlined">numbers</span></div>
+        <div>
+          <h1>Counting</h1>
+          <p class="sub" id="guildLabel">Loading…</p>
+        </div>
+      </div>
+      <label class="sys-switch" title="Enable counting" aria-label="Enable counting">
         <input type="checkbox" id="sysEnabled" checked />
         <span class="track"></span>
       </label>
     </div>
-    <p class="sub" id="guildLabel">Loading…</p>
 
     <div id="loadingBox" class="card loading-box">
       <div class="spinner"></div>
-      <span>Loading counting settings…</span>
+      <span id="loadingText">Loading counting settings…</span>
+      <button type="button" class="retry-btn" id="btnRetry" hidden>Retry</button>
     </div>
 
     <div id="mainContent" hidden>
       <div class="card">
-        <label class="field-label">Counting channel</label>
-        <button type="button" class="picker-btn" id="btnPickChannel">
-          <span id="channelLabel">Select channel…</span>
-          <span class="material-symbols-outlined">expand_more</span>
-        </button>
-        <input type="hidden" id="f-channel" value="" />
-        <p class="hint">Same as Discord /settings → Counting. Only messages in this channel are counted.</p>
+        <div class="section">
+          <div class="dir-head">
+            <span class="field-label">Counting direction</span>
+            <span class="dir-hint" id="directionHint">Positive &amp; Negative</span>
+          </div>
+          <div class="dir-grid">
+            <button type="button" class="dir-btn" id="btnAllowPos" aria-pressed="true">
+              <span class="material-symbols-outlined" aria-hidden="true">add</span>
+              <span>Positive</span>
+            </button>
+            <button type="button" class="dir-btn" id="btnAllowNeg" aria-pressed="true">
+              <span class="material-symbols-outlined" aria-hidden="true">remove</span>
+              <span>Negative</span>
+            </button>
+          </div>
+        </div>
 
-        <label class="field-label" for="f-mute">Mute duration (wrong number)</label>
-        <input type="text" id="f-mute" maxlength="20" placeholder="10m" />
-        <p class="hint">Examples: <code>10m</code>, <code>1h</code>, <code>0</code> / <code>none</code> to disable muting.</p>
+        <div class="field">
+          <span class="field-label">Counting channel</span>
+          <button type="button" class="picker-btn" id="btnPickChannel">
+            <span class="chan" id="channelLabel">Select channel…</span>
+            <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
+          </button>
+          <input type="hidden" id="f-channel" value="" />
+          <p class="hint">Same as Discord <code>/settings</code> → Counting. Only messages in this channel are counted.</p>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="f-mute">Mute duration (wrong number)</label>
+          <input type="text" id="f-mute" maxlength="20" placeholder="10m" />
+          <p class="hint">Examples: <code>10m</code>, <code>1h</code>, <code>0</code> / <code>none</code> to disable muting.</p>
+        </div>
       </div>
 
       <div class="card">
         <div class="field-label">Progress</div>
-        <p class="hint">Current count is pushed by the bot. Reset applies on the bot within a few seconds of saving.</p>
+        <p class="hint" style="margin-top:6px">Current count is pushed by the bot. Reset applies on the bot within a few seconds of saving.</p>
         <p class="stat">Current count: <span id="countLabel">0</span> · Next: <span id="nextLabel">1 or -1</span></p>
-        <button type="button" class="btn danger" id="btnResetCount" style="margin-top:12px">Reset count</button>
+        <button type="button" class="btn-danger" id="btnResetCount">Reset count</button>
       </div>
     </div>
   </div>
 
   <div class="picker-sheet" id="pickerSheet" hidden>
     <div class="picker-backdrop" id="pickerBackdrop"></div>
-    <div class="picker-panel">
+    <div class="picker-panel" role="dialog" aria-modal="true" aria-labelledby="pickerTitle">
       <div class="picker-head">
-        <span id="pickerTitle">Select channel</span>
-        <button type="button" class="picker-close" id="pickerClose">×</button>
+        <h3 id="pickerTitle">Select channel</h3>
+        <button type="button" class="picker-close" id="pickerClose" aria-label="Close picker">
+          <span class="material-symbols-outlined" aria-hidden="true">close</span>
+        </button>
       </div>
       <input type="search" id="pickerSearch" placeholder="Search…" autocomplete="off" />
       <div class="picker-list" id="pickerList"></div>
@@ -117,7 +198,7 @@
 
   <div class="unsaved-bar" id="unsavedBar">
     <span>Careful – you have unsaved changes!</span>
-    <div>
+    <div class="unsaved-actions">
       <button type="button" class="unsaved-reset" id="btnReset">Reset</button>
       <button type="button" class="unsaved-save" id="btnSave">Save Changes</button>
     </div>
@@ -133,6 +214,8 @@
 
     let counting = {
       enabled: 1,
+      allow_positive: 1,
+      allow_negative: 1,
       channel_id: "",
       mute_duration: "10m",
       current_count: 0,
@@ -140,95 +223,106 @@
     };
     let saved = null;
     let channels = [];
+    let channelsOk = true;
     let pendingReset = false;
+    let toastTimer = null;
 
     function toast(msg, isErr) {
       const t = document.getElementById("toast");
       t.textContent = msg;
       t.classList.toggle("err", !!isErr);
       t.classList.add("show");
-      setTimeout(function () { t.classList.remove("show"); }, 2800);
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () { t.classList.remove("show"); }, 2800);
     }
 
     function snap() {
       return JSON.stringify({
         enabled: counting.enabled,
+        allow_positive: counting.allow_positive,
+        allow_negative: counting.allow_negative,
         channel_id: counting.channel_id,
         mute_duration: counting.mute_duration,
         pendingReset: pendingReset,
       });
     }
-
-    function isDirty() {
-      return saved != null && snap() !== saved;
-    }
-
+    function isDirty() { return saved != null && snap() !== saved; }
     function updateBar() {
       document.getElementById("unsavedBar").classList.toggle("show", isDirty());
     }
-
     function channelName(id) {
       const c = channels.find(function (x) { return String(x.id) === String(id); });
       return c ? "#" + c.name : id ? "#" + id : "Select channel…";
     }
-
+    function nextHint() {
+      const cur = Number(counting.current_count) || 0;
+      if (cur > 0) return counting.allow_positive ? String(cur + 1) : startHint();
+      if (cur < 0) return counting.allow_negative ? String(cur - 1) : startHint();
+      return startHint();
+    }
+    function startHint() {
+      if (counting.allow_positive && counting.allow_negative) return "1 or -1";
+      return counting.allow_positive ? "1" : "-1";
+    }
     function paintEnabled() {
       const on = Number(counting.enabled) !== 0;
-      const sw = document.getElementById("sysEnabled");
-      if (sw) sw.checked = on;
-      const main = document.getElementById("mainContent");
-      if (main) main.classList.toggle("is-disabled", !on);
+      document.getElementById("sysEnabled").checked = on;
+      document.getElementById("mainContent").classList.toggle("is-disabled", !on);
     }
-
+    function paintDirection() {
+      const pos = Number(counting.allow_positive) !== 0;
+      const neg = Number(counting.allow_negative) !== 0;
+      document.getElementById("btnAllowPos").setAttribute("aria-pressed", pos ? "true" : "false");
+      document.getElementById("btnAllowNeg").setAttribute("aria-pressed", neg ? "true" : "false");
+      document.getElementById("directionHint").textContent =
+        pos && neg ? "Positive & Negative" : pos ? "Positive only" : "Negative only";
+    }
     function syncFormFromState() {
       document.getElementById("f-channel").value = counting.channel_id || "";
       document.getElementById("channelLabel").textContent = channelName(counting.channel_id);
       document.getElementById("f-mute").value = counting.mute_duration || "10m";
-      const cur = Number(counting.current_count) || 0;
-      document.getElementById("countLabel").textContent = String(cur);
-      document.getElementById("nextLabel").textContent =
-        cur > 0 ? String(cur + 1) : cur < 0 ? String(cur - 1) : "1 or -1";
+      document.getElementById("countLabel").textContent = String(Number(counting.current_count) || 0);
+      document.getElementById("nextLabel").textContent = nextHint();
       paintEnabled();
+      paintDirection();
       updateBar();
     }
-
     function readFormToState() {
       counting.channel_id = document.getElementById("f-channel").value.trim();
-      counting.mute_duration =
-        document.getElementById("f-mute").value.trim().slice(0, 20) || "10m";
+      counting.mute_duration = document.getElementById("f-mute").value.trim().slice(0, 20) || "10m";
       counting.enabled = Number(counting.enabled) === 0 ? 0 : 1;
+      counting.allow_positive = Number(counting.allow_positive) === 0 ? 0 : 1;
+      counting.allow_negative = Number(counting.allow_negative) === 0 ? 0 : 1;
     }
-
-    function setEnabled(on) {
-      counting.enabled = on ? 1 : 0;
-      paintEnabled();
-      updateBar();
+    function toggleDirection(which) {
+      const pos = Number(counting.allow_positive) !== 0;
+      const neg = Number(counting.allow_negative) !== 0;
+      if (which === "pos" && pos && !neg) { toast("Keep at least one direction enabled", true); return; }
+      if (which === "neg" && neg && !pos) { toast("Keep at least one direction enabled", true); return; }
+      if (which === "pos") counting.allow_positive = pos ? 0 : 1;
+      else counting.allow_negative = neg ? 0 : 1;
+      syncFormFromState();
     }
-
     function openPicker() {
       document.getElementById("pickerSheet").hidden = false;
       document.getElementById("pickerSearch").value = "";
       renderPicker();
     }
-
-    function closePicker() {
-      document.getElementById("pickerSheet").hidden = true;
-    }
-
+    function closePicker() { document.getElementById("pickerSheet").hidden = true; }
     function renderPicker() {
       const q = (document.getElementById("pickerSearch").value || "").toLowerCase();
       const box = document.getElementById("pickerList");
       box.innerHTML = "";
+      if (!channelsOk) {
+        box.innerHTML = '<p class="hint" style="padding:12px">Channels unavailable — retry loading the page</p>';
+        return;
+      }
       channels
-        .filter(function (c) {
-          return !q || (c.name || "").toLowerCase().indexOf(q) >= 0;
-        })
+        .filter(function (c) { return !q || (c.name || "").toLowerCase().indexOf(q) >= 0; })
         .forEach(function (c) {
           const b = document.createElement("button");
           b.type = "button";
-          b.className =
-            "picker-item" +
-            (String(c.id) === String(counting.channel_id) ? " active" : "");
+          b.className = "picker-item" + (String(c.id) === String(counting.channel_id) ? " active" : "");
           b.textContent = "#" + c.name;
           b.onclick = function () {
             counting.channel_id = c.id;
@@ -239,46 +333,63 @@
           };
           box.appendChild(b);
         });
-      if (!box.children.length) {
-        box.innerHTML = '<p class="hint" style="padding:12px">Nothing found</p>';
-      }
+      if (!box.children.length) box.innerHTML = '<p class="hint" style="padding:12px">Nothing found</p>';
+    }
+    function fetchTimeout(url, opts, ms) {
+      const ctl = new AbortController();
+      const timer = setTimeout(function () { ctl.abort(); }, ms);
+      return fetch(url, Object.assign({}, opts || {}, { signal: ctl.signal }))
+        .finally(function () { clearTimeout(timer); });
+    }
+    function showLoadError(msg) {
+      document.getElementById("loadingText").textContent = msg;
+      document.querySelector("#loadingBox .spinner").hidden = true;
+      document.getElementById("btnRetry").hidden = false;
     }
 
     document.getElementById("sysEnabled").addEventListener("change", function () {
-      setEnabled(!!this.checked);
+      counting.enabled = this.checked ? 1 : 0;
+      paintEnabled();
+      updateBar();
     });
-
+    document.getElementById("btnAllowPos").onclick = function () { toggleDirection("pos"); };
+    document.getElementById("btnAllowNeg").onclick = function () { toggleDirection("neg"); };
     document.getElementById("f-mute").addEventListener("input", function () {
       readFormToState();
       updateBar();
     });
-
     document.getElementById("btnPickChannel").onclick = openPicker;
     document.getElementById("pickerClose").onclick = closePicker;
     document.getElementById("pickerBackdrop").onclick = closePicker;
     document.getElementById("pickerSearch").oninput = renderPicker;
+    document.getElementById("btnRetry").onclick = function () { location.reload(); };
+    document.getElementById("mainContent").addEventListener("animationend", function () {
+      this.style.animation = "none";
+    });
 
     document.getElementById("btnResetCount").onclick = function () {
       pendingReset = true;
       counting.current_count = 0;
-      document.getElementById("countLabel").textContent = "0";
-      document.getElementById("nextLabel").textContent = "1 or -1";
-      updateBar();
+      syncFormFromState();
       toast("Reset queued — Save Changes to apply");
     };
-
     document.getElementById("btnReset").onclick = function () {
       if (!saved) return;
       const o = JSON.parse(saved);
       counting.enabled = o.enabled;
+      counting.allow_positive = o.allow_positive;
+      counting.allow_negative = o.allow_negative;
       counting.channel_id = o.channel_id;
       counting.mute_duration = o.mute_duration;
       pendingReset = false;
       syncFormFromState();
     };
-
     document.getElementById("btnSave").onclick = async function () {
       readFormToState();
+      if (!counting.allow_positive && !counting.allow_negative) {
+        toast("Keep at least one direction enabled", true);
+        return;
+      }
       const btn = document.getElementById("btnSave");
       btn.disabled = true;
       try {
@@ -286,18 +397,19 @@
           guild_id: guildId,
           counting: {
             enabled: counting.enabled,
+            allow_positive: counting.allow_positive,
+            allow_negative: counting.allow_negative,
             channel_id: counting.channel_id,
             mute_duration: counting.mute_duration,
           },
         };
         if (pendingReset) body.action = "reset_count";
-
-        const res = await fetch("/api/counting", {
+        const res = await fetchTimeout("/api/counting", {
           method: "POST",
           credentials: "include",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
-        });
+        }, 20000);
         const data = await res.json().catch(function () { return {}; });
         if (!res.ok) {
           toast(data.message || data.error || "Save failed", true);
@@ -309,23 +421,24 @@
           toast("Saved");
         }
       } catch (e) {
-        toast("Network error", true);
+        toast(e && e.name === "AbortError" ? "Save timed out — retry" : "Network error", true);
       }
       btn.disabled = false;
     };
 
     (async function init() {
+      // Identity first: guild name from URL shows immediately, spinner below.
+      document.getElementById("guildLabel").textContent = guildName + " · Channel & mute rules";
       let me = {};
       try {
         if (window.Nav67 && Nav67.mount) {
-          me =
-            (await Nav67.mount({
-              mode: "guild",
-              guildId: guildId,
-              guildIcon: guildIcon,
-              guildName: guildName,
-              pageTitle: "Counting",
-            })) || {};
+          me = (await Nav67.mount({
+            mode: "guild",
+            guildId: guildId,
+            guildIcon: guildIcon,
+            guildName: guildName,
+            pageTitle: "Counting",
+          })) || {};
         }
       } catch (e) {}
       if (!me.loggedIn) {
@@ -333,60 +446,48 @@
         return;
       }
       if (!guildId) {
-        document.getElementById("guildLabel").textContent = "Missing server id";
-        document.getElementById("loadingBox").innerHTML =
-          "<span>Missing server id</span>";
+        showLoadError("Missing server id");
         return;
       }
-      document.getElementById("guildLabel").textContent = guildName + " · loading";
-
       try {
         const [ctRes, grRes] = await Promise.all([
-          fetch("/api/counting?guild_id=" + encodeURIComponent(guildId), {
-            credentials: "include",
-            cache: "no-store",
-          }),
-          fetch("/api/guild-resources?guild_id=" + encodeURIComponent(guildId), {
-            credentials: "include",
-            cache: "no-store",
-          }),
+          fetchTimeout("/api/counting?guild_id=" + encodeURIComponent(guildId),
+            { credentials: "include", cache: "no-store" }, 15000),
+          fetchTimeout("/api/guild-resources?guild_id=" + encodeURIComponent(guildId),
+            { credentials: "include", cache: "no-store" }, 15000)
+            .catch(function () { return null; }),
         ]);
         const ct = await ctRes.json().catch(function () { return {}; });
-        const gr = await grRes.json().catch(function () { return {}; });
-
         if (!ctRes.ok) {
-          document.getElementById("loadingBox").innerHTML =
-            "<span>Could not load counting (" +
-            (ct.error || ctRes.status) +
-            ")</span>";
+          showLoadError("Could not load counting (" + (ct.message || ct.error || ctRes.status) + ")");
           return;
         }
+        let gr = {};
+        if (grRes && grRes.ok) gr = await grRes.json().catch(function () { return {}; });
+        channels = Array.isArray(gr.channels) ? gr.channels : [];
+        channelsOk = !!(grRes && grRes.ok);
 
         counting = Object.assign(
-          {
-            enabled: 1,
-            channel_id: "",
-            mute_duration: "10m",
-            current_count: 0,
-            reset_requested_at: 0,
-          },
+          { enabled: 1, allow_positive: 1, allow_negative: 1, channel_id: "", mute_duration: "10m", current_count: 0, reset_requested_at: 0 },
           ct.counting || {}
         );
-        if (counting.enabled === undefined || counting.enabled === null)
-          counting.enabled = 1;
-
-        channels = Array.isArray(gr.channels) ? gr.channels : [];
+        if (counting.enabled === undefined || counting.enabled === null) counting.enabled = 1;
+        if (!counting.allow_positive && !counting.allow_negative) {
+          counting.allow_positive = 1;
+          counting.allow_negative = 1;
+        }
         pendingReset = false;
         saved = snap();
-
         document.getElementById("loadingBox").hidden = true;
         document.getElementById("mainContent").hidden = false;
-        document.getElementById("guildLabel").textContent =
-          guildName + " · loaded" + (ct.warning ? " · " + ct.warning : "");
+        if (ct.warning) document.getElementById("guildLabel").textContent =
+          guildName + " · Channel & mute rules · " + ct.warning;
         syncFormFromState();
+        if (!channelsOk) toast("Channels unavailable — settings loaded without the channel list", true);
       } catch (e) {
-        document.getElementById("loadingBox").innerHTML =
-          "<span>Network error</span>";
+        showLoadError(e && e.name === "AbortError"
+          ? "Loading timed out — retry"
+          : "Network error — retry");
       }
     })();
   </script>
