@@ -16535,7 +16535,10 @@ def _tts_detect_language(text: str) -> str:
 def _tts_sanitize_filename(raw: str) -> str:
     """消毒使用者檔名並強制 .wav（API 回傳 WAV）。"""
     name = (raw or "").strip().replace("\\", "/").split("/")[-1]
-    name = re.sub(r"[\x00-\x1f\x7f<>:\"|?*]", "", name).strip(" .")
+    name = re.sub(r"[\x00-\x1f\x7f<>:\"|?*]", "", name).strip()
+    if re.fullmatch(r"\.[A-Za-z0-9]+", name):  # 只填副檔名（如 .wav）視同沒填
+        name = ""
+    name = name.strip(" .")
     if "." in name:
         name = name.rsplit(".", 1)[0].strip(" .")
     name = name[:80].strip(" .")
@@ -16631,7 +16634,7 @@ class TtsModal(ui.Modal, title="TTS"):
             for code, en_name, zh_name, _voice in TTS_LANGUAGES
         ]
         self.language_select = ui.Select(custom_id="tts_language", options=options)
-        self.file_name_input = ui.TextInput(custom_id="tts_file_name", required=True, max_length=100)
+        self.file_name_input = ui.TextInput(custom_id="tts_file_name", required=False, max_length=100)
         self.add_item(ui.Label(text="內容" if zh else "Content", component=self.content_input))
         self.add_item(ui.Label(text="語言" if zh else "Language", component=self.language_select))
         self.add_item(ui.Label(text="檔案名稱" if zh else "File name", component=self.file_name_input))
