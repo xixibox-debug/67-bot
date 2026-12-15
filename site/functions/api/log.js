@@ -8,7 +8,6 @@ import {
   syncMetaStatement,
   featureToggleStatement,
   readSyncVersion,
-  readFeatureToggle,
 } from "../_lib/turso.js";
 
 async function requireSession(request, env) {
@@ -31,6 +30,13 @@ const LOG_KINDS = ["join_leave", "mute", "edit", "delete"];
 const LOG_FEATURE = "log";
 
 async function ensureLogRulesSchema(env) {
+  // ALTERs matter: if any of these tables already exists in Turso with an
+  // older/drifted shape (created by the bot sync or an earlier dashboard
+  // version), CREATE TABLE IF NOT EXISTS is a no-op and every read/write
+  // below fails with "no such column: ..." — the log page then only ever
+  // shows "Could not load (turso_read_failed)". ensureSchema PRAGMAs each
+  // ALTER target and adds only the genuinely missing columns (steady
+  // state: no extra subrequest), same pattern as ensureWarnSchema etc.
   return ensureSchema(env, "log-rules", [
     {
       sql:
@@ -74,16 +80,54 @@ async function ensureLogRulesSchema(env) {
         "enabled INTEGER DEFAULT 0, " +
         "PRIMARY KEY (guild_id, feature))",
     },
+  ], [
+    "ALTER TABLE log_rules ADD COLUMN channel_id TEXT DEFAULT ''",
+    "ALTER TABLE log_rules ADD COLUMN kinds TEXT DEFAULT ''",
+    "ALTER TABLE log_rules ADD COLUMN enabled INTEGER DEFAULT 1",
+    "ALTER TABLE log_rules ADD COLUMN paid_until INTEGER DEFAULT 0",
+    "ALTER TABLE log_rules ADD COLUMN created_at INTEGER DEFAULT 0",
+    "ALTER TABLE log_rules ADD COLUMN updated_at INTEGER DEFAULT 0",
+    "ALTER TABLE sync_meta ADD COLUMN updated_at INTEGER DEFAULT 0",
+    "ALTER TABLE sync_meta ADD COLUMN source TEXT",
+    "ALTER TABLE coin_payments ADD COLUMN kind TEXT DEFAULT 'autoreply67_off'",
+    "ALTER TABLE coin_payments ADD COLUMN amount INTEGER DEFAULT 0",
+    "ALTER TABLE coin_payments ADD COLUMN status TEXT DEFAULT 'pending'",
+    "ALTER TABLE coin_payments ADD COLUMN note TEXT DEFAULT ''",
+    "ALTER TABLE coin_payments ADD COLUMN created_at INTEGER DEFAULT 0",
+    "ALTER TABLE coin_payments ADD COLUMN updated_at INTEGER DEFAULT 0",
+    "ALTER TABLE coin_prices ADD COLUMN price INTEGER DEFAULT 0",
+    "ALTER TABLE coin_prices ADD COLUMN claimers INTEGER DEFAULT 0",
+    "ALTER TABLE coin_prices ADD COLUMN balance INTEGER DEFAULT 0",
+    "ALTER TABLE coin_prices ADD COLUMN updated_at INTEGER DEFAULT 0",
+    "ALTER TABLE feature_toggles ADD COLUMN enabled INTEGER DEFAULT 0",
   ]);
+}
+
+// Per-guild authorization, fail-closed: a Discord fetch/parse failure is
+// NOT a pass and must not escape as an unhandled 500 HTML page either —
+// the dashboard can only show a retryable error from a JSON response.
+async function canManageGuild(session, guildId) {
+  try {
+    return (await userCanManageGuild(session.access_token, guildId))
+      ? "ok"
+      : "forbidden";
+  } catch (_) {
+    return "error";
+  }
 }
 
 async function fetchGuildTextChannels(env, guildId) {
   const botToken = (env.DISCORD_BOT_TOKEN || env.BOT_TOKEN || "").trim();
   if (!botToken) return null;
-  const res = await fetch(
-    "https://discord.com/api/v10/guilds/" + encodeURIComponent(guildId) + "/channels",
-    { headers: { Authorization: "Bot " + botToken } }
-  );
+  let res;
+  try {
+    res = await fetch(
+      "https://discord.com/api/v10/guilds/" + encodeURIComponent(guildId) + "/channels",
+      { headers: { Authorization: "Bot " + botToken } }
+    );
+  } catch (_) {
+    return null;
+  }
   if (!res.ok) return null;
   const list = await res.json().catch(() => null);
   if (!Array.isArray(list)) return null;
@@ -151,6 +195,22 @@ async function readBalance(env, gid) {
   }
 }
 
+// feature_toggles is already created/altered by ensureLogRulesSchema, so
+// read it directly instead of readFeatureToggle (which runs a second
+// ensureSchema pipeline under a different cache key). No row = off.
+async function readLogToggle(env, gid) {
+  const r = await tursoExecute(
+    env,
+    "SELECT enabled FROM feature_toggles WHERE guild_id = ? AND feature = ?",
+    [gid, LOG_FEATURE]
+  );
+  const row = (r.rows || [])[0];
+  if (!row) return 0;
+  const i = (r.columns || []).indexOf("enabled");
+  const en = Array.isArray(row) ? row[i >= 0 ? i : 0] : row.enabled;
+  return en === false || en === 0 || en === "0" ? 0 : 1;
+}
+
 function normalizeKinds(list) {
   const out = [];
   for (const k of Array.isArray(list) ? list : []) {
@@ -169,9 +229,9 @@ export async function onRequestGet(context) {
   const guildId = (url.searchParams.get("guild_id") || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!(await userCanManageGuild(session.access_token, guildId))) {
-    return json({ error: "forbidden" }, 403);
-  }
+  const auth = await canManageGuild(session, guildId);
+  if (auth === "forbidden") return json({ error: "forbidden" }, 403);
+  if (auth !== "ok") return json({ error: "auth_check_failed" }, 502);
 
   if (!tursoConfigured(env)) {
     return json({
@@ -189,7 +249,7 @@ export async function onRequestGet(context) {
     await ensureLogRulesSchema(env);
     const rules = await readRules(env, guildId);
     const { balance, unlimited } = await readBalance(env, guildId);
-    const enabled = await readFeatureToggle(env, guildId, LOG_FEATURE);
+    const enabled = await readLogToggle(env, guildId);
     const version = await readSyncVersion(env, "log_rules", guildId);
     const payments = await readPayments(env, guildId, 8);
     return json({
@@ -223,9 +283,9 @@ export async function onRequestPost(context) {
 
   const guildId = String(body.guild_id || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
-  if (!(await userCanManageGuild(session.access_token, guildId))) {
-    return json({ error: "forbidden" }, 403);
-  }
+  const auth = await canManageGuild(session, guildId);
+  if (auth === "forbidden") return json({ error: "forbidden" }, 403);
+  if (auth !== "ok") return json({ error: "auth_check_failed" }, 502);
   const action = String(body.action || "create").trim();
 
   if (!tursoConfigured(env)) {

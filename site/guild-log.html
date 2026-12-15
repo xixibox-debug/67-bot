@@ -26,7 +26,10 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;li
 .sys-switch input:checked+.track{background:#248046}
 .sys-switch input:checked+.track::after{transform:translateX(20px)}
 .sub{color:var(--muted);font-size:.9rem;margin-top:4px;margin-bottom:22px}
-.loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
+.loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted);text-align:center}
+.load-error{color:#ffb0b8;font-size:.92rem;line-height:1.5;max-width:420px;overflow-wrap:anywhere}
+.retry-btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:9px 18px;border:1px solid rgba(247,176,184,.45);border-radius:999px;background:rgba(247,176,184,.1);color:#f4bdc3;font:inherit;font-weight:600;cursor:pointer;transition:background .15s ease,border-color .15s ease}
+.retry-btn:hover{background:rgba(247,176,184,.18);border-color:var(--nav)}
 .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 #loadingBox[hidden],#mainContent[hidden],#sysSwitchWrap[hidden]{display:none!important}
@@ -229,6 +232,29 @@ let items=[];let savedItems=[];let enabled=0;let savedEnabled=0;let channels=[];
 let freeLimit=3;let extraPrice=5;let balance=0;let unlimited=false;
 let editIndex=-1;let baseVersion=0;let payments=[];let polling=false;
 function toast(msg,isErr){const t=document.getElementById("toast");t.textContent=msg;t.classList.toggle("err",!!isErr);t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2800);}
+/* Bounded loading: every request that gates first paint has a timeout and
+   lands in a visible failure state with Retry — never infinite Loading. */
+function fetchWithTimeout(url,opts,ms){
+  const ctl=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(),ms||15000);
+  return fetch(url,Object.assign({},opts||{},{signal:ctl.signal}))
+    .finally(()=>clearTimeout(timer));
+}
+function withTimeout(promise,ms){
+  return Promise.race([promise,new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),ms))]);
+}
+function showLoadError(msg){
+  const box=document.getElementById("loadingBox");
+  box.hidden=false;
+  box.innerHTML="";
+  const span=document.createElement("span");
+  span.className="load-error";span.textContent=msg;
+  const btn=document.createElement("button");
+  btn.type="button";btn.className="retry-btn";btn.textContent="Retry";
+  btn.onclick=()=>location.reload();
+  box.appendChild(span);box.appendChild(btn);
+  document.getElementById("guildLabel").textContent=guildName;
+}
 function cloneRules(arr){return JSON.parse(JSON.stringify(arr||[]));}
 function snap(){return JSON.stringify({enabled:Number(enabled)?1:0,items});}
 function isDirty(){return snap()!==JSON.stringify({enabled:Number(savedEnabled)?1:0,items:savedItems});}
@@ -361,7 +387,7 @@ async function pollPayment(){
   for(let k=0;k<14;k++){
     await new Promise(r=>setTimeout(r,3000));
     try{
-      const res=await fetch("/api/log?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"});
+      const res=await fetchWithTimeout("/api/log?guild_id="+encodeURIComponent(guildId),{cache:"no-store",credentials:"include"},10000);
       const data=await res.json().catch(()=>({}));
       if(res.ok){
         payments=Array.isArray(data.payments)?data.payments:[];
@@ -397,11 +423,11 @@ document.getElementById("btnSave").onclick=async function(){
 async function doSave(){
   const btn=document.getElementById("btnSave");btn.disabled=true;
   try{
-    const res=await fetch("/api/log",{
+    const res=await fetchWithTimeout("/api/log",{
       method:"POST",credentials:"include",headers:{"content-type":"application/json"},
       body:JSON.stringify({guild_id:guildId,action:"save",base_version:baseVersion,enabled:Number(enabled)?1:0,
         rules:items.map(r=>({id:r.id||0,channel_id:r.channel_id,kinds:r.kinds&&r.kinds.length?[r.kinds[0]]:[],enabled:Number(r.enabled)?1:0}))})
-    });
+    },20000);
     const data=await res.json().catch(()=>({}));
     if(!res.ok){toast(data.message||data.error||"Save failed",true);btn.disabled=false;return null;}
     items=Array.isArray(data.rules)?data.rules:items;
@@ -415,25 +441,42 @@ async function doSave(){
     paint();
     btn.disabled=false;
     return data;
-  }catch(e){toast("Network error",true);}
+  }catch(e){toast(e&&e.name==="AbortError"?"Save timed out — reload before retrying":"Network error",true);}
   btn.disabled=false;
   return null;
 }
 (async function init(){
-  let me={};
-  try{if(window.Nav67&&Nav67.mount)me=(await Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Log"}))||{};}catch(e){}
-  if(!me.loggedIn){location.href="/api/me?go=login";return;}
-  if(!guildId){document.getElementById("guildLabel").textContent="Missing server id";return;}
+  if(!guildId){showLoadError("Missing server id");return;}
+  /* Login check is bounded too, and a nav-script failure must not bounce a
+     logged-in user to login or spin forever: only a definite logged-out
+     answer redirects; unknown shows the retryable failure state. */
+  let me=null;
+  try{
+    if(window.Nav67&&Nav67.mount){
+      me=await withTimeout(Nav67.mount({mode:"guild",guildId,guildIcon,guildName,pageTitle:"Log"}),10000);
+    }else{
+      const r=await fetchWithTimeout("/api/me",{cache:"no-store",credentials:"include"},10000);
+      me=await r.json().catch(()=>null);
+    }
+  }catch(e){me=null;}
+  if(me&&me.loggedIn===false){location.href="/api/me?go=login";return;}
+  if(!me||me.loggedIn!==true){showLoadError("Could not check your login — check your connection and retry.");return;}
   document.getElementById("guildLabel").textContent=guildName+" · loading";
   try{
-    const [lrRes,grRes]=await Promise.all([
-      fetch("/api/log?guild_id="+encodeURIComponent(guildId),{credentials:"include",cache:"no-store"}),
-      fetch("/api/guild-resources?guild_id="+encodeURIComponent(guildId),{credentials:"include",cache:"no-store"})
+    /* /api/log is essential; guild-resources only supplies channel names /
+       the picker, so its failure degrades to #channel-id instead of
+       taking the whole page down with it. Both are time-bounded. */
+    const [lrRes,gr]=await Promise.all([
+      fetchWithTimeout("/api/log?guild_id="+encodeURIComponent(guildId),{credentials:"include",cache:"no-store"},15000),
+      fetchWithTimeout("/api/guild-resources?guild_id="+encodeURIComponent(guildId),{credentials:"include",cache:"no-store"},15000)
+        .then(r=>r.json().catch(()=>({}))).catch(()=>({}))
     ]);
     const lr=await lrRes.json().catch(()=>({}));
-    const gr=await grRes.json().catch(()=>({}));
-    if(!lrRes.ok){document.getElementById("loadingBox").innerHTML="<span>Could not load ("+(lr.error||lrRes.status)+")</span>";return;}
-    items=Array.isArray(lr.rules)?lr.rules:[];
+    if(!lrRes.ok){
+      showLoadError("Could not load ("+(lr.error||lrRes.status)+")"+(lr.message?": "+lr.message:""));
+      return;
+    }
+    items=Array.isArray(lr.rules)?lr.rules.filter(r=>r&&typeof r==="object"):[];
     baseVersion=Number(lr.version)||0;
     savedItems=cloneRules(items);
     channels=Array.isArray(gr.channels)?gr.channels:[];
@@ -444,12 +487,16 @@ async function doSave(){
     unlimited=lr.unlimited===true;
     enabled=Number(lr.enabled)?1:0;
     savedEnabled=enabled;
+    paint();
     document.getElementById("loadingBox").hidden=true;
     document.getElementById("mainContent").hidden=false;
     document.getElementById("sysSwitchWrap").hidden=false;
     document.getElementById("guildLabel").textContent=guildName;
-    paint();
-  }catch(e){document.getElementById("loadingBox").innerHTML="<span>Network error</span>";}
+  }catch(e){
+    showLoadError(e&&e.name==="AbortError"
+      ?"Loading timed out — check your connection and retry."
+      :"Network error — check your connection and retry.");
+  }
 })();
 </script>
 </body>
