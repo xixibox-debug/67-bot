@@ -17059,19 +17059,55 @@ async def help_cmd(interaction: discord.Interaction):
 
 
 # =================================================================
-# 🔊 /tts — NVIDIA NIM magpie-tts-multilingual（NVCF HTTP invocation）
+# 🔊 /tts — NVIDIA NIM TTS（NVCF HTTP invocation）
 # =================================================================
-# 官方文件：Magpie TTS Multilingual 支援 12 語言，HTTP POST
-# /v1/audio/synthesize（multipart：text/language/voice/sample_rate_hz），
-# 回傳 WAV（16-bit mono，預設 22050Hz），文字上限 2000 字。
+# 路由（OSLF 2026-12-15）：英文維持 magpie-tts-multilingual，
+# 非英文改用 resembleai/chatterbox-multilingual-tts（Chatterbox
+# Multilingual，Playground 實測語速偏快，另在 bot 端調慢，見下）；
+# chatterbox 不支援的語言（越南文）fallback magpie。
+# 官方文件（docs.nvidia.com Speech NIM TTS support matrix / HTTP
+# API / customization，2026-12-15 查）：
+# - 兩模型 HTTP 皆 POST /v1/audio/synthesize（multipart：
+#   text/language/voice/sample_rate_hz），回 WAV 16-bit mono；
+#   LINEAR_PCM 合法取樣率含 22050（chatterbox 原生 24kHz，
+#   NIM 依 sample_rate_hz 輸出，統一請求 22050 與 magpie 一致，
+#   合併/轉 MP3 不需 resample；實際回傳率以 WAV header 為準）。
+# - 文字上限：magpie 2000 字、chatterbox 500 字（正規化後），
+#   超限訊息分別為 "larger than the maximum input length" 與
+#   "exceeds maximum allowed length (500)"；chatterbox 建議單次
+#   生成 ≤~15 秒，故切分門檻比 magpie 更保守（見下）。
+# - chatterbox 23 語言、每 locale 單一預設 voice
+#   Chatterbox-Multilingual.<locale>.Male（zh 為 zh-CN.Male）；
+#   西班牙文 support matrix 為 es-ES（build 頁範例寫 es-US）、
+#   阿拉伯文為 ar-SA（bot 選項 ar-XA），兩者皆備援代碼自動重試。
+# - NIM 無速度參數：custom_configuration 僅認 exaggeration_factor
+#   （情緒強度 0.25-2.0，預設 0.5，不是速度，不送）；upstream 的
+#   cfg_weight 未列入 NIM 認可 key，送了可能 400，也不送。
+#   調慢改 bot 端變速（不變調）：ffmpeg atempo 優先，缺 ffmpeg
+#   時 stdlib WSOLA（audioop.findfit 對齊 + crossfade），
+#   兩者皆不可用才原速送出並 log；只套 chatterbox，英文不變。
 # 官方 HTTP API 的 encoding 只支援 LINEAR_PCM（WAV），無法直出 MP3，
 # 因此合成後在 bot 端轉 MP3 再送出（見 _tts_wav_to_mp3）。
-# Hosted 端點走 NVCF function invocation（function-id 固定如下），
+# Hosted 端點走 NVCF function invocation（function-id 固定如下；
+# chatterbox 的 Try API 頁只示範 gRPC，HTTP 路徑比照 magpie 已
+# 實測可用的同一 NIM HTTP API，待 deploy 後實測確認），
 # 認證沿用 67+AI 的 NVIDIA_API_KEY，不另設 key。
-TTS_NIM_URL = (
+TTS_MAGPIE_URL = (
     "https://877104f7-e885-42b9-8de8-f6e4c6303969"
     ".invocation.api.nvcf.nvidia.com/v1/audio/synthesize"
 )
+TTS_CHATTERBOX_URL = (
+    "https://ddacc747-1269-4fab-bfd9-8f593dead106"
+    ".invocation.api.nvcf.nvidia.com/v1/audio/synthesize"
+)
+TTS_NIM_URL = TTS_MAGPIE_URL  # 相容舊名
+# chatterbox 調慢倍率：0.88（慢約 12%，一級保守值；太慢可再降）
+TTS_CHATTERBOX_SPEED = 0.88
+# chatterbox 切分門檻（比 magpie 保守：500 字上限 + ~15 秒建議）：
+# token 估算 ≤220（中文約 44 字/段、英文約 220 字元/段，
+# 2000 字全中文約 46 段，仍在段數上限 64 內）、加權 ≤330。
+TTS_CHATTERBOX_CHUNK_WEIGHT_LIMIT = 330
+TTS_CHATTERBOX_CHUNK_TOKEN_LIMIT = 220
 TTS_MAX_CHARS = 2000
 TTS_MAX_AUDIO_BYTES = 25 * 1024 * 1024  # Discord 一般上傳上限內
 TTS_COOLDOWN_SEC = 30  # 比照 67+AI 每使用者冷卻
@@ -17113,6 +17149,67 @@ TTS_LANGUAGES = [
     ("pt-BR", "Portuguese", "葡萄牙文", "Diego"),
 ]
 TTS_LANGUAGE_MAP = {code: (en, zh, voice) for code, en, zh, voice in TTS_LANGUAGES}
+
+# bot 語言代碼 -> (chatterbox locale, 備援 locale 或 None)。
+# 不在此表者（en-US 英文、vi-VN 越南文不在 chatterbox 23 語言內）
+# 走 magpie。es/ar 的主代碼取 support matrix，備援取 build 頁
+# 範例（es-US）/ bot 原代碼（ar-XA），僅在 voice/language
+# not-found 類 400 時自動改試備援並記住（_tts_locale_overrides）。
+TTS_CHATTERBOX_LOCALES = {
+    "zh-CN": ("zh-CN", None),
+    "es-US": ("es-ES", "es-US"),
+    "fr-FR": ("fr-FR", None),
+    "de-DE": ("de-DE", None),
+    "it-IT": ("it-IT", None),
+    "hi-IN": ("hi-IN", None),
+    "ja-JP": ("ja-JP", None),
+    "ko-KR": ("ko-KR", None),
+    "ar-XA": ("ar-SA", "ar-XA"),
+    "pt-BR": ("pt-BR", None),
+}
+_tts_locale_overrides: dict = {}
+
+
+def _tts_route(language: str) -> dict:
+    """依語言決定模型/端點/locale/voice/切分門檻/變速。
+
+    英文（含 Auto 偵測英文）與 chatterbox 不支援的越南文走
+    magpie（原 voice/門檻/原速不變）；其餘非英文走 chatterbox
+    預設 Male voice 並在合成後調慢至 TTS_CHATTERBOX_SPEED。
+    """
+    _en, _zh, voice_name = TTS_LANGUAGE_MAP[language]
+    entry = TTS_CHATTERBOX_LOCALES.get(language)
+    if entry is None:
+        return {
+            "model": "magpie-tts-multilingual",
+            "url": TTS_MAGPIE_URL,
+            "bot_language": language,
+            "language": language,
+            "voice": f"Magpie-Multilingual.{language.upper()}.{voice_name}",
+            "alt_language": None,
+            "alt_voice": None,
+            "speed": None,
+            "weight_limit": TTS_CHUNK_WEIGHT_LIMIT,
+            "token_limit": TTS_CHUNK_TOKEN_LIMIT,
+        }
+    locale, alt_locale = entry
+    override = _tts_locale_overrides.get(language)
+    if override:
+        locale, alt_locale = override, None
+    return {
+        "model": "chatterbox-multilingual-tts",
+        "url": TTS_CHATTERBOX_URL,
+        "bot_language": language,
+        "language": locale,
+        "voice": f"Chatterbox-Multilingual.{locale}.Male",
+        "alt_language": alt_locale,
+        "alt_voice": (
+            f"Chatterbox-Multilingual.{alt_locale}.Male" if alt_locale else None
+        ),
+        "speed": TTS_CHATTERBOX_SPEED,
+        "weight_limit": TTS_CHATTERBOX_CHUNK_WEIGHT_LIMIT,
+        "token_limit": TTS_CHATTERBOX_CHUNK_TOKEN_LIMIT,
+    }
 
 
 def _tts_detect_language(text: str) -> str:
@@ -17196,54 +17293,106 @@ def _tts_error_view(zh: bool, detail: str) -> ui.LayoutView:
 class _TtsNimError(RuntimeError):
     """NIM HTTP 錯誤：str 只給可讀摘要，原始 body 不進使用者訊息。"""
 
-    def __init__(self, status: int, body: str):
+    def __init__(self, status: int, body: str, model: str = ""):
         super().__init__(f"NIM HTTP {status}")
         self.status = status
         self.body = body or ""
+        self.model = model
+
+    @property
+    def is_too_long(self) -> bool:
+        """文字過長類 400：magpie sequence length / 2000 字上限、
+        chatterbox 500 字上限，皆可對半再切（原樣重試必再失敗）。"""
+        if self.status != 400:
+            return False
+        body = self.body.lower()
+        return (
+            "sequence length" in body
+            or "exceeds maximum allowed length" in body
+            or "larger than the maximum input length" in body
+        )
 
     @property
     def is_sequence_too_long(self) -> bool:
-        return self.status == 400 and "sequence length" in self.body.lower()
+        return self.is_too_long
+
+    @property
+    def is_locale_not_found(self) -> bool:
+        """voice/language 不存在類 400（備援 locale 重試用）。"""
+        if self.status != 400:
+            return False
+        body = self.body.lower()
+        return (
+            "not found" in body
+            or "not available" in body
+            or "unsupported" in body
+            or "invalid language" in body
+        )
 
 
-async def _tts_synthesize_to_file(text: str, language: str, voice: str, path: str) -> None:
-    """呼叫 NIM 合成並串流寫入暫存檔（512MB 主機不整包塞記憶體）。"""
+async def _tts_synthesize_to_file(text: str, route: dict, path: str) -> None:
+    """呼叫 NIM 合成並串流寫入暫存檔（512MB 主機不整包塞記憶體）。
+
+    route 由 _tts_route 決定模型/端點/locale/voice。不送任何
+    速度/exaggeration 參數（NIM 無速度參數，見檔頭說明）；
+    chatterbox 主 locale 遇 voice/language not-found 類 400 時
+    改試備援 locale 一次，成功後更新 route 與全域 override，
+    後續段落/請求直接用備援代碼。
+    """
     api_key = (os.getenv("NVIDIA_API_KEY") or "").strip()
     if not api_key:
         raise RuntimeError("NVIDIA_API_KEY is not configured")
-    form = aiohttp.FormData()
-    form.add_field("text", text)
-    form.add_field("language", language)
-    form.add_field("voice", voice)
-    form.add_field("sample_rate_hz", "22050")
-    timeout = aiohttp.ClientTimeout(total=120)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.post(
-            TTS_NIM_URL,
-            data=form,
-            headers={"Authorization": f"Bearer {api_key}"},
-        ) as resp:
-            if resp.status != 200:
-                snippet = (await resp.text())[:500]
-                # console 留原始 status/body（不含 key）方便主機上判斷端點/voice 問題
-                logger.warning(
-                    "[TTS] NIM synthesize failed status=%s language=%s voice=%s body=%r",
-                    resp.status, language, voice, snippet,
-                )
-                # 使用者端只給可讀摘要，原始 body 只留 console log；
-                # status/body 掛在例外上供上層判斷 sequence length 再切
-                raise _TtsNimError(resp.status, snippet)
-            total = 0
-            with open(path, "wb") as fh:
-                async for chunk in resp.content.iter_chunked(64 * 1024):
-                    total += len(chunk)
-                    if total > TTS_MAX_AUDIO_BYTES:
-                        raise RuntimeError("audio file too large")
-                    fh.write(chunk)
-    if total < 44:  # WAV header 都不夠，視為失敗
-        raise RuntimeError("empty audio response")
 
+    async def attempt(language: str, voice: str) -> None:
+        form = aiohttp.FormData()
+        form.add_field("text", text)
+        form.add_field("language", language)
+        form.add_field("voice", voice)
+        form.add_field("sample_rate_hz", "22050")
+        timeout = aiohttp.ClientTimeout(total=120)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(
+                route["url"],
+                data=form,
+                headers={"Authorization": f"Bearer {api_key}"},
+            ) as resp:
+                if resp.status != 200:
+                    snippet = (await resp.text())[:500]
+                    # console 留原始 status/body（不含 key）方便主機上判斷端點/voice 問題
+                    logger.warning(
+                        "[TTS] NIM synthesize failed model=%s status=%s "
+                        "language=%s voice=%s body=%r",
+                        route["model"], resp.status, language, voice, snippet,
+                    )
+                    # 使用者端只給可讀摘要，原始 body 只留 console log；
+                    # status/body/model 掛在例外上供上層判斷再切/備援
+                    raise _TtsNimError(resp.status, snippet, route["model"])
+                total = 0
+                with open(path, "wb") as fh:
+                    async for chunk in resp.content.iter_chunked(64 * 1024):
+                        total += len(chunk)
+                        if total > TTS_MAX_AUDIO_BYTES:
+                            raise RuntimeError("audio file too large")
+                        fh.write(chunk)
+        if total < 44:  # WAV header 都不夠，視為失敗
+            raise RuntimeError("empty audio response")
 
+    try:
+        await attempt(route["language"], route["voice"])
+    except _TtsNimError as exc:
+        if not (exc.is_locale_not_found and route.get("alt_language")):
+            raise
+        logger.info(
+            "[TTS] model=%s locale %s not accepted, retrying alt locale %s",
+            route["model"], route["language"], route["alt_language"],
+        )
+        await attempt(route["alt_language"], route["alt_voice"])
+        # 備援成功：本請求後續段落與之後的請求都直接用備援代碼
+        _tts_locale_overrides[route["bot_language"]] = route["alt_language"]
+        route["language"] = route["alt_language"]
+        route["voice"] = route["alt_voice"]
+        route["alt_language"] = None
+        route["alt_voice"] = None
 
 
 def _tts_char_weight(ch: str) -> int:
@@ -17273,21 +17422,30 @@ def _tts_est_tokens(text: str) -> int:
     return sum(_tts_char_tokens(ch) for ch in text)
 
 
-def _tts_chunk_ok(text: str) -> bool:
-    """單段同時滿足音訊大小與 sequence token 兩道門檻。"""
+def _tts_chunk_ok(
+    text: str,
+    weight_limit: int = TTS_CHUNK_WEIGHT_LIMIT,
+    token_limit: int = TTS_CHUNK_TOKEN_LIMIT,
+) -> bool:
+    """單段同時滿足音訊大小與 sequence token 兩道門檻
+    （門檻依模型分開：chatterbox 更保守，見 _tts_route）。"""
     return (
-        _tts_text_weight(text) <= TTS_CHUNK_WEIGHT_LIMIT
-        and _tts_est_tokens(text) <= TTS_CHUNK_TOKEN_LIMIT
+        _tts_text_weight(text) <= weight_limit
+        and _tts_est_tokens(text) <= token_limit
     )
 
 
-def _tts_split_text(text: str) -> list:
+def _tts_split_text(
+    text: str,
+    weight_limit: int = TTS_CHUNK_WEIGHT_LIMIT,
+    token_limit: int = TTS_CHUNK_TOKEN_LIMIT,
+) -> list:
     """長文本切段：句子邊界優先（。！？.!? 換行），其次逗號/空白，
-    不切斷單字/數字；超長無標點段硬切。每段同時滿足音訊加權
-    （≤ TTS_CHUNK_WEIGHT_LIMIT）與 token 估算（≤ TTS_CHUNK_TOKEN_LIMIT）
-    兩道門檻，短文本回傳單段（不切分）。"""
+    不切斷單字/數字；超長無標點段硬切。每段同時滿足音訊加權與
+    token 估算兩道門檻（預設 magpie 門檻，chatterbox 傳入更
+    保守門檻），短文本回傳單段（不切分）。"""
     text = (text or "").strip()
-    if _tts_chunk_ok(text):
+    if _tts_chunk_ok(text, weight_limit, token_limit):
         return [text] if text else []
     # 先依句子邊界切成小句（標點留在句尾）
     pieces = re.findall(r"[^。！？.!?\n]+[。！？.!?]*\n?|\n+", text)
@@ -17296,26 +17454,26 @@ def _tts_split_text(text: str) -> list:
         piece = piece.strip()
         if not piece:
             continue
-        if _tts_chunk_ok(piece):
+        if _tts_chunk_ok(piece, weight_limit, token_limit):
             units.append(piece)
             continue
         # 長句再依逗號/分號/空白切
         sub = re.findall(r"[^，,；;、\s]+[，,；;、]?\s*|\s+", piece)
         buf = ""
         for part in sub:
-            if _tts_chunk_ok(buf + part):
+            if _tts_chunk_ok(buf + part, weight_limit, token_limit):
                 buf += part
             else:
                 if buf.strip():
                     units.append(buf.strip())
                 buf = part
                 # 單一 token 仍超限（無標點長串）硬切
-                while not _tts_chunk_ok(buf):
+                while not _tts_chunk_ok(buf, weight_limit, token_limit):
                     cut, w, t = 0, 0, 0
                     for i, ch in enumerate(buf):
                         w += _tts_char_weight(ch)
                         t += _tts_char_tokens(ch)
-                        if w > TTS_CHUNK_WEIGHT_LIMIT or t > TTS_CHUNK_TOKEN_LIMIT:
+                        if w > weight_limit or t > token_limit:
                             break
                         cut = i + 1
                     if cut <= 0:  # 單字元就超限不可能發生，防無限迴圈
@@ -17328,7 +17486,7 @@ def _tts_split_text(text: str) -> list:
     chunks, buf = [], ""
     for unit in units:
         joined = f"{buf} {unit}" if buf else unit
-        if _tts_chunk_ok(joined):
+        if _tts_chunk_ok(joined, weight_limit, token_limit):
             buf = joined
         else:
             chunks.append(buf)
@@ -17379,33 +17537,36 @@ def _tts_halve_text(text: str):
     return left, right
 
 
-async def _tts_synthesize_long(text: str, language: str, voice: str, out_wav: str) -> None:
+async def _tts_synthesize_long(text: str, route: dict, out_wav: str) -> None:
     """切分逐段合成再合併成單一 WAV（避開 NIM 4MB 訊息上限與
-    400 sequence token 上限）。
+    模型文字/sequence 上限），chatterbox 合併後再調慢速度。
 
     依序合成（NIM 塞車時不並發加重負擔、主機記憶體串流寫檔）。
-    保險：某段遇 sequence length 400 時不原樣重試，自動對半再切
-    遞迴合成（深度上限 6、段落下限由 _tts_halve_text 把關）；
-    其他錯誤重試一次該段，仍失敗整體拋錯並標示第幾段。
-    段數與總時間有上限保護。語言由呼叫端整段偵測一次，
-    逐段同語言/voice。
+    保險：某段遇文字過長類 400（magpie sequence length、
+    chatterbox 500 字上限）時不原樣重試，自動對半再切遞迴合成
+    （深度上限 6、段落下限由 _tts_halve_text 把關）；其他錯誤
+    重試一次該段，仍失敗整體拋錯並標示第幾段。段數與總時間有
+    上限保護。模型/locale/voice/切分門檻由 route 決定，逐段一致，
+    合併 WAV 參數必然相同（_tts_merge_wavs 仍驗證）。
     """
     import tempfile
     import time
 
-    chunks = _tts_split_text(text)
+    chunks = _tts_split_text(text, route["weight_limit"], route["token_limit"])
     if not chunks:
         raise RuntimeError("empty text")
     if len(chunks) > TTS_MAX_SEGMENTS:
         logger.warning(
-            "[TTS] segment count %d exceeds cap %d (chars=%d)",
-            len(chunks), TTS_MAX_SEGMENTS, len(text),
+            "[TTS] model=%s segment count %d exceeds cap %d (chars=%d)",
+            route["model"], len(chunks), TTS_MAX_SEGMENTS, len(text),
         )
         raise RuntimeError("text too long to synthesize")
     if len(chunks) > 1:
         logger.info(
-            "[TTS] long text split into %d segments (chars=%d, max est tokens=%d)",
-            len(chunks), len(text), max(_tts_est_tokens(c) for c in chunks),
+            "[TTS] model=%s long text split into %d segments "
+            "(chars=%d, max est tokens=%d)",
+            route["model"], len(chunks), len(text),
+            max(_tts_est_tokens(c) for c in chunks),
         )
     deadline = time.monotonic() + TTS_TOTAL_TIMEOUT_SEC
     seg_paths: list = []
@@ -17421,13 +17582,13 @@ async def _tts_synthesize_long(text: str, language: str, voice: str, out_wav: st
         last_exc = None
         for _attempt in range(2):  # 非 sequence 錯誤重試一次該段
             try:
-                await _tts_synthesize_to_file(seg_text, language, voice, seg_path)
+                await _tts_synthesize_to_file(seg_text, route, seg_path)
                 seg_paths.append(seg_path)
                 counter["done"] += 1
                 return
             except _TtsNimError as exc:
                 last_exc = exc
-                if exc.is_sequence_too_long:
+                if exc.is_too_long:
                     break  # 原樣重試必再失敗，改走對半再切
             except Exception as exc:  # noqa: BLE001 - 重試後統一拋錯
                 last_exc = exc
@@ -17437,15 +17598,15 @@ async def _tts_synthesize_long(text: str, language: str, voice: str, out_wav: st
             pass
         if (
             isinstance(last_exc, _TtsNimError)
-            and last_exc.is_sequence_too_long
+            and last_exc.is_too_long
             and depth < 6
         ):
             halves = _tts_halve_text(seg_text)
             if halves is not None:
                 logger.info(
-                    "[TTS] segment %s hit sequence length limit, "
+                    "[TTS] model=%s segment %s hit length limit, "
                     "re-splitting into halves (chars=%d, depth=%d)",
-                    label, len(seg_text), depth + 1,
+                    route["model"], label, len(seg_text), depth + 1,
                 )
                 await synth_segment(halves[0], label, depth + 1)
                 await synth_segment(halves[1], label, depth + 1)
@@ -17460,12 +17621,159 @@ async def _tts_synthesize_long(text: str, language: str, voice: str, out_wav: st
             seg_paths.clear()
         else:
             await asyncio.to_thread(_tts_merge_wavs, seg_paths, out_wav)
+        if route.get("speed"):
+            slowed = await asyncio.to_thread(
+                _tts_slow_down_wav, out_wav, route["speed"]
+            )
+            logger.info(
+                "[TTS] model=%s slow-down factor=%s applied=%s",
+                route["model"], route["speed"], slowed,
+            )
     finally:
         for path in seg_paths:
             try:
                 os.unlink(path)
             except OSError:
                 pass
+
+
+def _tts_wsola_slow(pcm: bytes, factor: float) -> bytes:
+    """純 stdlib WSOLA 變速（16-bit mono PCM，不變調）。
+
+    ffmpeg 缺席時的後備：512-sample crossfade 區間以
+    audioop.findfit（C 實作）找與前段尾端最吻合的接點對齊
+    波形再淡入淡出，避免單純 resample 的變調與硬接的爆音。
+    factor<1 調慢（輸出變長 1/factor 倍）。
+    """
+    import math
+    import warnings
+    from array import array
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        import audioop
+
+    x = array("h")
+    x.frombytes(pcm[: len(pcm) // 2 * 2])
+    if x.itemsize != 2:
+        raise RuntimeError("unsupported sample size")
+    import sys
+
+    if sys.byteorder == "big":
+        x.byteswap()
+    overlap = 512
+    frame_len = overlap * 2
+    hop_out = overlap
+    hop_in = max(1, int(round(hop_out * factor)))
+    tol = 192
+    tmpl = 256
+    if len(x) <= frame_len or factor >= 1.0:
+        return pcm
+    weights = [
+        0.5 - 0.5 * math.cos(math.pi * (i + 0.5) / overlap)
+        for i in range(overlap)
+    ]
+    out = array("h")
+    frame = x[:frame_len]
+    out.extend(frame[:hop_out])
+    tail = frame[hop_out:]
+    last_end = frame_len
+    pos = hop_in
+    while pos + frame_len <= len(x):
+        lo = max(0, pos - tol)
+        hi = min(len(x) - frame_len, pos + tol)
+        cand = pos
+        if hi > lo:
+            found = audioop.findfit(
+                x[lo:hi + tmpl].tobytes(), tail[:tmpl].tobytes()
+            )
+            offset = found[0] if isinstance(found, tuple) else found
+            cand = min(hi, lo + int(offset))
+        frame = x[cand:cand + frame_len]
+        out.extend(
+            array("h", [
+                int(tail[i] * (1.0 - weights[i]) + frame[i] * weights[i])
+                for i in range(overlap)
+            ])
+        )
+        tail = frame[hop_out:]
+        last_end = cand + frame_len
+        # 自然位置固定推進 hop_in，不跟著對齊接點漂移
+        # （否則週期性波形每次跳一個週期，變速會被抵銷）
+        pos += hop_in
+    out.extend(tail)
+    if last_end < len(x):  # 結尾殘段原樣接上，不截斷語尾
+        out.extend(x[last_end:])
+    if sys.byteorder == "big":
+        out.byteswap()
+    return out.tobytes()
+
+
+def _tts_slow_down_wav(wav_path: str, factor: float, _use_ffmpeg: bool = True) -> bool:
+    """把 WAV 調慢 factor 倍（原地取代），成功回 True。
+
+    NIM 無速度參數（見檔頭），bot 端變速：ffmpeg atempo 優先
+    （品質最佳）；缺 ffmpeg 用 stdlib WSOLA；兩者皆不可用或
+    失敗回 False，呼叫端原速送出並 log，不讓變速失敗拖垮 TTS。
+    """
+    import shutil
+    import subprocess
+    import tempfile
+    import wave
+
+    fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="tts_slow_")
+    os.close(fd)
+    try:
+        ffmpeg = shutil.which("ffmpeg") if _use_ffmpeg else None
+        if ffmpeg:
+            proc = subprocess.run(
+                [ffmpeg, "-y", "-v", "error", "-i", wav_path,
+                 "-filter:a", f"atempo={factor}", tmp_path],
+                capture_output=True, timeout=120,
+            )
+            if proc.returncode == 0 and os.path.getsize(tmp_path) > 44:
+                os.replace(tmp_path, wav_path)
+                return True
+            logger.warning(
+                "[TTS] ffmpeg atempo failed, falling back to WSOLA: %s",
+                proc.stderr.decode("utf-8", "replace")[:200],
+            )
+        try:
+            import warnings
+
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                import audioop  # noqa: F401 - Python 3.13 起移除，缺席走原速
+        except ImportError:
+            logger.warning(
+                "[TTS] slow-down unavailable (no ffmpeg/audioop), "
+                "sending original speed"
+            )
+            return False
+        with wave.open(wav_path, "rb") as wf:
+            params = (wf.getnchannels(), wf.getsampwidth(), wf.getframerate())
+            frames = wf.readframes(wf.getnframes())
+        if params[0] != 1 or params[1] != 2:
+            logger.warning(
+                "[TTS] slow-down skipped, unexpected WAV params %r", params
+            )
+            return False
+        slowed = _tts_wsola_slow(frames, factor)
+        with wave.open(tmp_path, "wb") as out:
+            out.setnchannels(params[0])
+            out.setsampwidth(params[1])
+            out.setframerate(params[2])
+            out.writeframes(slowed)
+        os.replace(tmp_path, wav_path)
+        return True
+    except Exception as exc:  # noqa: BLE001 - 變速失敗不拖垮 TTS
+        logger.warning("[TTS] slow-down failed, original speed kept: %r", exc)
+        return False
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
 
 
 def _tts_wav_to_mp3(wav_path: str, mp3_path: str) -> None:
@@ -17578,9 +17886,10 @@ async def tts_cmd(
     language = _tts_detect_language(text) if selected == "auto" else selected
     if language not in TTS_LANGUAGE_MAP:
         language = _tts_detect_language(text)
-    en_name, zh_name, voice_name = TTS_LANGUAGE_MAP[language]
+    en_name, zh_name, _voice_name = TTS_LANGUAGE_MAP[language]
     language_label = zh_name if zh else en_name
-    voice = f"Magpie-Multilingual.{language.upper()}.{voice_name}"
+    route = _tts_route(language)
+    voice = route["voice"]
     file_name = _tts_sanitize_filename(file_name or "")
 
     # 冷卻（比照 67+AI 30 秒/使用者）
@@ -17607,7 +17916,7 @@ async def tts_cmd(
             raise RuntimeError("內容是空的" if zh else "content is empty")
         fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="tts_")
         os.close(fd)
-        await _tts_synthesize_long(text, language, voice, tmp_path)
+        await _tts_synthesize_long(text, route, tmp_path)
         phase = "convert_mp3"
         fd, mp3_path = tempfile.mkstemp(suffix=".mp3", prefix="tts_")
         os.close(fd)
@@ -17630,8 +17939,8 @@ async def tts_cmd(
         )
     except Exception as exc:
         logger.warning(
-            "[TTS] phase=%s failed user=%s language=%s voice=%s: %r",
-            phase, interaction.user.id, language, voice, exc,
+            "[TTS] phase=%s failed model=%s user=%s language=%s voice=%s: %r",
+            phase, route["model"], interaction.user.id, language, voice, exc,
         )
         detail = str(exc)[:150] or "unknown error"
         try:
