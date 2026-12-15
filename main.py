@@ -16535,10 +16535,7 @@ def _tts_detect_language(text: str) -> str:
 def _tts_sanitize_filename(raw: str) -> str:
     """消毒使用者檔名並強制 .wav（API 回傳 WAV）。"""
     name = (raw or "").strip().replace("\\", "/").split("/")[-1]
-    name = re.sub(r"[\x00-\x1f\x7f<>:\"|?*]", "", name).strip()
-    if re.fullmatch(r"\.[A-Za-z0-9]+", name):  # 只填副檔名（如 .wav）視同沒填
-        name = ""
-    name = name.strip(" .")
+    name = re.sub(r"[\x00-\x1f\x7f<>:\"|?*]", "", name).strip(" .")
     if "." in name:
         name = name.rsplit(".", 1)[0].strip(" .")
     name = name[:80].strip(" .")
@@ -16554,8 +16551,11 @@ def _tts_generating_view(zh: bool) -> ui.LayoutView:
     return view
 
 
-def _tts_result_view(zh: bool, language_label: str, file_name: str) -> ui.LayoutView:
+def _tts_result_view(zh: bool, language_label: str, file_name: str, mention: str) -> ui.LayoutView:
     view = ui.LayoutView()
+    # Components V2 訊息不能帶 content，ping 用的 @提及放 Container 上方的
+    # TextDisplay（比照 welcome leading_text），Container 本體照 OSLF 版面不動。
+    view.add_item(ui.TextDisplay(mention))
     view.add_item(
         ui.Container(
             ui.TextDisplay("**<:tts_blue:1582239905680199743> TTS**"),
@@ -16599,8 +16599,13 @@ async def _tts_synthesize_to_file(text: str, language: str, voice: str, path: st
             headers={"Authorization": f"Bearer {api_key}"},
         ) as resp:
             if resp.status != 200:
-                snippet = (await resp.text())[:200]
-                raise RuntimeError(f"NIM HTTP {resp.status}: {snippet}")
+                snippet = (await resp.text())[:500]
+                # console 留原始 status/body（不含 key）方便主機上判斷端點/voice 問題
+                logger.warning(
+                    "[TTS] NIM synthesize failed status=%s language=%s voice=%s body=%r",
+                    resp.status, language, voice, snippet,
+                )
+                raise RuntimeError(f"NIM HTTP {resp.status}: {snippet[:200]}")
             total = 0
             with open(path, "wb") as fh:
                 async for chunk in resp.content.iter_chunked(64 * 1024):
@@ -16634,7 +16639,7 @@ class TtsModal(ui.Modal, title="TTS"):
             for code, en_name, zh_name, _voice in TTS_LANGUAGES
         ]
         self.language_select = ui.Select(custom_id="tts_language", options=options)
-        self.file_name_input = ui.TextInput(custom_id="tts_file_name", required=False, max_length=100)
+        self.file_name_input = ui.TextInput(custom_id="tts_file_name", required=True, max_length=100)
         self.add_item(ui.Label(text="內容" if zh else "Content", component=self.content_input))
         self.add_item(ui.Label(text="語言" if zh else "Language", component=self.language_select))
         self.add_item(ui.Label(text="檔案名稱" if zh else "File name", component=self.file_name_input))
@@ -16668,25 +16673,30 @@ class TtsModal(ui.Modal, title="TTS"):
 
         import tempfile
         tmp_path = None
+        phase = "synthesize"
         try:
             if not text:
                 raise RuntimeError("內容是空的" if zh else "content is empty")
             fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="tts_")
             os.close(fd)
             await _tts_synthesize_to_file(text, language, voice, tmp_path)
-            # 結果 ping 使用者：刪生成中訊息，改發帶 mention 的結果訊息
+            phase = "send_result"
+            # 結果 ping 使用者：刪生成中訊息，改發結果訊息。
+            # CV2 訊息不能帶 content，mention 在 view 內的 TextDisplay。
             try:
                 await interaction.delete_original_response()
             except discord.HTTPException:
                 pass
             await interaction.followup.send(
-                content=f"<@{interaction.user.id}>",
-                view=_tts_result_view(zh, language_label, file_name),
+                view=_tts_result_view(zh, language_label, file_name, f"<@{interaction.user.id}>"),
                 files=[discord.File(tmp_path, filename=file_name)],
                 allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
             )
         except Exception as exc:
-            logger.warning("TTS failed for user %s: %r", interaction.user.id, exc)
+            logger.warning(
+                "[TTS] phase=%s failed user=%s language=%s voice=%s: %r",
+                phase, interaction.user.id, language, voice, exc,
+            )
             detail = str(exc)[:150] or "unknown error"
             try:
                 await interaction.edit_original_response(view=_tts_error_view(zh, detail))
