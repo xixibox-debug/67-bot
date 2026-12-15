@@ -32,6 +32,29 @@
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html { scroll-behavior: smooth; }
+    /* Custom slim scrollbar in the site palette instead of the browser
+       default. scrollbar-gutter: stable reserves the gutter from the
+       first paint, so when the hero scroll lock releases and the thumb
+       appears, the layout width (pink top bar included) does not jump.
+       Pointer-fine only: phones keep their overlay scrollbar. */
+    @media (hover: hover) and (pointer: fine) {
+      html {
+        scrollbar-gutter: stable;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(247,176,184,.55) #160408;
+      }
+      ::-webkit-scrollbar { width: 10px; height: 10px; }
+      ::-webkit-scrollbar-track { background: #160408; }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(247,176,184,.45);
+        border: 2px solid #160408;
+        border-radius: 999px;
+        background-clip: padding-box;
+      }
+      ::-webkit-scrollbar-thumb:hover { background: rgba(247,176,184,.75); background-clip: padding-box; }
+      ::-webkit-scrollbar-thumb:active { background: #f7b0b8; background-clip: padding-box; }
+      ::-webkit-scrollbar-corner { background: #160408; }
+    }
     html, body {
       min-height: 100%; min-height: 100dvh;
       font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
