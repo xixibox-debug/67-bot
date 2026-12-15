@@ -4800,6 +4800,17 @@ _THOUGHT_LINE_RE = re.compile(
     re.I,
 )
 
+# 🌐 search_web 真的被模型呼叫但連不上時，取代 Thought 行的那一行
+# （OSLF 逐字；不是另外加一組文字/Container）。
+AI_SEARCH_FAILED_LINE = (
+    "-# <:error_red:1573271079210713159> Couldn't connect to web search"
+)
+_SEARCH_FAILED_LINE_RE = re.compile(
+    r"^\s*-#\s*(?:\[[^\]]*\]\([^)]*\)\s*[｜|]\s*)?"
+    r"<:error_red:1573271079210713159>\s*Couldn't connect to web search\s*$",
+    re.I,
+)
+
 
 def _strip_leading_thought_lines(text: str) -> str:
     """拿掉回覆開頭模型自己吐的 Thought 行。
@@ -4809,7 +4820,8 @@ def _strip_leading_thought_lines(text: str) -> str:
     只剝開頭連續的 Thought 行，正文裡正常提及的不動。"""
     lines = (text or "").splitlines()
     i = 0
-    while i < len(lines) and (not lines[i].strip() or _THOUGHT_LINE_RE.match(lines[i])):
+    while i < len(lines) and (not lines[i].strip() or _THOUGHT_LINE_RE.match(lines[i])
+                              or _SEARCH_FAILED_LINE_RE.match(lines[i])):
         if lines[i].strip():
             i += 1
             # Thought 行後可能跟著空行，一併吃掉
@@ -4893,6 +4905,7 @@ def build_ai_reply_views(
     followup_labels: list | None = None,
     followup_owner_id: int | None = None,
     think_secs=None,
+    search_failed: bool = False,
 ) -> list:
     """回答交付 views（可能多則）：內容不截斷，超過單則上限自動分段
     依序送出。Thought 只在第一段、浮水印與 Quick Follow-up 按鈕只在
@@ -4904,9 +4917,12 @@ def build_ai_reply_views(
     segments = parse_md_segments(ai_reply)
     has_fu = bool(followup_labels)
 
-    # Thought 行（第一段專屬）
+    # Thought 行（第一段專屬）；搜尋真的被呼叫但連不上時，
+    # 這一行換成搜尋失敗提示（取代、不是另外加一組文字）
     thought_line = ""
-    if has_fu:
+    if search_failed:
+        thought_line = AI_SEARCH_FAILED_LINE
+    elif has_fu:
         try:
             _ts = float(think_secs)
         except (TypeError, ValueError):
@@ -6435,13 +6451,17 @@ async def _tavily_search_raw(query: str, max_results: int,
     return data
 
 
-async def execute_search_web_tool(args: dict) -> tuple[str, bool]:
-    """執行 search_web；永不 raise。回傳 (結果信封字串, 是否真的查到)。"""
+async def execute_search_web_tool(args: dict) -> tuple[str, bool, bool]:
+    """執行 search_web；永不 raise。
+
+    回傳 (結果信封字串, 是否真的查到, 是否連不上搜尋服務)。
+    連不上（未設定/HTTP 錯誤/逾時等例外）才算第三項 True；
+    查無結果或 query 空不算連不上。"""
     if not isinstance(args, dict):
         args = {}
     query = re.sub(r"\s+", " ", str(args.get("query") or "")).strip()
     if not query:
-        return _ai_search_result(False, error="query is required."), False
+        return _ai_search_result(False, error="query is required."), False, False
     query = query[:400]
     max_results = _ai_search_clamp_results(args.get("max_results"))
     time_range = _ai_search_normalize_time_range(args.get("time_range"))
@@ -6454,14 +6474,14 @@ async def execute_search_web_tool(args: dict) -> tuple[str, bool]:
         logger.warning(f"[ai-search] search_web failed: {e!r}")
         return _ai_search_result(False, error=(
             "Web search failed or is unavailable. Tell the user you do "
-            "not have enough live info; do not invent facts.")), False
+            "not have enough live info; do not invent facts.")), False, True
     data = _format_search_web_data(query, raw)
     if not data["summary"] and not data["citations"]:
         return _ai_search_result(False, error=(
             "Web search returned no results. Tell the user you do not "
-            "have enough live info; do not invent facts.")), False
+            "have enough live info; do not invent facts.")), False, False
     data["time_range"] = time_range
-    return _ai_search_result(True, data=data), True
+    return _ai_search_result(True, data=data), True, False
 
 
 def _resolve_target_id(raw: str) -> str | None:
@@ -7353,7 +7373,9 @@ async def run_agent_completion(
     allow_search_tool：search_web 網路搜尋工具（Tavily 後端）。
                      一般使用者也可用；模型自己決定要不要查，
                      bot 不再預先塞搜尋摘要進 prompt。成功查到時
-                     在 status_slot 標記 web_search_used（浮水印用）。
+                     在 status_slot 標記 web_search_used；真的呼叫
+                     但連不上時標記 web_search_failed（最終回答
+                     Thought 行換成搜尋失敗提示用）。
     """
     if max_tokens is None:
         max_tokens = 2000
@@ -7394,6 +7416,7 @@ async def run_agent_completion(
     memory_writes = 0  # 🧠 本回合記憶寫入次數（save/delete 上限）
     if status_slot is not None:
         status_slot.pop("web_search_used", None)
+        status_slot.pop("web_search_failed", None)
         # 🎯 每次嘗試（含 cascade 換模型）狀態先跳回 Connecting to
         # model，串流開啟/開始呼叫才切 Thinking（計時重來）。工具
         # 回合在同一次呼叫內，不會被重置。
@@ -7580,9 +7603,15 @@ async def run_agent_completion(
                         )
                 elif name == AI_SEARCH_WEB_TOOL_NAME:
                     # 🌐 網路搜尋：模型自己呼叫；失敗回乾淨錯誤不炸回答
-                    result_text, _searched = await execute_search_web_tool(args)
-                    if _searched and status_slot is not None:
-                        status_slot["web_search_used"] = True
+                    result_text, _searched, _search_conn_failed = \
+                        await execute_search_web_tool(args)
+                    if status_slot is not None:
+                        if _searched:
+                            status_slot["web_search_used"] = True
+                            status_slot.pop("web_search_failed", None)
+                        elif _search_conn_failed and \
+                                not status_slot.get("web_search_used"):
+                            status_slot["web_search_failed"] = True
                 elif name in AI_READ_TOOL_NAMES:
                     # 🔎 唯讀工具：權限以提問者為準，結果是不可信資料
                     result_text = await execute_read_tool(
@@ -10417,11 +10446,23 @@ class AIFollowupButton(ui.Button):
                 _src_id = getattr(view, "source_message_id", None)
                 _chan_id = getattr(channel, "id", None)
                 _dur = _fmt_thought_dur(_ts_fu)
-                if _dur and _src_id and _chan_id:
+                _jump_url = None
+                if _src_id and _chan_id:
                     _jump_url = (
                         "https://discord.com/channels/"
                         f"{guild.id if guild else '@me'}/{_chan_id}/{_src_id}"
                     )
+                if ai_status.get("web_search_failed"):
+                    # 搜尋真的被呼叫但連不上：Thought 那一行換成
+                    # 搜尋失敗提示（取代、不是加一組文字）；Jump Back
+                    # 連結保留在同一行前面。
+                    _err = ("<:error_red:1573271079210713159> "
+                            "Couldn't connect to web search")
+                    _think_line = (
+                        f"-# [Jump Back]({_jump_url})｜{_err}"
+                        if _jump_url else AI_SEARCH_FAILED_LINE
+                    )
+                elif _dur and _jump_url:
                     _think_line = f"-# [Jump Back]({_jump_url})｜****Thought for {_dur}****"
                 else:
                     _think_line = _fmt_thought_secs(_ts_fu)
@@ -24560,10 +24601,10 @@ async def on_message(message: discord.Message):
                 )
 
                 # 🌐 搜尋改由模型自己呼叫 search_web 工具（Tavily
-                # 後端），bot 不再預先查好塞進 prompt。has_web_search
-                # 只供浮水印：native grounding 或 search_web 成功
-                # 查到才算有網路搜尋（見下方 no_net）。
-                has_web_search = False
+                # 後端），bot 不再預先查好塞進 prompt。要不要搜尋
+                # 是模型自己判斷，浮水印不再標 No internet search；
+                # 真的呼叫但連不上才在 Thought 行換搜尋失敗提示
+                # （ai_status["web_search_failed"]，見下方交付）。
 
                 identity = await get_bot_identity_blurb(message.guild)
                 guild_persona = ""
@@ -24908,7 +24949,6 @@ async def on_message(message: discord.Message):
                                 if native and native.strip():
                                     ai_reply = native.strip()
                                     think_secs = time.monotonic() - _t0_native
-                                    has_web_search = True
                                     # ★ 仍算 Gemini，不要 gemini_native
                                     if model_name in (
                                         "gemini-3.8-flash",
@@ -25082,9 +25122,7 @@ async def on_message(message: discord.Message):
                         assistant_source_id=sent_msg.id,
                     )
 
-                if ai_status.get("web_search_used"):
-                    has_web_search = True
-                no_net = "" if has_web_search else ", No internet search"
+                _search_failed = bool(ai_status.get("web_search_failed"))
 
                 try:
                     if tool_views:
@@ -25098,6 +25136,9 @@ async def on_message(message: discord.Message):
                         _last_sent = None
                         for _si, _chunk in enumerate(_chunks):
                             view = ui.LayoutView(timeout=None)
+                            if _si == 0 and _search_failed:
+                                view.add_item(
+                                    ui.TextDisplay(AI_SEARCH_FAILED_LINE))
                             view.add_item(ui.TextDisplay(_chunk))
                             if _si == len(_chunks) - 1:
                                 view.add_item(ui.TextDisplay("\u200b"))
@@ -25147,6 +25188,11 @@ async def on_message(message: discord.Message):
                         progress_task = None
                         _chunks = split_ai_reply_chunks(
                             _display_reply or "", 1900) or [""]
+                        if _search_failed:
+                            _chunks[0] = (
+                                AI_SEARCH_FAILED_LINE
+                                + ("\n" + _chunks[0] if _chunks[0] else "")
+                            )
                         _embed_batches = [
                             tool_embeds[i:i + 10]
                             for i in range(0, len(tool_embeds), 10)
@@ -25199,15 +25245,15 @@ async def on_message(message: discord.Message):
 
                     else:
                         if used_provider == "nvidia":
-                            ver = f"3 PRVW Patch 6{no_net}"
+                            ver = "3 PRVW Patch 6"
                         elif used_provider == "gemini_loop":
-                            ver = f"2.8 loop{no_net}"
+                            ver = "2.8 loop"
                         elif used_provider == "gemini_lite":
-                            ver = f"2.5a{no_net}"
+                            ver = "2.5a"
                         elif used_provider == "groq":
-                            ver = f"1{no_net}"
+                            ver = "1"
                         else:
-                            ver = no_net.strip(", ") or "?"
+                            ver = "?"
                         wm_text = (
                             f"-# <:67_plus_AI:1553035960961466368> **67+AI** ({ver})｜"
                             f"[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
@@ -25221,6 +25267,7 @@ async def on_message(message: discord.Message):
                             followup_labels=followup_labels,
                             followup_owner_id=message.author.id,
                             think_secs=think_secs,
+                            search_failed=_search_failed,
                         )
                         await _stop_ai_progress(progress_task, progress_holder)
                         progress_task = None
