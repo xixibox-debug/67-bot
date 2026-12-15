@@ -16981,7 +16981,7 @@ async def help_cmd(interaction: discord.Interaction):
             "`/enlargesticker` — Enlarge the latest sticker or image from the message above\n"
             "`/user avatar` — View someone's avatar\n"
             "`/user banner` — View someone's banner\n"
-            "`/tts` — Text to Speech\n"
+            "`/tts content: [language:] [file_name:]` — Text to Speech\n"
             "`/ping` — Check the bot's latency"
         ),
     )
@@ -17085,8 +17085,9 @@ def _tts_generating_view(zh: bool) -> ui.LayoutView:
 
 def _tts_result_view(zh: bool, language_label: str, file_name: str) -> ui.LayoutView:
     view = ui.LayoutView()
-    # Components V2 訊息不能帶 content；OSLF 更正：結果不 @提及、不 ping，
-    # 音檔以 ui.File 放在 Container 裡面。
+    # Components V2 訊息不能帶 content；結果不 @提及、不 ping。
+    # OSLF 2026-12-15：音檔改原生附件放在 Container 下面（有播放器），
+    # Container 本體照原版，只拿掉 ui.File。
     view.add_item(
         ui.Container(
             ui.TextDisplay("**<:tts_blue:1582239905680199743> TTS**"),
@@ -17095,7 +17096,6 @@ def _tts_result_view(zh: bool, language_label: str, file_name: str) -> ui.Layout
                 f"您的`{language_label}` TTS 檔案已經準備好了：`{file_name}`" if zh
                 else f"Your TTS file in `{language_label}` is prepared as `{file_name}`"
             ),
-            ui.File(f"attachment://{file_name}"),
             accent_colour=0x16249E,
         )
     )
@@ -17206,105 +17206,6 @@ def _tts_wav_to_mp3(wav_path: str, mp3_path: str) -> None:
         raise RuntimeError("empty MP3 response")
 
 
-class TtsModal(ui.Modal, title="TTS"):
-    def __init__(self, zh: bool):
-        super().__init__(custom_id="tts")
-        self.zh = zh
-        self.content_input = ui.TextInput(
-            custom_id="tts_content",
-            style=discord.TextStyle.paragraph,
-            required=True,
-            max_length=TTS_MAX_CHARS,
-        )
-        options = [
-            discord.SelectOption(
-                label="自動" if zh else "Auto",
-                value="auto",
-                description="由系統自動選擇語言" if zh else "Language will be selected by system",
-                default=True,
-            )
-        ] + [
-            discord.SelectOption(label=zh_name if zh else en_name, value=code)
-            for code, en_name, zh_name, _voice in TTS_LANGUAGES
-        ]
-        self.language_select = ui.Select(custom_id="tts_language", options=options)
-        self.file_name_input = ui.TextInput(custom_id="tts_file_name", required=False, max_length=100)
-        self.add_item(ui.Label(text="內容" if zh else "Content", component=self.content_input))
-        self.add_item(ui.Label(text="語言" if zh else "Language", component=self.language_select))
-        self.add_item(ui.Label(text="檔案名稱" if zh else "File name", component=self.file_name_input))
-
-    async def on_submit(self, interaction: discord.Interaction):
-        zh = self.zh
-        text = (self.content_input.value or "").strip()
-        selected = self.language_select.values[0] if self.language_select.values else "auto"
-        language = _tts_detect_language(text) if selected == "auto" else selected
-        if language not in TTS_LANGUAGE_MAP:
-            language = _tts_detect_language(text)
-        en_name, zh_name, voice_name = TTS_LANGUAGE_MAP[language]
-        language_label = zh_name if zh else en_name
-        voice = f"Magpie-Multilingual.{language.upper()}.{voice_name}"
-        file_name = _tts_sanitize_filename(self.file_name_input.value or "")
-
-        # 冷卻（比照 67+AI 30 秒/使用者）
-        now = time.time()
-        last = _tts_cooldowns.get(interaction.user.id, 0)
-        if now - last < TTS_COOLDOWN_SEC:
-            remaining = int(TTS_COOLDOWN_SEC - (now - last)) + 1
-            detail = f"請等 {remaining} 秒再試" if zh else f"please wait {remaining}s"
-            await interaction.response.send_message(view=_tts_error_view(zh, detail))
-            return
-        _tts_cooldowns[interaction.user.id] = now
-
-        await interaction.response.send_message(
-            view=_tts_generating_view(zh),
-            allowed_mentions=AI_NO_PING_MENTIONS,
-        )
-
-        import tempfile
-        tmp_path = None
-        mp3_path = None
-        phase = "synthesize"
-        try:
-            if not text:
-                raise RuntimeError("內容是空的" if zh else "content is empty")
-            fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="tts_")
-            os.close(fd)
-            await _tts_synthesize_to_file(text, language, voice, tmp_path)
-            phase = "convert_mp3"
-            fd, mp3_path = tempfile.mkstemp(suffix=".mp3", prefix="tts_")
-            os.close(fd)
-            await asyncio.to_thread(_tts_wav_to_mp3, tmp_path, mp3_path)
-            phase = "send_result"
-            # 刪生成中訊息，改發結果訊息：CV2 不能帶 content，不 @提及、不 ping，
-            # 音檔在 Container 的 ui.File 裡。
-            try:
-                await interaction.delete_original_response()
-            except discord.HTTPException:
-                pass
-            await interaction.followup.send(
-                view=_tts_result_view(zh, language_label, file_name),
-                files=[discord.File(mp3_path, filename=file_name)],
-                allowed_mentions=discord.AllowedMentions(users=False, roles=False, everyone=False),
-            )
-        except Exception as exc:
-            logger.warning(
-                "[TTS] phase=%s failed user=%s language=%s voice=%s: %r",
-                phase, interaction.user.id, language, voice, exc,
-            )
-            detail = str(exc)[:150] or "unknown error"
-            try:
-                await interaction.edit_original_response(view=_tts_error_view(zh, detail))
-            except discord.HTTPException:
-                await interaction.followup.send(view=_tts_error_view(zh, detail))
-        finally:
-            for path in (tmp_path, mp3_path):
-                if path:
-                    try:
-                        os.unlink(path)
-                    except OSError:
-                        pass
-
-
 @bot.tree.command(
     name="tts",
     description=app_commands.locale_str(
@@ -17312,10 +17213,119 @@ class TtsModal(ui.Modal, title="TTS"):
         **{"zh-TW": "文字轉語音", "zh-CN": "文字轉語音"},
     ),
 )
+@app_commands.describe(
+    content=app_commands.locale_str(
+        "Content",
+        **{"zh-TW": "內容", "zh-CN": "內容"},
+    ),
+    language=app_commands.locale_str(
+        "Language (default: Auto)",
+        **{"zh-TW": "語言（預設：自動）", "zh-CN": "語言（預設：自動）"},
+    ),
+    file_name=app_commands.locale_str(
+        "File name (optional)",
+        **{"zh-TW": "檔案名稱（選填）", "zh-CN": "檔案名稱（選填）"},
+    ),
+)
+@app_commands.choices(language=[
+    app_commands.Choice(
+        name=app_commands.locale_str(
+            "Auto",
+            **{"zh-TW": "自動", "zh-CN": "自動"},
+        ),
+        value="auto",
+    ),
+] + [
+    app_commands.Choice(
+        name=app_commands.locale_str(
+            en_name,
+            **{"zh-TW": zh_name, "zh-CN": zh_name},
+        ),
+        value=code,
+    )
+    for code, en_name, zh_name, _voice in TTS_LANGUAGES
+])
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-async def tts_cmd(interaction: discord.Interaction):
-    await interaction.response.send_modal(TtsModal(zh=_is_zh_locale(interaction)))
+async def tts_cmd(
+    interaction: discord.Interaction,
+    content: app_commands.Range[str, 1, 2000],
+    language: str = "auto",
+    file_name: Optional[str] = None,
+):
+    zh = _is_zh_locale(interaction)
+    text = (content or "").strip()
+    selected = language or "auto"
+    language = _tts_detect_language(text) if selected == "auto" else selected
+    if language not in TTS_LANGUAGE_MAP:
+        language = _tts_detect_language(text)
+    en_name, zh_name, voice_name = TTS_LANGUAGE_MAP[language]
+    language_label = zh_name if zh else en_name
+    voice = f"Magpie-Multilingual.{language.upper()}.{voice_name}"
+    file_name = _tts_sanitize_filename(file_name or "")
+
+    # 冷卻（比照 67+AI 30 秒/使用者）
+    now = time.time()
+    last = _tts_cooldowns.get(interaction.user.id, 0)
+    if now - last < TTS_COOLDOWN_SEC:
+        remaining = int(TTS_COOLDOWN_SEC - (now - last)) + 1
+        detail = f"請等 {remaining} 秒再試" if zh else f"please wait {remaining}s"
+        await interaction.response.send_message(view=_tts_error_view(zh, detail))
+        return
+    _tts_cooldowns[interaction.user.id] = now
+
+    await interaction.response.send_message(
+        view=_tts_generating_view(zh),
+        allowed_mentions=AI_NO_PING_MENTIONS,
+    )
+
+    import tempfile
+    tmp_path = None
+    mp3_path = None
+    phase = "synthesize"
+    try:
+        if not text:
+            raise RuntimeError("內容是空的" if zh else "content is empty")
+        fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="tts_")
+        os.close(fd)
+        await _tts_synthesize_to_file(text, language, voice, tmp_path)
+        phase = "convert_mp3"
+        fd, mp3_path = tempfile.mkstemp(suffix=".mp3", prefix="tts_")
+        os.close(fd)
+        await asyncio.to_thread(_tts_wav_to_mp3, tmp_path, mp3_path)
+        phase = "send_result"
+        # 刪生成中訊息，改發結果：Container 照原版（無 ui.File），
+        # 緊接著原生 mp3 附件放在 Container 下面（有播放器），
+        # 不 @提及、不 ping、音檔訊息不加文字。
+        try:
+            await interaction.delete_original_response()
+        except discord.HTTPException:
+            pass
+        await interaction.followup.send(
+            view=_tts_result_view(zh, language_label, file_name),
+            allowed_mentions=discord.AllowedMentions(users=False, roles=False, everyone=False),
+        )
+        await interaction.followup.send(
+            file=discord.File(mp3_path, filename=file_name),
+            allowed_mentions=discord.AllowedMentions(users=False, roles=False, everyone=False),
+        )
+    except Exception as exc:
+        logger.warning(
+            "[TTS] phase=%s failed user=%s language=%s voice=%s: %r",
+            phase, interaction.user.id, language, voice, exc,
+        )
+        detail = str(exc)[:150] or "unknown error"
+        try:
+            await interaction.edit_original_response(view=_tts_error_view(zh, detail))
+        except discord.HTTPException:
+            await interaction.followup.send(view=_tts_error_view(zh, detail))
+    finally:
+        for path in (tmp_path, mp3_path):
+            if path:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
 
 
 @bot.tree.command(name="manualmsg", description="Send a message with bot (Moderators only, and u can add a 67+AI Watermark.")
