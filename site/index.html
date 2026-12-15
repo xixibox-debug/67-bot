@@ -612,10 +612,15 @@
         unlocked = true;
         document.documentElement.classList.add("hero-settled");
       }
-      if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        unlockScroll();
-        return;
-      }
+      /* Reduced motion must not mean no discs at all: Windows with
+         animation effects off makes desktop Chrome report "reduce",
+         and the whole pile silently vanished there while phones
+         (no such setting) showed it. Reduced = discs start already
+         piled on the marquee line, no drop animation, no scroll
+         lock; dragging still works (user-initiated). */
+      var REDUCED = !!(window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      if (REDUCED) unlockScroll();
       var screen = document.querySelector(".hero-screen");
       var layer = document.getElementById("heroPhysics");
       var marquee = document.querySelector(".marquee-wrap");
@@ -641,6 +646,7 @@
       var running = true, visible = true, raf = 0, last = 0;
       var drag = null;
       var total = 0, spawned = 0, calmSince = 0, lastLanding = 0;
+      var packX = 0, packRowY = 0, packRowH = 0; /* reduced-motion pile packing */
 
       function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
       function rand(a, b) { return a + Math.random() * (b - a); }
@@ -654,8 +660,10 @@
         for (var i = 0; i < discs.length; i++) {
           var d = discs[i];
           d.x = clamp(d.x, d.r, Math.max(d.r, W - d.r));
+          if (REDUCED && d.seat != null) d.y = floorY - d.seat;
           if (d.y > floorY - d.r) d.y = floorY - d.r;
           if (d.entered && d.y < d.r) d.y = d.r;
+          if (REDUCED) place(d);
         }
       }
 
@@ -693,8 +701,22 @@
           el: img, r: r, x: bestX, y: -r - rand(0, 60),
           vx: rand(-40, 40), vy: rand(170, 330),   /* downward entry speed */
           angle: rand(-0.4, 0.4), angVel: rand(-0.7, 0.7), contact: false,
-          entered: false, landed: false, born: performance.now()
+          entered: false, landed: false, born: performance.now(), seat: null
         };
+        if (REDUCED) {
+          /* pack left-to-right in rows sitting on the marquee line */
+          if (!packRowY) packRowY = floorY;
+          if (packX + r * 2 > W && packX > 0) {
+            packRowY -= packRowH * 0.85; packX = 0; packRowH = 0;
+          }
+          disc.x = packX + r;
+          disc.y = packRowY - r;
+          disc.seat = floorY - disc.y;
+          packX += r * 2 * 0.92;
+          packRowH = Math.max(packRowH, r * 2);
+          disc.vx = disc.vy = disc.angVel = 0;
+          disc.entered = disc.landed = true;
+        }
         /* Desktop mode only: phone mode is gyro-only, discs don't drag */
         if (!IS_MOBILE) {
           img.addEventListener("pointerdown", function (e) { startDrag(e, disc); });
@@ -736,8 +758,11 @@
       function endDrag(e) {
         if (!drag || e.pointerId !== drag.id) return;
         var d = drag.d;
-        d.vx = clamp(drag.vx, -1600, 1600);
-        d.vy = clamp(drag.vy, -1600, 1600);
+        if (REDUCED) { d.vx = d.vy = 0; d.seat = floorY - d.y; }
+        else {
+          d.vx = clamp(drag.vx, -1600, 1600);
+          d.vy = clamp(drag.vy, -1600, 1600);
+        }
         d.angVel = clamp(d.vx / Math.max(d.r, 1) * 0.35, -2.2, 2.2);
         d.el.removeEventListener("pointermove", onDragMove);
         d.el.removeEventListener("pointerup", endDrag);
@@ -885,6 +910,7 @@
         raf = requestAnimationFrame(frame);
       }
       function wake() {
+        if (REDUCED) return; /* static pile: nothing to animate */
         if (running && visible && !raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
       }
 
@@ -918,7 +944,7 @@
         gyroOn = true;
         window.addEventListener("devicemotion", onMotion, { passive: true });
       }
-      if (IS_MOBILE && typeof DeviceMotionEvent !== "undefined") {
+      if (IS_MOBILE && !REDUCED && typeof DeviceMotionEvent !== "undefined") {
         /* Listen immediately on every phone. requestPermission existing
            no longer means iOS: Chromium (2026) ships it on Android too,
            where sensor permission is normally already granted, so
@@ -953,6 +979,12 @@
       if ("IntersectionObserver" in window) {
         new IntersectionObserver(function (en) {
           visible = en[0].isIntersecting;
+          if (!visible) {
+            /* never let a bogus not-intersecting verdict freeze the
+               discs above the layer while the hero is on screen */
+            var r = screen.getBoundingClientRect();
+            if (r.bottom > 0 && r.top < window.innerHeight) visible = true;
+          }
           if (visible) { measure(); wake(); }
         }, { threshold: 0.02 }).observe(screen);
       }
@@ -965,17 +997,26 @@
         clearTimeout(resizeT);
         resizeT = setTimeout(function () { measure(); wake(); }, 120);
       });
+      /* fonts/logo/nav finishing can move the marquee line after the
+         first measure; re-floor once everything has loaded */
+      window.addEventListener("load", function () { measure(); wake(); });
 
       /* —— Entrance: one big 67 first, then the rest staggered —— */
       if (window.scrollY > 0) window.scrollTo(0, 0);
       setTimeout(unlockScroll, 7000); /* failsafe: never trap the scroll */
       measure();
-      spawn(true);
       total = clamp(Math.round(W / 82), 15, 25);
-      for (var n = 1; n < total; n++) {
-        (function (delay) { setTimeout(function () { spawn(false); wake(); }, delay); })(350 + n * 90);
+      if (REDUCED) {
+        spawn(true);
+        for (var m = 1; m < total; m++) spawn(false);
+        measure(); /* seat the pile on the final floor line */
+      } else {
+        spawn(true);
+        for (var n = 1; n < total; n++) {
+          (function (delay) { setTimeout(function () { spawn(false); wake(); }, delay); })(350 + n * 90);
+        }
+        wake();
       }
-      wake();
     })();
   </script>
 </body>
