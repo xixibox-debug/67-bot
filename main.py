@@ -17083,6 +17083,18 @@ TTS_COOLDOWN_SEC = 30  # 比照 67+AI 每使用者冷卻
 # （中文約 150 字、英文約 450 字）估計 ≤40 秒、WAV ≤1.8MB，
 # 明顯低於 4MB 上限，數字朗讀拉長也有餘裕。
 TTS_CHUNK_WEIGHT_LIMIT = 450
+# 但音訊大小不是唯一上限：模型 sequence length 上限 400 tokens
+# （實測 230 字切 2 段、第一段約 115 字就 464 tokens 被拒，
+# 約 4 tokens/中文字，遠高於原估計）。切分同時受 token 估算門檻
+# 約束：單段估計 ≤300 tokens（上限 400 留 25% 餘裕給數字朗讀
+# 展開等），與音訊加權門檻取較小者（兩者都要滿足）。
+# token 估算保守權重：CJK 漢字 5（實測約 4，抓高一點）、
+# 其他全形（假名/諺文/全形標點）4、數字 4（朗讀會展開）、
+# 拉丁字母與其他字元 1、空白 0。
+# 換算：中文每段約 60 字、英文約 300 字元。
+TTS_CHUNK_TOKEN_LIMIT = 300
+TTS_MAX_SEGMENTS = 64  # 段數上限保護（2000 字全中文約 34 段）
+TTS_TOTAL_TIMEOUT_SEC = 480  # 逐段合成總逾時保護
 _tts_cooldowns: dict = {}
 
 # (語言代碼, 英文名, 中文名, 預設 voice 名) — voice 取官方支援矩陣各語言首列
@@ -17181,6 +17193,19 @@ def _tts_error_view(zh: bool, detail: str) -> ui.LayoutView:
     return view
 
 
+class _TtsNimError(RuntimeError):
+    """NIM HTTP 錯誤：str 只給可讀摘要，原始 body 不進使用者訊息。"""
+
+    def __init__(self, status: int, body: str):
+        super().__init__(f"NIM HTTP {status}")
+        self.status = status
+        self.body = body or ""
+
+    @property
+    def is_sequence_too_long(self) -> bool:
+        return self.status == 400 and "sequence length" in self.body.lower()
+
+
 async def _tts_synthesize_to_file(text: str, language: str, voice: str, path: str) -> None:
     """呼叫 NIM 合成並串流寫入暫存檔（512MB 主機不整包塞記憶體）。"""
     api_key = (os.getenv("NVIDIA_API_KEY") or "").strip()
@@ -17205,8 +17230,9 @@ async def _tts_synthesize_to_file(text: str, language: str, voice: str, path: st
                     "[TTS] NIM synthesize failed status=%s language=%s voice=%s body=%r",
                     resp.status, language, voice, snippet,
                 )
-                # 使用者端只給可讀摘要，原始 body 只留 console log
-                raise RuntimeError(f"NIM HTTP {resp.status}")
+                # 使用者端只給可讀摘要，原始 body 只留 console log；
+                # status/body 掛在例外上供上層判斷 sequence length 再切
+                raise _TtsNimError(resp.status, snippet)
             total = 0
             with open(path, "wb") as fh:
                 async for chunk in resp.content.iter_chunked(64 * 1024):
@@ -17229,12 +17255,39 @@ def _tts_text_weight(text: str) -> int:
     return sum(_tts_char_weight(ch) for ch in text)
 
 
+def _tts_char_tokens(ch: str) -> int:
+    """單字元 sequence token 保守估算（見 TTS_CHUNK_TOKEN_LIMIT 說明）。"""
+    o = ord(ch)
+    if ch.isspace():
+        return 0
+    if 0x3400 <= o <= 0x4DBF or 0x4E00 <= o <= 0x9FFF or 0xF900 <= o <= 0xFAFF:
+        return 5  # CJK 漢字：實測約 4 tokens/字，保守抓 5
+    if o >= 0x2E80:
+        return 4  # 假名/諺文/全形標點等
+    if ch.isdigit():
+        return 4  # 數字朗讀會展開（2026 → 二零二六）
+    return 1  # 拉丁字母/半形標點等
+
+
+def _tts_est_tokens(text: str) -> int:
+    return sum(_tts_char_tokens(ch) for ch in text)
+
+
+def _tts_chunk_ok(text: str) -> bool:
+    """單段同時滿足音訊大小與 sequence token 兩道門檻。"""
+    return (
+        _tts_text_weight(text) <= TTS_CHUNK_WEIGHT_LIMIT
+        and _tts_est_tokens(text) <= TTS_CHUNK_TOKEN_LIMIT
+    )
+
+
 def _tts_split_text(text: str) -> list:
     """長文本切段：句子邊界優先（。！？.!? 換行），其次逗號/空白，
-    不切斷單字/數字；超長無標點段硬切。每段加權 ≤ TTS_CHUNK_WEIGHT_LIMIT，
-    短文本回傳單段（不切分）。"""
+    不切斷單字/數字；超長無標點段硬切。每段同時滿足音訊加權
+    （≤ TTS_CHUNK_WEIGHT_LIMIT）與 token 估算（≤ TTS_CHUNK_TOKEN_LIMIT）
+    兩道門檻，短文本回傳單段（不切分）。"""
     text = (text or "").strip()
-    if _tts_text_weight(text) <= TTS_CHUNK_WEIGHT_LIMIT:
+    if _tts_chunk_ok(text):
         return [text] if text else []
     # 先依句子邊界切成小句（標點留在句尾）
     pieces = re.findall(r"[^。！？.!?\n]+[。！？.!?]*\n?|\n+", text)
@@ -17243,27 +17296,30 @@ def _tts_split_text(text: str) -> list:
         piece = piece.strip()
         if not piece:
             continue
-        if _tts_text_weight(piece) <= TTS_CHUNK_WEIGHT_LIMIT:
+        if _tts_chunk_ok(piece):
             units.append(piece)
             continue
         # 長句再依逗號/分號/空白切
         sub = re.findall(r"[^，,；;、\s]+[，,；;、]?\s*|\s+", piece)
         buf = ""
         for part in sub:
-            if _tts_text_weight(buf + part) <= TTS_CHUNK_WEIGHT_LIMIT:
+            if _tts_chunk_ok(buf + part):
                 buf += part
             else:
                 if buf.strip():
                     units.append(buf.strip())
                 buf = part
                 # 單一 token 仍超限（無標點長串）硬切
-                while _tts_text_weight(buf) > TTS_CHUNK_WEIGHT_LIMIT:
-                    cut, w = 0, 0
+                while not _tts_chunk_ok(buf):
+                    cut, w, t = 0, 0, 0
                     for i, ch in enumerate(buf):
                         w += _tts_char_weight(ch)
-                        if w > TTS_CHUNK_WEIGHT_LIMIT:
+                        t += _tts_char_tokens(ch)
+                        if w > TTS_CHUNK_WEIGHT_LIMIT or t > TTS_CHUNK_TOKEN_LIMIT:
                             break
                         cut = i + 1
+                    if cut <= 0:  # 單字元就超限不可能發生，防無限迴圈
+                        cut = 1
                     units.append(buf[:cut].strip())
                     buf = buf[cut:]
         if buf.strip():
@@ -17272,7 +17328,7 @@ def _tts_split_text(text: str) -> list:
     chunks, buf = [], ""
     for unit in units:
         joined = f"{buf} {unit}" if buf else unit
-        if _tts_text_weight(joined) <= TTS_CHUNK_WEIGHT_LIMIT:
+        if _tts_chunk_ok(joined):
             buf = joined
         else:
             chunks.append(buf)
@@ -17305,39 +17361,105 @@ def _tts_merge_wavs(paths: list, out_path: str) -> None:
                     out.writeframes(frames)
 
 
+def _tts_halve_text(text: str):
+    """把一段文字對半切（句子/子句邊界最接近中點者優先，其次空白，
+    最後硬切中點）。切不動（太短）回傳 None。"""
+    text = (text or "").strip()
+    if len(text) < 24:
+        return None
+    mid = len(text) // 2
+    # 邊界候選：句末/子句標點之後、換行、空白
+    bounds = [m.end() for m in re.finditer(r"[。！？.!?，,；;、\n]", text)]
+    bounds += [m.start() for m in re.finditer(r"\s", text)]
+    bounds = [b for b in bounds if 8 <= b <= len(text) - 8]
+    cut = min(bounds, key=lambda b: abs(b - mid)) if bounds else mid
+    left, right = text[:cut].strip(), text[cut:].strip()
+    if not left or not right or len(left) >= len(text) or len(right) >= len(text):
+        return None
+    return left, right
+
+
 async def _tts_synthesize_long(text: str, language: str, voice: str, out_wav: str) -> None:
-    """切分逐段合成再合併成單一 WAV（避開 NIM 4MB 訊息上限）。
+    """切分逐段合成再合併成單一 WAV（避開 NIM 4MB 訊息上限與
+    400 sequence token 上限）。
 
-    依序合成（NIM 塞車時不並發加重負擔、主機記憶體串流寫檔），
-    每段失敗重試一次，仍失敗整體拋錯並標示第幾段。
-    語言由呼叫端整段偵測一次，逐段同語言/voice。
+    依序合成（NIM 塞車時不並發加重負擔、主機記憶體串流寫檔）。
+    保險：某段遇 sequence length 400 時不原樣重試，自動對半再切
+    遞迴合成（深度上限 6、段落下限由 _tts_halve_text 把關）；
+    其他錯誤重試一次該段，仍失敗整體拋錯並標示第幾段。
+    段數與總時間有上限保護。語言由呼叫端整段偵測一次，
+    逐段同語言/voice。
     """
-    chunks = _tts_split_text(text)
-    if len(chunks) <= 1:
-        await _tts_synthesize_to_file(text, language, voice, out_wav)
-        return
     import tempfile
+    import time
 
-    logger.info("[TTS] long text split into %d segments (chars=%d)", len(chunks), len(text))
-    seg_paths = []
+    chunks = _tts_split_text(text)
+    if not chunks:
+        raise RuntimeError("empty text")
+    if len(chunks) > TTS_MAX_SEGMENTS:
+        logger.warning(
+            "[TTS] segment count %d exceeds cap %d (chars=%d)",
+            len(chunks), TTS_MAX_SEGMENTS, len(text),
+        )
+        raise RuntimeError("text too long to synthesize")
+    if len(chunks) > 1:
+        logger.info(
+            "[TTS] long text split into %d segments (chars=%d, max est tokens=%d)",
+            len(chunks), len(text), max(_tts_est_tokens(c) for c in chunks),
+        )
+    deadline = time.monotonic() + TTS_TOTAL_TIMEOUT_SEC
+    seg_paths: list = []
+    counter = {"done": 0}
+
+    async def synth_segment(seg_text: str, label: str, depth: int) -> None:
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"segment {label} failed: synthesis timed out")
+        if len(seg_paths) >= TTS_MAX_SEGMENTS:
+            raise RuntimeError(f"segment {label} failed: too many segments")
+        fd, seg_path = tempfile.mkstemp(suffix=".wav", prefix="tts_seg_")
+        os.close(fd)
+        last_exc = None
+        for _attempt in range(2):  # 非 sequence 錯誤重試一次該段
+            try:
+                await _tts_synthesize_to_file(seg_text, language, voice, seg_path)
+                seg_paths.append(seg_path)
+                counter["done"] += 1
+                return
+            except _TtsNimError as exc:
+                last_exc = exc
+                if exc.is_sequence_too_long:
+                    break  # 原樣重試必再失敗，改走對半再切
+            except Exception as exc:  # noqa: BLE001 - 重試後統一拋錯
+                last_exc = exc
+        try:
+            os.unlink(seg_path)
+        except OSError:
+            pass
+        if (
+            isinstance(last_exc, _TtsNimError)
+            and last_exc.is_sequence_too_long
+            and depth < 6
+        ):
+            halves = _tts_halve_text(seg_text)
+            if halves is not None:
+                logger.info(
+                    "[TTS] segment %s hit sequence length limit, "
+                    "re-splitting into halves (chars=%d, depth=%d)",
+                    label, len(seg_text), depth + 1,
+                )
+                await synth_segment(halves[0], label, depth + 1)
+                await synth_segment(halves[1], label, depth + 1)
+                return
+        raise RuntimeError(f"segment {label} failed: {last_exc}") from last_exc
+
     try:
         for idx, chunk in enumerate(chunks, 1):
-            fd, seg_path = tempfile.mkstemp(suffix=".wav", prefix=f"tts_seg{idx}_")
-            os.close(fd)
-            seg_paths.append(seg_path)
-            last_exc = None
-            for _attempt in range(2):  # 失敗重試一次該段
-                try:
-                    await _tts_synthesize_to_file(chunk, language, voice, seg_path)
-                    last_exc = None
-                    break
-                except Exception as exc:  # noqa: BLE001 - 重試後統一拋錯
-                    last_exc = exc
-            if last_exc is not None:
-                raise RuntimeError(
-                    f"segment {idx}/{len(chunks)} failed: {last_exc}"
-                ) from last_exc
-        await asyncio.to_thread(_tts_merge_wavs, seg_paths, out_wav)
+            await synth_segment(chunk, f"{idx}/{len(chunks)}", 0)
+        if len(seg_paths) == 1:
+            os.replace(seg_paths[0], out_wav)
+            seg_paths.clear()
+        else:
+            await asyncio.to_thread(_tts_merge_wavs, seg_paths, out_wav)
     finally:
         for path in seg_paths:
             try:
