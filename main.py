@@ -16473,6 +16473,8 @@ async def help_cmd(interaction: discord.Interaction):
 # 官方文件：Magpie TTS Multilingual 支援 12 語言，HTTP POST
 # /v1/audio/synthesize（multipart：text/language/voice/sample_rate_hz），
 # 回傳 WAV（16-bit mono，預設 22050Hz），文字上限 2000 字。
+# 官方 HTTP API 的 encoding 只支援 LINEAR_PCM（WAV），無法直出 MP3，
+# 因此合成後在 bot 端轉 MP3 再送出（見 _tts_wav_to_mp3）。
 # Hosted 端點走 NVCF function invocation（function-id 固定如下），
 # 認證沿用 67+AI 的 NVIDIA_API_KEY，不另設 key。
 TTS_NIM_URL = (
@@ -16533,13 +16535,13 @@ def _tts_detect_language(text: str) -> str:
 
 
 def _tts_sanitize_filename(raw: str) -> str:
-    """消毒使用者檔名並強制 .wav（API 回傳 WAV）。"""
+    """消毒使用者檔名並強制 .mp3（輸出為 MP3）。"""
     name = (raw or "").strip().replace("\\", "/").split("/")[-1]
     name = re.sub(r"[\x00-\x1f\x7f<>:\"|?*]", "", name).strip()
     if "." in name:
         name = name.rsplit(".", 1)[0].strip(" .")
     name = name[:80].strip(" .")
-    return f"{name or 'tts'}.wav"
+    return f"{name or 'tts'}.mp3"
 
 
 def _tts_generating_view(zh: bool) -> ui.LayoutView:
@@ -16616,6 +16618,64 @@ async def _tts_synthesize_to_file(text: str, language: str, voice: str, path: st
         raise RuntimeError("empty audio response")
 
 
+
+def _tts_wav_to_mp3(wav_path: str, mp3_path: str) -> None:
+    """把 NIM 回傳的 WAV 轉成 MP3（串流分塊，不整包進記憶體）。
+
+    優先 lameenc（requirements.txt，約 183KB wheel，不需系統 ffmpeg）；
+    沒裝到就退回系統 ffmpeg；兩者都沒有就拋錯走公版紅卡，
+    lazy import 確保缺套件不拖垮 bot 啟動。
+    """
+    try:
+        import lameenc
+    except ImportError:
+        lameenc = None
+    if lameenc is not None:
+        import wave
+
+        with wave.open(wav_path, "rb") as wf:
+            channels = wf.getnchannels()
+            sampwidth = wf.getsampwidth()
+            sample_rate = wf.getframerate()
+            if sampwidth != 2:
+                raise RuntimeError(f"unsupported WAV sample width: {sampwidth}")
+            encoder = lameenc.Encoder()
+            encoder.set_bit_rate(64)  # 22050Hz mono 語音 64kbps 足夠
+            encoder.set_in_sample_rate(sample_rate)
+            encoder.set_channels(channels)
+            encoder.set_quality(2)
+            with open(mp3_path, "wb") as out:
+                while True:
+                    frames = wf.readframes(8192)
+                    if not frames:
+                        break
+                    data = encoder.encode(frames)
+                    if data:
+                        out.write(data)
+                tail = encoder.flush()
+                if tail:
+                    out.write(tail)
+    else:
+        import shutil
+        import subprocess
+
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise RuntimeError("MP3 encoder unavailable (lameenc/ffmpeg missing)")
+        proc = subprocess.run(
+            [ffmpeg, "-y", "-v", "error", "-i", wav_path,
+             "-codec:a", "libmp3lame", "-b:a", "64k", mp3_path],
+            capture_output=True, timeout=120,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                "ffmpeg MP3 conversion failed: "
+                + proc.stderr.decode("utf-8", "replace")[:200]
+            )
+    if os.path.getsize(mp3_path) < 100:
+        raise RuntimeError("empty MP3 response")
+
+
 class TtsModal(ui.Modal, title="TTS"):
     def __init__(self, zh: bool):
         super().__init__(custom_id="tts")
@@ -16672,6 +16732,7 @@ class TtsModal(ui.Modal, title="TTS"):
 
         import tempfile
         tmp_path = None
+        mp3_path = None
         phase = "synthesize"
         try:
             if not text:
@@ -16679,6 +16740,10 @@ class TtsModal(ui.Modal, title="TTS"):
             fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="tts_")
             os.close(fd)
             await _tts_synthesize_to_file(text, language, voice, tmp_path)
+            phase = "convert_mp3"
+            fd, mp3_path = tempfile.mkstemp(suffix=".mp3", prefix="tts_")
+            os.close(fd)
+            await asyncio.to_thread(_tts_wav_to_mp3, tmp_path, mp3_path)
             phase = "send_result"
             # 刪生成中訊息，改發結果訊息：CV2 不能帶 content，不 @提及、不 ping，
             # 音檔在 Container 的 ui.File 裡。
@@ -16688,7 +16753,7 @@ class TtsModal(ui.Modal, title="TTS"):
                 pass
             await interaction.followup.send(
                 view=_tts_result_view(zh, language_label, file_name),
-                files=[discord.File(tmp_path, filename=file_name)],
+                files=[discord.File(mp3_path, filename=file_name)],
                 allowed_mentions=discord.AllowedMentions(users=False, roles=False, everyone=False),
             )
         except Exception as exc:
@@ -16702,11 +16767,12 @@ class TtsModal(ui.Modal, title="TTS"):
             except discord.HTTPException:
                 await interaction.followup.send(view=_tts_error_view(zh, detail))
         finally:
-            if tmp_path:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
+            for path in (tmp_path, mp3_path):
+                if path:
+                    try:
+                        os.unlink(path)
+                    except OSError:
+                        pass
 
 
 @bot.tree.command(

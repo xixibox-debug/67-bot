@@ -16,3 +16,4 @@ davey
 libsql
 python-dotenv>=1.0.0
 yt-dlp>=2024.8.0
+lameenc>=1.9.0
