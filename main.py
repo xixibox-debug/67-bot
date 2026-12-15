@@ -16451,6 +16451,7 @@ async def help_cmd(interaction: discord.Interaction):
             "`/enlargesticker` — Enlarge the latest sticker or image from the message above\n"
             "`/user avatar` — View someone's avatar\n"
             "`/user banner` — View someone's banner\n"
+            "`/tts` — Text to Speech\n"
             "`/ping` — Check the bot's latency"
         ),
     )
@@ -16463,6 +16464,250 @@ async def help_cmd(interaction: discord.Interaction):
     )
     embed.set_footer(text=f"{interaction.guild.name}｜67" if interaction.guild else "67")
     await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
+
+# =================================================================
+# 🔊 /tts — NVIDIA NIM magpie-tts-multilingual（NVCF HTTP invocation）
+# =================================================================
+# 官方文件：Magpie TTS Multilingual 支援 12 語言，HTTP POST
+# /v1/audio/synthesize（multipart：text/language/voice/sample_rate_hz），
+# 回傳 WAV（16-bit mono，預設 22050Hz），文字上限 2000 字。
+# Hosted 端點走 NVCF function invocation（function-id 固定如下），
+# 認證沿用 67+AI 的 NVIDIA_API_KEY，不另設 key。
+TTS_NIM_URL = (
+    "https://877104f7-e885-42b9-8de8-f6e4c6303969"
+    ".invocation.api.nvcf.nvidia.com/v1/audio/synthesize"
+)
+TTS_MAX_CHARS = 2000
+TTS_MAX_AUDIO_BYTES = 25 * 1024 * 1024  # Discord 一般上傳上限內
+TTS_COOLDOWN_SEC = 30  # 比照 67+AI 每使用者冷卻
+_tts_cooldowns: dict = {}
+
+# (語言代碼, 英文名, 中文名, 預設 voice 名) — voice 取官方支援矩陣各語言首列
+TTS_LANGUAGES = [
+    ("en-US", "English", "英文", "Mia"),
+    ("zh-CN", "Mandarin", "中文（普通話）", "HouZhen"),
+    ("es-US", "Spanish", "西班牙文", "Isabela"),
+    ("fr-FR", "French", "法文", "Louise"),
+    ("de-DE", "German", "德文", "Pascal"),
+    ("vi-VN", "Vietnamese", "越南文", "Long"),
+    ("it-IT", "Italian", "義大利文", "Isabela"),
+    ("hi-IN", "Hindi", "印地文", "Siwei"),
+    ("ja-JP", "Japanese", "日文", "HouZhen"),
+    ("ko-KR", "Korean", "韓文", "Louise"),
+    ("ar-XA", "Arabic", "阿拉伯文", "Sofia"),
+    ("pt-BR", "Portuguese", "葡萄牙文", "Diego"),
+]
+TTS_LANGUAGE_MAP = {code: (en, zh, voice) for code, en, zh, voice in TTS_LANGUAGES}
+
+
+def _tts_detect_language(text: str) -> str:
+    """Auto：依文字系統/特徵字元粗判語言（API 本身不做偵測）。"""
+    t = text or ""
+    if re.search(r"[\u3040-\u30ff]", t):
+        return "ja-JP"
+    if re.search(r"[\uac00-\ud7a3]", t):
+        return "ko-KR"
+    if re.search(r"[\u0600-\u06ff]", t):
+        return "ar-XA"
+    if re.search(r"[\u0900-\u097f]", t):
+        return "hi-IN"
+    if re.search(r"[\u4e00-\u9fff]", t):
+        return "zh-CN"
+    low = t.lower()
+    # 越南文聲調字元最具鑑別度，先判
+    if re.search(r"[ăâđêôơưàảãạảấầẩẫậắằẳẵặèẻẽẹếềểễệìỉĩịòỏõọốồổỗộớờởỡợùủũụứừửữựỳỷỹỵ]", low):
+        return "vi-VN"
+    scores = {
+        "es-US": len(re.findall(r"[ñ¡¿áíóúü]", low)),
+        "fr-FR": len(re.findall(r"[àâçéèêëîïôûùÿœæ]", low)),
+        "de-DE": len(re.findall(r"[äöüß]", low)),
+        "it-IT": len(re.findall(r"[àèéìíîòóùú]", low)),
+        "pt-BR": len(re.findall(r"[ãõçáàâéêíóôú]", low)),
+    }
+    best = max(scores, key=scores.get)
+    if scores[best] >= 2:
+        return best
+    return "en-US"
+
+
+def _tts_sanitize_filename(raw: str) -> str:
+    """消毒使用者檔名並強制 .wav（API 回傳 WAV）。"""
+    name = (raw or "").strip().replace("\\", "/").split("/")[-1]
+    name = re.sub(r"[\x00-\x1f\x7f<>:\"|?*]", "", name).strip(" .")
+    if "." in name:
+        name = name.rsplit(".", 1)[0].strip(" .")
+    name = name[:80].strip(" .")
+    return f"{name or 'tts'}.wav"
+
+
+def _tts_generating_view(zh: bool) -> ui.LayoutView:
+    view = ui.LayoutView()
+    view.add_item(ui.Container(ui.TextDisplay(
+        "-# <a:67_plus_ai_loading_1:1573966502464323645> **生成中**" if zh
+        else "-# <a:67_plus_ai_loading_1:1573966502464323645> **Generating**"
+    )))
+    return view
+
+
+def _tts_result_view(zh: bool, language_label: str, file_name: str) -> ui.LayoutView:
+    view = ui.LayoutView()
+    view.add_item(
+        ui.Container(
+            ui.TextDisplay("**<:tts_blue:1582239905680199743> TTS**"),
+            ui.Separator(),
+            ui.TextDisplay(
+                f"您的`{language_label}` TTS 檔案已經準備好了：`{file_name}`" if zh
+                else f"Your TTS file in `{language_label}` is prepared as `{file_name}`"
+            ),
+            ui.File(f"attachment://{file_name}"),
+            accent_colour=0x16249E,
+        )
+    )
+    return view
+
+
+def _tts_error_view(zh: bool, detail: str) -> ui.LayoutView:
+    view = ui.LayoutView()
+    body = (
+        f"<:no_red:1573271076811841667> **TTS 生成失敗：{detail}**" if zh
+        else f"<:no_red:1573271076811841667> **TTS generation failed: {detail}**"
+    )
+    view.add_item(ui.Container(ui.TextDisplay(body), accent_colour=0xF44F4F))
+    return view
+
+
+async def _tts_synthesize_to_file(text: str, language: str, voice: str, path: str) -> None:
+    """呼叫 NIM 合成並串流寫入暫存檔（512MB 主機不整包塞記憶體）。"""
+    api_key = (os.getenv("NVIDIA_API_KEY") or "").strip()
+    if not api_key:
+        raise RuntimeError("NVIDIA_API_KEY is not configured")
+    form = aiohttp.FormData()
+    form.add_field("text", text)
+    form.add_field("language", language)
+    form.add_field("voice", voice)
+    form.add_field("sample_rate_hz", "22050")
+    timeout = aiohttp.ClientTimeout(total=120)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(
+            TTS_NIM_URL,
+            data=form,
+            headers={"Authorization": f"Bearer {api_key}"},
+        ) as resp:
+            if resp.status != 200:
+                snippet = (await resp.text())[:200]
+                raise RuntimeError(f"NIM HTTP {resp.status}: {snippet}")
+            total = 0
+            with open(path, "wb") as fh:
+                async for chunk in resp.content.iter_chunked(64 * 1024):
+                    total += len(chunk)
+                    if total > TTS_MAX_AUDIO_BYTES:
+                        raise RuntimeError("audio file too large")
+                    fh.write(chunk)
+    if total < 44:  # WAV header 都不夠，視為失敗
+        raise RuntimeError("empty audio response")
+
+
+class TtsModal(ui.Modal, title="TTS"):
+    def __init__(self, zh: bool):
+        super().__init__(custom_id="tts")
+        self.zh = zh
+        self.content_input = ui.TextInput(
+            custom_id="tts_content",
+            style=discord.TextStyle.paragraph,
+            required=True,
+            max_length=TTS_MAX_CHARS,
+        )
+        options = [
+            discord.SelectOption(
+                label="自動" if zh else "Auto",
+                value="auto",
+                description="由系統自動選擇語言" if zh else "Language will be selected by system",
+                default=True,
+            )
+        ] + [
+            discord.SelectOption(label=zh_name if zh else en_name, value=code)
+            for code, en_name, zh_name, _voice in TTS_LANGUAGES
+        ]
+        self.language_select = ui.Select(custom_id="tts_language", options=options)
+        self.file_name_input = ui.TextInput(custom_id="tts_file_name", required=True, max_length=100)
+        self.add_item(ui.Label(text="內容" if zh else "Content", component=self.content_input))
+        self.add_item(ui.Label(text="語言" if zh else "Language", component=self.language_select))
+        self.add_item(ui.Label(text="檔案名稱" if zh else "File name", component=self.file_name_input))
+
+    async def on_submit(self, interaction: discord.Interaction):
+        zh = self.zh
+        text = (self.content_input.value or "").strip()
+        selected = self.language_select.values[0] if self.language_select.values else "auto"
+        language = _tts_detect_language(text) if selected == "auto" else selected
+        if language not in TTS_LANGUAGE_MAP:
+            language = _tts_detect_language(text)
+        en_name, zh_name, voice_name = TTS_LANGUAGE_MAP[language]
+        language_label = zh_name if zh else en_name
+        voice = f"Magpie-Multilingual.{language.upper()}.{voice_name}"
+        file_name = _tts_sanitize_filename(self.file_name_input.value or "")
+
+        # 冷卻（比照 67+AI 30 秒/使用者）
+        now = time.time()
+        last = _tts_cooldowns.get(interaction.user.id, 0)
+        if now - last < TTS_COOLDOWN_SEC:
+            remaining = int(TTS_COOLDOWN_SEC - (now - last)) + 1
+            detail = f"請等 {remaining} 秒再試" if zh else f"please wait {remaining}s"
+            await interaction.response.send_message(view=_tts_error_view(zh, detail))
+            return
+        _tts_cooldowns[interaction.user.id] = now
+
+        await interaction.response.send_message(
+            view=_tts_generating_view(zh),
+            allowed_mentions=AI_NO_PING_MENTIONS,
+        )
+
+        import tempfile
+        tmp_path = None
+        try:
+            if not text:
+                raise RuntimeError("內容是空的" if zh else "content is empty")
+            fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="tts_")
+            os.close(fd)
+            await _tts_synthesize_to_file(text, language, voice, tmp_path)
+            # 結果 ping 使用者：刪生成中訊息，改發帶 mention 的結果訊息
+            try:
+                await interaction.delete_original_response()
+            except discord.HTTPException:
+                pass
+            await interaction.followup.send(
+                content=f"<@{interaction.user.id}>",
+                view=_tts_result_view(zh, language_label, file_name),
+                files=[discord.File(tmp_path, filename=file_name)],
+                allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
+            )
+        except Exception as exc:
+            logger.warning("TTS failed for user %s: %r", interaction.user.id, exc)
+            detail = str(exc)[:150] or "unknown error"
+            try:
+                await interaction.edit_original_response(view=_tts_error_view(zh, detail))
+            except discord.HTTPException:
+                await interaction.followup.send(view=_tts_error_view(zh, detail))
+        finally:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+
+
+@bot.tree.command(
+    name="tts",
+    description=app_commands.locale_str(
+        "Text to Speech",
+        **{"zh-TW": "文字轉語音", "zh-CN": "文字轉語音"},
+    ),
+)
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+async def tts_cmd(interaction: discord.Interaction):
+    await interaction.response.send_modal(TtsModal(zh=_is_zh_locale(interaction)))
 
 
 @bot.tree.command(name="manualmsg", description="Send a message with bot (Moderators only, and u can add a 67+AI Watermark.")
