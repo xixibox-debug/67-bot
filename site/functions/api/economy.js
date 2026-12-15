@@ -112,19 +112,31 @@ export const ECONOMY_GAMES_DEFAULTS = {
   // Verified against main.py ecodaily: balance=bal + 100 (not 500).
   daily_amount: 100,
   work_jobs: freshWorkJobs(),
-  // Rob steal structure: mode "percent" (default) steals a random
-  // percent_min..percent_max % of the victim's balance (default 33-50,
-  // i.e. 1/3 to 1/2); mode "fixed" steals a random fixed_min..fixed_max
-  // amount. Neither exceeds the victim's balance. Legacy columns
-  // rob_steal_percent / rob_steal_max / rob_steal_fixed are inert: never
-  // read or written, existing guilds fall back to these new defaults
-  // until saved from the dashboard.
+  // Rob success/fail share one floating-range structure. Each side picks
+  // a mode: "fixed" (random fixed_min..fixed_max amount),
+  // "robber_percent" (random % of the robber's balance), or
+  // "victim_percent" (random % of the victim's balance; legacy stored
+  // "percent" means victim_percent and rob_steal_percent_* is its range).
+  // Success defaults to victim 33-50 (1/3 to 1/2); fail defaults to
+  // robber 10-20. Steal is capped at the victim's balance, penalty at
+  // the robber's. Legacy rob_fail_penalty only drives migration: when
+  // rob_fail_mode was never stored and the penalty was customized
+  // (!= 100) it becomes fixed min=max=penalty; otherwise new defaults.
   rob_success_chance: 33,
-  rob_steal_mode: "percent",
+  rob_steal_mode: "victim_percent",
   rob_steal_percent_min: 33,
   rob_steal_percent_max: 50,
+  rob_steal_robber_percent_min: 33,
+  rob_steal_robber_percent_max: 50,
   rob_steal_fixed_min: 50,
   rob_steal_fixed_max: 500,
+  rob_fail_mode: "robber_percent",
+  rob_fail_fixed_min: 50,
+  rob_fail_fixed_max: 150,
+  rob_fail_robber_percent_min: 10,
+  rob_fail_robber_percent_max: 20,
+  rob_fail_victim_percent_min: 10,
+  rob_fail_victim_percent_max: 20,
   rob_fail_penalty: 100,
 };
 
@@ -176,11 +188,20 @@ async function ensureEconomyGamesSchema(env) {
         "rob_steal_max INTEGER DEFAULT 500, " +
         "rob_steal_fixed INTEGER DEFAULT 50, " +
         "rob_fail_penalty INTEGER DEFAULT 100, " +
-        "rob_steal_mode TEXT DEFAULT 'percent', " +
+        "rob_steal_mode TEXT DEFAULT 'victim_percent', " +
         "rob_steal_percent_min INTEGER DEFAULT 33, " +
         "rob_steal_percent_max INTEGER DEFAULT 50, " +
         "rob_steal_fixed_min INTEGER DEFAULT 50, " +
-        "rob_steal_fixed_max INTEGER DEFAULT 500)",
+        "rob_steal_fixed_max INTEGER DEFAULT 500, " +
+        "rob_steal_robber_percent_min INTEGER DEFAULT 33, " +
+        "rob_steal_robber_percent_max INTEGER DEFAULT 50, " +
+        "rob_fail_mode TEXT DEFAULT 'robber_percent', " +
+        "rob_fail_fixed_min INTEGER DEFAULT 50, " +
+        "rob_fail_fixed_max INTEGER DEFAULT 150, " +
+        "rob_fail_robber_percent_min INTEGER DEFAULT 10, " +
+        "rob_fail_robber_percent_max INTEGER DEFAULT 20, " +
+        "rob_fail_victim_percent_min INTEGER DEFAULT 10, " +
+        "rob_fail_victim_percent_max INTEGER DEFAULT 20)",
     },
     {
       sql:
@@ -215,6 +236,17 @@ async function ensureEconomyGamesSchema(env) {
     "ALTER TABLE economy_games ADD COLUMN rob_steal_percent_max INTEGER DEFAULT 50",
     "ALTER TABLE economy_games ADD COLUMN rob_steal_fixed_min INTEGER DEFAULT 50",
     "ALTER TABLE economy_games ADD COLUMN rob_steal_fixed_max INTEGER DEFAULT 500",
+    "ALTER TABLE economy_games ADD COLUMN rob_steal_robber_percent_min INTEGER DEFAULT 33",
+    "ALTER TABLE economy_games ADD COLUMN rob_steal_robber_percent_max INTEGER DEFAULT 50",
+    // Fail columns ALTER without defaults: NULL marks "never stored" so
+    // normalize() can migrate a customized legacy rob_fail_penalty.
+    "ALTER TABLE economy_games ADD COLUMN rob_fail_mode TEXT",
+    "ALTER TABLE economy_games ADD COLUMN rob_fail_fixed_min INTEGER",
+    "ALTER TABLE economy_games ADD COLUMN rob_fail_fixed_max INTEGER",
+    "ALTER TABLE economy_games ADD COLUMN rob_fail_robber_percent_min INTEGER",
+    "ALTER TABLE economy_games ADD COLUMN rob_fail_robber_percent_max INTEGER",
+    "ALTER TABLE economy_games ADD COLUMN rob_fail_victim_percent_min INTEGER",
+    "ALTER TABLE economy_games ADD COLUMN rob_fail_victim_percent_max INTEGER",
   ]);
 }
 
@@ -352,11 +384,6 @@ function normalize(raw) {
   const cooldown = coerceInt(o.cooldown_seconds);
   const dailyAmount = coerceInt(o.daily_amount);
   const robChance = coerceInt(o.rob_success_chance);
-  const robPctMin = coerceInt(o.rob_steal_percent_min);
-  const robPctMax = coerceInt(o.rob_steal_percent_max);
-  const robFixedMin = coerceInt(o.rob_steal_fixed_min);
-  const robFixedMax = coerceInt(o.rob_steal_fixed_max);
-  const robPenalty = coerceInt(o.rob_fail_penalty);
   out.min_bet = minBet === null || minBet < 1 ? d.min_bet : minBet;
   out.cooldown_seconds =
     cooldown === null || cooldown < 0 || cooldown > 3600 ? d.cooldown_seconds : cooldown;
@@ -366,25 +393,53 @@ function normalize(raw) {
     robChance === null || robChance < 0 || robChance > 100
       ? d.rob_success_chance
       : robChance;
-  // Rob range (lenient GET): mode only percent/fixed, percents clamped
-  // 0..100, fixed amounts clamped >= 0, min > max swapped. Legacy
-  // rob_steal_percent/rob_steal_max/rob_steal_fixed are ignored entirely,
-  // so pre-existing guild rows read as the new 33-50% default.
-  out.rob_steal_mode =
-    typeof o.rob_steal_mode === "string" &&
-    o.rob_steal_mode.trim().toLowerCase() === "fixed"
-      ? "fixed"
-      : "percent";
-  const pctMin = robPctMin === null ? d.rob_steal_percent_min : Math.max(0, Math.min(100, robPctMin));
-  const pctMax = robPctMax === null ? d.rob_steal_percent_max : Math.max(0, Math.min(100, robPctMax));
-  out.rob_steal_percent_min = Math.min(pctMin, pctMax);
-  out.rob_steal_percent_max = Math.max(pctMin, pctMax);
-  const fixedMin = robFixedMin === null ? d.rob_steal_fixed_min : Math.max(0, robFixedMin);
-  const fixedMax = robFixedMax === null ? d.rob_steal_fixed_max : Math.max(0, robFixedMax);
-  out.rob_steal_fixed_min = Math.min(fixedMin, fixedMax);
-  out.rob_steal_fixed_max = Math.max(fixedMin, fixedMax);
-  out.rob_fail_penalty =
-    robPenalty === null || robPenalty < 0 ? d.rob_fail_penalty : robPenalty;
+  // Rob ranges (lenient GET): modes fixed/robber_percent/victim_percent
+  // (legacy "percent" = victim_percent), percents clamped 0..100, fixed
+  // amounts clamped >= 0, min > max swapped. Legacy steal columns are
+  // ignored entirely. Fail migration: rob_fail_mode never stored (NULL)
+  // + customized legacy penalty (!= 100) -> fixed min=max=penalty.
+  const robMode = (value, fallback) => {
+    let m = typeof value === "string" ? value.trim().toLowerCase() : "";
+    if (m === "percent") m = "victim_percent";
+    return ["fixed", "robber_percent", "victim_percent"].includes(m) ? m : fallback;
+  };
+  const robRange = (minKey, maxKey, percent) => {
+    const rawMin = coerceInt(o[minKey]);
+    const rawMax = coerceInt(o[maxKey]);
+    let lo = rawMin === null ? d[minKey] : rawMin;
+    let hi = rawMax === null ? d[maxKey] : rawMax;
+    if (percent) {
+      lo = Math.max(0, Math.min(100, lo));
+      hi = Math.max(0, Math.min(100, hi));
+    } else {
+      lo = Math.max(0, lo);
+      hi = Math.max(0, hi);
+    }
+    out[minKey] = Math.min(lo, hi);
+    out[maxKey] = Math.max(lo, hi);
+  };
+  out.rob_steal_mode = robMode(o.rob_steal_mode, d.rob_steal_mode);
+  robRange("rob_steal_percent_min", "rob_steal_percent_max", true);
+  robRange("rob_steal_robber_percent_min", "rob_steal_robber_percent_max", true);
+  robRange("rob_steal_fixed_min", "rob_steal_fixed_max", false);
+  const robPenalty = coerceInt(o.rob_fail_penalty);
+  const penalty = robPenalty === null || robPenalty < 0 ? d.rob_fail_penalty : robPenalty;
+  const failModeStored =
+    typeof o.rob_fail_mode === "string" && o.rob_fail_mode.trim() !== "";
+  if (!failModeStored && penalty !== 100) {
+    out.rob_fail_mode = "fixed";
+    out.rob_fail_fixed_min = penalty;
+    out.rob_fail_fixed_max = penalty;
+  } else {
+    out.rob_fail_mode = robMode(o.rob_fail_mode, d.rob_fail_mode);
+    robRange("rob_fail_fixed_min", "rob_fail_fixed_max", false);
+  }
+  robRange("rob_fail_robber_percent_min", "rob_fail_robber_percent_max", true);
+  robRange("rob_fail_victim_percent_min", "rob_fail_victim_percent_max", true);
+  // Keep the legacy column in sync for the pre-deploy bot: fixed mode
+  // exposes its min as the old fixed penalty; other modes keep the
+  // stored penalty until the new bot is deployed.
+  out.rob_fail_penalty = out.rob_fail_mode === "fixed" ? out.rob_fail_fixed_min : penalty;
   return out;
 }
 
@@ -399,9 +454,10 @@ function normalize(raw) {
  * 0..3600; daily_amount integer >= 0; work_jobs array of 1..4 entries
  * (known job id, success_prob 0..100, pay_min/pay_max integers >= 0,
  * pay_max >= pay_min; name/description fields are rejected);
- * rob_success_chance / rob_steal_percent_min / rob_steal_percent_max
- * integers 0..100; rob_steal_fixed_min / rob_steal_fixed_max /
- * rob_fail_penalty integers >= 0; rob_steal_mode "percent" or "fixed".
+ * rob_success_chance and every rob_*_percent_min/max integer 0..100;
+ * every rob_*_fixed_min/max and legacy rob_fail_penalty integer >= 0;
+ * rob_steal_mode / rob_fail_mode "fixed", "robber_percent" or
+ * "victim_percent" (steal also accepts legacy "percent" = victim).
  * Legacy rob_steal_percent / rob_steal_max / rob_steal_fixed are ignored,
  * never stored. Range order (min <= max) is checked on the merged result
  * in onRequestPost. Non-integers (e.g. 10.5, "abc") are rejected.
@@ -461,19 +517,28 @@ function validatePresent(incoming) {
     }
     value.work_jobs = checked.value;
   }
-  if (o.rob_steal_mode !== undefined) {
-    const mode =
-      typeof o.rob_steal_mode === "string" ? o.rob_steal_mode.trim().toLowerCase() : "";
-    if (mode !== "percent" && mode !== "fixed") {
-      return {
-        ok: false,
-        error: "invalid_economy_games",
-        message: 'rob_steal_mode must be "percent" or "fixed"',
-      };
+  for (const key of ["rob_steal_mode", "rob_fail_mode"]) {
+    if (o[key] !== undefined) {
+      let mode =
+        typeof o[key] === "string" ? o[key].trim().toLowerCase() : "";
+      if (key === "rob_steal_mode" && mode === "percent") mode = "victim_percent";
+      if (!["fixed", "robber_percent", "victim_percent"].includes(mode)) {
+        return {
+          ok: false,
+          error: "invalid_economy_games",
+          message: key + ' must be "fixed", "robber_percent" or "victim_percent"',
+        };
+      }
+      value[key] = mode;
     }
-    value.rob_steal_mode = mode;
   }
-  for (const key of ["rob_success_chance", "rob_steal_percent_min", "rob_steal_percent_max"]) {
+  for (const key of [
+    "rob_success_chance",
+    "rob_steal_percent_min", "rob_steal_percent_max",
+    "rob_steal_robber_percent_min", "rob_steal_robber_percent_max",
+    "rob_fail_robber_percent_min", "rob_fail_robber_percent_max",
+    "rob_fail_victim_percent_min", "rob_fail_victim_percent_max",
+  ]) {
     if (o[key] !== undefined) {
       const n = coerceInt(o[key]);
       if (n === null) {
@@ -489,7 +554,10 @@ function validatePresent(incoming) {
       value[key] = n;
     }
   }
-  for (const key of ["rob_steal_fixed_min", "rob_steal_fixed_max", "rob_fail_penalty"]) {
+  for (const key of [
+    "rob_steal_fixed_min", "rob_steal_fixed_max",
+    "rob_fail_fixed_min", "rob_fail_fixed_max", "rob_fail_penalty",
+  ]) {
     if (o[key] !== undefined) {
       const n = coerceInt(o[key]);
       if (n === null) {
@@ -500,6 +568,18 @@ function validatePresent(incoming) {
       }
       value[key] = n;
     }
+  }
+  // Legacy-only penalty update (old client, no fail fields): convert to
+  // an explicit fixed range so the value is not lost in the new structure.
+  if (
+    value.rob_fail_penalty !== undefined &&
+    value.rob_fail_mode === undefined &&
+    value.rob_fail_fixed_min === undefined &&
+    value.rob_fail_fixed_max === undefined
+  ) {
+    value.rob_fail_mode = "fixed";
+    value.rob_fail_fixed_min = value.rob_fail_penalty;
+    value.rob_fail_fixed_max = value.rob_fail_penalty;
   }
   return { ok: true, value };
 }
@@ -512,7 +592,12 @@ const ECONOMY_GAMES_COLUMNS = [
   "daily_amount", "work_jobs",
   "rob_success_chance", "rob_steal_mode",
   "rob_steal_percent_min", "rob_steal_percent_max",
-  "rob_steal_fixed_min", "rob_steal_fixed_max", "rob_fail_penalty",
+  "rob_steal_robber_percent_min", "rob_steal_robber_percent_max",
+  "rob_steal_fixed_min", "rob_steal_fixed_max",
+  "rob_fail_mode", "rob_fail_fixed_min", "rob_fail_fixed_max",
+  "rob_fail_robber_percent_min", "rob_fail_robber_percent_max",
+  "rob_fail_victim_percent_min", "rob_fail_victim_percent_max",
+  "rob_fail_penalty",
 ];
 
 async function loadEconomyGamesRow(env, guildId) {
@@ -617,23 +702,23 @@ export async function onRequestPost(context) {
     // Range order is validated on the merged result so a partial update
     // (e.g. only percent_min above the stored percent_max) is rejected
     // with 400 and writes nothing, instead of being silently swapped.
-    if (merged.rob_steal_percent_min > merged.rob_steal_percent_max) {
-      return json(
-        {
-          error: "invalid_economy_games",
-          message: "rob_steal_percent_min must be at most rob_steal_percent_max",
-        },
-        400
-      );
-    }
-    if (merged.rob_steal_fixed_min > merged.rob_steal_fixed_max) {
-      return json(
-        {
-          error: "invalid_economy_games",
-          message: "rob_steal_fixed_min must be at most rob_steal_fixed_max",
-        },
-        400
-      );
+    for (const [minKey, maxKey] of [
+      ["rob_steal_percent_min", "rob_steal_percent_max"],
+      ["rob_steal_robber_percent_min", "rob_steal_robber_percent_max"],
+      ["rob_steal_fixed_min", "rob_steal_fixed_max"],
+      ["rob_fail_fixed_min", "rob_fail_fixed_max"],
+      ["rob_fail_robber_percent_min", "rob_fail_robber_percent_max"],
+      ["rob_fail_victim_percent_min", "rob_fail_victim_percent_max"],
+    ]) {
+      if (merged[minKey] > merged[maxKey]) {
+        return json(
+          {
+            error: "invalid_economy_games",
+            message: minKey + " must be at most " + maxKey,
+          },
+          400
+        );
+      }
     }
     const next = normalize(merged);
 
@@ -663,8 +748,17 @@ export async function onRequestPost(context) {
           next.rob_steal_mode,
           next.rob_steal_percent_min,
           next.rob_steal_percent_max,
+          next.rob_steal_robber_percent_min,
+          next.rob_steal_robber_percent_max,
           next.rob_steal_fixed_min,
           next.rob_steal_fixed_max,
+          next.rob_fail_mode,
+          next.rob_fail_fixed_min,
+          next.rob_fail_fixed_max,
+          next.rob_fail_robber_percent_min,
+          next.rob_fail_robber_percent_max,
+          next.rob_fail_victim_percent_min,
+          next.rob_fail_victim_percent_max,
           next.rob_fail_penalty,
         ],
       },

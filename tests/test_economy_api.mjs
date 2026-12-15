@@ -57,7 +57,11 @@ function handleStmt(sql, args) {
       "rob_success_chance", "rob_steal_percent", "rob_steal_max",
       "rob_steal_fixed", "rob_fail_penalty", "rob_steal_mode",
       "rob_steal_percent_min", "rob_steal_percent_max",
+      "rob_steal_robber_percent_min", "rob_steal_robber_percent_max",
       "rob_steal_fixed_min", "rob_steal_fixed_max",
+      "rob_fail_mode", "rob_fail_fixed_min", "rob_fail_fixed_max",
+      "rob_fail_robber_percent_min", "rob_fail_robber_percent_max",
+      "rob_fail_victim_percent_min", "rob_fail_victim_percent_max",
     ];
     return stmtResult(
       ["cid", "name", "type", "notnull", "dflt_value", "pk"],
@@ -382,10 +386,15 @@ TOKEN = await sealSession("test-secret", { id: "u1", access_token: "tok123" });
   db.delete("123");
   const def = await get("123");
   const g = def.data.economy_games;
-  check("GET rob defaults: percent 33-50, fixed 50-500",
-    g.rob_steal_mode === "percent" && g.rob_steal_percent_min === 33 &&
+  check("GET rob defaults: steal victim 33-50, fail robber 10-20",
+    g.rob_steal_mode === "victim_percent" && g.rob_steal_percent_min === 33 &&
     g.rob_steal_percent_max === 50 && g.rob_steal_fixed_min === 50 &&
     g.rob_steal_fixed_max === 500 && g.rob_success_chance === 33 &&
+    g.rob_steal_robber_percent_min === 33 && g.rob_steal_robber_percent_max === 50 &&
+    g.rob_fail_mode === "robber_percent" &&
+    g.rob_fail_robber_percent_min === 10 && g.rob_fail_robber_percent_max === 20 &&
+    g.rob_fail_fixed_min === 50 && g.rob_fail_fixed_max === 150 &&
+    g.rob_fail_victim_percent_min === 10 && g.rob_fail_victim_percent_max === 20 &&
     g.rob_fail_penalty === 100);
   check("GET rob defaults: legacy fields absent",
     !("rob_steal_percent" in g) && !("rob_steal_max" in g) && !("rob_steal_fixed" in g));
@@ -428,6 +437,85 @@ TOKEN = await sealSession("test-secret", { id: "u1", access_token: "tok123" });
   check("POST rob: legacy fields ignored (200, absent)",
     legacyPost.status === 200 && !("rob_steal_percent" in legacyPost.data.economy_games) &&
     !("rob_steal_percent" in db.get("123")));
+}
+
+// -- HTTP: rob fail floating + three modes + migration --
+{
+  // customized legacy penalty, fail columns never stored -> fixed min=max
+  db.set("123", { guild_id: "123", rob_fail_penalty: 250 });
+  const mig = await get("123");
+  check("GET legacy penalty 250: migrates to fail fixed 250-250",
+    mig.data.economy_games.rob_fail_mode === "fixed" &&
+    mig.data.economy_games.rob_fail_fixed_min === 250 &&
+    mig.data.economy_games.rob_fail_fixed_max === 250);
+  // default legacy penalty -> new floating default
+  db.set("123", { guild_id: "123", rob_fail_penalty: 100 });
+  const migDef = await get("123");
+  check("GET legacy penalty 100: new robber_percent 10-20 default",
+    migDef.data.economy_games.rob_fail_mode === "robber_percent" &&
+    migDef.data.economy_games.rob_fail_robber_percent_min === 10 &&
+    migDef.data.economy_games.rob_fail_robber_percent_max === 20);
+  // legacy steal mode "percent" reads as victim_percent, range preserved
+  db.set("123", { guild_id: "123", rob_steal_mode: "percent",
+    rob_steal_percent_min: 20, rob_steal_percent_max: 40 });
+  const legMode = await get("123");
+  check("GET legacy steal percent: victim_percent 20-40 preserved",
+    legMode.data.economy_games.rob_steal_mode === "victim_percent" &&
+    legMode.data.economy_games.rob_steal_percent_min === 20 &&
+    legMode.data.economy_games.rob_steal_percent_max === 40);
+  // set steal robber_percent + fail victim_percent in one save
+  const modes = await post({ guild_id: "123", economy_games: {
+    rob_steal_mode: "robber_percent",
+    rob_steal_robber_percent_min: 5, rob_steal_robber_percent_max: 15,
+    rob_fail_mode: "victim_percent",
+    rob_fail_victim_percent_min: 3, rob_fail_victim_percent_max: 9 } });
+  check("POST rob three modes: 200 + round-trips + stored",
+    modes.status === 200 &&
+    modes.data.economy_games.rob_steal_mode === "robber_percent" &&
+    modes.data.economy_games.rob_steal_robber_percent_max === 15 &&
+    modes.data.economy_games.rob_fail_mode === "victim_percent" &&
+    modes.data.economy_games.rob_fail_victim_percent_min === 3 &&
+    db.get("123").rob_fail_mode === "victim_percent" &&
+    db.get("123").rob_steal_robber_percent_min === 5,
+    JSON.stringify(modes.data).slice(0, 200));
+  // legacy "percent" accepted on POST, stored canonical
+  const legPost = await post({ guild_id: "123", economy_games: { rob_steal_mode: "percent" } });
+  check("POST legacy percent: canonical victim_percent",
+    legPost.status === 200 && legPost.data.economy_games.rob_steal_mode === "victim_percent");
+  // fail fixed range + legacy penalty syncs to fixed min
+  const failFixed = await post({ guild_id: "123", economy_games: {
+    rob_fail_mode: "fixed", rob_fail_fixed_min: 200, rob_fail_fixed_max: 300 } });
+  check("POST fail fixed 200-300: penalty column syncs to min",
+    failFixed.status === 200 &&
+    failFixed.data.economy_games.rob_fail_fixed_max === 300 &&
+    db.get("123").rob_fail_penalty === 200);
+  // invalid fail values -> 400, nothing written
+  const badFailMode = await post({ guild_id: "123", economy_games: { rob_fail_mode: "bogus" } });
+  check("POST fail: bad mode -> 400", badFailMode.status === 400);
+  const badFailPct = await post({ guild_id: "123", economy_games: { rob_fail_robber_percent_max: 101 } });
+  check("POST fail: percent > 100 -> 400", badFailPct.status === 400);
+  const badFailFixed = await post({ guild_id: "123", economy_games: { rob_fail_fixed_min: -5 } });
+  check("POST fail: negative fixed -> 400", badFailFixed.status === 400);
+  const badFailOrder = await post({ guild_id: "123", economy_games: {
+    rob_fail_victim_percent_min: 30, rob_fail_victim_percent_max: 10 } });
+  check("POST fail: min > max -> 400", badFailOrder.status === 400);
+  const badFailPartial = await post({ guild_id: "123", economy_games: { rob_fail_fixed_min: 9999 } });
+  check("POST fail: partial min above stored max -> 400", badFailPartial.status === 400);
+  const badStealRobber = await post({ guild_id: "123", economy_games: {
+    rob_steal_robber_percent_min: 60, rob_steal_robber_percent_max: 40 } });
+  check("POST steal robber percent min > max -> 400", badStealRobber.status === 400);
+  const afterBad = await get("123");
+  check("POST fail: rejected posts kept stored ranges",
+    afterBad.data.economy_games.rob_fail_mode === "fixed" &&
+    afterBad.data.economy_games.rob_fail_fixed_min === 200 &&
+    afterBad.data.economy_games.rob_fail_fixed_max === 300);
+  // legacy-only penalty POST converts to explicit fixed range
+  const legPenalty = await post({ guild_id: "123", economy_games: { rob_fail_penalty: 777 } });
+  check("POST legacy penalty only: fixed 777-777",
+    legPenalty.status === 200 &&
+    legPenalty.data.economy_games.rob_fail_mode === "fixed" &&
+    legPenalty.data.economy_games.rob_fail_fixed_min === 777 &&
+    legPenalty.data.economy_games.rob_fail_fixed_max === 777);
 }
 
 console.log(`economy api tests: ${passed} passed, ${failed} failed`);

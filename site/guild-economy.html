@@ -172,12 +172,20 @@ const DEFAULTS = {
   daily_amount: 100,
   work_jobs: JSON.parse(JSON.stringify(DEFAULT_JOBS)),
   rob_success_chance: 33,
-  rob_steal_mode: "percent",
+  rob_steal_mode: "victim_percent",
   rob_steal_percent_min: 33,
   rob_steal_percent_max: 50,
+  rob_steal_robber_percent_min: 33,
+  rob_steal_robber_percent_max: 50,
   rob_steal_fixed_min: 50,
   rob_steal_fixed_max: 500,
-  rob_fail_penalty: 100,
+  rob_fail_mode: "robber_percent",
+  rob_fail_fixed_min: 50,
+  rob_fail_fixed_max: 150,
+  rob_fail_robber_percent_min: 10,
+  rob_fail_robber_percent_max: 20,
+  rob_fail_victim_percent_min: 10,
+  rob_fail_victim_percent_max: 20,
 };
 
 const CMD_ROWS = [
@@ -233,7 +241,10 @@ function applyLoaded(data) {
   delete economyGames.rob_steal_percent;
   delete economyGames.rob_steal_max;
   delete economyGames.rob_steal_fixed;
-  if (economyGames.rob_steal_mode !== "fixed") economyGames.rob_steal_mode = "percent";
+  delete economyGames.rob_fail_penalty;
+  if (economyGames.rob_steal_mode === "percent") economyGames.rob_steal_mode = "victim_percent";
+  if (!["fixed", "robber_percent", "victim_percent"].includes(economyGames.rob_steal_mode)) economyGames.rob_steal_mode = "victim_percent";
+  if (!["fixed", "robber_percent", "victim_percent"].includes(economyGames.rob_fail_mode)) economyGames.rob_fail_mode = "robber_percent";
 }
 
 function openModal(kind) {
@@ -271,34 +282,64 @@ function openModal(kind) {
     });
   } else if (kind === "rob") {
     title.textContent = "/eco rob";
-    body.innerHTML =
-      '<div class="formula">On success, steal a random amount in the range below — never more than the victim\'s balance. Default: <b>33–50%</b> of their balance (1/3 to 1/2). Fail loses the penalty.</div>' +
-      '<label class="field-label" for="m-rob-chance">Success chance (%)</label><input type="number" id="m-rob-chance" min="0" max="100" step="1" inputmode="numeric" />' +
-      '<label class="field-label" for="m-rob-mode">Steal mode</label>' +
-      '<select id="m-rob-mode"><option value="percent">Percent range (% of victim\'s balance)</option><option value="fixed">Fixed amount range</option></select>' +
-      '<div id="m-rob-percent-group">' +
-      '<div class="range-row"><div><label class="field-label" for="m-rob-percent-min">Steal min (%)</label><input type="number" id="m-rob-percent-min" min="0" max="100" step="1" inputmode="numeric" /></div>' +
-      '<div><label class="field-label" for="m-rob-percent-max">Steal max (%)</label><input type="number" id="m-rob-percent-max" min="0" max="100" step="1" inputmode="numeric" /></div></div>' +
-      '<p class="hint">Random percent between min and max. 0–100, min must not exceed max.</p></div>' +
-      '<div id="m-rob-fixed-group">' +
-      '<div class="range-row"><div><label class="field-label" for="m-rob-fixed-min">Steal min (coins)</label><input type="number" id="m-rob-fixed-min" min="0" step="1" inputmode="numeric" /></div>' +
-      '<div><label class="field-label" for="m-rob-fixed-max">Steal max (coins)</label><input type="number" id="m-rob-fixed-max" min="0" step="1" inputmode="numeric" /></div></div>' +
-      '<p class="hint">Random amount between min and max, capped at the victim\'s balance.</p></div>' +
-      '<label class="field-label" for="m-rob-penalty">Fail penalty</label><input type="number" id="m-rob-penalty" min="0" step="1" inputmode="numeric" />';
-    document.getElementById("m-rob-chance").value = economyGames.rob_success_chance;
-    document.getElementById("m-rob-mode").value = economyGames.rob_steal_mode === "fixed" ? "fixed" : "percent";
-    document.getElementById("m-rob-percent-min").value = economyGames.rob_steal_percent_min;
-    document.getElementById("m-rob-percent-max").value = economyGames.rob_steal_percent_max;
-    document.getElementById("m-rob-fixed-min").value = economyGames.rob_steal_fixed_min;
-    document.getElementById("m-rob-fixed-max").value = economyGames.rob_steal_fixed_max;
-    document.getElementById("m-rob-penalty").value = economyGames.rob_fail_penalty;
-    const syncRobMode = function () {
-      const fixed = document.getElementById("m-rob-mode").value === "fixed";
-      document.getElementById("m-rob-percent-group").style.display = fixed ? "none" : "";
-      document.getElementById("m-rob-fixed-group").style.display = fixed ? "" : "none";
+    const robGroup = function (prefix, heading, capHint) {
+      return (
+        '<label class="field-label" for="m-rob-' + prefix + '-mode">' + heading + '</label>' +
+        '<select id="m-rob-' + prefix + '-mode">' +
+        '<option value="fixed">Fixed amount range</option>' +
+        '<option value="robber_percent">% of robber\'s balance</option>' +
+        '<option value="victim_percent">% of victim\'s balance</option></select>' +
+        ["fixed", "robber_percent", "victim_percent"].map(function (mode) {
+          const unit = mode === "fixed" ? "coins" : "%";
+          const maxAttr = mode === "fixed" ? "" : ' max="100"';
+          return (
+            '<div id="m-rob-' + prefix + "-" + mode + '-group">' +
+            '<div class="range-row"><div><label class="field-label" for="m-rob-' + prefix + "-" + mode + '-min">Min (' + unit + ')</label>' +
+            '<input type="number" id="m-rob-' + prefix + "-" + mode + '-min" min="0"' + maxAttr + ' step="1" inputmode="numeric" /></div>' +
+            '<div><label class="field-label" for="m-rob-' + prefix + "-" + mode + '-max">Max (' + unit + ')</label>' +
+            '<input type="number" id="m-rob-' + prefix + "-" + mode + '-max" min="0"' + maxAttr + ' step="1" inputmode="numeric" /></div></div></div>'
+          );
+        }).join("") +
+        '<p class="hint">Random amount in the range, ' + capHint + '. Min must not exceed max; switching mode keeps each range.</p>'
+      );
     };
-    document.getElementById("m-rob-mode").addEventListener("change", syncRobMode);
-    syncRobMode();
+    body.innerHTML =
+      '<div class="formula">Success and failure use the same floating range: a fixed amount range, or a % range of the robber\'s / victim\'s balance. Defaults: steal <b>33–50%</b> of the victim\'s balance, fail loses <b>10–20%</b> of your own.</div>' +
+      '<label class="field-label" for="m-rob-chance">Success chance (%)</label><input type="number" id="m-rob-chance" min="0" max="100" step="1" inputmode="numeric" />' +
+      robGroup("steal", "On success, steal", "never more than the victim\'s balance") +
+      robGroup("fail", "On failure, lose", "never more than your balance");
+    document.getElementById("m-rob-chance").value = economyGames.rob_success_chance;
+    const robFields = {
+      steal: {
+        mode: "rob_steal_mode",
+        fixed: ["rob_steal_fixed_min", "rob_steal_fixed_max"],
+        robber_percent: ["rob_steal_robber_percent_min", "rob_steal_robber_percent_max"],
+        victim_percent: ["rob_steal_percent_min", "rob_steal_percent_max"],
+      },
+      fail: {
+        mode: "rob_fail_mode",
+        fixed: ["rob_fail_fixed_min", "rob_fail_fixed_max"],
+        robber_percent: ["rob_fail_robber_percent_min", "rob_fail_robber_percent_max"],
+        victim_percent: ["rob_fail_victim_percent_min", "rob_fail_victim_percent_max"],
+      },
+    };
+    ["steal", "fail"].forEach(function (prefix) {
+      const fields = robFields[prefix];
+      document.getElementById("m-rob-" + prefix + "-mode").value = economyGames[fields.mode];
+      ["fixed", "robber_percent", "victim_percent"].forEach(function (mode) {
+        document.getElementById("m-rob-" + prefix + "-" + mode + "-min").value = economyGames[fields[mode][0]];
+        document.getElementById("m-rob-" + prefix + "-" + mode + "-max").value = economyGames[fields[mode][1]];
+      });
+      const syncMode = function () {
+        const mode = document.getElementById("m-rob-" + prefix + "-mode").value;
+        ["fixed", "robber_percent", "victim_percent"].forEach(function (m) {
+          document.getElementById("m-rob-" + prefix + "-" + m + "-group").style.display =
+            m === mode ? "" : "none";
+        });
+      };
+      document.getElementById("m-rob-" + prefix + "-mode").addEventListener("change", syncMode);
+      syncMode();
+    });
   } else if (kind === "games") {
     title.textContent = "Game settings";
     body.innerHTML =
@@ -345,12 +386,28 @@ function applyModal() {
     economyGames.work_jobs = jobs;
   } else if (activeEdit === "rob") {
     economyGames.rob_success_chance = parseInt(document.getElementById("m-rob-chance").value, 10);
-    economyGames.rob_steal_mode = document.getElementById("m-rob-mode").value === "fixed" ? "fixed" : "percent";
-    economyGames.rob_steal_percent_min = parseInt(document.getElementById("m-rob-percent-min").value, 10);
-    economyGames.rob_steal_percent_max = parseInt(document.getElementById("m-rob-percent-max").value, 10);
-    economyGames.rob_steal_fixed_min = parseInt(document.getElementById("m-rob-fixed-min").value, 10);
-    economyGames.rob_steal_fixed_max = parseInt(document.getElementById("m-rob-fixed-max").value, 10);
-    economyGames.rob_fail_penalty = parseInt(document.getElementById("m-rob-penalty").value, 10);
+    const robApply = {
+      steal: {
+        mode: "rob_steal_mode",
+        fixed: ["rob_steal_fixed_min", "rob_steal_fixed_max"],
+        robber_percent: ["rob_steal_robber_percent_min", "rob_steal_robber_percent_max"],
+        victim_percent: ["rob_steal_percent_min", "rob_steal_percent_max"],
+      },
+      fail: {
+        mode: "rob_fail_mode",
+        fixed: ["rob_fail_fixed_min", "rob_fail_fixed_max"],
+        robber_percent: ["rob_fail_robber_percent_min", "rob_fail_robber_percent_max"],
+        victim_percent: ["rob_fail_victim_percent_min", "rob_fail_victim_percent_max"],
+      },
+    };
+    ["steal", "fail"].forEach(function (prefix) {
+      const fields = robApply[prefix];
+      economyGames[fields.mode] = document.getElementById("m-rob-" + prefix + "-mode").value;
+      ["fixed", "robber_percent", "victim_percent"].forEach(function (mode) {
+        economyGames[fields[mode][0]] = parseInt(document.getElementById("m-rob-" + prefix + "-" + mode + "-min").value, 10);
+        economyGames[fields[mode][1]] = parseInt(document.getElementById("m-rob-" + prefix + "-" + mode + "-max").value, 10);
+      });
+    });
   } else if (activeEdit === "games") {
     economyGames.min_bet = parseInt(document.getElementById("m-min-bet").value, 10);
     economyGames.cooldown_seconds = parseInt(document.getElementById("m-cooldown").value, 10);
@@ -398,14 +455,29 @@ function validateState() {
     if (!Number.isInteger(job.pay_max) || job.pay_max < job.pay_min) return "Job " + n + " pay max must be at least pay min";
   }
   if (!Number.isInteger(economyGames.rob_success_chance) || economyGames.rob_success_chance < 0 || economyGames.rob_success_chance > 100) return "Rob success chance must be between 0 and 100";
-  if (economyGames.rob_steal_mode !== "percent" && economyGames.rob_steal_mode !== "fixed") return "Rob steal mode must be percent or fixed";
-  if (!Number.isInteger(economyGames.rob_steal_percent_min) || economyGames.rob_steal_percent_min < 0 || economyGames.rob_steal_percent_min > 100) return "Rob steal min percent must be between 0 and 100";
-  if (!Number.isInteger(economyGames.rob_steal_percent_max) || economyGames.rob_steal_percent_max < 0 || economyGames.rob_steal_percent_max > 100) return "Rob steal max percent must be between 0 and 100";
-  if (economyGames.rob_steal_percent_min > economyGames.rob_steal_percent_max) return "Rob steal min percent must not exceed max percent";
-  if (!Number.isInteger(economyGames.rob_steal_fixed_min) || economyGames.rob_steal_fixed_min < 0) return "Rob steal min amount must be 0 or more";
-  if (!Number.isInteger(economyGames.rob_steal_fixed_max) || economyGames.rob_steal_fixed_max < 0) return "Rob steal max amount must be 0 or more";
-  if (economyGames.rob_steal_fixed_min > economyGames.rob_steal_fixed_max) return "Rob steal min amount must not exceed max amount";
-  if (!Number.isInteger(economyGames.rob_fail_penalty) || economyGames.rob_fail_penalty < 0) return "Rob fail penalty must be 0 or more";
+  const robModes = ["fixed", "robber_percent", "victim_percent"];
+  if (!robModes.includes(economyGames.rob_steal_mode)) return "Rob steal mode is invalid";
+  if (!robModes.includes(economyGames.rob_fail_mode)) return "Rob fail mode is invalid";
+  const robPercentPairs = [
+    ["rob_steal_percent_min", "rob_steal_percent_max", "Rob steal victim percent"],
+    ["rob_steal_robber_percent_min", "rob_steal_robber_percent_max", "Rob steal robber percent"],
+    ["rob_fail_robber_percent_min", "rob_fail_robber_percent_max", "Rob fail robber percent"],
+    ["rob_fail_victim_percent_min", "rob_fail_victim_percent_max", "Rob fail victim percent"],
+  ];
+  for (const [minKey, maxKey, label] of robPercentPairs) {
+    if (!Number.isInteger(economyGames[minKey]) || economyGames[minKey] < 0 || economyGames[minKey] > 100) return label + " min must be between 0 and 100";
+    if (!Number.isInteger(economyGames[maxKey]) || economyGames[maxKey] < 0 || economyGames[maxKey] > 100) return label + " max must be between 0 and 100";
+    if (economyGames[minKey] > economyGames[maxKey]) return label + " min must not exceed max";
+  }
+  const robFixedPairs = [
+    ["rob_steal_fixed_min", "rob_steal_fixed_max", "Rob steal amount"],
+    ["rob_fail_fixed_min", "rob_fail_fixed_max", "Rob fail amount"],
+  ];
+  for (const [minKey, maxKey, label] of robFixedPairs) {
+    if (!Number.isInteger(economyGames[minKey]) || economyGames[minKey] < 0) return label + " min must be 0 or more";
+    if (!Number.isInteger(economyGames[maxKey]) || economyGames[maxKey] < 0) return label + " max must be 0 or more";
+    if (economyGames[minKey] > economyGames[maxKey]) return label + " min must not exceed max";
+  }
   return null;
 }
 
