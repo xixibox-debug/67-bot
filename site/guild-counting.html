@@ -45,7 +45,7 @@
     /* load fade-in: opacity ONLY, clears itself (Profile lesson) */
     #mainContent{animation:counting-fade-in .55s ease backwards}
     @keyframes counting-fade-in{from{opacity:0}to{opacity:1}}
-    @media(prefers-reduced-motion:reduce){#mainContent{animation:none}.sys-switch .track,.sys-switch .track::after,.unsaved-bar,.dir-btn,.picker-panel{transition:none}}
+    @media(prefers-reduced-motion:reduce){#mainContent{animation:none}.sys-switch .track,.sys-switch .track::after,.unsaved-bar,.dir-btn,.picker-panel{transition:none}.progress-num.tick{animation:none}.btn-refresh.is-refreshing .material-symbols-outlined{animation:none}}
     .card{background:var(--surface-low);border:1px solid var(--outline);border-radius:20px;padding:24px;margin-bottom:16px;transition:opacity .38s ease,filter .38s ease}
     #mainContent.is-disabled .card{opacity:.45;filter:grayscale(.85);pointer-events:none;user-select:none}
     .field-label{font-size:15px;font-weight:500;color:#fff;display:block}
@@ -70,8 +70,25 @@
     input[type=text],input[type=search]{width:100%;background:var(--surface-lowest);border:1px solid var(--outline);border-radius:8px;color:#fff;padding:10px 14px;font:inherit;font-size:15px;outline:none}
     input[type=text]{font-family:"Ubuntu Mono",monospace;font-size:13px}
     input:focus{border-color:var(--secondary)}
-    .stat{font-size:1.1rem;font-weight:700;color:#fff;margin-top:8px}
-    .btn-danger{border:1px solid var(--outline);background:#5a2030;color:#fff;border-radius:12px;padding:8px 16px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;margin-top:12px;transition:background .15s,border-color .15s}
+    .progress-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .btn-refresh{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--outline);background:var(--surface-high);color:#fff;border-radius:12px;padding:8px 14px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:background .15s,border-color .15s,opacity .15s}
+    .btn-refresh:hover{border-color:var(--outline-strong)}
+    .btn-refresh:disabled{opacity:.6;cursor:default}
+    .btn-refresh .material-symbols-outlined{font-size:18px}
+    .btn-refresh.is-refreshing .material-symbols-outlined{animation:spin .7s linear infinite}
+    .progress-grid{display:grid;grid-template-columns:1fr auto 1fr;align-items:stretch;gap:16px;margin-top:16px}
+    .progress-tile{background:var(--surface-container);border:1px solid var(--outline);border-radius:16px;padding:20px 16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-width:0;text-align:center}
+    .progress-tile.is-next{background:var(--surface-high);border-color:var(--outline-strong)}
+    .progress-tile-label{font-family:Chillax,Ubuntu,sans-serif;font-size:13px;font-weight:600;letter-spacing:.02em;color:var(--muted)}
+    .progress-tile.is-next .progress-tile-label{color:var(--secondary)}
+    .progress-num{font-family:Chillax,Ubuntu,sans-serif;font-size:clamp(2rem,7vw,3rem);font-weight:700;line-height:1.1;letter-spacing:-.01em;color:#fff;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+    .progress-num.is-dual{font-size:clamp(1.5rem,5.5vw,2.25rem)}
+    .progress-num.tick{animation:progress-tick .38s cubic-bezier(.2,.8,.2,1)}
+    @keyframes progress-tick{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+    .progress-arrow{display:flex;align-items:center;justify-content:center;color:var(--secondary)}
+    .progress-arrow .material-symbols-outlined{font-size:28px}
+    .progress-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px}
+    .btn-danger{border:1px solid var(--outline);background:#5a2030;color:#fff;border-radius:12px;padding:8px 16px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:background .15s,border-color .15s}
     .btn-danger:hover{background:#6d2739;border-color:var(--outline-strong)}
     .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted);text-align:center}
     .spinner{width:28px;height:28px;border:3px solid var(--surface-high);border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
@@ -107,6 +124,9 @@
       .dir-btn{min-height:80px;padding:12px}
       .dir-btn .material-symbols-outlined{font-size:26px}
       .section{padding-bottom:16px;margin-bottom:16px}
+      .progress-grid{gap:8px}
+      .progress-tile{padding:16px 8px;border-radius:16px}
+      .progress-arrow .material-symbols-outlined{font-size:22px}
       .field + .field{margin-top:16px;padding-top:16px}
       .picker-sheet{align-items:flex-end;padding:0}
       .picker-panel{width:100%;max-height:min(70dvh,520px);border-radius:20px 20px 0 0;padding:16px 16px 20px}
@@ -174,10 +194,30 @@
       </div>
 
       <div class="card">
-        <div class="field-label">Progress</div>
-        <p class="hint" style="margin-top:6px">Current count is pushed by the bot. Reset applies on the bot within a few seconds of saving.</p>
-        <p class="stat">Current count: <span id="countLabel">0</span> · Next: <span id="nextLabel">1 or -1</span></p>
-        <button type="button" class="btn-danger" id="btnResetCount">Reset count</button>
+        <div class="progress-head">
+          <div class="field-label">Progress</div>
+          <button type="button" class="btn-refresh" id="btnRefreshCount">
+            <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
+            <span>Refresh</span>
+          </button>
+        </div>
+        <div class="progress-grid">
+          <div class="progress-tile">
+            <span class="progress-tile-label">current</span>
+            <span class="progress-num" id="countLabel">0</span>
+          </div>
+          <div class="progress-arrow" aria-hidden="true">
+            <span class="material-symbols-outlined">arrow_forward</span>
+          </div>
+          <div class="progress-tile is-next">
+            <span class="progress-tile-label">next</span>
+            <span class="progress-num is-dual" id="nextLabel">1 or -1</span>
+          </div>
+        </div>
+        <div class="progress-actions">
+          <button type="button" class="btn-danger" id="btnResetCount">Reset count</button>
+          <span class="hint" id="resetQueuedHint" hidden>Reset queued — Save Changes to apply</span>
+        </div>
       </div>
     </div>
   </div>
@@ -225,6 +265,9 @@
     let channels = [];
     let channelsOk = true;
     let pendingReset = false;
+    let preResetCount = null;
+    let refreshingProgress = false;
+    let displayedProgress = null;
     let toastTimer = null;
 
     function toast(msg, isErr) {
@@ -277,12 +320,31 @@
       document.getElementById("directionHint").textContent =
         pos && neg ? "Positive & Negative" : pos ? "Positive only" : "Negative only";
     }
-    function syncFormFromState() {
+    function paintProgress(animate) {
+      const countText = String(Number(counting.current_count) || 0);
+      const nextText = nextHint();
+      const countEl = document.getElementById("countLabel");
+      const nextEl = document.getElementById("nextLabel");
+      const prev = displayedProgress;
+      countEl.textContent = countText;
+      nextEl.textContent = nextText;
+      nextEl.classList.toggle("is-dual", nextText.indexOf("or") >= 0);
+      document.getElementById("resetQueuedHint").hidden = !pendingReset;
+      if (animate && prev) {
+        [[countEl, prev.count, countText], [nextEl, prev.next, nextText]].forEach(function (pair) {
+          if (pair[1] === pair[2]) return;
+          pair[0].classList.remove("tick");
+          void pair[0].offsetWidth;
+          pair[0].classList.add("tick");
+        });
+      }
+      displayedProgress = { count: countText, next: nextText };
+    }
+    function syncFormFromState(animateProgress) {
       document.getElementById("f-channel").value = counting.channel_id || "";
       document.getElementById("channelLabel").textContent = channelName(counting.channel_id);
       document.getElementById("f-mute").value = counting.mute_duration || "10m";
-      document.getElementById("countLabel").textContent = String(Number(counting.current_count) || 0);
-      document.getElementById("nextLabel").textContent = nextHint();
+      paintProgress(!!animateProgress);
       paintEnabled();
       paintDirection();
       updateBar();
@@ -301,7 +363,7 @@
       if (which === "neg" && neg && !pos) { toast("Keep at least one direction enabled", true); return; }
       if (which === "pos") counting.allow_positive = pos ? 0 : 1;
       else counting.allow_negative = neg ? 0 : 1;
-      syncFormFromState();
+      syncFormFromState(true);
     }
     function openPicker() {
       document.getElementById("pickerSheet").hidden = false;
@@ -346,6 +408,35 @@
       document.querySelector("#loadingBox .spinner").hidden = true;
       document.getElementById("btnRetry").hidden = false;
     }
+    // Progress-only refresh: re-reads the bot-pushed count from the API and
+    // updates just the two numbers. Unsaved settings (and a queued reset)
+    // are never touched; on failure the old numbers stay.
+    async function refreshProgress() {
+      if (refreshingProgress) return;
+      if (pendingReset) { toast("Reset queued — Save Changes to apply", true); return; }
+      refreshingProgress = true;
+      const btn = document.getElementById("btnRefreshCount");
+      btn.disabled = true;
+      btn.classList.add("is-refreshing");
+      btn.setAttribute("aria-busy", "true");
+      try {
+        const res = await fetchTimeout("/api/counting?guild_id=" + encodeURIComponent(guildId),
+          { credentials: "include", cache: "no-store" }, 10000);
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok || !data.counting) throw new Error(data.message || data.error || res.status);
+        counting.current_count = Number(data.counting.current_count) || 0;
+        if (data.counting.reset_requested_at != null) {
+          counting.reset_requested_at = Number(data.counting.reset_requested_at) || 0;
+        }
+        paintProgress(true);
+      } catch (e) {
+        toast(e && e.name === "AbortError" ? "Refresh timed out — showing previous count" : "Could not refresh count", true);
+      }
+      refreshingProgress = false;
+      btn.disabled = false;
+      btn.classList.remove("is-refreshing");
+      btn.removeAttribute("aria-busy");
+    }
 
     document.getElementById("sysEnabled").addEventListener("change", function () {
       counting.enabled = this.checked ? 1 : 0;
@@ -363,14 +454,16 @@
     document.getElementById("pickerBackdrop").onclick = closePicker;
     document.getElementById("pickerSearch").oninput = renderPicker;
     document.getElementById("btnRetry").onclick = function () { location.reload(); };
+    document.getElementById("btnRefreshCount").onclick = refreshProgress;
     document.getElementById("mainContent").addEventListener("animationend", function () {
       this.style.animation = "none";
     });
 
     document.getElementById("btnResetCount").onclick = function () {
+      if (!pendingReset) preResetCount = Number(counting.current_count) || 0;
       pendingReset = true;
       counting.current_count = 0;
-      syncFormFromState();
+      syncFormFromState(true);
       toast("Reset queued — Save Changes to apply");
     };
     document.getElementById("btnReset").onclick = function () {
@@ -381,8 +474,10 @@
       counting.allow_negative = o.allow_negative;
       counting.channel_id = o.channel_id;
       counting.mute_duration = o.mute_duration;
+      if (pendingReset && preResetCount != null) counting.current_count = preResetCount;
       pendingReset = false;
-      syncFormFromState();
+      preResetCount = null;
+      syncFormFromState(true);
     };
     document.getElementById("btnSave").onclick = async function () {
       readFormToState();
@@ -391,6 +486,7 @@
         return;
       }
       const btn = document.getElementById("btnSave");
+      const wasReset = pendingReset;
       btn.disabled = true;
       try {
         const body = {
@@ -416,9 +512,11 @@
         } else {
           counting = Object.assign(counting, data.counting || {});
           pendingReset = false;
+          preResetCount = null;
           saved = snap();
-          syncFormFromState();
+          syncFormFromState(true);
           toast("Saved");
+          if (wasReset) refreshProgress();
         }
       } catch (e) {
         toast(e && e.name === "AbortError" ? "Save timed out — retry" : "Network error", true);
