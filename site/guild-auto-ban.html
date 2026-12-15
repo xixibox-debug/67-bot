@@ -41,6 +41,7 @@
     .history-box{min-height:120px;background:#12151a;border:1px solid var(--line);border-radius:10px;padding:12px}
     .history-empty{color:var(--muted);font-size:.85rem;text-align:center;padding:28px 8px}
     .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted)}
+    .retry-btn{border:1px solid var(--line);background:transparent;color:inherit;border-radius:999px;padding:8px 18px;font:inherit;cursor:pointer}
     #loadingBox[hidden],#mainContent[hidden],#notifySelectWrap[hidden]{display:none!important}
     .spinner{width:28px;height:28px;border:3px solid #2a2d36;border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
     @keyframes spin{to{transform:rotate(360deg)}}
@@ -143,6 +144,30 @@
       setTimeout(function () { t.classList.remove("show"); }, 2800);
     }
 
+    /* Bounded loading: every request that gates first paint has a
+       timeout and lands in a visible failure state with Retry. */
+    function fetchWithTimeout(url, opts, ms) {
+      const ctl = new AbortController();
+      const timer = setTimeout(function () { ctl.abort(); }, ms || 15000);
+      return fetch(url, Object.assign({}, opts || {}, { signal: ctl.signal }))
+        .finally(function () { clearTimeout(timer); });
+    }
+    function showLoadError(msg) {
+      const box = document.getElementById("loadingBox");
+      box.hidden = false;
+      box.innerHTML = "";
+      const span = document.createElement("span");
+      span.textContent = msg;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "retry-btn";
+      btn.textContent = "Retry";
+      btn.onclick = function () { location.reload(); };
+      box.appendChild(span);
+      box.appendChild(btn);
+      document.getElementById("guildLabel").textContent = guildName;
+    }
+
     function snap() {
       return JSON.stringify({
         enabled: enabled,
@@ -238,7 +263,7 @@
       const btn = document.getElementById("btnSave");
       btn.disabled = true;
       try {
-        const res = await fetch("/api/auto-ban", {
+        const res = await fetchWithTimeout("/api/auto-ban", {
           method: "POST",
           credentials: "include",
           headers: { "content-type": "application/json" },
@@ -249,7 +274,7 @@
             notify_enabled: notify_enabled,
             notify_channel_id: notify_enabled ? notify_channel_id : "",
           }),
-        });
+        }, 20000);
         const data = await res.json().catch(function () { return {}; });
         if (!res.ok) {
           toast(data.message || data.error || "Save failed", true);
@@ -289,29 +314,36 @@
       }
       if (!guildId) {
         document.getElementById("guildLabel").textContent = "Missing server id";
-        document.getElementById("loadingBox").innerHTML =
-          "<span>Missing server id</span>";
+        showLoadError("Missing server id");
         return;
       }
       document.getElementById("guildLabel").textContent = guildName + " · loading";
 
       try {
-        const [resSettings, resCh] = await Promise.all([
-          fetch("/api/auto-ban?guild_id=" + encodeURIComponent(guildId), {
+        const [resSettings, chData] = await Promise.all([
+          fetchWithTimeout("/api/auto-ban?guild_id=" + encodeURIComponent(guildId), {
             credentials: "include",
             cache: "no-store",
-          }),
-          fetch("/api/guild-resources?guild_id=" + encodeURIComponent(guildId), {
+          }, 15000),
+          /* Channels only fill the pickers: failure degrades to
+             "channels unavailable" instead of taking the page down. */
+          fetchWithTimeout("/api/guild-resources?guild_id=" + encodeURIComponent(guildId), {
             credentials: "include",
             cache: "no-store",
-          }),
+          }, 15000)
+            .then(function (r) {
+              return r.json().catch(function () { return {}; })
+                .then(function (j) { j._ok = r.ok; return j; });
+            })
+            .catch(function () { return { _ok: false }; }),
         ]);
         const data = await resSettings.json().catch(function () { return {}; });
-        const chData = await resCh.json().catch(function () { return {}; });
 
         if (!resSettings.ok) {
-          document.getElementById("loadingBox").innerHTML =
-            "<span>Could not load (" + (data.error || resSettings.status) + ")</span>";
+          showLoadError(
+            "Could not load (" + (data.error || resSettings.status) + ")" +
+            (data.message ? ": " + data.message : "")
+          );
           return;
         }
 
@@ -334,11 +366,14 @@
           guildName +
           " · loaded" +
           (data.warning ? " · " + data.warning : "") +
-          (!resCh.ok ? " · channels unavailable" : "");
+          (!chData._ok ? " · channels unavailable" : "");
         render();
       } catch (e) {
-        document.getElementById("loadingBox").innerHTML =
-          "<span>Network error</span>";
+        showLoadError(
+          e && e.name === "AbortError"
+            ? "Loading timed out — check your connection and retry."
+            : "Network error — check your connection and retry."
+        );
       }
     })();
   </script>

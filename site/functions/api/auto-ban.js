@@ -1,5 +1,5 @@
 import { getCookie, openSession } from "../_lib/session.js";
-import { userCanManageGuild } from "../_lib/guild-auth.js";
+import { checkCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
   tursoExecute,
@@ -20,6 +20,21 @@ function json(data, status = 200) {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
+}
+
+async function requireManage(session, guildId) {
+  const auth = await checkCanManageGuild(session.access_token, guildId);
+  if (auth === "ok") return null;
+  if (auth === "forbidden") return json({ error: "forbidden" }, 403);
+  // Discord rate-limited / unreachable: fail closed but retryable,
+  // never misreported as a permission problem.
+  return json(
+    {
+      error: "auth_check_failed",
+      message: "Could not verify your server permission with Discord (rate limit or outage) — retry in a moment",
+    },
+    502
+  );
 }
 
 function normalizeEnabled(v, def = 0) {
@@ -137,9 +152,8 @@ export async function onRequestGet(context) {
   const guildId = (url.searchParams.get("guild_id") || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!(await userCanManageGuild(session.access_token, guildId))) {
-    return json({ error: "forbidden" }, 403);
-  }
+  const denied = await requireManage(session, guildId);
+  if (denied) return denied;
 
   if (!tursoConfigured(env)) {
     return json({
@@ -187,9 +201,8 @@ export async function onRequestPost(context) {
   const guildId = String(body.guild_id || "").trim();
   if (!guildId) return json({ error: "missing_guild_id" }, 400);
 
-  if (!(await userCanManageGuild(session.access_token, guildId))) {
-    return json({ error: "forbidden" }, 403);
-  }
+  const denied = await requireManage(session, guildId);
+  if (denied) return denied;
 
   if (!tursoConfigured(env)) {
     return json(

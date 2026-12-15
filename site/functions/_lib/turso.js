@@ -331,6 +331,13 @@ export async function ensureAutoBanSchema(env) {
         PRIMARY KEY (scope, guild_id)
       )`,
     },
+  ], [
+    "ALTER TABLE auto_ban_settings ADD COLUMN enabled INTEGER DEFAULT 0",
+    "ALTER TABLE auto_ban_settings ADD COLUMN ban_channel_id TEXT",
+    "ALTER TABLE auto_ban_settings ADD COLUMN notify_channel_id TEXT",
+    "ALTER TABLE auto_ban_settings ADD COLUMN set_by TEXT",
+    "ALTER TABLE auto_ban_settings ADD COLUMN updated_at TEXT",
+    "ALTER TABLE sync_meta ADD COLUMN source TEXT",
   ]);
 }
 /** Customize profile — aligned with bot guild_bot_profile (+ AI persona). */
