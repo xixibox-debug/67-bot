@@ -112,15 +112,19 @@ export const ECONOMY_GAMES_DEFAULTS = {
   // Verified against main.py ecodaily: balance=bal + 100 (not 500).
   daily_amount: 100,
   work_jobs: freshWorkJobs(),
-  // Rob defaults per the expansion spec. Note the current bot differs:
-  // success is random.random() < 1/3, steal is int(target_bal *
-  // random.uniform(0.1, 0.25)) (no fixed floor / cap), and the fail penalty
-  // is int(my_bal * rate) or randint(50, 200) — the bot agent adopts the
-  // fixed/cap/penalty formula below.
+  // Rob steal structure: mode "percent" (default) steals a random
+  // percent_min..percent_max % of the victim's balance (default 33-50,
+  // i.e. 1/3 to 1/2); mode "fixed" steals a random fixed_min..fixed_max
+  // amount. Neither exceeds the victim's balance. Legacy columns
+  // rob_steal_percent / rob_steal_max / rob_steal_fixed are inert: never
+  // read or written, existing guilds fall back to these new defaults
+  // until saved from the dashboard.
   rob_success_chance: 33,
-  rob_steal_percent: 20,
-  rob_steal_max: 500,
-  rob_steal_fixed: 50,
+  rob_steal_mode: "percent",
+  rob_steal_percent_min: 33,
+  rob_steal_percent_max: 50,
+  rob_steal_fixed_min: 50,
+  rob_steal_fixed_max: 500,
   rob_fail_penalty: 100,
 };
 
@@ -141,7 +145,7 @@ function freshDefaults() {
  *   of the player's balance (floor(balance / 2), enforced by the bot).
  *   Missing row/column =
  *   defaults (everything enabled, min_bet 10, cooldown 5, daily 100, 4 default jobs,
- *   rob 33/20/500/50/100).
+ *   rob success 33, percent range 33-50 / fixed range 50-500, fail penalty 100).
  * - sync_meta scope "economy_games" is touched on every dashboard save.
  * Gate order (mandatory, IDOR fix): session (401) -> guild_id present (400)
  * -> userCanManageGuild (403) BEFORE any Turso access.
@@ -171,7 +175,12 @@ async function ensureEconomyGamesSchema(env) {
         "rob_steal_percent INTEGER DEFAULT 20, " +
         "rob_steal_max INTEGER DEFAULT 500, " +
         "rob_steal_fixed INTEGER DEFAULT 50, " +
-        "rob_fail_penalty INTEGER DEFAULT 100)",
+        "rob_fail_penalty INTEGER DEFAULT 100, " +
+        "rob_steal_mode TEXT DEFAULT 'percent', " +
+        "rob_steal_percent_min INTEGER DEFAULT 33, " +
+        "rob_steal_percent_max INTEGER DEFAULT 50, " +
+        "rob_steal_fixed_min INTEGER DEFAULT 50, " +
+        "rob_steal_fixed_max INTEGER DEFAULT 500)",
     },
     {
       sql:
@@ -201,6 +210,11 @@ async function ensureEconomyGamesSchema(env) {
     "ALTER TABLE economy_games ADD COLUMN rob_steal_max INTEGER DEFAULT 500",
     "ALTER TABLE economy_games ADD COLUMN rob_steal_fixed INTEGER DEFAULT 50",
     "ALTER TABLE economy_games ADD COLUMN rob_fail_penalty INTEGER DEFAULT 100",
+    "ALTER TABLE economy_games ADD COLUMN rob_steal_mode TEXT DEFAULT 'percent'",
+    "ALTER TABLE economy_games ADD COLUMN rob_steal_percent_min INTEGER DEFAULT 33",
+    "ALTER TABLE economy_games ADD COLUMN rob_steal_percent_max INTEGER DEFAULT 50",
+    "ALTER TABLE economy_games ADD COLUMN rob_steal_fixed_min INTEGER DEFAULT 50",
+    "ALTER TABLE economy_games ADD COLUMN rob_steal_fixed_max INTEGER DEFAULT 500",
   ]);
 }
 
@@ -338,9 +352,10 @@ function normalize(raw) {
   const cooldown = coerceInt(o.cooldown_seconds);
   const dailyAmount = coerceInt(o.daily_amount);
   const robChance = coerceInt(o.rob_success_chance);
-  const robPercent = coerceInt(o.rob_steal_percent);
-  const robMax = coerceInt(o.rob_steal_max);
-  const robFixed = coerceInt(o.rob_steal_fixed);
+  const robPctMin = coerceInt(o.rob_steal_percent_min);
+  const robPctMax = coerceInt(o.rob_steal_percent_max);
+  const robFixedMin = coerceInt(o.rob_steal_fixed_min);
+  const robFixedMax = coerceInt(o.rob_steal_fixed_max);
   const robPenalty = coerceInt(o.rob_fail_penalty);
   out.min_bet = minBet === null || minBet < 1 ? d.min_bet : minBet;
   out.cooldown_seconds =
@@ -351,12 +366,23 @@ function normalize(raw) {
     robChance === null || robChance < 0 || robChance > 100
       ? d.rob_success_chance
       : robChance;
-  out.rob_steal_percent =
-    robPercent === null || robPercent < 0 || robPercent > 100
-      ? d.rob_steal_percent
-      : robPercent;
-  out.rob_steal_max = robMax === null || robMax < 0 ? d.rob_steal_max : robMax;
-  out.rob_steal_fixed = robFixed === null || robFixed < 0 ? d.rob_steal_fixed : robFixed;
+  // Rob range (lenient GET): mode only percent/fixed, percents clamped
+  // 0..100, fixed amounts clamped >= 0, min > max swapped. Legacy
+  // rob_steal_percent/rob_steal_max/rob_steal_fixed are ignored entirely,
+  // so pre-existing guild rows read as the new 33-50% default.
+  out.rob_steal_mode =
+    typeof o.rob_steal_mode === "string" &&
+    o.rob_steal_mode.trim().toLowerCase() === "fixed"
+      ? "fixed"
+      : "percent";
+  const pctMin = robPctMin === null ? d.rob_steal_percent_min : Math.max(0, Math.min(100, robPctMin));
+  const pctMax = robPctMax === null ? d.rob_steal_percent_max : Math.max(0, Math.min(100, robPctMax));
+  out.rob_steal_percent_min = Math.min(pctMin, pctMax);
+  out.rob_steal_percent_max = Math.max(pctMin, pctMax);
+  const fixedMin = robFixedMin === null ? d.rob_steal_fixed_min : Math.max(0, robFixedMin);
+  const fixedMax = robFixedMax === null ? d.rob_steal_fixed_max : Math.max(0, robFixedMax);
+  out.rob_steal_fixed_min = Math.min(fixedMin, fixedMax);
+  out.rob_steal_fixed_max = Math.max(fixedMin, fixedMax);
   out.rob_fail_penalty =
     robPenalty === null || robPenalty < 0 ? d.rob_fail_penalty : robPenalty;
   return out;
@@ -373,9 +399,12 @@ function normalize(raw) {
  * 0..3600; daily_amount integer >= 0; work_jobs array of 1..4 entries
  * (known job id, success_prob 0..100, pay_min/pay_max integers >= 0,
  * pay_max >= pay_min; name/description fields are rejected);
- * rob_success_chance / rob_steal_percent
- * integers 0..100; rob_steal_max / rob_steal_fixed / rob_fail_penalty
- * integers >= 0. Non-integers (e.g. 10.5, "abc") are rejected.
+ * rob_success_chance / rob_steal_percent_min / rob_steal_percent_max
+ * integers 0..100; rob_steal_fixed_min / rob_steal_fixed_max /
+ * rob_fail_penalty integers >= 0; rob_steal_mode "percent" or "fixed".
+ * Legacy rob_steal_percent / rob_steal_max / rob_steal_fixed are ignored,
+ * never stored. Range order (min <= max) is checked on the merged result
+ * in onRequestPost. Non-integers (e.g. 10.5, "abc") are rejected.
  */
 function validatePresent(incoming) {
   const o = incoming && typeof incoming === "object" ? incoming : {};
@@ -432,7 +461,19 @@ function validatePresent(incoming) {
     }
     value.work_jobs = checked.value;
   }
-  for (const key of ["rob_success_chance", "rob_steal_percent"]) {
+  if (o.rob_steal_mode !== undefined) {
+    const mode =
+      typeof o.rob_steal_mode === "string" ? o.rob_steal_mode.trim().toLowerCase() : "";
+    if (mode !== "percent" && mode !== "fixed") {
+      return {
+        ok: false,
+        error: "invalid_economy_games",
+        message: 'rob_steal_mode must be "percent" or "fixed"',
+      };
+    }
+    value.rob_steal_mode = mode;
+  }
+  for (const key of ["rob_success_chance", "rob_steal_percent_min", "rob_steal_percent_max"]) {
     if (o[key] !== undefined) {
       const n = coerceInt(o[key]);
       if (n === null) {
@@ -448,7 +489,7 @@ function validatePresent(incoming) {
       value[key] = n;
     }
   }
-  for (const key of ["rob_steal_max", "rob_steal_fixed", "rob_fail_penalty"]) {
+  for (const key of ["rob_steal_fixed_min", "rob_steal_fixed_max", "rob_fail_penalty"]) {
     if (o[key] !== undefined) {
       const n = coerceInt(o[key]);
       if (n === null) {
@@ -469,8 +510,9 @@ const ECONOMY_GAMES_COLUMNS = [
   "eco_rob_enabled", "eco_balance_enabled",
   "min_bet", "cooldown_seconds",
   "daily_amount", "work_jobs",
-  "rob_success_chance", "rob_steal_percent", "rob_steal_max",
-  "rob_steal_fixed", "rob_fail_penalty",
+  "rob_success_chance", "rob_steal_mode",
+  "rob_steal_percent_min", "rob_steal_percent_max",
+  "rob_steal_fixed_min", "rob_steal_fixed_max", "rob_fail_penalty",
 ];
 
 async function loadEconomyGamesRow(env, guildId) {
@@ -572,6 +614,27 @@ export async function onRequestPost(context) {
       // missing jobs keep their stored numbers.
       merged.work_jobs = mergeWorkJobs(prev.work_jobs, checked.value.work_jobs);
     }
+    // Range order is validated on the merged result so a partial update
+    // (e.g. only percent_min above the stored percent_max) is rejected
+    // with 400 and writes nothing, instead of being silently swapped.
+    if (merged.rob_steal_percent_min > merged.rob_steal_percent_max) {
+      return json(
+        {
+          error: "invalid_economy_games",
+          message: "rob_steal_percent_min must be at most rob_steal_percent_max",
+        },
+        400
+      );
+    }
+    if (merged.rob_steal_fixed_min > merged.rob_steal_fixed_max) {
+      return json(
+        {
+          error: "invalid_economy_games",
+          message: "rob_steal_fixed_min must be at most rob_steal_fixed_max",
+        },
+        400
+      );
+    }
     const next = normalize(merged);
 
     const gid = String(guildId);
@@ -597,9 +660,11 @@ export async function onRequestPost(context) {
           next.daily_amount,
           JSON.stringify(canonicalWorkJobs(next.work_jobs)),
           next.rob_success_chance,
-          next.rob_steal_percent,
-          next.rob_steal_max,
-          next.rob_steal_fixed,
+          next.rob_steal_mode,
+          next.rob_steal_percent_min,
+          next.rob_steal_percent_max,
+          next.rob_steal_fixed_min,
+          next.rob_steal_fixed_max,
           next.rob_fail_penalty,
         ],
       },

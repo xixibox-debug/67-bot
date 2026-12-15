@@ -55,7 +55,9 @@ function handleStmt(sql, args) {
       "eco_rob_enabled", "eco_balance_enabled", "min_bet", "max_bet",
       "cooldown_seconds", "daily_amount", "work_jobs",
       "rob_success_chance", "rob_steal_percent", "rob_steal_max",
-      "rob_steal_fixed", "rob_fail_penalty",
+      "rob_steal_fixed", "rob_fail_penalty", "rob_steal_mode",
+      "rob_steal_percent_min", "rob_steal_percent_max",
+      "rob_steal_fixed_min", "rob_steal_fixed_max",
     ];
     return stmtResult(
       ["cid", "name", "type", "notnull", "dflt_value", "pk"],
@@ -373,6 +375,59 @@ TOKEN = await sealSession("test-secret", { id: "u1", access_token: "tok123" });
   const after = await get("123");
   check("GET after POST: numbers round-trip", after.data.economy_games.work_jobs
     .find((j) => j.id === "delivery").success_prob === 10);
+}
+
+// -- HTTP: rob range structure (percent default 33-50 / fixed range) --
+{
+  db.delete("123");
+  const def = await get("123");
+  const g = def.data.economy_games;
+  check("GET rob defaults: percent 33-50, fixed 50-500",
+    g.rob_steal_mode === "percent" && g.rob_steal_percent_min === 33 &&
+    g.rob_steal_percent_max === 50 && g.rob_steal_fixed_min === 50 &&
+    g.rob_steal_fixed_max === 500 && g.rob_success_chance === 33 &&
+    g.rob_fail_penalty === 100);
+  check("GET rob defaults: legacy fields absent",
+    !("rob_steal_percent" in g) && !("rob_steal_max" in g) && !("rob_steal_fixed" in g));
+  // legacy row (old low defaults stored) reads as the new default
+  db.set("123", { guild_id: "123", rob_steal_percent: 20, rob_steal_max: 500, rob_steal_fixed: 50 });
+  const legacy = await get("123");
+  check("GET legacy rob row: new 33-50 default, legacy ignored",
+    legacy.data.economy_games.rob_steal_percent_min === 33 &&
+    legacy.data.economy_games.rob_steal_percent_max === 50 &&
+    !("rob_steal_percent" in legacy.data.economy_games));
+  // switch to fixed mode with a custom range
+  const fixed = await post({ guild_id: "123", economy_games: {
+    rob_steal_mode: "fixed", rob_steal_fixed_min: 100, rob_steal_fixed_max: 300 } });
+  check("POST rob fixed mode: 200 + round-trips", fixed.status === 200 &&
+    fixed.data.economy_games.rob_steal_mode === "fixed" &&
+    fixed.data.economy_games.rob_steal_fixed_min === 100 &&
+    fixed.data.economy_games.rob_steal_fixed_max === 300,
+    JSON.stringify(fixed.data).slice(0, 200));
+  check("POST rob fixed mode: stored in row",
+    db.get("123").rob_steal_mode === "fixed" && db.get("123").rob_steal_fixed_max === 300);
+  // invalid values are rejected with 400 and write nothing
+  const badMode = await post({ guild_id: "123", economy_games: { rob_steal_mode: "bogus" } });
+  check("POST rob: bad mode -> 400", badMode.status === 400);
+  const badPct = await post({ guild_id: "123", economy_games: { rob_steal_percent_max: 101 } });
+  check("POST rob: percent > 100 -> 400", badPct.status === 400);
+  const badFixed = await post({ guild_id: "123", economy_games: { rob_steal_fixed_min: -1 } });
+  check("POST rob: negative fixed -> 400", badFixed.status === 400);
+  const badOrder = await post({ guild_id: "123", economy_games: {
+    rob_steal_percent_min: 60, rob_steal_percent_max: 40 } });
+  check("POST rob: percent min > max -> 400", badOrder.status === 400);
+  const badPartial = await post({ guild_id: "123", economy_games: { rob_steal_fixed_min: 9999 } });
+  check("POST rob: partial min above stored max -> 400", badPartial.status === 400);
+  const after = await get("123");
+  check("POST rob: rejected posts kept stored fixed range",
+    after.data.economy_games.rob_steal_fixed_min === 100 &&
+    after.data.economy_games.rob_steal_fixed_max === 300);
+  // legacy fields in a POST are ignored, never stored
+  const legacyPost = await post({ guild_id: "123", economy_games: {
+    rob_steal_percent: 20, rob_steal_max: 500, rob_steal_fixed: 50 } });
+  check("POST rob: legacy fields ignored (200, absent)",
+    legacyPost.status === 200 && !("rob_steal_percent" in legacyPost.data.economy_games) &&
+    !("rob_steal_percent" in db.get("123")));
 }
 
 console.log(`economy api tests: ${passed} passed, ${failed} failed`);
