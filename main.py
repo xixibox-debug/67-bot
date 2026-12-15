@@ -17046,6 +17046,14 @@ TTS_NIM_URL = (
 TTS_MAX_CHARS = 2000
 TTS_MAX_AUDIO_BYTES = 25 * 1024 * 1024  # Discord 一般上傳上限內
 TTS_COOLDOWN_SEC = 30  # 比照 67+AI 每使用者冷卻
+# NIM gRPC 單訊息上限 4MB（實測長文本回傳 WAV 4.96MB 被拒：
+# "Received message larger than max (4964398 vs. 4194304)"）。
+# WAV 22050Hz/16-bit/mono = 44.1KB/s，4MB 約 95 秒音訊。
+# 切分門檻用加權字數保守估：CJK/全形字語速約 4-5 字/秒、權重 3，
+# 拉丁字元約 13-15 字/秒、權重 1；每段 ≤450 單位
+# （中文約 150 字、英文約 450 字）估計 ≤40 秒、WAV ≤1.8MB，
+# 明顯低於 4MB 上限，數字朗讀拉長也有餘裕。
+TTS_CHUNK_WEIGHT_LIMIT = 450
 _tts_cooldowns: dict = {}
 
 # (語言代碼, 英文名, 中文名, 預設 voice 名) — voice 取官方支援矩陣各語言首列
@@ -17168,7 +17176,8 @@ async def _tts_synthesize_to_file(text: str, language: str, voice: str, path: st
                     "[TTS] NIM synthesize failed status=%s language=%s voice=%s body=%r",
                     resp.status, language, voice, snippet,
                 )
-                raise RuntimeError(f"NIM HTTP {resp.status}: {snippet[:200]}")
+                # 使用者端只給可讀摘要，原始 body 只留 console log
+                raise RuntimeError(f"NIM HTTP {resp.status}")
             total = 0
             with open(path, "wb") as fh:
                 async for chunk in resp.content.iter_chunked(64 * 1024):
@@ -17179,6 +17188,133 @@ async def _tts_synthesize_to_file(text: str, language: str, voice: str, path: st
     if total < 44:  # WAV header 都不夠，視為失敗
         raise RuntimeError("empty audio response")
 
+
+
+
+def _tts_char_weight(ch: str) -> int:
+    """切分加權：CJK/全形字唸得慢（約 4-5 字/秒）權重 3，其餘 1。"""
+    return 3 if ord(ch) >= 0x2E80 else 1
+
+
+def _tts_text_weight(text: str) -> int:
+    return sum(_tts_char_weight(ch) for ch in text)
+
+
+def _tts_split_text(text: str) -> list:
+    """長文本切段：句子邊界優先（。！？.!? 換行），其次逗號/空白，
+    不切斷單字/數字；超長無標點段硬切。每段加權 ≤ TTS_CHUNK_WEIGHT_LIMIT，
+    短文本回傳單段（不切分）。"""
+    text = (text or "").strip()
+    if _tts_text_weight(text) <= TTS_CHUNK_WEIGHT_LIMIT:
+        return [text] if text else []
+    # 先依句子邊界切成小句（標點留在句尾）
+    pieces = re.findall(r"[^。！？.!?\n]+[。！？.!?]*\n?|\n+", text)
+    units = []
+    for piece in pieces:
+        piece = piece.strip()
+        if not piece:
+            continue
+        if _tts_text_weight(piece) <= TTS_CHUNK_WEIGHT_LIMIT:
+            units.append(piece)
+            continue
+        # 長句再依逗號/分號/空白切
+        sub = re.findall(r"[^，,；;、\s]+[，,；;、]?\s*|\s+", piece)
+        buf = ""
+        for part in sub:
+            if _tts_text_weight(buf + part) <= TTS_CHUNK_WEIGHT_LIMIT:
+                buf += part
+            else:
+                if buf.strip():
+                    units.append(buf.strip())
+                buf = part
+                # 單一 token 仍超限（無標點長串）硬切
+                while _tts_text_weight(buf) > TTS_CHUNK_WEIGHT_LIMIT:
+                    cut, w = 0, 0
+                    for i, ch in enumerate(buf):
+                        w += _tts_char_weight(ch)
+                        if w > TTS_CHUNK_WEIGHT_LIMIT:
+                            break
+                        cut = i + 1
+                    units.append(buf[:cut].strip())
+                    buf = buf[cut:]
+        if buf.strip():
+            units.append(buf.strip())
+    # 貪婪打包相鄰小句成段
+    chunks, buf = [], ""
+    for unit in units:
+        joined = f"{buf} {unit}" if buf else unit
+        if _tts_text_weight(joined) <= TTS_CHUNK_WEIGHT_LIMIT:
+            buf = joined
+        else:
+            chunks.append(buf)
+            buf = unit
+    if buf:
+        chunks.append(buf)
+    return [c for c in chunks if c.strip()]
+
+
+def _tts_merge_wavs(paths: list, out_path: str) -> None:
+    """串接多段 WAV（同參數驗證，段間不加靜音），串流寫出不爆記憶體。"""
+    import wave
+
+    params = None
+    with wave.open(out_path, "wb") as out:
+        for path in paths:
+            with wave.open(path, "rb") as wf:
+                cur = (wf.getnchannels(), wf.getsampwidth(), wf.getframerate())
+                if params is None:
+                    params = cur
+                    out.setnchannels(cur[0])
+                    out.setsampwidth(cur[1])
+                    out.setframerate(cur[2])
+                elif cur != params:
+                    raise RuntimeError(f"WAV segment params mismatch: {cur} != {params}")
+                while True:
+                    frames = wf.readframes(8192)
+                    if not frames:
+                        break
+                    out.writeframes(frames)
+
+
+async def _tts_synthesize_long(text: str, language: str, voice: str, out_wav: str) -> None:
+    """切分逐段合成再合併成單一 WAV（避開 NIM 4MB 訊息上限）。
+
+    依序合成（NIM 塞車時不並發加重負擔、主機記憶體串流寫檔），
+    每段失敗重試一次，仍失敗整體拋錯並標示第幾段。
+    語言由呼叫端整段偵測一次，逐段同語言/voice。
+    """
+    chunks = _tts_split_text(text)
+    if len(chunks) <= 1:
+        await _tts_synthesize_to_file(text, language, voice, out_wav)
+        return
+    import tempfile
+
+    logger.info("[TTS] long text split into %d segments (chars=%d)", len(chunks), len(text))
+    seg_paths = []
+    try:
+        for idx, chunk in enumerate(chunks, 1):
+            fd, seg_path = tempfile.mkstemp(suffix=".wav", prefix=f"tts_seg{idx}_")
+            os.close(fd)
+            seg_paths.append(seg_path)
+            last_exc = None
+            for _attempt in range(2):  # 失敗重試一次該段
+                try:
+                    await _tts_synthesize_to_file(chunk, language, voice, seg_path)
+                    last_exc = None
+                    break
+                except Exception as exc:  # noqa: BLE001 - 重試後統一拋錯
+                    last_exc = exc
+            if last_exc is not None:
+                raise RuntimeError(
+                    f"segment {idx}/{len(chunks)} failed: {last_exc}"
+                ) from last_exc
+        await asyncio.to_thread(_tts_merge_wavs, seg_paths, out_wav)
+    finally:
+        for path in seg_paths:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
 
 def _tts_wav_to_mp3(wav_path: str, mp3_path: str) -> None:
@@ -17320,7 +17456,7 @@ async def tts_cmd(
             raise RuntimeError("內容是空的" if zh else "content is empty")
         fd, tmp_path = tempfile.mkstemp(suffix=".wav", prefix="tts_")
         os.close(fd)
-        await _tts_synthesize_to_file(text, language, voice, tmp_path)
+        await _tts_synthesize_long(text, language, voice, tmp_path)
         phase = "convert_mp3"
         fd, mp3_path = tempfile.mkstemp(suffix=".mp3", prefix="tts_")
         os.close(fd)
