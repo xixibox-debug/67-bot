@@ -4481,9 +4481,9 @@ AI_HISTORY_MAX_CHARS_PER_MSG = 1500
 AI_HISTORY_MAX_TOTAL_CHARS = 8000
 AI_HISTORY_TIME_GAP_SEC = 30 * 60  # 30 分鐘
 
-# 📎 send_as_file：超過 AI_REPLY_MAX_CHARS 的回答不再截斷，改成
-# 「短摘要（走既有回答版面）+ 全文檔案附件」。模型也可主動呼叫
-# send_as_file 工具指定全文/摘要/檔名；沒呼叫時由交付端自動 fallback。
+# 📎 send_as_file：模型主動呼叫時「短摘要（走既有回答版面）+ 全文
+# 檔案附件」。沒呼叫的超長回答由交付端自動分段多則送出，不截斷、
+# 不自動轉檔案（OSLF 2026-12-15）。
 AI_FILE_MAX_CHARS = 200_000
 AI_FILE_SUMMARY_MAX_CHARS = 600
 
@@ -4574,9 +4574,9 @@ def prepare_ai_file_delivery(text: str, pending_files: list | None = None):
 
     - 模型已呼叫 send_as_file（pending_files）：display 用模型總結
       （太長就再摘要），檔案放工具給的全文。
-    - 沒呼叫但回答超過上限：自動把全文轉檔案，display 只留摘要。
-    - 其餘：原樣顯示、無檔案。
-    display 之後仍走既有 build_ai_reply_view_and_files / 工具卡分支，
+    - 其餘（含超長回答）：原樣顯示、無檔案——交付端自動分段多則
+      送出，不截斷、不自動轉檔案（OSLF 2026-12-15）。
+    display 之後仍走既有 build_ai_reply_views / 工具卡分支，
     浮水印、Thought、follow-up 按鈕都不受影響。
     """
     text = text or ""
@@ -4595,11 +4595,6 @@ def prepare_ai_file_delivery(text: str, pending_files: list | None = None):
             display = f"{display}\n\n{note}" if display else note
         files = [make_ai_answer_file(p["content"], p.get("filename")) for p in pending]
         return display, files, full
-    if len(text) > AI_REPLY_MAX_CHARS:
-        display = ai_answer_summary(text)
-        note = _ai_file_note(text)
-        display = f"{display}\n\n{note}" if display else note
-        return display, [make_ai_answer_file(text)], text
     return text, [], text
 
 
@@ -4825,18 +4820,71 @@ def _strip_leading_thought_lines(text: str) -> str:
     return "\n".join(lines[i:]).strip()
 
 
-def ai_max_tokens_for_model(model: str, default: int = 2000) -> int:
+def ai_max_tokens_for_model(model: str, default: int = 4000) -> int:
     """thinking 模型（Step 5 自動思考、MiniMax low、Gemini high）的
     reasoning token 計入 max_tokens：2000 會被思考吃光、visible 0 字
     就 finish_reason=length。比照 Gemini 既有做法放寬到 8000；
-    不思考的模型維持 default，避免無謂長生成。"""
+    不思考的模型 default 4000（長回覆不被 token 預算截斷，交付端
+    自動分段）。"""
     m = (model or "").lower()
     if "stepfun" in m or "minimax" in m or m.startswith("gemini"):
         return 8000
     return default
 
 
-def build_ai_reply_view_and_files(
+def split_ai_reply_chunks(text: str, limit: int) -> list[str]:
+    """長文切成 ≤limit 的段：優先段落/換行/句號邊界，不切斷
+    code fence（跨段自動閉合＋重開，保留語言標籤）、提及與 URL。
+    內容不截斷，全部段落依序交付。"""
+    text = text or ""
+    if len(text) <= limit:
+        return [text] if text else []
+    chunks: list[str] = []
+    rest = text
+    fence_lang = None  # 目前開啟中的 code fence 語言（None=未開啟）
+    while rest:
+        prefix = f"```{fence_lang}\n" if fence_lang is not None else ""
+        room = limit - len(prefix)
+        if len(rest) <= room:
+            chunks.append(prefix + rest)
+            break
+        window = rest[:room]
+        cut = -1
+        for sep in ("\n\n", "\n", "。", "！", "？", ". ", "! ", "? ", " "):
+            idx = window.rfind(sep)
+            if idx >= room // 2:
+                cut = idx + len(sep)
+                break
+        if cut <= 0:
+            cut = room
+        # 不切斷 <@提及>/<#頻道>/自訂 emoji：切點落在未閉合的 <...> 內就退到 < 前
+        lt = window.rfind("<", 0, cut)
+        if lt > window.rfind(">", 0, cut) and cut - lt <= 40 and lt >= room // 2:
+            cut = lt
+        # 不切斷 URL：切點落在含 :// 的連續 token 內就退到 token 開頭
+        tok_start = max(window.rfind(" ", 0, cut), window.rfind("\n", 0, cut)) + 1
+        tok_end = len(window)
+        for ch in (" ", "\n"):
+            i = window.find(ch, cut)
+            if i != -1:
+                tok_end = min(tok_end, i)
+        if "://" in window[tok_start:tok_end] and tok_start >= room // 2 and tok_start < cut:
+            cut = tok_start
+        piece = rest[:cut]
+        rest = rest[cut:].lstrip("\n") if fence_lang is None else rest[cut:]
+        # 更新 fence 狀態：piece 內 fence 行奇偶決定段尾是否要閉合
+        for line in piece.splitlines():
+            s = line.strip()
+            if s.startswith("```"):
+                fence_lang = None if fence_lang is not None else s[3:].strip()
+        chunk = prefix + piece.rstrip("\n")
+        if fence_lang is not None:
+            chunk += "\n```"
+        chunks.append(chunk)
+    return [c for c in chunks if c.strip()]
+
+
+def build_ai_reply_views(
     ai_reply: str,
     wm_text: str,
     *,
@@ -4845,106 +4893,144 @@ def build_ai_reply_view_and_files(
     followup_labels: list | None = None,
     followup_owner_id: int | None = None,
     think_secs=None,
-) -> tuple:
-    """同一則 LayoutView：思考時長 → 文字 → 表圖 → 文字 → … → 浮水印。回傳 (view, files)。
-    有 followup_labels 時改用指定架構（單一 LayoutView）：
-    Thought for → 本文 → "_ _" → "Quick Follow-up" → 按鈕列 → 浮水印 Container。"""
+) -> list:
+    """回答交付 views（可能多則）：內容不截斷，超過單則上限自動分段
+    依序送出。Thought 只在第一段、浮水印與 Quick Follow-up 按鈕只在
+    最後一段。回傳 [(view, files), ...]，呼叫端依序送、只第一段 ping。
+    版面照既有：思考時長 → 文字 → 表圖 → 文字 → … → 浮水印。"""
     import io as _io
 
     ai_reply = _strip_leading_thought_lines(ai_reply or "")
     segments = parse_md_segments(ai_reply)
     has_fu = bool(followup_labels)
-    if has_fu:
-        view = AIFollowupLayoutView(followup_owner_id or 0)
-    else:
-        view = ui.LayoutView(timeout=None)
-    files: list = []
-    text_budget = AI_REPLY_MAX_CHARS
-    table_i = 0
 
-    # 🎯 回覆本文上方：思考時長小字（有才加）
+    # Thought 行（第一段專屬）
+    thought_line = ""
     if has_fu:
-        # 指定格式 '-# ****Thought for {seconds} seconds****'：實際思考秒數
-        # （四捨五入整數，不量化），整數總秒數呈現；<1 秒比照舊行為不顯示。
         try:
             _ts = float(think_secs)
         except (TypeError, ValueError):
             _ts = 0.0
         if _ts >= 1:
-            _q = int(_ts + 0.5)
-            view.add_item(ui.TextDisplay(f"-# ****Thought for {_q} seconds****"))
+            thought_line = f"-# ****Thought for {int(_ts + 0.5)} seconds****"
     elif think_text:
-        view.add_item(ui.TextDisplay(think_text))
+        thought_line = think_text
 
+    # 攤平成 blocks：("text", str) / ("sep", None) / ("table", (headers, rows))
+    blocks: list = []
     for seg in segments:
         if seg["type"] == "text":
             chunk = (seg.get("content") or "").strip()
             if not chunk:
                 continue
-            if len(chunk) > text_budget:
-                chunk = chunk[: max(0, text_budget - 1)] + "…"
-            if not chunk:
-                continue
-            text_budget -= len(chunk)
-
-            # 單獨一行的 --- / *** / ___ → Separator
             parts = re.split(r"(?m)^\s*(?:-{3,}|\*{3,}|_{3,})\s*$", chunk)
-            first = True
-            for part in parts:
+            for i, part in enumerate(parts):
+                if i:
+                    blocks.append(("sep", None))
                 piece = (part or "").strip()
-                if not first:
-                    view.add_item(
-                        ui.Separator(spacing=discord.SeparatorSpacing.large)
-                    )
-                first = False
-                if not piece:
-                    continue
-                # 🎯 自動分段：每個 TextDisplay 最多 4000 字（Discord 元件上限），
-                #    長回覆不會因為分段過小而被切
-                for i in range(0, len(piece), 4000):
-                    view.add_item(ui.TextDisplay(piece[i : i + 4000]))
+                if piece:
+                    blocks.append(("text", piece))
+        elif seg["type"] == "table":
+            blocks.append(("table", (seg["headers"], seg["rows"])))
 
-        elif seg["type"] == "table" and table_i < max_tables:
-            try:
-                png = render_table_png(seg["headers"], seg["rows"])
-                fname = f"table-{table_i}.png"
-                files.append(discord.File(_io.BytesIO(png), filename=fname))
-                # 與 /enlargeemoji 相同：MediaGalleryItem(media=...)
-                view.add_item(
-                    ui.MediaGallery(
-                        discord.MediaGalleryItem(
-                            media=f"attachment://{fname}",
-                            description=f"table {table_i}",
+    # 單則 V2 文字總量上限 4000：預留浮水印/按鈕（最後一段）與
+    # Thought（第一段），本文 budget 依此扣減，不砍內容只分段。
+    reserve_last = len(wm_text) + 10
+    if has_fu:
+        reserve_last += len("Quick Follow-up") + 10 + sum(
+            len(str(x)) for x in followup_labels[:3])
+    body_budget = max(1000, 3950 - reserve_last)
+    first_budget = max(1000, body_budget - len(thought_line) - 10)
+
+    # 表格先轉圖（超過 max_tables 或轉圖失敗 → 全文 markdown 表格文字，
+    # 不截斷列數/字數）
+    table_i = 0
+    items: list = []  # (kind, payload, text_len, file|None)
+    for kind, payload in blocks:
+        if kind == "text":
+            for piece in split_ai_reply_chunks(payload, body_budget):
+                items.append(("text", piece, len(piece), None))
+        elif kind == "sep":
+            items.append(("sep", None, 0, None))
+        else:
+            headers, rows = payload
+            done = False
+            if table_i < max_tables:
+                try:
+                    png = render_table_png(headers, rows)
+                    fname = f"table-{table_i}.png"
+                    f = discord.File(_io.BytesIO(png), filename=fname)
+                    items.append(("gallery", fname, 20, f))
+                    table_i += 1
+                    done = True
+                except Exception as e:
+                    logger.warning(f"[table-img] {e}")
+            if not done:
+                fb = "| " + " | ".join(headers) + " |\n"
+                fb += "| " + " | ".join("---" for _ in headers) + " |\n"
+                for r in rows:
+                    fb += "| " + " | ".join(r) + " |\n"
+                for piece in split_ai_reply_chunks(fb.strip(), body_budget):
+                    items.append(("text", piece, len(piece), None))
+
+    # 貪婪打包成多則（第一則 budget 較小，扣 Thought）
+    packed: list[list] = []
+    cur: list = []
+    cur_len = 0
+    for item in items:
+        budget = first_budget if not packed else body_budget
+        if cur and cur_len + item[2] > budget:
+            packed.append(cur)
+            cur, cur_len = [], 0
+        cur.append(item)
+        cur_len += item[2]
+    if cur or not packed:
+        packed.append(cur)
+
+    out: list = []
+    for idx, msg_items in enumerate(packed):
+        is_first = idx == 0
+        is_last = idx == len(packed) - 1
+        if has_fu and is_last:
+            view = AIFollowupLayoutView(followup_owner_id or 0)
+        else:
+            view = ui.LayoutView(timeout=None)
+        files: list = []
+        if is_first and thought_line:
+            view.add_item(ui.TextDisplay(thought_line))
+        for kind, payload, _ln, f in msg_items:
+            if kind == "text":
+                view.add_item(ui.TextDisplay(payload))
+            elif kind == "sep":
+                view.add_item(ui.Separator(spacing=discord.SeparatorSpacing.large))
+            elif kind == "gallery":
+                files.append(f)
+                view.add_item(ui.MediaGallery(discord.MediaGalleryItem(
+                    media=f"attachment://{payload}",
+                    description="table",
+                )))
+        if is_last:
+            if has_fu:
+                view.add_item(ui.TextDisplay("_ _"))
+                view.add_item(ui.TextDisplay("Quick Follow-up"))
+                _fu_row = ui.ActionRow()
+                for _i, _lab in enumerate(followup_labels[:3]):
+                    _btn = AIFollowupButton(_lab, _i)
+                    _btn.emoji = discord.PartialEmoji(name="go", id=1549253771576746044)
+                    _btn.custom_id = "n " + "".join(
+                        random.choices(
+                            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+                            k=20,
                         )
                     )
-                )
-                table_i += 1
-            except Exception as e:
-                logger.warning(f"[table-img] {e}")
-                fb = "| " + " | ".join(seg["headers"]) + " |\n"
-                for r in (seg.get("rows") or [])[:8]:
-                    fb += "| " + " | ".join(r) + " |\n"
-                view.add_item(ui.TextDisplay(fb[:500]))
+                    _fu_row.add_item(_btn)
+                view.add_item(_fu_row)
+            else:
+                view.add_item(ui.TextDisplay("\u200b"))
+            view.add_item(ui.Container(ui.TextDisplay(wm_text)))
+        out.append((view, files))
+    return out
 
-    if has_fu:
-        view.add_item(ui.TextDisplay("_ _"))
-        view.add_item(ui.TextDisplay("Quick Follow-up"))
-        _fu_row = ui.ActionRow()
-        for _i, _lab in enumerate(followup_labels[:3]):
-            _btn = AIFollowupButton(_lab, _i)
-            _btn.emoji = discord.PartialEmoji(name="go", id=1549253771576746044)
-            _btn.custom_id = "n " + "".join(
-                random.choices(
-                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
-                    k=20,
-                )
-            )
-            _fu_row.add_item(_btn)
-        view.add_item(_fu_row)
-    else:
-        view.add_item(ui.TextDisplay("\u200b"))
-    view.add_item(ui.Container(ui.TextDisplay(wm_text)))
-    return view, files
 
 _BOT_IDENTITY_CACHE = {"ts": 0.0, "text": ""}
 _BOT_IDENTITY_TTL = 300  # 秒，官方資料最多約 5 分鐘舊
@@ -5086,12 +5172,11 @@ SEND_AS_FILE_TOOL = {
     "function": {
         "name": "send_as_file",
         "description": (
-            "Deliver a long answer as a file attachment instead of a normal message. "
-            f"Use when the complete answer would exceed about {AI_REPLY_MAX_CHARS} characters "
-            "(long code, long lists, long explanations) or when the user explicitly asks "
-            "for a file. Put the COMPLETE answer in 'content'; after calling this tool, "
-            "reply with a short summary only — do not repeat the full content. "
-            "Do not use it for short answers that fit in a normal reply."
+            "Deliver the answer as a file attachment instead of a normal message. "
+            "Use ONLY when the user explicitly asks for a file; long answers are "
+            "automatically split into multiple messages, so length alone is not a "
+            "reason. Put the COMPLETE answer in 'content'; after calling this tool, "
+            "reply with a short summary only — do not repeat the full content."
         ),
         "parameters": {
             "type": "object",
@@ -6905,6 +6990,23 @@ def _ai_progress_view(phase: str, tool: str = "", elapsed: float | None = None,
     return view
 
 
+def _ai_status_connecting(status_slot: dict | None):
+    """🎯 每次模型嘗試開始（cascade 換模型/follow-up/override 首台）：
+    狀態跳回 Connecting to model，計時與 First token 重新起算，
+    Thinking 計時只算這一台（成功台的 Thought 一行不變）。
+    connecting_until：串流開太快時 Connecting 至少顯示約 1 秒，
+    不被 1 秒輪詢跳過（只影響顯示，不擋模型請求）。"""
+    if status_slot is None:
+        return
+    now = time.monotonic()
+    status_slot["phase"] = "connecting"
+    status_slot["t0"] = now
+    status_slot["connecting_until"] = now + 1.0
+    status_slot.pop("first_token", None)
+    status_slot["tool"] = ""
+    status_slot["chars"] = 0
+
+
 async def _ai_progress_loop(send, ai_status: dict, holder: dict):
     """67+AI 狀態訊息生命週期（主流程與 follow-up 共用同一套）。
 
@@ -6918,8 +7020,35 @@ async def _ai_progress_loop(send, ai_status: dict, holder: dict):
     硬上限 15 分鐘；清理（cancel + delete）由 _stop_ai_progress 負責。
     """
     try:
-        def _signature():
+        _shown = {"phase": None, "since": 0.0}
+
+        def _display_phase():
+            # 🎯 階段顯示不跳步：Connecting 至少顯示約 1 秒（串流開
+            # 太快 phase 已切 Thinking 也先顯示 Connecting）；Connecting/
+            # Thinking 顯示未滿 0.8 秒不切下一階段，保證序列
+            # Connecting→Thinking→Generating 每段都看得到（只影響顯示）。
             phase = ai_status.get("phase") or "connecting"
+            if phase != "connecting" and time.monotonic() < ai_status.get(
+                    "connecting_until", 0):
+                phase = "connecting"
+            now = time.monotonic()
+            if _shown["phase"] is None:
+                _shown["phase"], _shown["since"] = phase, now
+            elif phase != _shown["phase"]:
+                if (_shown["phase"] in ("connecting", "thinking")
+                        and now - _shown["since"] < 0.8):
+                    return _shown["phase"]
+                # 不跳步：Connecting 後直接 Generating（首 token 太快）
+                # 先補顯示 Thinking 一段再切
+                _rank = {"connecting": 0, "thinking": 1, "tool": 1,
+                         "writing": 2}
+                if _rank.get(phase, 1) > _rank.get(_shown["phase"], 1) + 1:
+                    phase = "thinking"
+                _shown["phase"], _shown["since"] = phase, now
+            return _shown["phase"]
+
+        def _signature():
+            phase = _display_phase()
             el = time.monotonic() - ai_status.get("t0", time.monotonic())
             if phase == "writing":
                 ft = ai_status.get("first_token")
@@ -6930,7 +7059,7 @@ async def _ai_progress_loop(send, ai_status: dict, holder: dict):
             return (phase,)
 
         holder["msg"] = await send(
-            view=_ai_progress_view(ai_status.get("phase") or "connecting",
+            view=_ai_progress_view(_display_phase(),
                                    ai_status.get("tool") or ""),
             mention_author=False,
             allowed_mentions=AI_NO_PING_MENTIONS,
@@ -6938,13 +7067,14 @@ async def _ai_progress_loop(send, ai_status: dict, holder: dict):
         _last_sig = _signature()
         _progress_deadline = time.monotonic() + 900
         while holder.get("msg") is not None and time.monotonic() < _progress_deadline:
-            # 每秒檢查、顯示內容（階段/工具/量化計時）有變才 edit：
-            # 工具一開始跑就看得到，又不會比原本 5 秒節奏多打 API。
-            await asyncio.sleep(1)
+            # 每 0.25 秒檢查、顯示內容（階段/工具/量化計時）有變才
+            # edit：階段切換（換模型跳 Connecting、進 Thinking）不被
+            # 輪詢跳過；計時量化 5 秒，edit 頻率仍受 signature 限制。
+            await asyncio.sleep(0.25)
             sig = _signature()
             if sig == _last_sig:
                 continue
-            phase = ai_status.get("phase")
+            phase = _display_phase()
             el = time.monotonic() - ai_status.get("t0", time.monotonic())
             try:
                 await holder["msg"].edit(
@@ -7264,6 +7394,10 @@ async def run_agent_completion(
     memory_writes = 0  # 🧠 本回合記憶寫入次數（save/delete 上限）
     if status_slot is not None:
         status_slot.pop("web_search_used", None)
+        # 🎯 每次嘗試（含 cascade 換模型）狀態先跳回 Connecting to
+        # model，串流開啟/開始呼叫才切 Thinking（計時重來）。工具
+        # 回合在同一次呼叫內，不會被重置。
+        _ai_status_connecting(status_slot)
     if file_slot is not None:
         file_slot.clear()
         file_slot["files"] = pending_files
@@ -10189,10 +10323,10 @@ class AIFollowupButton(ui.Button):
                     "content": (
                         "You are 67. Continue the conversation. "
                         + ai_language_prompt(author.id) + " "
-                        "Max 1800 characters normally. If a complete answer genuinely "
-                        f"needs more than about {AI_REPLY_MAX_CHARS} characters, call "
-                        "send_as_file with the full text, then reply with a short "
-                        "summary only. You may also use the read-only Discord tools "
+                        "Answer completely; long answers are automatically split "
+                        "into multiple messages, never truncate. Only call "
+                        "send_as_file when the user explicitly asks for a file. "
+                        "You may also use the read-only Discord tools "
                         "(read_channel, read_message, search_message, get_user, "
                         "list_channels) limited to what the asker can see, and the "
                         "personal memory tools (memory_save, memory_search, "
@@ -10299,36 +10433,47 @@ class AIFollowupButton(ui.Button):
                 _display = render_command_mentions(
                     _display, await refresh_ai_command_mentions()
                 )
-                v, files = build_ai_reply_view_and_files(
+                # 超長自動分段多則：Thought 第一段、浮水印最後一段，
+                # 只第一段 ping，其餘不提及依序送出
+                _segments = build_ai_reply_views(
                     _display,
                     wm_text,
                     think_text=_think_line,
                 )
-                if _ai_files:
-                    files = list(files) + _ai_files
                 await _stop_ai_progress(progress_task, progress_holder)
-                if question_msg is not None:
-                    kw = {"view": v, "allowed_mentions": AI_PING_MENTIONS}
-                    if files:
-                        kw["files"] = files
-                    sent = await question_msg.reply(mention_author=True, **kw)
-                else:
-                    # 找不到提問者原訊息（被刪等）時的 fallback：回答是 Components V2 LayoutView，
-                    # 不能用 content 帶提及，改在 view 尾端加一則提及 TextDisplay（可見多一行 @提問者）。
-                    v.add_item(ui.TextDisplay(f"<@{author.id}>"))
-                    kw = {
-                        "view": v,
-                        "allowed_mentions": discord.AllowedMentions(
-                            users=[author], roles=False, everyone=False, replied_user=False
-                        ),
-                    }
-                    if files:
-                        kw["files"] = files
-                    if from_msg is not None:
-                        sent = await from_msg.reply(mention_author=False, **kw)
+                sent = None
+                for _si, (_sv, _sfiles) in enumerate(_segments):
+                    _files = list(_sfiles)
+                    if _ai_files and _si == len(_segments) - 1:
+                        _files += _ai_files
+                    if _si == 0 and question_msg is not None:
+                        kw = {"view": _sv, "allowed_mentions": AI_PING_MENTIONS}
+                        if _files:
+                            kw["files"] = _files
+                        sent = await question_msg.reply(mention_author=True, **kw)
+                    elif _si == 0:
+                        # 找不到提問者原訊息（被刪等）時的 fallback：回答是 Components V2 LayoutView，
+                        # 不能用 content 帶提及，改在 view 尾端加一則提及 TextDisplay（可見多一行 @提問者）。
+                        _sv.add_item(ui.TextDisplay(f"<@{author.id}>"))
+                        kw = {
+                            "view": _sv,
+                            "allowed_mentions": discord.AllowedMentions(
+                                users=[author], roles=False, everyone=False, replied_user=False
+                            ),
+                        }
+                        if _files:
+                            kw["files"] = _files
+                        if from_msg is not None:
+                            sent = await from_msg.reply(mention_author=False, **kw)
+                        else:
+                            sent = await channel.send(**kw)
                     else:
-                        sent = await channel.send(**kw)
-                _cache_bot_message(sent, _full[:AI_REPLY_MAX_CHARS], source="ai")
+                        kw = {"view": _sv,
+                              "allowed_mentions": AI_NO_PING_MENTIONS}
+                        if _files:
+                            kw["files"] = _files
+                        await channel.send(**kw)
+                _cache_bot_message(sent, _full, source="ai")
                 # 💾 成功交付才存這一輪（檔案回答只存摘要+註記）
                 ai_conv_append_turn(
                     guild.id if guild else 0, author.id,
@@ -24453,11 +24598,10 @@ async def on_message(message: discord.Message):
                             "You may occasionally say '67' (playful both-hands up-down open-palm meme; NOT doot-doot); do not spam it. "
                             "Be helpful and concrete; short answers are fine when the question is short.\n\n"
                             + ai_language_prompt(message.author.id) + "\n"
-                            f"Keep replies under about {AI_REPLY_MAX_CHARS} characters when possible. "
-                            "If a complete answer genuinely needs more (long code, long lists, "
-                            "long explanations) or the user explicitly asks for a file, use "
-                            "send_as_file when it is available and then reply with a short "
-                            "summary only.\n"
+                            "Answer completely; do not truncate your answer to fit a length limit — "
+                            "long answers are automatically split into multiple messages. "
+                            "Only use send_as_file when the user explicitly asks for a file, "
+                            "then reply with a short summary only.\n"
                             "When referring to this bot's slash commands, write them plainly "
                             "like /eco daily — they will be rendered as clickable command "
                             "mentions. Never invent command IDs or write </name:id> yourself.\n\n"
@@ -24496,10 +24640,10 @@ async def on_message(message: discord.Message):
                                     "the asker can see), memory_save, memory_search, "
                                     "memory_delete (only the asker's own personal long-term "
                                     "memory), search_web for live web search, "
-                                    "and send_as_file for answers that "
-                                    "genuinely exceed about "
-                                    f"{AI_REPLY_MAX_CHARS} characters or when the user explicitly "
-                                    "asks for a file. You have NO moderation/economy/role/balance "
+                                    "and send_as_file only when the user explicitly "
+                                    "asks for a file (long answers are split into multiple "
+                                    "messages automatically; never truncate). "
+                                    "You have NO moderation/economy/role/balance "
                                     "tools; the only thing you can change is the asker's own "
                                     "personal long-term memory via the memory tools. "
                                     "Answer in normal chat otherwise. "
@@ -24595,7 +24739,7 @@ async def on_message(message: discord.Message):
                                 message.guild,
                                 message.author,
                                 use_tools,
-                                max_tokens=600 if _ov_provider == "groq" else ai_max_tokens_for_model(_ov_model),
+                                max_tokens=2000 if _ov_provider == "groq" else ai_max_tokens_for_model(_ov_model),
                                 first_token_timeout=_ov_first_timeout,
                                 total_timeout=ai_total_timeout(
                                     _ov_provider, override=True),
@@ -24747,6 +24891,12 @@ async def on_message(message: discord.Message):
                                         sys_txt = c if isinstance(c, str) else str(c)
                                         break
                                 ai_file_slot.clear()
+                                # 🎯 native 路徑不經 run_agent_completion，
+                                # 換到這台一樣先跳回 Connecting（顯示保持
+                                # 約 1 秒），隨即切 Thinking 計時
+                                _ai_status_connecting(ai_status)
+                                ai_status["phase"] = "thinking"
+                                ai_status["t0"] = time.monotonic()
                                 logger.info(f"🤖 [{tag}/Gemini native] ({model_name})...")
                                 _t0_native = time.monotonic()
                                 native = await gemini_native_search_reply(
@@ -24845,7 +24995,7 @@ async def on_message(message: discord.Message):
                                 message.guild,
                                 message.author,
                                 use_tools,
-                                max_tokens=2000,
+                                max_tokens=4000,
                                 first_token_timeout=per_model_timeout,
                                 channel=message.channel,
                                 allow_file_tool=not image_urls,
@@ -24876,7 +25026,7 @@ async def on_message(message: discord.Message):
                             message.guild,
                             message.author,
                             use_tools,
-                            max_tokens=600,
+                            max_tokens=2000,
                             channel=message.channel,
                             allow_file_tool=not image_urls,
                                 allow_read_tools=not image_urls,
@@ -24899,7 +25049,7 @@ async def on_message(message: discord.Message):
                     )
                     return
 
-                # 📎 超過上限不再截斷：下面 prepare_ai_file_delivery 轉檔案
+                # 📎 超長不截斷：交付端自動分段多則送出
                 followup_labels = []
                 if ai_reply:
                     ai_reply, followup_labels = parse_ai_followups(ai_reply)
@@ -24938,22 +25088,39 @@ async def on_message(message: discord.Message):
 
                 try:
                     if tool_views:
-                        view = ui.LayoutView(timeout=None)
+                        # 超長自動分段：工具 Container 放最後一段，
+                        # 只第一段 ping
                         body = (_display_reply or "").strip() or "\u200b"
-                        for i in range(0, len(body), 4000):
-                            view.add_item(ui.TextDisplay(body[i : i + 4000]))
-                        view.add_item(ui.TextDisplay("\u200b"))
-                        for container in tool_views:
-                            view.add_item(container)
+                        _chunks = split_ai_reply_chunks(body, 3400) or ["\u200b"]
                         await _stop_ai_progress(progress_task, progress_holder)
                         progress_task = None
-                        _send_kw = {
-                            "view": view, "allowed_mentions": AI_PING_MENTIONS,
-                            "mention_author": True,
-                        }
-                        if _ai_files:
-                            _send_kw["files"] = _ai_files
-                        sent = await message.reply(**_send_kw)
+                        sent = None
+                        _last_sent = None
+                        for _si, _chunk in enumerate(_chunks):
+                            view = ui.LayoutView(timeout=None)
+                            view.add_item(ui.TextDisplay(_chunk))
+                            if _si == len(_chunks) - 1:
+                                view.add_item(ui.TextDisplay("\u200b"))
+                                for container in tool_views:
+                                    view.add_item(container)
+                            if _si == 0:
+                                _send_kw = {
+                                    "view": view,
+                                    "allowed_mentions": AI_PING_MENTIONS,
+                                    "mention_author": True,
+                                }
+                                if _ai_files and len(_chunks) == 1:
+                                    _send_kw["files"] = _ai_files
+                                sent = await message.reply(**_send_kw)
+                                _last_sent = sent
+                            else:
+                                _send_kw = {
+                                    "view": view,
+                                    "allowed_mentions": AI_NO_PING_MENTIONS,
+                                }
+                                if _ai_files and _si == len(_chunks) - 1:
+                                    _send_kw["files"] = _ai_files
+                                _last_sent = await message.channel.send(**_send_kw)
                         _cache_bot_message(sent, _full_reply, source="ai")
                         _store_ai_turn(sent)
                         if followup_labels:
@@ -24961,9 +25128,9 @@ async def on_message(message: discord.Message):
                                 fu_view = AIFollowupView(
                                     message.author.id,
                                     followup_labels,
-                                    sent.id,
+                                    _last_sent.id,
                                 )
-                                await sent.reply(
+                                await _last_sent.reply(
                                     content="Quick follow-ups:",
                                     view=fu_view,
                                     allowed_mentions=AI_NO_PING_MENTIONS,
@@ -24973,17 +25140,45 @@ async def on_message(message: discord.Message):
                                 logger.warning(f"followup view: {fe}")
 
                     elif tool_embeds:
+                        # content 上限 2000：超長分段，embeds/檔案放
+                        # 最後一段，只第一段 ping；embeds 超過 10 個
+                        # 分批附在後續段（不丟棄）
                         await _stop_ai_progress(progress_task, progress_holder)
                         progress_task = None
-                        _send_kw = {
-                            "content": _display_reply,
-                            "embeds": tool_embeds[:10],
-                            "allowed_mentions": AI_PING_MENTIONS,
-                            "mention_author": True,
-                        }
-                        if _ai_files:
-                            _send_kw["files"] = _ai_files
-                        sent = await message.reply(**_send_kw)
+                        _chunks = split_ai_reply_chunks(
+                            _display_reply or "", 1900) or [""]
+                        _embed_batches = [
+                            tool_embeds[i:i + 10]
+                            for i in range(0, len(tool_embeds), 10)
+                        ] or [[]]
+                        while len(_chunks) < len(_embed_batches):
+                            _chunks.append("")
+                        sent = None
+                        _last_sent = None
+                        for _si, _chunk in enumerate(_chunks):
+                            _is_last = _si == len(_chunks) - 1
+                            _embeds = (_embed_batches[_si]
+                                       if _si < len(_embed_batches) else [])
+                            if _si == 0:
+                                _send_kw = {
+                                    "content": _chunk or None,
+                                    "embeds": _embeds,
+                                    "allowed_mentions": AI_PING_MENTIONS,
+                                    "mention_author": True,
+                                }
+                                if _ai_files and _is_last:
+                                    _send_kw["files"] = _ai_files
+                                sent = await message.reply(**_send_kw)
+                                _last_sent = sent
+                            else:
+                                _send_kw = {
+                                    "content": _chunk or None,
+                                    "embeds": _embeds,
+                                    "allowed_mentions": AI_NO_PING_MENTIONS,
+                                }
+                                if _ai_files and _is_last:
+                                    _send_kw["files"] = _ai_files
+                                _last_sent = await message.channel.send(**_send_kw)
                         _cache_bot_message(sent, _full_reply, source="ai")
                         _store_ai_turn(sent)
                         if followup_labels:
@@ -24991,9 +25186,9 @@ async def on_message(message: discord.Message):
                                 fu_view = AIFollowupView(
                                     message.author.id,
                                     followup_labels,
-                                    sent.id,
+                                    _last_sent.id,
                                 )
-                                await sent.reply(
+                                await _last_sent.reply(
                                     content="Quick follow-ups:",
                                     view=fu_view,
                                     allowed_mentions=AI_NO_PING_MENTIONS,
@@ -25017,7 +25212,9 @@ async def on_message(message: discord.Message):
                             f"-# <:67_plus_AI:1553035960961466368> **67+AI** ({ver})｜"
                             f"[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
                         )
-                        view, table_files = build_ai_reply_view_and_files(
+                        # 超長自動分段多則：Thought 第一段、浮水印與
+                        # Quick Follow-up 按鈕最後一段，只第一段 ping
+                        _segments = build_ai_reply_views(
                             _display_reply or "",
                             wm_text,
                             think_text=_fmt_thought_secs(think_secs),
@@ -25025,19 +25222,36 @@ async def on_message(message: discord.Message):
                             followup_owner_id=message.author.id,
                             think_secs=think_secs,
                         )
-                        send_kw = {
-                            "view": view,
-                            "allowed_mentions": AI_PING_MENTIONS,
-                            "mention_author": True,
-                        }
-                        if table_files or _ai_files:
-                            send_kw["files"] = list(table_files) + _ai_files
                         await _stop_ai_progress(progress_task, progress_holder)
                         progress_task = None
-                        sent = await message.reply(**send_kw)
+                        sent = None
+                        _last_sent = None
+                        for _si, (_sv, _sfiles) in enumerate(_segments):
+                            _files = list(_sfiles)
+                            if _ai_files and _si == len(_segments) - 1:
+                                _files += _ai_files
+                            if _si == 0:
+                                send_kw = {
+                                    "view": _sv,
+                                    "allowed_mentions": AI_PING_MENTIONS,
+                                    "mention_author": True,
+                                }
+                                if _files:
+                                    send_kw["files"] = _files
+                                sent = await message.reply(**send_kw)
+                                _last_sent = sent
+                            else:
+                                send_kw = {
+                                    "view": _sv,
+                                    "allowed_mentions": AI_NO_PING_MENTIONS,
+                                }
+                                if _files:
+                                    send_kw["files"] = _files
+                                _last_sent = await message.channel.send(**send_kw)
+                        view = _segments[-1][0]
                         _cache_bot_message(
                             sent,
-                            (_full_reply or "")[:AI_REPLY_MAX_CHARS],
+                            _full_reply or "",
                             source="ai",
                         )
                         _store_ai_turn(sent)
@@ -25045,7 +25259,7 @@ async def on_message(message: discord.Message):
                             # 追問按鈕已併入回答本體的 LayoutView（同則訊息）；
                             # 補上來源訊息 id 供按鈕 callback 取用。
                             try:
-                                view.source_message_id = sent.id
+                                view.source_message_id = _last_sent.id
                             except Exception as fe:
                                 logger.warning(f"followup view: {fe}")
 
