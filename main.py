@@ -1200,6 +1200,33 @@ def eco_get_row(guild_id: str, user_id: str) -> tuple:
     return (0, "", 0, 0, 0, 0)
 
 
+# 餘額儲存上限：SQLite/Turso INTEGER 都是 int64，超過寫入直接溢位報錯。
+# /set balance 灌水與 games/rob 贏錢都 clamp 在這裡，economy 計算不爆。
+ECO_BALANCE_MAX = 9_223_372_036_854_775_807  # int64 max（19 位數，約 9.22e18）
+
+
+def _clamp_eco_amount(amount) -> int:
+    return max(-ECO_BALANCE_MAX, min(ECO_BALANCE_MAX, int(amount)))
+
+
+def _parse_balance_value(raw) -> int | None:
+    """解析 /set balance 的 value 字串（Discord 整數參數上限 2^53，
+    21 位數會被 client 擋下，所以 value 用字串收再自己解析）。
+    接受逗號/底線千分位與前置 +；非數字回 None；負數照回負值給 caller 擋。"""
+    text = str(raw).strip().replace(",", "").replace("_", "").replace(" ", "")
+    if text.startswith("+"):
+        text = text[1:]
+    if not text:
+        return None
+    negative = text.startswith("-")
+    digits = text[1:] if negative else text
+    if not digits.isdigit():
+        return None
+    # 超長數字串先截到 25 位再轉 int，避免無意義的大數運算；clamp 在 caller 做
+    value = int(digits[:25])
+    return -value if negative else value
+
+
 def eco_save_row(
     guild_id: str,
     user_id: str,
@@ -1212,10 +1239,10 @@ def eco_save_row(
 ) -> None:
     """單列 upsert：Turso（若有）+ 本機。绝不 DELETE 整表。"""
     gid, uid = str(guild_id), str(user_id)
-    bal = int(balance)
+    bal = _clamp_eco_amount(balance)
     ld = last_daily or ""
     lw, lp, lr = int(last_work), int(last_pay), int(last_rob)
-    sc = int(server_coins)
+    sc = _clamp_eco_amount(server_coins)
 
     # 本機
     conn = db_connect()  # 順便：不要裸 sqlite3.connect
@@ -7029,6 +7056,8 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
         amount = args.get("amount")
         if amount is None or int(amount) < 0:
             return None, "❌ Balance cannot be negative."
+        # 儲存上限 int64，模型給的灌水大數 clamp 後明示實際值
+        new_balance = min(int(amount), ECO_BALANCE_MAX)
         gid = str(guild.id)
         uid = str(target.id)
         ensure_eco_user(gid, uid)
@@ -7036,14 +7065,14 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
         eco_save_row(
             gid,
             uid,
-            balance=int(amount),
+            balance=new_balance,
             last_daily=ld,
             last_work=lw,
             last_pay=lp,
             last_rob=lr,
             server_coins=sc,
         )
-        embed = discord.Embed(title=f"💵 Set {target.name}'s balance to ${int(amount)}", color=0x2ecc71)
+        embed = discord.Embed(title=f"💵 Set {target.name}'s balance to ${new_balance:,}", color=0x2ecc71)
         embed.set_footer(text=f"{guild.name}｜67")
         return embed, None
 
@@ -14157,7 +14186,7 @@ COMMAND_I18N = {
     "Target member": {"zh-TW": "目標成員"},
     "Streak days (>= 0)": {"zh-TW": "連擊天數（≥0）"},
     "Level to set (>= 1)": {"zh-TW": "要設定的等級（≥1）"},
-    "New balance (>= 0)": {"zh-TW": "新餘額（≥0）"},    "Admin settings": {"zh-TW": "管理設定"},
+    "New balance (>= 0, big numbers OK)": {"zh-TW": "新餘額（≥0，可灌大數字）"},    "Admin settings": {"zh-TW": "管理設定"},
     "Admin command to modify user balance": {"zh-TW": "管理員修改使用者餘額"},
     "Claim your daily reward": {"zh-TW": "領取每日獎勵"},
     "Go to work and earn money": {"zh-TW": "去工作賺錢"},
@@ -22744,10 +22773,21 @@ async def set_level_cmd(
 
 @set_group.command(name="balance", description="Inflate or stripping someone's balance manually.")
 @app_commands.checks.has_permissions(administrator=True)
-@app_commands.describe(user="Target member", value="New balance (>= 0)")
+@app_commands.describe(user="Target member", value="New balance (>= 0, big numbers OK)")
 
-async def setbalance(interaction: discord.Interaction, user: discord.Member, value: int):
-    if value < 0:
+async def setbalance(interaction: discord.Interaction, user: discord.Member, value: str):
+    # value 用字串收：Discord 整數參數上限 2^53，灌水大數字會被 client 擋下變紅字
+    parsed = _parse_balance_value(value)
+    if parsed is None:
+        return await interaction.response.send_message(
+            _t(
+                interaction,
+                "❌ Value must be a whole number (e.g. 10000 or 999999999999999999).",
+                "❌ 數值必須是整數（例如 10000 或 999999999999999999）。",
+            ),
+            ephemeral=True,
+        )
+    if parsed < 0:
         return await interaction.response.send_message(
             _t(
                 interaction,
@@ -22756,6 +22796,8 @@ async def setbalance(interaction: discord.Interaction, user: discord.Member, val
             ),
             ephemeral=True,
         )
+    # 儲存上限 int64（SQLite/Turso INTEGER），超過 clamp 並明示實際設定值
+    new_balance = min(parsed, ECO_BALANCE_MAX)
     gid = str(interaction.guild_id)
     uid = str(user.id)
     ensure_eco_user(gid, uid)
@@ -22764,7 +22806,7 @@ async def setbalance(interaction: discord.Interaction, user: discord.Member, val
     eco_save_row(
         gid,
         uid,
-        balance=value,
+        balance=new_balance,
         last_daily=ld,
         last_work=lw,
         last_pay=lp,
@@ -22772,14 +22814,21 @@ async def setbalance(interaction: discord.Interaction, user: discord.Member, val
         server_coins=sc,
     )
 
-    await interaction.response.send_message(
-        _t(
+    if parsed > ECO_BALANCE_MAX:
+        message = _t(
             interaction,
-            f"💵 Successfully set {user.name}'s balance to **${value}**.",
-            f"💵 已將 {user.name} 的餘額設為 **${value}**。",
-        ),
-        ephemeral=True,
-    )
+            f"💵 Successfully set {user.name}'s balance to **${new_balance:,}** "
+            f"(storage cap — {value.strip()} exceeds the int64 limit).",
+            f"💵 已將 {user.name} 的餘額設為 **${new_balance:,}**"
+            f"（儲存上限，你輸入的 {value.strip()} 超過 int64 上限）。",
+        )
+    else:
+        message = _t(
+            interaction,
+            f"💵 Successfully set {user.name}'s balance to **${new_balance:,}**.",
+            f"💵 已將 {user.name} 的餘額設為 **${new_balance:,}**。",
+        )
+    await interaction.response.send_message(message, ephemeral=True)
     
 @bot.tree.command(name="addpaidserver", description="[Owner Only] Add a server to a paid feature's whitelist")
 @app_commands.describe(guild_id="The server ID that has paid", feature="The paid feature key, e.g. 67silent")
