@@ -4800,6 +4800,42 @@ def _fmt_thought_secs(sec) -> str:
     return f"-# **Thought for {dur}**" if dur else ""
 
 
+_THOUGHT_LINE_RE = re.compile(
+    r"^\s*-#\s*(?:\[[^\]]*\]\([^)]*\)\s*[｜|]\s*)?\*{0,4}Thought for\s+[^\n]*?\*{0,4}\s*$",
+    re.I,
+)
+
+
+def _strip_leading_thought_lines(text: str) -> str:
+    """拿掉回覆開頭模型自己吐的 Thought 行。
+
+    Thought 行是 bot 依成功模型實際秒數加的；歷史裡若混入舊 Thought
+    行，模型會模仿在正文開頭再寫一行，造成最終訊息兩行 Thought。
+    只剝開頭連續的 Thought 行，正文裡正常提及的不動。"""
+    lines = (text or "").splitlines()
+    i = 0
+    while i < len(lines) and (not lines[i].strip() or _THOUGHT_LINE_RE.match(lines[i])):
+        if lines[i].strip():
+            i += 1
+            # Thought 行後可能跟著空行，一併吃掉
+            while i < len(lines) and not lines[i].strip():
+                i += 1
+        else:
+            i += 1
+    return "\n".join(lines[i:]).strip()
+
+
+def ai_max_tokens_for_model(model: str, default: int = 2000) -> int:
+    """thinking 模型（Step 5 自動思考、MiniMax low、Gemini high）的
+    reasoning token 計入 max_tokens：2000 會被思考吃光、visible 0 字
+    就 finish_reason=length。比照 Gemini 既有做法放寬到 8000；
+    不思考的模型維持 default，避免無謂長生成。"""
+    m = (model or "").lower()
+    if "stepfun" in m or "minimax" in m or m.startswith("gemini"):
+        return 8000
+    return default
+
+
 def build_ai_reply_view_and_files(
     ai_reply: str,
     wm_text: str,
@@ -4815,6 +4851,7 @@ def build_ai_reply_view_and_files(
     Thought for → 本文 → "_ _" → "Quick Follow-up" → 按鈕列 → 浮水印 Container。"""
     import io as _io
 
+    ai_reply = _strip_leading_thought_lines(ai_reply or "")
     segments = parse_md_segments(ai_reply)
     has_fu = bool(followup_labels)
     if has_fu:
@@ -7119,6 +7156,12 @@ async def _stream_once(
                 "arguments": t["arguments"],
             }
         )
+    if last_finish == "length" and not calls and len(content) < 200:
+        # 思考吃光 max_tokens、正文幾乎沒出來：視為失敗讓 cascade
+        # 換下一個模型，不要把殘缺短句當成功回答交付。
+        raise RuntimeError(
+            f"回覆被 max_tokens 截斷且 visible 太少（{len(content)} chars, "
+            f"model={_model}），視為失敗")
     assistant_msg = {"role": "assistant", "content": content or None}
     # 🎯 思考時長：從開流到第一個可見正文（沒正文就到串流結束）
     think_secs = first_visible_at if first_visible_at is not None else (loop.time() - start)
@@ -7337,7 +7380,7 @@ async def run_agent_completion(
         s = re.sub(r"</?tool_call>", "", s, flags=re.I)
         s = re.sub(r"</?function(?:\s*=[^>]*)?>", "", s, flags=re.I)
         s = re.sub(r"</?parameter(?:\s*=[^>]*)?>", "", s, flags=re.I)
-        s = s.strip()
+        s = _strip_leading_thought_lines(s.strip())
         return s or None
 
     # 🎯 Thought for 定義：從本次模型嘗試開始（_think_t0，含連線與
@@ -10216,7 +10259,7 @@ class AIFollowupButton(ui.Button):
                     allow_memory_tools=True,
                     allow_search_tool=True,
                     file_slot=ai_file_slot,
-                    max_tokens=2000,
+                    max_tokens=ai_max_tokens_for_model(model),
                     first_token_timeout=ai_first_token_timeout(
                         "gemini" if (model or "").lower().startswith("gemini")
                         else "nvidia", followup=True),
@@ -24148,6 +24191,10 @@ async def on_message(message: discord.Message):
                                     continue
                                 if t.strip().startswith("-#") and "67+AI" in t:
                                     continue
+                                if _THOUGHT_LINE_RE.match(t.strip()):
+                                    # 舊 Thought 行不進歷史，免得模型模仿
+                                    # 在新回覆開頭再吐一行（雙 Thought）
+                                    continue
                                 parts.append(t.strip())
                             children = (
                                 getattr(c, "children", None)
@@ -24548,7 +24595,7 @@ async def on_message(message: discord.Message):
                                 message.guild,
                                 message.author,
                                 use_tools,
-                                max_tokens=8000 if _ov_provider == "gemini" else (600 if _ov_provider == "groq" else 2000),
+                                max_tokens=600 if _ov_provider == "groq" else ai_max_tokens_for_model(_ov_model),
                                 first_token_timeout=_ov_first_timeout,
                                 total_timeout=ai_total_timeout(
                                     _ov_provider, override=True),
@@ -24628,8 +24675,14 @@ async def on_message(message: discord.Message):
                             break
                         if "deepseek" in model_name or "glm" in model_name or "stepfun" in model_name:
                             per_model_timeout = min(90, remaining)
+                        elif "minimax" in model_name:
+                            # MiniMax thinking low，首進度（含 reasoning
+                            # 片段）25s 在 NIM 排隊時太短，放寬到 45s；
+                            # 總預算 180s 不變，死透最多多等 20s
+                            per_model_timeout = min(45, remaining)
                         else:
                             per_model_timeout = min(25, remaining)
+                        think_secs = None  # 失敗嘗試不留 Thought，成功才寫入
                         try:
                             logger.info(f"🤖 [chat/NV] ({model_name})...")
                             ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
@@ -24639,7 +24692,7 @@ async def on_message(message: discord.Message):
                                 message.guild,
                                 message.author,
                                 use_tools,
-                                max_tokens=2000,
+                                max_tokens=ai_max_tokens_for_model(model_name),
                                 first_token_timeout=per_model_timeout,
                                 channel=message.channel,
                                 allow_file_tool=not image_urls,
@@ -24655,11 +24708,15 @@ async def on_message(message: discord.Message):
                                 logger.info(f"✨ NVIDIA ({model_name}) 成功")
                                 used_provider = "nvidia"
                                 break
-                        except (TimeoutError, asyncio.TimeoutError):
+                            think_secs = None
+                        except (TimeoutError, asyncio.TimeoutError) as nv_timeout:
+                            think_secs = None
                             logger.warning(
-                                f"⏱️ NVIDIA ({model_name}) 逾時（{per_model_timeout}s），照順序換下一個"
+                                f"⏱️ NVIDIA ({model_name}) 逾時（{per_model_timeout:.0f}s 首進度）: "
+                                f"{nv_timeout}，照順序換下一個"
                             )
                         except Exception as nv_err:
+                            think_secs = None
                             logger.warning(f"⚠️ NVIDIA ({model_name}) 失敗: {nv_err!r}")
 
                 # ───【Gemini】───
