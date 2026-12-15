@@ -6311,9 +6311,11 @@ AI_SEARCH_TIME_RANGES = ("day", "week", "month", "year")
 AI_SEARCH_PROMPT = (
     "【Web search — search proactively, do not guess】You have a "
     "search_web tool and you CAN browse the live web through it; never "
-    "claim you cannot browse. Decide for yourself, but lean strongly "
-    "toward searching: when in doubt, search first and answer from the "
-    "results instead of guessing from memory. "
+    "claim you cannot browse. DEFAULT TO SEARCHING unless it is "
+    "clearly unnecessary: your training data has a cutoff and goes "
+    "stale fast, searching is cheap, and there is no penalty for "
+    "searching — do not save searches. When in doubt, search first "
+    "and answer from the results instead of guessing from memory. "
     "You MUST call search_web BEFORE answering whenever the question "
     "involves anything that can change over time or that you are not "
     "fully certain about, including: news and current events; weather "
@@ -6325,7 +6327,12 @@ AI_SEARCH_PROMPT = (
     "as latest, current, now, today or recent (最新/現在/今天/最近); "
     "facts that may have changed after your training data; and "
     "verifying specific proper nouns, people, products, events or "
-    "claims you cannot recall with confidence. If your memory of a "
+    "claims you cannot recall with confidence; ANY question naming a "
+    "specific person, work, product, company, place or event; "
+    "comparison questions (which is better/faster/cheaper/newer); "
+    "recommendation questions; prices, specs, rankings, records and "
+    "statistics; and any fact that could plausibly have changed since "
+    "your training cutoff. If your memory of a "
     "fact could be outdated, incomplete or wrong, that alone is reason "
     "enough to search — an unnecessary search is far better than a "
     "confident wrong answer. "
@@ -6355,8 +6362,12 @@ SEARCH_WEB_TOOL = {
     "function": {
         "name": "search_web",
         "description": (
-            "Search the live web (Tavily). Call this BEFORE answering "
-            "whenever the answer may have changed over time or you are "
+            "Search the live web (Tavily). DEFAULT TO CALLING THIS unless "
+            "clearly unnecessary — your knowledge has a cutoff and "
+            "goes stale, searching is cheap, do not save searches. Call "
+            "BEFORE answering whenever the answer may have changed over "
+            "time, names a specific person/work/product/place, asks for "
+            "a comparison or recommendation, or you are "
             "not fully certain: news/current events, weather, stock "
             "prices/exchange rates, sports scores and schedules, latest "
             "versions/releases/announcements, prices, opening hours, "
@@ -6483,7 +6494,7 @@ async def _tavily_search_raw(query: str, max_results: int,
     return data
 
 
-async def execute_search_web_tool(args: dict) -> tuple[str, bool, bool]:
+async def execute_search_web_tool(args: dict, model: str | None = None) -> tuple[str, bool, bool]:
     """執行 search_web；永不 raise。
 
     回傳 (結果信封字串, 是否真的查到, 是否連不上搜尋服務)。
@@ -6503,11 +6514,26 @@ async def execute_search_web_tool(args: dict) -> tuple[str, bool, bool]:
             timeout=AI_SEARCH_TIMEOUT_SEC + 5,
         )
     except Exception as e:
+        # 後台 log 明示搜尋決策（OSLF 2026-12-15）：有開但失敗
+        logger.info(
+            '[67+AI] search=failed model=%s query="%s" reason=%r',
+            model or "?", query[:80], e,
+        )
         logger.warning(f"[ai-search] search_web failed: {e!r}")
         return _ai_search_result(False, error=(
             "Web search failed or is unavailable. Tell the user you do "
             "not have enough live info; do not invent facts.")), False, True
     data = _format_search_web_data(query, raw)
+    if data["summary"] or data["citations"]:
+        logger.info(
+            '[67+AI] search=used model=%s query="%s" results=%d',
+            model or "?", query[:80], len(data["citations"]),
+        )
+    else:
+        logger.info(
+            '[67+AI] search=no_results model=%s query="%s"',
+            model or "?", query[:80],
+        )
     if not data["summary"] and not data["citations"]:
         return _ai_search_result(False, error=(
             "Web search returned no results. Tell the user you do not "
@@ -7699,6 +7725,7 @@ async def run_agent_completion(
 
     pending_files: list = []
     run_code_runs = 0  # 🧪 本回合沙箱執行次數（上限防迴圈燒額度）
+    search_calls = 0  # 🌐 本回合 search_web 呼叫次數（後台 log 用）
     memory_writes = 0  # 🧠 本回合記憶寫入次數（save/delete 上限）
     if status_slot is not None:
         status_slot.pop("web_search_used", None)
@@ -7889,8 +7916,9 @@ async def run_agent_completion(
                         )
                 elif name == AI_SEARCH_WEB_TOOL_NAME:
                     # 🌐 網路搜尋：模型自己呼叫；失敗回乾淨錯誤不炸回答
+                    search_calls += 1
                     result_text, _searched, _search_conn_failed = \
-                        await execute_search_web_tool(args)
+                        await execute_search_web_tool(args, model=model)
                     if status_slot is not None:
                         if _searched:
                             status_slot["web_search_used"] = True
@@ -7985,6 +8013,10 @@ async def run_agent_completion(
         elif not ai_reply_text and (embeds or views):
             ai_reply_text = "Done."
 
+    # 後台 log 明示搜尋決策（OSLF 2026-12-15）：有提供 search_web
+    # 但模型整回合沒呼叫也寫一行，方便看他主不主動。
+    if allow_search_tool and not search_calls:
+        logger.info("[67+AI] search=not_used model=%s", model)
     return ai_reply_text, embeds, views, think_secs
 ai_cooldowns = {}
 ai_cooldowns = {}
