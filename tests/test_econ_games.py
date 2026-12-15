@@ -27,7 +27,7 @@ Covers (per the build briefs + the disabled-Container correction):
   any eco_save_row / _games_settle) + the public disabled Container
   (exact text/emoji/accent 0xF44F4F, NOT ephemeral, no extra notice)
 - daily_amount default 100 + configured value; work jobs (defaults, invalid
-  config fallback, roll success/fail); rob formula (percent vs fixed vs caps)
+  config fallback, roll success/fail); rob range formula (percent 33-50 default / fixed range, balance cap, min>max swap)
 """
 import ast
 import asyncio
@@ -67,7 +67,12 @@ CREATE TABLE economy_games (
     rob_steal_percent INTEGER DEFAULT 20,
     rob_steal_max INTEGER DEFAULT 500,
     rob_steal_fixed INTEGER DEFAULT 50,
-    rob_fail_penalty INTEGER DEFAULT 100
+    rob_fail_penalty INTEGER DEFAULT 100,
+    rob_steal_mode TEXT DEFAULT 'percent',
+    rob_steal_percent_min INTEGER DEFAULT 33,
+    rob_steal_percent_max INTEGER DEFAULT 50,
+    rob_steal_fixed_min INTEGER DEFAULT 50,
+    rob_steal_fixed_max INTEGER DEFAULT 500
 )
 """
 
@@ -896,9 +901,14 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(s["daily_amount"], 100)
         self.assertIsNone(s["work_jobs"])
         self.assertEqual(s["rob_success_chance"], 33)
-        self.assertEqual(s["rob_steal_percent"], 20)
-        self.assertEqual(s["rob_steal_max"], 500)
-        self.assertEqual(s["rob_steal_fixed"], 50)
+        self.assertEqual(s["rob_steal_mode"], "percent")
+        self.assertEqual(s["rob_steal_percent_min"], 33)
+        self.assertEqual(s["rob_steal_percent_max"], 50)
+        self.assertEqual(s["rob_steal_fixed_min"], 50)
+        self.assertEqual(s["rob_steal_fixed_max"], 500)
+        self.assertNotIn("rob_steal_percent", s)  # legacy fields inert
+        self.assertNotIn("rob_steal_max", s)
+        self.assertNotIn("rob_steal_fixed", s)
         self.assertEqual(s["rob_fail_penalty"], 100)
         for key in ("eco_daily_enabled", "eco_work_enabled", "eco_pay_enabled",
                     "eco_rob_enabled", "eco_balance_enabled"):
@@ -934,9 +944,10 @@ class EconGamesTestCase(unittest.TestCase):
         conn = sqlite3.connect(TEST_DB["path"])
         conn.execute(
             "INSERT INTO economy_games (guild_id, slots_enabled, min_bet, max_bet,"
-            " cooldown_seconds, daily_amount, rob_success_chance, rob_steal_percent,"
-            " rob_steal_max, rob_steal_fixed, rob_fail_penalty)"
-            " VALUES (?, 2, 0, 5, -3, -10, 150, -5, -1, -2, -3)",
+            " cooldown_seconds, daily_amount, rob_success_chance, rob_steal_mode,"
+            " rob_steal_percent_min, rob_steal_percent_max, rob_steal_fixed_min,"
+            " rob_steal_fixed_max, rob_fail_penalty)"
+            " VALUES (?, 2, 0, 5, -3, -10, 150, 'bogus', 80, 20, 900, 100, -3)",
             ("g1",),
         )
         conn.commit()
@@ -948,9 +959,12 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertEqual(s["cooldown_seconds"], 0)
         self.assertEqual(s["daily_amount"], 0)
         self.assertEqual(s["rob_success_chance"], 100)
-        self.assertEqual(s["rob_steal_percent"], 0)
-        self.assertEqual(s["rob_steal_max"], 0)
-        self.assertEqual(s["rob_steal_fixed"], 0)
+        self.assertEqual(s["rob_steal_mode"], "percent")  # bogus mode falls back
+        # min > max is swapped (clamped), not an error, on the bot side
+        self.assertEqual(s["rob_steal_percent_min"], 20)
+        self.assertEqual(s["rob_steal_percent_max"], 80)
+        self.assertEqual(s["rob_steal_fixed_min"], 100)
+        self.assertEqual(s["rob_steal_fixed_max"], 900)
         self.assertEqual(s["rob_fail_penalty"], 0)
 
     def test_settings_missing_columns_fall_back_to_defaults(self):
@@ -1230,22 +1244,50 @@ class EconGamesTestCase(unittest.TestCase):
         self.assertNotIn("amount = random.randint(50, 100)", src)
 
     # -- rob formula --------------------------------------------------------------
-    def test_rob_steal_percent_branch(self):
+    def test_rob_steal_percent_range_default_bounds(self):
         f = NS["rob_steal_amount"]
-        self.assertEqual(f(1000, 20, 50, 500), 200)  # max(50, 200) capped by 500
+        # default 33-50%: randint picks the percent, amount = floor(bal*pct%)
+        self.assertEqual(f(1000, "percent", 33, 50, 50, 500, randint_func=lambda a, b: a), 330)
+        self.assertEqual(f(1000, "percent", 33, 50, 50, 500, randint_func=lambda a, b: b), 500)
+        self.assertEqual(f(999, "percent", 33, 50, 50, 500, randint_func=lambda a, b: 40), 399)
 
-    def test_rob_steal_cap_branch(self):
+    def test_rob_steal_percent_no_old_cap(self):
         f = NS["rob_steal_amount"]
-        self.assertEqual(f(10000, 20, 50, 500), 500)  # 2000 -> capped at 500
+        # the old 500 cap is gone: half of 10000 is 5000
+        self.assertEqual(f(10000, "percent", 33, 50, 50, 500, randint_func=lambda a, b: b), 5000)
 
-    def test_rob_steal_fixed_branch(self):
+    def test_rob_steal_fixed_range(self):
         f = NS["rob_steal_amount"]
-        self.assertEqual(f(100, 20, 50, 500), 50)  # max(50, 20) = 50
+        self.assertEqual(f(10000, "fixed", 33, 50, 50, 500, randint_func=lambda a, b: a), 50)
+        self.assertEqual(f(10000, "fixed", 33, 50, 50, 500, randint_func=lambda a, b: b), 500)
+        self.assertEqual(f(10000, "fixed", 33, 50, 50, 500, randint_func=lambda a, b: 123), 123)
 
     def test_rob_steal_victim_balance_cap(self):
         f = NS["rob_steal_amount"]
-        self.assertEqual(f(30, 20, 50, 500), 30)  # never exceeds victim balance
-        self.assertEqual(f(0, 20, 50, 500), 0)
+        # fixed range above the balance steals the whole balance, never more
+        self.assertEqual(f(30, "fixed", 33, 50, 50, 500, randint_func=lambda a, b: b), 30)
+        self.assertEqual(f(30, "percent", 33, 100, 50, 500, randint_func=lambda a, b: b), 30)
+        self.assertEqual(f(0, "percent", 33, 50, 50, 500), 0)
+        self.assertEqual(f(0, "fixed", 33, 50, 50, 500), 0)
+
+    def test_rob_steal_tiny_balance_at_least_one(self):
+        f = NS["rob_steal_amount"]
+        # 33% of 2 floors to 0 -> at least 1 when the range allows stealing
+        self.assertEqual(f(2, "percent", 33, 50, 50, 500, randint_func=lambda a, b: a), 1)
+        # an all-zero range is an intentional admin setting -> steals 0
+        self.assertEqual(f(1000, "percent", 0, 0, 50, 500, randint_func=lambda a, b: a), 0)
+        self.assertEqual(f(1000, "fixed", 33, 50, 0, 0, randint_func=lambda a, b: a), 0)
+
+    def test_rob_steal_min_gt_max_swapped(self):
+        f = NS["rob_steal_amount"]
+        seen = []
+        def pick_lo(a, b):
+            seen.append((a, b))
+            return a
+        self.assertEqual(f(1000, "percent", 50, 33, 50, 500, randint_func=pick_lo), 330)
+        self.assertEqual(seen[-1], (33, 50))
+        self.assertEqual(f(10000, "fixed", 33, 50, 500, 50, randint_func=pick_lo), 50)
+        self.assertEqual(seen[-1], (50, 500))
 
     def test_rob_fail_penalty_fixed_and_capped(self):
         f = NS["rob_fail_amount"]
