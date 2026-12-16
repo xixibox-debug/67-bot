@@ -17090,7 +17090,12 @@ async def help_cmd(interaction: discord.Interaction):
 # 因此合成後在 bot 端轉 MP3 再送出（見 _tts_wav_to_mp3）。
 # Hosted 端點走 NVCF function invocation（function-id 固定如下；
 # chatterbox 的 Try API 頁只示範 gRPC，HTTP 路徑比照 magpie 已
-# 實測可用的同一 NIM HTTP API，待 deploy 後實測確認），
+# 實測可用的同一 NIM HTTP API；2026-12-16 實測第一段回 HTTP 500
+# （voice/locale/sample_rate 欄位依官方文件皆合法，voice 不存在
+# 應回 400 非 500，疑 hosted HTTP 路徑未真正代理或 voice/取樣率
+# 觸發內部錯誤），故 chatterbox 500 時自動試省略 voice /
+# sample_rate_hz 變體並記住可用組合，仍失敗整體 fallback
+# magpie 同語言（原速、不套變速），非英文 /tts 不整體壞掉），
 # 認證沿用 67+AI 的 NVIDIA_API_KEY，不另設 key。
 TTS_MAGPIE_URL = (
     "https://877104f7-e885-42b9-8de8-f6e4c6303969"
@@ -17168,6 +17173,27 @@ TTS_CHATTERBOX_LOCALES = {
     "pt-BR": ("pt-BR", None),
 }
 _tts_locale_overrides: dict = {}
+# chatterbox HTTP 500 變體探測：(送 voice, 送 sample_rate_hz) 依序試，
+# 成功組合記住，後續段落/請求直接用，不每段重探。
+_TTS_CHATTERBOX_VARIANTS = [(True, True), (False, True), (True, False), (False, False)]
+_tts_chatterbox_variant = {"index": 0}
+
+
+def _tts_magpie_route(language: str) -> dict:
+    """magpie 路由（英文/越南文主路徑與 chatterbox 失敗 fallback 共用）。"""
+    _en, _zh, voice_name = TTS_LANGUAGE_MAP[language]
+    return {
+        "model": "magpie-tts-multilingual",
+        "url": TTS_MAGPIE_URL,
+        "bot_language": language,
+        "language": language,
+        "voice": f"Magpie-Multilingual.{language.upper()}.{voice_name}",
+        "alt_language": None,
+        "alt_voice": None,
+        "speed": None,
+        "weight_limit": TTS_CHUNK_WEIGHT_LIMIT,
+        "token_limit": TTS_CHUNK_TOKEN_LIMIT,
+    }
 
 
 def _tts_route(language: str) -> dict:
@@ -17177,21 +17203,9 @@ def _tts_route(language: str) -> dict:
     magpie（原 voice/門檻/原速不變）；其餘非英文走 chatterbox
     預設 Male voice 並在合成後調慢至 TTS_CHATTERBOX_SPEED。
     """
-    _en, _zh, voice_name = TTS_LANGUAGE_MAP[language]
     entry = TTS_CHATTERBOX_LOCALES.get(language)
     if entry is None:
-        return {
-            "model": "magpie-tts-multilingual",
-            "url": TTS_MAGPIE_URL,
-            "bot_language": language,
-            "language": language,
-            "voice": f"Magpie-Multilingual.{language.upper()}.{voice_name}",
-            "alt_language": None,
-            "alt_voice": None,
-            "speed": None,
-            "weight_limit": TTS_CHUNK_WEIGHT_LIMIT,
-            "token_limit": TTS_CHUNK_TOKEN_LIMIT,
-        }
+        return _tts_magpie_route(language)
     locale, alt_locale = entry
     override = _tts_locale_overrides.get(language)
     if override:
@@ -17343,12 +17357,17 @@ async def _tts_synthesize_to_file(text: str, route: dict, path: str) -> None:
     if not api_key:
         raise RuntimeError("NVIDIA_API_KEY is not configured")
 
-    async def attempt(language: str, voice: str) -> None:
+    async def attempt(
+        language: str, voice: str,
+        include_voice: bool = True, include_rate: bool = True,
+    ) -> None:
         form = aiohttp.FormData()
         form.add_field("text", text)
         form.add_field("language", language)
-        form.add_field("voice", voice)
-        form.add_field("sample_rate_hz", "22050")
+        if include_voice:
+            form.add_field("voice", voice)
+        if include_rate:
+            form.add_field("sample_rate_hz", "22050")
         timeout = aiohttp.ClientTimeout(total=120)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.post(
@@ -17377,22 +17396,63 @@ async def _tts_synthesize_to_file(text: str, route: dict, path: str) -> None:
         if total < 44:  # WAV header 都不夠，視為失敗
             raise RuntimeError("empty audio response")
 
-    try:
-        await attempt(route["language"], route["voice"])
-    except _TtsNimError as exc:
-        if not (exc.is_locale_not_found and route.get("alt_language")):
-            raise
-        logger.info(
-            "[TTS] model=%s locale %s not accepted, retrying alt locale %s",
-            route["model"], route["language"], route["alt_language"],
-        )
-        await attempt(route["alt_language"], route["alt_voice"])
-        # 備援成功：本請求後續段落與之後的請求都直接用備援代碼
-        _tts_locale_overrides[route["bot_language"]] = route["alt_language"]
-        route["language"] = route["alt_language"]
-        route["voice"] = route["alt_voice"]
-        route["alt_language"] = None
-        route["alt_voice"] = None
+    async def attempt_with_alt(include_voice: bool, include_rate: bool) -> None:
+        try:
+            await attempt(
+                route["language"], route["voice"], include_voice, include_rate
+            )
+        except _TtsNimError as exc:
+            if not (exc.is_locale_not_found and route.get("alt_language")):
+                raise
+            logger.info(
+                "[TTS] model=%s locale %s not accepted, retrying alt locale %s",
+                route["model"], route["language"], route["alt_language"],
+            )
+            await attempt(
+                route["alt_language"], route["alt_voice"],
+                include_voice, include_rate,
+            )
+            # 備援成功：本請求後續段落與之後的請求都直接用備援代碼
+            _tts_locale_overrides[route["bot_language"]] = route["alt_language"]
+            route["language"] = route["alt_language"]
+            route["voice"] = route["alt_voice"]
+            route["alt_language"] = None
+            route["alt_voice"] = None
+
+    if route["model"] != "chatterbox-multilingual-tts":
+        await attempt_with_alt(True, True)
+        return
+    # chatterbox 500 變體探測（見檔頭）：依序省略 voice /
+    # sample_rate_hz，成功組合記住；非 500 錯誤不探測直接拋。
+    start = _tts_chatterbox_variant["index"]
+    last_exc = None
+    for idx in range(start, len(_TTS_CHATTERBOX_VARIANTS)):
+        include_voice, include_rate = _TTS_CHATTERBOX_VARIANTS[idx]
+        try:
+            await attempt_with_alt(include_voice, include_rate)
+        except _TtsNimError as exc:
+            last_exc = exc
+            if exc.status < 500:
+                raise
+            if idx == len(_TTS_CHATTERBOX_VARIANTS) - 1:
+                # 四變體全 500：記住最後組合，後續段落不重探
+                _tts_chatterbox_variant["index"] = idx
+                raise
+            logger.warning(
+                "[TTS] model=%s HTTP %s with voice=%s sample_rate=%s, "
+                "probing next variant",
+                route["model"], exc.status, include_voice, include_rate,
+            )
+            continue
+        if idx != start:
+            logger.info(
+                "[TTS] model=%s variant works: voice=%s sample_rate=%s",
+                route["model"], include_voice, include_rate,
+            )
+        _tts_chatterbox_variant["index"] = idx
+        return
+    if last_exc is not None:
+        raise last_exc
 
 
 def _tts_char_weight(ch: str) -> int:
@@ -17537,7 +17597,7 @@ def _tts_halve_text(text: str):
     return left, right
 
 
-async def _tts_synthesize_long(text: str, route: dict, out_wav: str) -> None:
+async def _tts_synthesize_long_inner(text: str, route: dict, out_wav: str) -> None:
     """切分逐段合成再合併成單一 WAV（避開 NIM 4MB 訊息上限與
     模型文字/sequence 上限），chatterbox 合併後再調慢速度。
 
@@ -17635,6 +17695,29 @@ async def _tts_synthesize_long(text: str, route: dict, out_wav: str) -> None:
                 os.unlink(path)
             except OSError:
                 pass
+
+
+async def _tts_synthesize_long(text: str, route: dict, out_wav: str) -> None:
+    """逐段合成入口：chatterbox 整體失敗時 fallback magpie 同語言。
+
+    保險（OSLF 2026-12-16 實測 chatterbox 第一段 HTTP 500）：
+    變體探測仍失敗就改走 magpie（原 voice/門檻、原速不套
+    0.88 變速），非英文 /tts 不整體壞掉；log 標明 fallback
+    原因。magpie 本身失敗照常拋錯。
+    """
+    try:
+        await _tts_synthesize_long_inner(text, route, out_wav)
+    except Exception as exc:
+        if route["model"] != "chatterbox-multilingual-tts":
+            raise
+        logger.warning(
+            "[TTS] model=%s failed (%r), falling back to "
+            "magpie-tts-multilingual language=%s",
+            route["model"], exc, route["bot_language"],
+        )
+        await _tts_synthesize_long_inner(
+            text, _tts_magpie_route(route["bot_language"]), out_wav
+        )
 
 
 def _tts_wsola_slow(pcm: bytes, factor: float) -> bytes:
