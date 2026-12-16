@@ -17278,8 +17278,11 @@ def _tts_generating_view(zh: bool) -> ui.LayoutView:
 def _tts_result_view(zh: bool, language_label: str, file_name: str) -> ui.LayoutView:
     view = ui.LayoutView()
     # Components V2 訊息不能帶 content；結果不 @提及、不 ping。
-    # OSLF 2026-12-15：音檔改原生附件放在 Container 下面（有播放器），
-    # Container 本體照原版，只拿掉 ui.File。
+    # OSLF 2026-12-16：Container 跟音檔同一則、直接 edit 指令原始
+    # 回應那一則。V2 未被元件引用的附件 client 不顯示（官方文件：
+    # attachments must be exposed through components），同則原生
+    # 播放器做不到；ui.File 引用 attachment 確保檔案在 Container
+    # 內可見可下載（下載卡渲染），是同則最佳解，不再拆兩則。
     view.add_item(
         ui.Container(
             ui.TextDisplay("**<:tts_blue:1582239905680199743> TTS**"),
@@ -17288,6 +17291,7 @@ def _tts_result_view(zh: bool, language_label: str, file_name: str) -> ui.Layout
                 f"您的`{language_label}` TTS 檔案已經準備好了：`{file_name}`" if zh
                 else f"Your TTS file in `{language_label}` is prepared as `{file_name}`"
             ),
+            ui.File(f"attachment://{file_name}"),
             accent_colour=0x16249E,
         )
     )
@@ -18005,19 +18009,13 @@ async def tts_cmd(
         os.close(fd)
         await asyncio.to_thread(_tts_wav_to_mp3, tmp_path, mp3_path)
         phase = "send_result"
-        # 刪生成中訊息，改發結果：Container 照原版（無 ui.File），
-        # 緊接著原生 mp3 附件放在 Container 下面（有播放器），
-        # 不 @提及、不 ping、音檔訊息不加文字。
-        try:
-            await interaction.delete_original_response()
-        except discord.HTTPException:
-            pass
-        await interaction.followup.send(
+        # 直接 edit 指令原始回應那一則（生成中→結果），Container
+        # 跟 mp3 attachment 同一則；不刪訊息、不另發、不 reply
+        # 參照（避免 client 顯示 Message could not be loaded），
+        # 不 @提及、不 ping。
+        await interaction.edit_original_response(
             view=_tts_result_view(zh, language_label, file_name),
-            allowed_mentions=discord.AllowedMentions(users=False, roles=False, everyone=False),
-        )
-        await interaction.followup.send(
-            file=discord.File(mp3_path, filename=file_name),
+            attachments=[discord.File(mp3_path, filename=file_name)],
             allowed_mentions=discord.AllowedMentions(users=False, roles=False, everyone=False),
         )
     except Exception as exc:
@@ -18026,10 +18024,15 @@ async def tts_cmd(
             phase, route["model"], interaction.user.id, language, voice, exc,
         )
         detail = str(exc)[:150] or "unknown error"
+        # 失敗紅卡同樣 edit 原始回應那一則，不新增訊息。
         try:
-            await interaction.edit_original_response(view=_tts_error_view(zh, detail))
+            await interaction.edit_original_response(
+                view=_tts_error_view(zh, detail),
+                attachments=[],
+                allowed_mentions=AI_NO_PING_MENTIONS,
+            )
         except discord.HTTPException:
-            await interaction.followup.send(view=_tts_error_view(zh, detail))
+            logger.warning("[TTS] could not edit original response with error view")
     finally:
         for path in (tmp_path, mp3_path):
             if path:
