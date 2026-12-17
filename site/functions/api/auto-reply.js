@@ -326,29 +326,48 @@ export async function onRequestPost(context) {
     let paymentPending = false;
     let paymentPrice = null;
     if (body.builtin_off_request) {
-      const cur = await readPrice(env, gid);
-      // 明確帶 price（含 0 = 付費期內免費）就用帶的值；沒帶才用當月價格
-      const price =
-        body.price !== undefined && body.price !== null && isFinite(Number(body.price))
-          ? Math.max(0, Math.floor(Number(body.price)))
-          : cur.price;
-      const now = Date.now();
-      await tursoBatch(env, [
-        {
-          sql:
-            "INSERT INTO coin_payments (guild_id, kind, amount, status, note, created_at, updated_at) " +
-            "VALUES (?, 'autoreply67_off', ?, 'pending', '', ?, ?)",
-          args: [gid, price, now, now],
-        },
-        {
-          sql:
-            "INSERT INTO sync_meta (scope, guild_id, updated_at, source) VALUES ('coin_payments', ?, ?, 'dashboard') " +
-            "ON CONFLICT(scope, guild_id) DO UPDATE SET updated_at = excluded.updated_at, source = excluded.source",
-          args: [gid, now],
-        },
+      // 價格一律伺服器端定價，不信任前端帶的 price（帶 0 也無效）：
+      // 付費期內免費；否則用 bot 寫入 coin_prices 的當月價格，
+      // 下限 36 = 12 × max(3, 領取人數) 的最低價（coin_prices 還沒寫入時也不免費）。
+      const [cur, paidUntil] = await Promise.all([
+        readPrice(env, gid),
+        readPaidUntil(env, gid),
       ]);
-      paymentPending = true;
-      paymentPrice = price;
+      const price =
+        paidUntil > Math.floor(Date.now() / 1000)
+          ? 0
+          : Math.max(36, Math.floor(Number(cur.price) || 0));
+      // pending 去重：已有未處理的同 kind 請求就不再排一張，避免重複扣款。
+      const existingPending = await tursoExecute(
+        env,
+        "SELECT id, amount FROM coin_payments " +
+          "WHERE guild_id = ? AND kind = 'autoreply67_off' AND status = 'pending' " +
+          "ORDER BY id ASC LIMIT 1",
+        [gid]
+      );
+      const pendingRow = (existingPending.rows || [])[0];
+      const now = Date.now();
+      if (pendingRow) {
+        paymentPending = true;
+        paymentPrice = Number(pendingRow[1] ?? price) || price;
+      } else {
+        await tursoBatch(env, [
+          {
+            sql:
+              "INSERT INTO coin_payments (guild_id, kind, amount, status, note, created_at, updated_at) " +
+              "VALUES (?, 'autoreply67_off', ?, 'pending', '', ?, ?)",
+            args: [gid, price, now, now],
+          },
+          {
+            sql:
+              "INSERT INTO sync_meta (scope, guild_id, updated_at, source) VALUES ('coin_payments', ?, ?, 'dashboard') " +
+              "ON CONFLICT(scope, guild_id) DO UPDATE SET updated_at = excluded.updated_at, source = excluded.source",
+            args: [gid, now],
+          },
+        ]);
+        paymentPending = true;
+        paymentPrice = price;
+      }
       // fall through: save rules from the same request below
     }
     if (body.builtin_on) {

@@ -73,7 +73,8 @@ def turso_enabled() -> bool:
     return bool(TURSO_URL and TURSO_TOKEN)
 
 import threading
-_turso_pull_lock = threading.Lock()
+# pull/push 共用鎖（RLock：sync_settings_to_turso 內部再呼叫 guild 版需重入）
+_turso_pull_lock = threading.RLock()
 
 _turso_client = None
 _turso_init_done = False
@@ -692,7 +693,11 @@ def _push_settings_guild(table, cols, pk, gid) -> None:
             ci = cols.index("channel_id")
             cur.execute(f"SELECT {col_list} FROM {table}")
             local_rows = [list(r) for r in cur.fetchall() if str(r[ci]) in chan_ids]
-            remote_raw = turso_query(f"SELECT {col_list} FROM {table}")
+            remote_raw = _turso_select_rows(f"SELECT {col_list} FROM {table}")
+            if remote_raw is None:
+                # 查詢失敗 ≠ 遠端空表：中止 push，不用本地舊值覆寫官網新編輯
+                logger.warning(f"[Turso] push_settings {table}: remote select failed, push aborted")
+                return
             remote_rows = [
                 rv
                 for rv in (_turso_row_get(r, cols) for r in remote_raw)
@@ -703,7 +708,10 @@ def _push_settings_guild(table, cols, pk, gid) -> None:
                 return
             cur.execute(f"SELECT {col_list} FROM {table} WHERE guild_id = ?", (gid,))
             local_rows = [list(r) for r in cur.fetchall()]
-            remote_raw = turso_query(f"SELECT {col_list} FROM {table} WHERE guild_id = ?", (gid,))
+            remote_raw = _turso_select_rows(f"SELECT {col_list} FROM {table} WHERE guild_id = ?", (gid,))
+            if remote_raw is None:
+                logger.warning(f"[Turso] push_settings {table} guild {gid}: remote select failed, push aborted")
+                return
             remote_rows = [
                 rv
                 for rv in (_turso_row_get(r, cols) for r in remote_raw)
@@ -752,7 +760,7 @@ def _push_settings_guild(table, cols, pk, gid) -> None:
         conn.close()
 
 
-def sync_settings_guild_to_turso(guild_id) -> None:
+def _sync_settings_guild_to_turso_locked(guild_id) -> None:
     """單一 guild 的 settings → Turso row diff push（/settings 寫入後近即時用）。"""
     gid = str(guild_id)
     if not turso_enabled():
@@ -775,7 +783,13 @@ def sync_settings_guild_to_turso(guild_id) -> None:
         conn.close()
 
 
-def sync_settings_to_turso() -> None:
+def sync_settings_guild_to_turso(guild_id) -> None:
+    """settings push 與 pull 共用 _turso_pull_lock，避免多執行緒 push/pull 交錯覆寫。"""
+    with _turso_pull_lock:
+        _sync_settings_guild_to_turso_locked(guild_id)
+
+
+def _sync_settings_to_turso_locked() -> None:
     """Settings 相關表 → Turso（逐 guild row diff，不再整表覆蓋）。失敗只打 log。"""
     if not turso_enabled():
         return
@@ -805,6 +819,12 @@ def sync_settings_to_turso() -> None:
         logger.info("[Turso] settings sync ok")
     except Exception as e:
         logger.warning(f"[Turso] settings sync error: {e}")
+
+
+def sync_settings_to_turso() -> None:
+    """settings push 與 pull 共用 _turso_pull_lock（RLock，內部 guild 版可重入）。"""
+    with _turso_pull_lock:
+        _sync_settings_to_turso_locked()
 
 
 def _push_table_rowdiff(table: str) -> None:
@@ -1026,6 +1046,14 @@ def pull_levels_import_from_turso() -> bool:
         return False
 
 
+# OSLF 2026-12-17：progress（levels/streaks/counting 進度）暫不上 Turso。
+# 每則訊息觸發全表 row-diff 同步無 throttle，聊天量大會堆積 executor/RAM。
+# 本地進度照常寫入；官網排行/進度顯示暫停更新。恢復：改 True 即可
+# （屆時應先加 dirty flag + debounce，勿直接恢復每訊息全表同步）。
+PROGRESS_SYNC_TO_TURSO = False
+_progress_sync_dirty = False
+
+
 def sync_progress_to_turso() -> None:
     """levels / streaks → Turso（定時、row-level diff）。失敗只打 log。
 
@@ -1033,6 +1061,8 @@ def sync_progress_to_turso() -> None:
     絕不讓 row-diff 刪掉/蓋掉尚未消費的匯入列。Counting 進度也順便推，
     讓官網顯示真實進度（訊息觸發的節流 push 之外再兜底）。
     """
+    if not PROGRESS_SYNC_TO_TURSO:
+        return
     if not turso_enabled():
         return
     try:
@@ -1050,6 +1080,8 @@ def sync_progress_to_turso() -> None:
 
 def push_level_user_to_turso(guild_id: str, user_id: str) -> None:
     """只推單一使用者 levels 列，禁止整表 DELETE。"""
+    if not PROGRESS_SYNC_TO_TURSO:
+        return
     if not turso_enabled() or _get_turso() is None:
         return
     gid, uid = str(guild_id), str(user_id)
@@ -1109,7 +1141,12 @@ def schedule_settings_sync(guild_id=None) -> None:
             logger.warning(f"[Turso] schedule settings: {e}")
 
 def schedule_progress_sync() -> None:
-    """levels 等高頻表：背景推到 Turso（給官網 /level 排行用）。"""
+    """levels 等高頻表：背景推到 Turso（給官網 /level 排行用）。
+    暫停期間只標 dirty、不排任何同步工作（恢復時見 PROGRESS_SYNC_TO_TURSO）。"""
+    global _progress_sync_dirty
+    if not PROGRESS_SYNC_TO_TURSO:
+        _progress_sync_dirty = True
+        return
     if not turso_enabled():
         return
     try:
@@ -2440,6 +2477,7 @@ def pull_settings_from_turso(only_tables=None, delete_unseen_local: bool = False
         turso_ensure_schema()
         conn = db_connect()
         cur = conn.cursor()
+        failed_tables = []
         try:
             for table in TURSO_SETTINGS_TABLES:
                 if table in skip:
@@ -2467,6 +2505,7 @@ def pull_settings_from_turso(only_tables=None, delete_unseen_local: bool = False
                     rows = _turso_select_rows(f"SELECT {col_list} FROM {table}")
                     if rows is None:
                         logger.warning(f"[Turso] pull_settings {table}: select failed, skipped")
+                        failed_tables.append(table)
                         continue
                     pk_idx = [cols.index(c) for c in pk]
                     remote_map = {}
@@ -2545,6 +2584,7 @@ def pull_settings_from_turso(only_tables=None, delete_unseen_local: bool = False
                             )
                 except Exception as te:
                     logger.warning(f"[Turso] pull_settings {table}: {te}")
+                    failed_tables.append(table)
             conn.commit()
         finally:
             conn.close()
@@ -2565,6 +2605,11 @@ def pull_settings_from_turso(only_tables=None, delete_unseen_local: bool = False
                 asyncio.run_coroutine_threadsafe(_resync_automod_after_settings_pull(), loop)
         except Exception as e:
             logger.warning(f"[Turso] schedule automod resync: {e}")
+        if failed_tables:
+            # 任一表 pull 失敗 = 整體失敗：開機不 push（避免舊值蓋官網/已刪列復活），
+            # fastpull 不標 primed、下一輪重試。
+            logger.warning(f"[Turso] settings pull partial failure: {failed_tables}")
+            return False
         if only_tables is None:
             logger.info("[Turso] settings pull ok")
         return True
@@ -14413,6 +14458,24 @@ import time  # 引入時間套件以供冷卻時間計算
 # 🖥️ 5. INTERACTIVE UI (MODALS & VIEWS)
 # =================================================================
 
+
+def _manualmsg_allowed_mentions(interaction, content: str) -> discord.AllowedMentions:
+    """OSLF 2026-12-17：內容含 @everyone/@here 時檢查使用者有沒有
+    mention_everyone 權限，有才放行真 ping；沒有就 safe mention
+    （文字照樣顯示、但不 ping）。使用者/身分組 mention 維持既有行為
+    （bot 發送預設可 ping），只有 everyone/here 受此檢查。"""
+    text = content or ""
+    if "@everyone" not in text and "@here" not in text:
+        return discord.AllowedMentions(users=True, roles=True, everyone=True)
+    perms = getattr(getattr(interaction, "user", None), "guild_permissions", None)
+    can_everyone = bool(
+        getattr(interaction, "guild", None) is not None
+        and perms is not None
+        and getattr(perms, "mention_everyone", False)
+    )
+    return discord.AllowedMentions(users=True, roles=True, everyone=can_everyone)
+
+
 class ManualMsgModal(ui.Modal, title="Send a message with 67 Bot"):
     def __init__(self, fake_ai: bool, allow_reply: bool = True):
         super().__init__()
@@ -14449,6 +14512,7 @@ class ManualMsgModal(ui.Modal, title="Send a message with 67 Bot"):
         reply_id_str = (self.reply_id.value.strip() if self.reply_id else "")
 
         async def send_payload(target_msg=None):
+            allowed = _manualmsg_allowed_mentions(interaction, content)
             sent = None
             if self.fake_ai:
                 wm_text = (
@@ -14462,18 +14526,18 @@ class ManualMsgModal(ui.Modal, title="Send a message with 67 Bot"):
                 view.add_item(ui.TextDisplay("\u200b"))
                 view.add_item(ui.Container(ui.TextDisplay(wm_text)))
                 if target_msg is not None:
-                    sent = await target_msg.reply(view=view)
+                    sent = await target_msg.reply(view=view, allowed_mentions=allowed)
                 elif is_real_member:
-                    sent = await channel.send(view=view)
+                    sent = await channel.send(view=view, allowed_mentions=allowed)
                 else:
-                    sent = await interaction.followup.send(view=view)
+                    sent = await interaction.followup.send(view=view, allowed_mentions=allowed)
             else:
                 if target_msg is not None:
-                    sent = await target_msg.reply(content)
+                    sent = await target_msg.reply(content, allowed_mentions=allowed)
                 elif is_real_member:
-                    sent = await channel.send(content)
+                    sent = await channel.send(content, allowed_mentions=allowed)
                 else:
-                    sent = await interaction.followup.send(content)
+                    sent = await interaction.followup.send(content, allowed_mentions=allowed)
 
             _cache_bot_message(
                 sent,
@@ -14577,6 +14641,44 @@ def build_welcome_goodbye_view(
     return view
 
 
+
+# ---------- /settings 權限檢查（OSLF 2026-12-17：先加一個檢查擋著） ----------
+# 入口指令已有 manage_guild 檢查，但主面板是公開訊息、子面板/modal 之前
+# 無重查：管理員開一次，任何成員都能操作（含設入群身分組）。
+# 現在每個 settings View 的 interaction_check 與每個 settings Modal 的
+# on_submit 都重查 manage_guild，非管理員直接擋下（ephemeral 提示）。
+def _settings_can_manage(interaction) -> bool:
+    if getattr(interaction, "guild", None) is None:
+        return False
+    perms = getattr(getattr(interaction, "user", None), "guild_permissions", None)
+    return bool(perms is not None and getattr(perms, "manage_guild", False))
+
+
+async def _settings_guard_reply(interaction) -> bool:
+    """True = 可操作；False = 已回 ephemeral 拒絕訊息，呼叫端直接 return。"""
+    if _settings_can_manage(interaction):
+        return True
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(
+                "❌ You need the **Manage Server** permission to use Settings.",
+                ephemeral=True,
+            )
+        else:
+            await interaction.response.send_message(
+                "❌ You need the **Manage Server** permission to use Settings.",
+                ephemeral=True,
+            )
+    except Exception:
+        pass
+    return False
+
+
+class _SettingsGuardMixin:
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await _settings_guard_reply(interaction)
+
+
 # 🛠️ 修正點：縮短 Label 長度至 45 字元內，防範 Discord API 噴出 400 錯誤（對應圖 5）
 class WelcomeGoodbyeModal(ui.Modal, title="Set Welcome Message"):
     def __init__(self, cid: str = None, w_t: str = None, w_d: str = None, g_t: str = None, g_d: str = None):
@@ -14595,6 +14697,8 @@ class WelcomeGoodbyeModal(ui.Modal, title="Set Welcome Message"):
         self.add_item(self.g_desc)
 
     async def on_submit(self, interaction: discord.Interaction):
+        if not await _settings_guard_reply(interaction):
+            return
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
         # 🎯 保留現有 channel_id 不動，只更新文字內容；沒設過頻道就存 None，等使用者用下拉選單設定
         # 帶上 updated_at（地表沒這欄就退回舊寫法），避免 pull_welcome 因本地時間戳被清成 0 而回滾
@@ -14621,7 +14725,7 @@ class WelcomeGoodbyeModal(ui.Modal, title="Set Welcome Message"):
         )
         await interaction.response.send_message(view=view, ephemeral=True)
 
-class WelcomeConfigView(ui.View):
+class WelcomeConfigView(_SettingsGuardMixin, ui.View):
     def __init__(self, guild_id: int = None):
         super().__init__(timeout=None)
         self.guild_id = guild_id
@@ -14770,6 +14874,8 @@ class LevelMessageModal(ui.Modal, title="Set Level Up Message"):
         self.add_item(self.level_msg)
 
     async def on_submit(self, interaction: discord.Interaction):
+        if not await _settings_guard_reply(interaction):
+            return
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
         cursor.execute(
             "SELECT channel_id, reply_mode, message, message_components "
@@ -14823,6 +14929,8 @@ class AdminXpModal(ui.Modal, title="Set Admin XP Per Level"):
         self.view = view
 
     async def on_submit(self, interaction: discord.Interaction):
+        if not await _settings_guard_reply(interaction):
+            return
         if not self.value.value.isdigit() or int(self.value.value) < 1:
             return await interaction.response.send_message("❌ Please enter a valid positive number.", ephemeral=True)
         val = int(self.value.value)
@@ -14838,7 +14946,7 @@ class AdminXpModal(ui.Modal, title="Set Admin XP Per Level"):
         embed = self.view.build_embed(interaction.guild)
         await interaction.response.edit_message(embed=embed, view=self.view)
 
-class LevelSettingsView(ui.View):
+class LevelSettingsView(_SettingsGuardMixin, ui.View):
     def __init__(self, guild_id: int = None):
         super().__init__(timeout=None)
         self.guild_id = guild_id
@@ -15004,6 +15112,8 @@ class LevelRoleModal(ui.Modal, title="Set give role to select level"):
         self.parent_view = parent_view
 
     async def on_submit(self, interaction: discord.Interaction):
+        if not await _settings_guard_reply(interaction):
+            return
         try:
             lvl = int(self.level_input.value)
             if lvl < 1: raise ValueError
@@ -15021,7 +15131,7 @@ class LevelRoleModal(ui.Modal, title="Set give role to select level"):
             ephemeral=True,
         )
 
-class LevelRoleSettingsView(ui.View):
+class LevelRoleSettingsView(_SettingsGuardMixin, ui.View):
     def __init__(self, original_view: 'LevelSettingsView'):
         super().__init__(timeout=None)
         self.original_view = original_view
@@ -15045,6 +15155,8 @@ class AutoMuteModal(ui.Modal, title="Add Banned Word"):
         self.view = view
 
     async def on_submit(self, interaction: discord.Interaction):
+        if not await _settings_guard_reply(interaction):
+            return
         if self.word.value == "67":
             return await interaction.response.send_message(
                 AM(interaction, "block_67"), ephemeral=True
@@ -15135,7 +15247,7 @@ class BannedWordDeleteSelect(ui.Select):
                 AM(interaction, "removed", word=word), ephemeral=True
             )
 
-class AutoMuteConfigView(ui.View):
+class AutoMuteConfigView(_SettingsGuardMixin, ui.View):
     def __init__(self, guild_id: int):
         super().__init__(timeout=None)
         self.guild_id = guild_id
@@ -15337,6 +15449,8 @@ class AnnouncementModal(ui.Modal, title="Add Time Message"):
             self.title = "Edit Time Message"
 
     async def on_submit(self, interaction: discord.Interaction):
+        if not await _settings_guard_reply(interaction):
+            return
         ch_values = getattr(self.channel_field.component, "values", None) or []
         if not ch_values:
             return await interaction.response.send_message(
@@ -15401,7 +15515,7 @@ class AnnouncementModal(ui.Modal, title="Add Time Message"):
         await interaction.followup.send(done_msg, ephemeral=True)
 
 
-class TimeMessageActionView(ui.View):
+class TimeMessageActionView(_SettingsGuardMixin, ui.View):
     """After picking a schedule: Edit or Delete."""
 
     def __init__(self, parent: "TimeMessageConfigView", row_id: int):
@@ -15485,7 +15599,7 @@ class TimeMessagePickSelect(ui.Select):
         )
 
 
-class TimeMessageConfigView(ui.View):
+class TimeMessageConfigView(_SettingsGuardMixin, ui.View):
     def __init__(self, guild_id: int):
         super().__init__(timeout=None)
         self.guild_id = guild_id
@@ -15592,7 +15706,7 @@ class TimeMessageConfigView(ui.View):
     @ui.button(label="⏰ Add Time Message", style=discord.ButtonStyle.success, row=0)
     async def add_time(self, interaction: discord.Interaction, button: ui.Button):
         await interaction.response.send_modal(AnnouncementModal(self))
-class AIConfigView(ui.View):
+class AIConfigView(_SettingsGuardMixin, ui.View):
     def __init__(self, guild_id: int):
         super().__init__(timeout=None)
         self.guild_id = guild_id
@@ -15697,6 +15811,8 @@ class AutoReactionAddModal(ui.Modal, title="Add Auto Reaction"):
         self.guild_id = guild_id
 
     async def on_submit(self, interaction: discord.Interaction):
+        if not await _settings_guard_reply(interaction):
+            return
         trig = (self.trigger.value or "").strip()
         em = (self.emoji.value or "").strip()
         if not trig or not em:
@@ -15740,7 +15856,7 @@ class AutoReactionPickSelect(ui.Select):
         )
 
 
-class AutoReactionLayoutView(ui.LayoutView):
+class AutoReactionLayoutView(_SettingsGuardMixin, ui.LayoutView):
     def __init__(self, guild_id: int):
         super().__init__(timeout=None)
         self.guild_id = guild_id
@@ -15896,7 +16012,7 @@ BACK_EMOJI = discord.PartialEmoji(name="back", id=1548293130347085864)
 SWITCH_EMOJI = discord.PartialEmoji(name="switch", id=1549251939961937980)
 
 
-class WarnSettingsHomeView(ui.LayoutView):
+class WarnSettingsHomeView(_SettingsGuardMixin, ui.LayoutView):
     def __init__(self, guild: discord.Guild):
         super().__init__(timeout=None)
         self.guild_id = guild.id
@@ -15992,7 +16108,7 @@ class WarnSettingsHomeView(ui.LayoutView):
         self.add_item(ui.ActionRow(back_btn))
 
 
-class WarnHistoryView(ui.LayoutView):
+class WarnHistoryView(_SettingsGuardMixin, ui.LayoutView):
     def __init__(self, guild: discord.Guild):
         super().__init__(timeout=None)
         self.guild_id = guild.id
@@ -16049,7 +16165,7 @@ class WarnHistoryView(ui.LayoutView):
         self.add_item(ui.ActionRow(back_btn))
 
 
-class WarnUserHistoryView(ui.LayoutView):
+class WarnUserHistoryView(_SettingsGuardMixin, ui.LayoutView):
     """mode: receiver | warner；index 從 0 開始分頁（一頁一筆）。"""
 
     def __init__(self, guild: discord.Guild, user_id: int, mode: str = "receiver", index: int = 0):
@@ -16151,7 +16267,7 @@ class WarnUserHistoryView(ui.LayoutView):
         self.add_item(ui.ActionRow(back_btn))
 
 
-class WarnUserPickView(ui.View):
+class WarnUserPickView(_SettingsGuardMixin, ui.View):
     def __init__(self, guild_id: int, mode: str):
         super().__init__(timeout=120)
         self.guild_id = guild_id
@@ -16169,7 +16285,7 @@ class WarnUserPickView(ui.View):
         self.add_item(sel)
 
 
-class WarnReplyChannelPickView(ui.View):
+class WarnReplyChannelPickView(_SettingsGuardMixin, ui.View):
     def __init__(self, guild_id: int):
         super().__init__(timeout=120)
         self.guild_id = guild_id
@@ -16287,6 +16403,8 @@ class StreaksNumberModal(ui.Modal, title="Set Daily Streaks Message Count"):
         self.view = view
 
     async def on_submit(self, interaction: discord.Interaction):
+        if not await _settings_guard_reply(interaction):
+            return
         if not self.value.value.isdigit() or int(self.value.value) < 1:
             return await interaction.response.send_message("❌ Please enter a valid positive number.", ephemeral=True)
         val = int(self.value.value)
@@ -16311,6 +16429,8 @@ class StreaksNicknameModal(ui.Modal, title="Set Nickname Emoji Condition"):
         self.view = view
 
     async def on_submit(self, interaction: discord.Interaction):
+        if not await _settings_guard_reply(interaction):
+            return
         if not self.threshold.value.isdigit() or int(self.threshold.value) < 1:
             return await interaction.response.send_message("❌ Please enter a valid positive number for the threshold.", ephemeral=True)
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
@@ -16325,7 +16445,7 @@ class StreaksNicknameModal(ui.Modal, title="Set Nickname Emoji Condition"):
         await interaction.response.edit_message(embed=embed, view=self.view)
 
 
-class StreaksChannelSelectView(ui.View):
+class StreaksChannelSelectView(_SettingsGuardMixin, ui.View):
     def __init__(self, guild_id: int, parent_view: 'StreaksMainView'):
         super().__init__(timeout=None)
         self.guild_id = guild_id
@@ -16365,6 +16485,8 @@ class StreaksRoleModal(ui.Modal, title="Set streak requirement for role"):
         self.view = view
 
     async def on_submit(self, interaction: discord.Interaction):
+        if not await _settings_guard_reply(interaction):
+            return
         if not self.streak_count.value.isdigit():
             return await interaction.response.send_message("❌ Please enter a valid number.", ephemeral=True)
         count = int(self.streak_count.value)
@@ -16375,7 +16497,7 @@ class StreaksRoleModal(ui.Modal, title="Set streak requirement for role"):
         await interaction.response.send_message(f"✅ **{self.role.name}** will be given at a **{count}**-day streak, and removed automatically if the streak breaks.", ephemeral=True)
 
 
-class StreaksRoleSettingsView(ui.View):
+class StreaksRoleSettingsView(_SettingsGuardMixin, ui.View):
     def __init__(self, parent_view: 'StreaksMainView'):
         super().__init__(timeout=None)
         self.parent_view = parent_view
@@ -16390,7 +16512,7 @@ class StreaksRoleSettingsView(ui.View):
         await interaction.response.edit_message(embed=embed, view=self.parent_view)
 
 
-class StreaksMainView(ui.View):
+class StreaksMainView(_SettingsGuardMixin, ui.View):
     def __init__(self, guild_id: int):
         super().__init__(timeout=None)
         self.guild_id = guild_id
@@ -16468,6 +16590,8 @@ class CountingMuteDurationModal(ui.Modal, title="Set Mute Duration for Wrong Num
         self.view = view
 
     async def on_submit(self, interaction: discord.Interaction):
+        if not await _settings_guard_reply(interaction):
+            return
         _, err = parse_mute_duration(self.duration.value)
         if err:
             return await interaction.response.send_message(f"❌ {err}", ephemeral=True)
@@ -16484,7 +16608,7 @@ class CountingMuteDurationModal(ui.Modal, title="Set Mute Duration for Wrong Num
         await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
 
 
-class CountingConfigView(ui.View):
+class CountingConfigView(_SettingsGuardMixin, ui.View):
     def __init__(self, guild_id: int = None):
         super().__init__(timeout=None)
         self.guild_id = guild_id
@@ -16604,6 +16728,8 @@ class ProfileEditModal(ui.Modal, title="67+profile"):
         self.bio_field.component.default = prev_bio or ""
 
     async def on_submit(self, interaction: discord.Interaction):
+        if not await _settings_guard_reply(interaction):
+            return
         if not is_paid_guild(interaction.guild_id, "67profile"):
             return await interaction.response.send_message(
                 "Seems u haven't buy 67+profile", ephemeral=True
@@ -16687,7 +16813,7 @@ class ProfileEditModal(ui.Modal, title="67+profile"):
             )
 
 
-class ProfileSettingsView(ui.View):
+class ProfileSettingsView(_SettingsGuardMixin, ui.View):
     def __init__(self, guild_id: int):
         super().__init__(timeout=None)
         self.guild_id = guild_id
@@ -16956,7 +17082,7 @@ class SettingsSelect(ui.Select):
                 await interaction.response.send_message(f"❌ {e}", ephemeral=True)
 
 
-class SettingsLayoutView(ui.LayoutView):
+class SettingsLayoutView(_SettingsGuardMixin, ui.LayoutView):
     def __init__(self, guild_id: int):
         super().__init__(timeout=None)
         self.guild_id = guild_id
@@ -17029,7 +17155,7 @@ async def settings_error(
     if not interaction.response.is_done():
         await interaction.response.send_message(f"❌ Something went wrong: {error}")
 
-class SettingsView(ui.View):
+class SettingsView(_SettingsGuardMixin, ui.View):
     def __init__(self, guild_id: int = None):
         super().__init__(timeout=None)
         self.guild_id = guild_id
@@ -21532,10 +21658,10 @@ class EconGamesPlayAgainButton(ui.Button):
             view.stop()
             return
         if game == "dice":
-            # 再玩一次 = 全新一局走自擲流程：機器人先擲骰，顯示起始卡；
-            # 不扣款、不 claim 冷卻（都在自擲按鈕 callback 的鎖內做）。
-            bot_roll = secrets.randbelow(6) + 1
-            new_view = DiceRollView(interaction, amount, bot_roll)
+            # 再玩一次 = 全新一局：同 slash 入口先扣款＋claim 冷卻。
+            new_view = await _dice_open_game(interaction, amount, settings)
+            if new_view is None:
+                return
             msg = await interaction.edit_original_response(view=new_view)
             new_view.message = msg
             view.stop()
@@ -21742,6 +21868,34 @@ def _dice_result_view(interaction: discord.Interaction, bot_roll: int, you_roll:
     return view
 
 
+async def _dice_open_game(interaction: discord.Interaction, amount: int, settings: dict):
+    """開一局 dice（slash 入口與 Play again 共用）：鎖內重驗下注 → claim 冷卻
+    → 入口先扣款 → 回 DiceRollView（prepaid）。檢查失敗已送錯誤訊息、回 None。
+
+    必勝刷錢修法（2026-12-17）：起始卡照舊先亮 bot 點數、版面零改動，
+    但下注在開局當下就扣掉——看到 bot 高點棄局不按 = 下注沒收（逾時同），
+    棄局不再免費，必勝路徑堵死。按鈕結算只派彩（win 2x / draw 退本金）。"""
+    gid = str(interaction.guild_id)
+    uid = str(interaction.user.id)
+    async with _get_econ_games_lock(gid, uid):
+        bal, ld, lw, lp, lr, sc = eco_get_row(gid, uid)
+        err = validate_bet(amount, settings["min_bet"], bal)
+        if err is not None:
+            await _games_send_bet_error(interaction, err, settings, bal)
+            return None
+        rem = games_cooldown_claim(gid, uid, settings["cooldown_seconds"])
+        if rem:
+            await interaction.followup.send(
+                L(interaction, "games_cooldown", remaining=rem),
+                ephemeral=True, allowed_mentions=SAFE_MENTIONS,
+            )
+            return None
+        eco_save_row(gid, uid, balance=bal - amount, last_daily=ld, last_work=lw,
+                     last_pay=lp, last_rob=lr, server_coins=sc)
+    bot_roll = secrets.randbelow(6) + 1  # 機器人先擲，玩家再按按鈕自擲
+    return DiceRollView(interaction, amount, bot_roll, prepaid=True)
+
+
 class DiceRollButton(ui.Button):
     """骰子自擲按鈕：one-shot。鎖內依序：重驗下注（下限＋餘額一半上限）→ claim 冷卻 →
     扣款、擲玩家骰（secrets）、結算、把原訊息編輯為結果卡。檢查失敗只公開送錯誤卡，
@@ -21771,22 +21925,25 @@ class DiceRollButton(ui.Button):
             if not econ_command_enabled(settings, "dice"):
                 return await _games_send_disabled(interaction)
             bal, ld, lw, lp, lr, sc = eco_get_row(gid, uid)
-            err = validate_bet(view.amount, settings["min_bet"], bal)
-            if err is not None:
-                return await _games_send_bet_error(interaction, err, settings, bal)
-            rem = games_cooldown_claim(gid, uid, settings["cooldown_seconds"])
-            if rem:
-                return await interaction.followup.send(
-                    L(interaction, "games_cooldown", remaining=rem),
-                    ephemeral=True, allowed_mentions=SAFE_MENTIONS,
-                )
-            # 通過檢查才 one-shot：標記＋停用按鈕，之後才扣款（冷卻已在此處 claim）。
+            if not view.prepaid:
+                # 舊局（入口未扣款）才走這條；新局一律 prepaid。
+                err = validate_bet(view.amount, settings["min_bet"], bal)
+                if err is not None:
+                    return await _games_send_bet_error(interaction, err, settings, bal)
+                rem = games_cooldown_claim(gid, uid, settings["cooldown_seconds"])
+                if rem:
+                    return await interaction.followup.send(
+                        L(interaction, "games_cooldown", remaining=rem),
+                        ephemeral=True, allowed_mentions=SAFE_MENTIONS,
+                    )
+            # one-shot：標記＋停用按鈕。prepaid 局下注已在入口扣掉，
+            # 結算只加派彩 ret（win 2x / draw 退本金 / lose 0）。
             view.resolved = True
             self.disabled = True
             you = secrets.randbelow(6) + 1
             outcome = dice_outcome(you, view.bot_roll)
             ret = view.amount * 2 if outcome == "win" else view.amount if outcome == "draw" else 0
-            new_bal = max(0, bal - view.amount + ret)
+            new_bal = max(0, bal + ret) if view.prepaid else max(0, bal - view.amount + ret)
             eco_save_row(gid, uid, balance=new_bal, last_daily=ld, last_work=lw,
                          last_pay=lp, last_rob=lr, server_coins=sc)
             result_view = _dice_result_view(
@@ -21797,14 +21954,17 @@ class DiceRollButton(ui.Button):
 
 
 class DiceRollView(ui.LayoutView):
-    """ /eco games dice 起始卡：機器人先擲骰，玩家按按鈕自擲；只有原玩家能按；
-    300s 無人按 → 按鈕停用、不扣款（bet 在按鈕 callback 才扣）。"""
+    """ /eco games dice 起始卡：機器人先擲骰，玩家按按鈕自擲；只有原玩家能按。
+    下注在開局入口已扣（prepaid，堵棄局必勝）；300s 無人按 → 按鈕停用、
+    下注沒收不退。"""
 
-    def __init__(self, interaction: discord.Interaction, amount: int, bot_roll: int):
+    def __init__(self, interaction: discord.Interaction, amount: int, bot_roll: int,
+                 prepaid: bool = False):
         super().__init__(timeout=300)
         self.owner_id = int(interaction.user.id)
         self.amount = int(amount)
         self.bot_roll = int(bot_roll)
+        self.prepaid = bool(prepaid)
         self.resolved = False
         self.message = None  # slash handler 送出後填入，供 on_timeout 停用按鈕用
         self.roll_button = DiceRollButton(L(interaction, "games_dice_roll_button"))
@@ -22548,15 +22708,15 @@ async def rps_error(interaction: discord.Interaction, error: app_commands.AppCom
 @app_commands.allowed_installs(guilds=True, users=False)
 @app_commands.allowed_contexts(guilds=True, dms=False, private_channels=False)
 async def dice(interaction: discord.Interaction, amount: int):
-    # 注意：slash 入口只驗證＋讓機器人先擲骰，不扣款、不 claim 冷卻；
-    # 扣款＋冷卻 claim 發生在自擲按鈕 callback（鎖內重驗下注後）。
-    # 300s 內不按 → 按鈕停用，什麼都不扣。
+    # 入口先扣款＋claim 冷卻（_dice_open_game，堵看 bot 高點棄局的必勝刷錢）；
+    # 起始卡照舊先亮 bot 點數。300s 內不按 → 按鈕停用、下注沒收。
     pre = await _games_slash_prelude(interaction, "dice", amount)
     if pre is None:
         return
     settings, _bal = pre
-    bot_roll = secrets.randbelow(6) + 1  # 機器人先擲，玩家再按按鈕自擲
-    view = DiceRollView(interaction, amount, bot_roll)
+    view = await _dice_open_game(interaction, amount, settings)
+    if view is None:
+        return
     msg = await interaction.followup.send(view=view, allowed_mentions=SAFE_MENTIONS)
     view.message = msg
 
