@@ -202,7 +202,7 @@
     .guild-icon {
       width: 52px;
       height: 52px;
-      border-radius: 8px; /* concentric: card r24 - 16px gap */
+      border-radius: 7px; /* concentric: card r24 - 1px border - 16px padding */
       object-fit: cover;
       border: 1px solid var(--line);
       background: var(--surface-high);
@@ -243,7 +243,7 @@
       justify-content: space-between;
       margin-top: auto;
       padding: 9px 12px;
-      border-radius: calc(var(--r-card) - 14px);
+      border-radius: 7px / 9px; /* concentric bottom corners: r24 - border - 16px side / 14px bottom padding */
       background: var(--surface-high);
       border: 1px solid var(--line);
       font-weight: 500;
@@ -337,7 +337,7 @@
     .guild-row .guild-icon {
       width: 42px;
       height: 42px;
-      border-radius: 10px; /* concentric: list r24 - 14px gap */
+      border-radius: 9px; /* concentric: list r24 - 1px border - 14px padding */
       font-size: .95rem;
     }
     .guild-row .guild-body {
@@ -358,7 +358,7 @@
     .guild-row-chev {
       width: 36px;
       height: 36px;
-      border-radius: 12px;
+      border-radius: 9px; /* concentric with list right edge: r24 - 1px border - 14px padding */
       display: inline-flex;
       align-items: center;
       justify-content: center;
