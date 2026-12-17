@@ -10146,9 +10146,18 @@ def init_db():
             prev_status TEXT,
             prev_title TEXT,
             rc_period TEXT,
-            created_at TEXT
+            created_at TEXT,
+            layout TEXT,
+            prev_tags TEXT,
+            prev_taken_by TEXT
         )
     """)
+    # plane_orders 欄位自癒（舊 DB 缺欄位時補上）
+    for _col, _typ in (("layout", "TEXT"), ("prev_tags", "TEXT"), ("prev_taken_by", "TEXT")):
+        try:
+            cursor.execute(f"ALTER TABLE plane_orders ADD COLUMN {_col} {_typ}")
+        except Exception:
+            pass
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS warn_settings (
@@ -11181,6 +11190,53 @@ def plane_order_exists(thread_id: int) -> bool:
     conn.close()
     return ok
 
+def plane_order_claim(thread_id: int, guild_id: int, layout: str) -> bool:
+    """Atomically claim a thread before sending the order message.
+
+    on_thread_create / on_thread_update / on_message backfill can all race
+    into handle_plane_forum_post; the old exists-check + send + upsert left a
+    multi-second window where every racer sent its own copy. INSERT OR IGNORE
+    on the thread_id primary key makes exactly one racer win.
+    """
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT OR IGNORE INTO plane_orders "
+        "(thread_id, guild_id, status, layout, created_at) VALUES (?, ?, ?, ?, ?)",
+        (str(thread_id), str(guild_id), "creating", layout,
+         datetime.datetime.utcnow().isoformat()),
+    )
+    won = cur.rowcount == 1
+    conn.commit()
+    conn.close()
+    return won
+
+
+def plane_order_release_claim(thread_id: int):
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute(
+        "DELETE FROM plane_orders WHERE thread_id = ? AND status = 'creating'",
+        (str(thread_id),),
+    )
+    conn.commit()
+    conn.close()
+
+
+def plane_order_row(thread_id: int) -> dict:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM plane_orders WHERE thread_id = ?", (str(thread_id),))
+    row = cur.fetchone()
+    conn.close()
+    return dict(row) if row else {}
+
+
+def _plane_layout_of(row: dict) -> str:
+    lay = (row or {}).get("layout") or (row or {}).get("prev_status")
+    return lay if lay in ("full", "b", "c") else "full"
+
+
 def _plane_is_reviewer(user_id: int) -> bool:
     return user_id in (USER_RC_REVIEW_1, USER_RC_REVIEW_2)
 
@@ -11189,18 +11245,42 @@ def _plane_has_assign_role(member: discord.Member) -> bool:
     return any(r.id == ROLE_SELL_B for r in member.roles)
 
 
-async def _plane_edit_status_line(message: discord.Message, line: str):
-    """Append or refresh a trailing status line on the bot message."""
-    base = message.content or ""
-    # strip previous taken-over / status lines we added
+def _plane_content_with_status(content: str, taken_by=None, completed: bool = False) -> str:
+    """Order message body with trailing Taken-over / Completed lines.
+
+    Taken-over line is preserved across completion so m.back (and humans)
+    can still see who handled the order.
+    """
     lines = [
         ln
-        for ln in base.split("\n")
+        for ln in (content or "").split("\n")
         if not ln.startswith("👉 Taken over by：")
         and not ln.startswith("【Status: Completed】")
     ]
-    lines.append(line)
-    await message.edit(content="\n".join(lines))
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if taken_by:
+        lines.append(f"👉 Taken over by：<@{taken_by}>")
+    if completed:
+        lines.append("【Status: Completed】")
+    return "\n".join(lines)
+
+
+async def _plane_edit_status_line(message: discord.Message, line: str):
+    """Append or refresh a trailing status line, keeping the other one."""
+    base = message.content or ""
+    taken = None
+    for ln in base.split("\n"):
+        if ln.startswith("👉 Taken over by：<@") and ln.endswith(">"):
+            taken = ln.split("<@", 1)[1].rstrip(">").lstrip("!")
+    if line.startswith("👉 Taken over by：<@"):
+        taken = line.split("<@", 1)[1].rstrip(">").lstrip("!")
+        completed = "【Status: Completed】" in base
+    else:
+        completed = line.startswith("【Status: Completed】")
+    await message.edit(
+        content=_plane_content_with_status(base, taken_by=taken, completed=completed)
+    )
 
 
 class PlaneRCApproveView(ui.View):
@@ -11417,7 +11497,6 @@ class PlaneAssignSelect(ui.Select):
             interaction.guild.id,
             status="taken",
             taken_by=str(uid),
-            prev_status="open",
         )
 
         await interaction.followup.send(f"✅ Assigned to <@{uid}>.", ephemeral=True)
@@ -11428,6 +11507,137 @@ class PlaneAssignView(ui.View):
         super().__init__(timeout=120)
         self.layout = layout
         self.add_item(PlaneAssignSelect(thread_id, order_message_id, members))
+
+
+async def _plane_complete_order(thread, msg, layout: str) -> list:
+    """Complete = one user-visible action, done in an order that works.
+
+    Snapshot pre-complete state (tags/title/status/taken_by) for m.back,
+    disable buttons on the message BEFORE locking/archiving (editing a
+    message inside an archived+locked thread fails, which is why buttons
+    stayed enabled), then title/tags, then lock, then archive (separate
+    edits so closing is not lost if one field is rejected).
+    Returns list of error strings (empty = fully done). Idempotent.
+    """
+    import json as _json
+    errors = []
+    row = plane_order_row(thread.id)
+    already = row.get("status") == "completed"
+    title = thread.name or ""
+    if not already:
+        plane_order_upsert(
+            thread.id, thread.guild.id,
+            prev_status=row.get("status") or "open",
+            prev_title=title,
+            prev_tags=_json.dumps([t.id for t in (thread.applied_tags or [])]),
+            prev_taken_by=row.get("taken_by"),
+            layout=layout,
+        )
+    taken_by = row.get("taken_by") or row.get("prev_taken_by")
+    if msg is not None:
+        try:
+            await msg.edit(
+                content=_plane_content_with_status(
+                    msg.content or "", taken_by=taken_by, completed=True
+                ),
+                view=PlaneOrderView(thread.id, layout=layout, all_disabled=True),
+            )
+        except discord.HTTPException as e:
+            errors.append(f"message edit: {e}")
+            logger.warning(f"[plane complete] message edit thread={thread.id}: {e}")
+    parent = thread.parent
+    new_tags = []
+    if isinstance(parent, discord.ForumChannel):
+        tag = discord.utils.get(parent.available_tags, id=TAG_COMPLETED)
+        if tag:
+            new_tags = [tag]
+    new_title = title if title.startswith("[Completed] ") else ("[Completed] " + title)[:100]
+    try:
+        await thread.edit(name=new_title, applied_tags=new_tags)
+    except discord.HTTPException as e:
+        errors.append(f"title/tags: {e}")
+        logger.warning(f"[plane complete] title/tags thread={thread.id}: {e}")
+    try:
+        await thread.edit(locked=True)
+    except discord.HTTPException as e:
+        errors.append(f"lock: {e}")
+        logger.warning(f"[plane complete] lock thread={thread.id}: {e}")
+    try:
+        await thread.edit(archived=True)
+    except discord.HTTPException as e:
+        errors.append(f"archive: {e}")
+        logger.warning(f"[plane complete] archive thread={thread.id}: {e}")
+    plane_order_upsert(
+        thread.id, thread.guild.id,
+        status="completed",
+        message_id=str(msg.id) if msg is not None else row.get("message_id"),
+        layout=layout,
+    )
+    return errors
+
+
+async def _plane_back_order(thread, msg) -> list:
+    """m.back undoes the whole Complete action, as one user-visible step:
+    reopen + unlock, restore title and original tags, remove the Completed
+    line (keeping Taken over by), re-enable buttons to their pre-complete
+    state, restore DB status/taken_by. Idempotent; best-effort for orders
+    completed before snapshots existed.
+    """
+    import json as _json
+    errors = []
+    row = plane_order_row(thread.id)
+    layout = _plane_layout_of(row)
+    prev_status = row.get("prev_status")
+    if prev_status not in ("open", "taken", "rc_weekly", "rc_monthly", "rc_pending"):
+        prev_status = "taken" if (row.get("taken_by") or row.get("prev_taken_by")) else "open"
+    taken_by = row.get("prev_taken_by") or row.get("taken_by")
+    # reopen first: edits inside archived+locked threads fail
+    try:
+        await thread.edit(archived=False, locked=False)
+    except discord.HTTPException as e:
+        errors.append(f"reopen: {e}")
+        logger.warning(f"[plane back] reopen thread={thread.id}: {e}")
+    title = row.get("prev_title") or (thread.name or "").removeprefix("[Completed] ")
+    parent = thread.parent
+    restored_tags = None
+    if isinstance(parent, discord.ForumChannel) and row.get("prev_tags"):
+        try:
+            wanted = set(_json.loads(row["prev_tags"]))
+            restored_tags = [t for t in parent.available_tags if t.id in wanted]
+        except Exception:
+            restored_tags = None
+    try:
+        if restored_tags is not None:
+            await thread.edit(name=(title or thread.name or "order")[:100],
+                              applied_tags=restored_tags)
+        elif title:
+            await thread.edit(name=title[:100])
+    except discord.HTTPException as e:
+        errors.append(f"title/tags: {e}")
+        logger.warning(f"[plane back] title/tags thread={thread.id}: {e}")
+    if msg is not None:
+        try:
+            await msg.edit(
+                content=_plane_content_with_status(
+                    msg.content or "", taken_by=taken_by, completed=False
+                ),
+                view=PlaneOrderView(
+                    thread.id, layout=layout,
+                    take_assign_disabled=bool(taken_by),
+                    transfer_disabled=prev_status in ("rc_weekly", "rc_monthly"),
+                ),
+            )
+        except discord.HTTPException as e:
+            errors.append(f"message edit: {e}")
+            logger.warning(f"[plane back] message edit thread={thread.id}: {e}")
+    plane_order_upsert(
+        thread.id, thread.guild.id,
+        status=prev_status,
+        taken_by=taken_by,
+        layout=layout,
+        message_id=str(msg.id) if msg is not None else row.get("message_id"),
+    )
+    return errors
 
 
 class PlaneOrderView(ui.View):
@@ -11512,7 +11722,7 @@ class PlaneOrderView(ui.View):
             status="taken",
             taken_by=str(interaction.user.id),
             message_id=str(interaction.message.id),
-            prev_status="open",
+            layout=self.layout,
         )
 
     async def _transfer(self, interaction: discord.Interaction):
@@ -11545,44 +11755,15 @@ class PlaneOrderView(ui.View):
         thread = interaction.channel
         if not isinstance(thread, discord.Thread):
             return await interaction.followup.send("❌ Not a thread.", ephemeral=True)
-
-        # status line
-        await _plane_edit_status_line(interaction.message, "【Status: Completed】")
-
-        # title
-        title = thread.name or ""
-        if not title.startswith("[Completed] "):
-            try:
-                await thread.edit(name=("[Completed] " + title)[:100])
-            except discord.HTTPException:
-                pass
-
-        # tags → only completed tag; lock + archive
-        parent = thread.parent
-        new_tags = []
-        if isinstance(parent, discord.ForumChannel):
-            tag = discord.utils.get(parent.available_tags, id=TAG_COMPLETED)
-            if tag:
-                new_tags = [tag]
-        try:
-            await thread.edit(applied_tags=new_tags, locked=True, archived=True)
-        except discord.HTTPException as e:
-            await interaction.followup.send(f"⚠️ Partial complete: {e}", ephemeral=True)
-
-        done_view = PlaneOrderView(
-            thread_id=self.thread_id,
-            layout=self.layout,
-            all_disabled=True,
-        )
-        await interaction.message.edit(view=done_view)
-        plane_order_upsert(
-            self.thread_id,
-            interaction.guild.id,
-            status="completed",
-            prev_status="taken",
-            prev_title=title,
-        )
-        await interaction.followup.send("✅ Marked completed, locked & closed.", ephemeral=True)
+        errors = await _plane_complete_order(thread, interaction.message, self.layout)
+        if errors:
+            await interaction.followup.send(
+                "⚠️ Partial complete: " + "; ".join(errors), ephemeral=True
+            )
+        else:
+            await interaction.followup.send(
+                "✅ Marked completed, locked & closed.", ephemeral=True
+            )
 
 # =================================================================
 # 🔄 3. CORE UTILITIES (核心工具函式與變數解析)
@@ -23809,13 +23990,18 @@ async def on_ready():
         conn = sqlite3.connect(DB_PATH)
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT thread_id, prev_status FROM plane_orders "
-            "WHERE status IS NULL OR status NOT IN ('completed')"
+            "SELECT thread_id, layout, prev_status, status, taken_by FROM plane_orders"
         )
-        for thread_id, layout in cursor.fetchall():
-            lay = layout if layout in ("full", "b", "c") else "full"
+        for thread_id, layout, prev_status, status, taken_by in cursor.fetchall():
+            lay = layout if layout in ("full", "b", "c") else (
+                prev_status if prev_status in ("full", "b", "c") else "full"
+            )
             try:
-                bot.add_view(PlaneOrderView(int(thread_id), layout=lay))
+                bot.add_view(PlaneOrderView(
+                    int(thread_id), layout=lay,
+                    take_assign_disabled=bool(taken_by),
+                    all_disabled=(status == "completed"),
+                ))
             except Exception as e:
                 logger.warning(f"[plane add_view] {thread_id}: {e}")
 
@@ -24312,11 +24498,17 @@ async def handle_plane_forum_post(thread: discord.Thread):
     else:
         return
 
+    # Atomic claim: create/update/on_message racers all reach here after the
+    # tag wait; exactly one wins the INSERT and sends, the rest return.
+    if not plane_order_claim(thread.id, thread.guild.id, layout):
+        logger.info(f"[plane] skip duplicate send thread={thread.id}")
+        return
     view = PlaneOrderView(thread.id, layout=layout)
     try:
         msg = await thread.send(content=text, view=view)
     except discord.HTTPException as e:
         logger.error(f"[plane order send failed]: {e}")
+        plane_order_release_claim(thread.id)
         return
 
     plane_order_upsert(
@@ -24324,7 +24516,7 @@ async def handle_plane_forum_post(thread: discord.Thread):
         thread.guild.id,
         message_id=str(msg.id),
         status="open",
-        prev_status=layout,  # stash layout for add_view after restart
+        layout=layout,
     )
     try:
         bot.add_view(PlaneOrderView(thread.id, layout=layout))
@@ -24417,35 +24609,17 @@ async def handle_plane_prefix(message: discord.Message, rest: str):
             view=PlaneOrderView(thread.id, layout=layout, take_assign_disabled=True)
         )
         plane_order_upsert(
-            thread.id, message.guild.id, status="taken", taken_by=str(uid), prev_status="open"
+            thread.id, message.guild.id, status="taken", taken_by=str(uid)
         )
         return await message.reply("✅ Taken over.")
 
     # complete
     if cmd == "complete":
         msg = await find_order_message()
-        title = thread.name or ""
-        if msg:
-            await _plane_edit_status_line(msg, "【Status: Completed】")
-            await msg.edit(view=PlaneOrderView(thread.id, layout="full", all_disabled=True))
-        if not title.startswith("[Completed] "):
-            try:
-                await thread.edit(name=("[Completed] " + title)[:100])
-            except discord.HTTPException:
-                pass
-        parent = thread.parent
-        new_tags = []
-        if isinstance(parent, discord.ForumChannel):
-            tag = discord.utils.get(parent.available_tags, id=TAG_COMPLETED)
-            if tag:
-                new_tags = [tag]
-        try:
-            await thread.edit(applied_tags=new_tags, locked=True, archived=True)
-        except discord.HTTPException as e:
-            return await message.reply(f"⚠️ {e}")
-        plane_order_upsert(
-            thread.id, message.guild.id, status="completed", prev_title=title
-        )
+        layout = _plane_layout_of(plane_order_row(thread.id))
+        errors = await _plane_complete_order(thread, msg, layout)
+        if errors:
+            return await message.reply("⚠️ Partial complete: " + "; ".join(errors))
         return await message.reply("✅ Completed.")
 
     # assign @user
@@ -24496,30 +24670,18 @@ async def handle_plane_prefix(message: discord.Message, rest: str):
         )
         return await message.reply(f"✅ Set recurring **{period}**.")
 
-    # back
+    # back: undo the whole Complete action (tags/title/lock/archive/
+    # buttons/status line), not just the title.
     if cmd == "back":
         if not is_rev:
             return await message.reply("❌ No permission.")
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT prev_status, prev_title, status FROM plane_orders WHERE thread_id = ?",
-            (str(thread.id),),
-        )
-        row = cursor.fetchone()
-        conn.close()
-        if not row:
+        if not plane_order_exists(thread.id):
             return await message.reply("❌ No history.")
-        prev_status, prev_title, _ = row
-        if prev_title:
-            try:
-                await thread.edit(name=prev_title[:100])
-            except discord.HTTPException:
-                pass
-        plane_order_upsert(
-            thread.id, message.guild.id, status=prev_status or "open", rc_period=None
-        )
-        return await message.reply("✅ Reverted last step (best-effort).")
+        msg = await find_order_message()
+        errors = await _plane_back_order(thread, msg)
+        if errors:
+            return await message.reply("⚠️ Partial revert: " + "; ".join(errors))
+        return await message.reply("✅ Reverted complete (reopened, tags & buttons restored).")
 
     # lock / unlock / close / open
     if cmd == "lock":
