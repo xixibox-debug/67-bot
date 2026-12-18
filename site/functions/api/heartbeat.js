@@ -1,3 +1,5 @@
+import { timingSafeEqualStr } from "../_lib/session.js";
+
 // Same 8min grace as status.js/health.js: bot beats every 180s, so a
 // single missed beat (360s gap) is jitter, not a restart/outage event.
 const ONLINE_GRACE_MS = 8 * 60 * 1000;
@@ -26,7 +28,7 @@ export async function onRequestPost(context) {
   } catch {
     return new Response("Bad JSON", { status: 400 });
   }
-  if (body.secret !== env.HEARTBEAT_SECRET) {
+  if (!timingSafeEqualStr(body.secret || "", env.HEARTBEAT_SECRET)) {
     return new Response("Unauthorized", { status: 401 });
   }
 

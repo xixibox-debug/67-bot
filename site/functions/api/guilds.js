@@ -38,7 +38,7 @@ async function fetchBotGuildIds(env) {
 export async function onRequestGet(context) {
   const { request, env } = context;
   const raw = getCookie(request, "session");
-  const session = await openSession(env.SESSION_SECRET || "", raw);
+  const session = await openSession(env.SESSION_SECRET, raw);
 
   if (!session || !session.access_token) {
     return new Response(JSON.stringify({ error: "unauthorized" }), {

@@ -21,7 +21,7 @@ async function fetchJSON(url, headers, retries = 1) {
       res = await fetch(url, { headers });
     } catch (e) {
       if (i < retries) { await sleep(600); continue; }
-      return { ok: false, status: 0, data: null, network_error: String(e) };
+      return { ok: false, status: 0, data: null, network_error: true };
     }
     if (res.ok) {
       const data = await res.json().catch(() => null);
@@ -54,7 +54,7 @@ async function fetchChannelRolePair(guildId, authHeader) {
 export async function onRequestGet(context) {
   const { request, env } = context;
   const raw = getCookie(request, "session");
-  const session = await openSession(env.SESSION_SECRET || "", raw);
+  const session = await openSession(env.SESSION_SECRET, raw);
   if (!session?.access_token) return json({ error: "unauthorized" }, 401);
 
   const guildId = (new URL(request.url).searchParams.get("guild_id") || "").trim();

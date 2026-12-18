@@ -12,7 +12,7 @@ import {
 
 async function requireSession(request, env) {
   const raw = getCookie(request, "session");
-  const session = await openSession(env.SESSION_SECRET || "", raw);
+  const session = await openSession(env.SESSION_SECRET, raw);
   if (!session || !session.id) return null;
   return session;
 }
@@ -282,7 +282,7 @@ export async function onRequestGet(context) {
       unlimited,
     });
   } catch (e) {
-    return json({ error: "turso_read_failed", message: String(e) }, 500);
+    return json({ error: "turso_read_failed" }, 500);
   }
 }
 
@@ -448,6 +448,6 @@ export async function onRequestPost(context) {
 
     return json({ error: "unknown_action", message: "Use action=save from the dashboard" }, 400);
   } catch (e) {
-    return json({ error: "turso_write_failed", message: String(e) }, 500);
+    return json({ error: "turso_write_failed" }, 500);
   }
 }

@@ -1,8 +1,12 @@
 /**
  * Bot-only pull of dashboard settings stored in STATUS_KV.
- * Auth: query ?secret= must match HEARTBEAT_SECRET (or DASHBOARD_SYNC_SECRET).
- * GET /api/dashboard-sync?secret=...
+ * Auth: Authorization: Bearer <secret> matching DASHBOARD_SYNC_SECRET
+ * (or HEARTBEAT_SECRET). The legacy ?secret= query is still accepted
+ * during transition only — remove it once no caller uses the query form,
+ * since URLs leak into logs.
+ * GET /api/dashboard-sync
  */
+import { timingSafeEqualStr } from "../_lib/session.js";
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -41,10 +45,15 @@ async function kvGetMany(kv, names) {
 export async function onRequestGet(context) {
   const { request, env } = context;
   const url = new URL(request.url);
-  const secret = (url.searchParams.get("secret") || "").trim();
+  const authHeader = request.headers.get("Authorization") || "";
+  const bearer = authHeader.startsWith("Bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
+  // Transition only: legacy query secret, to be removed (see header note).
+  const secret = bearer || (url.searchParams.get("secret") || "").trim();
   const expected =
     (env.DASHBOARD_SYNC_SECRET || env.HEARTBEAT_SECRET || "").trim();
-  if (!expected || secret !== expected) {
+  if (!expected || !timingSafeEqualStr(secret, expected)) {
     return json({ error: "unauthorized" }, 401);
   }
 
@@ -121,7 +130,8 @@ export async function onRequestGet(context) {
       cursor = page.list_complete ? undefined : page.cursor;
     } while (cursor);
   } catch (e) {
-    return json({ error: "kv_list_failed", message: String(e) }, 500);
+    console.error("dashboard-sync kv list failed", e);
+    return json({ error: "kv_list_failed" }, 500);
   }
 
   return json({

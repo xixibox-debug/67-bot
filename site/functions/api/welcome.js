@@ -12,7 +12,7 @@ import {
 
 async function requireSession(request, env) {
   const raw = getCookie(request, "session");
-  const session = await openSession(env.SESSION_SECRET || "", raw);
+  const session = await openSession(env.SESSION_SECRET, raw);
   if (!session || !session.id) return null;
   return session;
 }
@@ -189,7 +189,6 @@ export async function onRequestGet(context) {
     return json(
       {
         error: "turso_read_failed",
-        message: String(e && e.message ? e.message : e),
       },
       500
     );
@@ -243,7 +242,6 @@ export async function onRequestPost(context) {
     return json(
       {
         error: "turso_write_failed",
-        message: String(e && e.message ? e.message : e),
       },
       500
     );

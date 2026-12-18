@@ -10,7 +10,7 @@ function json(data, status = 200) {
 
 async function requireSession(request, env) {
   const raw = getCookie(request, "session");
-  const session = await openSession(env.SESSION_SECRET || "", raw);
+  const session = await openSession(env.SESSION_SECRET, raw);
   if (!session || !session.id) return null;
   return session;
 }
@@ -132,17 +132,69 @@ function tryParseText(text) {
   return { error: "unrecognized_format", message: "Need JSON config, or CSV lines: level,role_id" };
 }
 
+// SSRF guard: only these hosts (exact domain or subdomain), HTTPS only.
+const ALLOWED_HOSTS = ["mee6.xyz", "arcane.bot"];
+const MAX_BYTES = 1024 * 1024; // 1 MB
+
+function isAllowedUrl(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:") return false;
+  const h = u.hostname.toLowerCase();
+  return ALLOWED_HOSTS.some((d) => h === d || h.endsWith("." + d));
+}
+
 async function fetchUrl(url) {
-  const res = await fetch(url, {
-    headers: {
-      "user-agent": "67-bot-level-import/1.0",
-      accept: "application/json, text/plain, text/html;q=0.5",
-    },
-    redirect: "follow",
-  });
-  const ct = (res.headers.get("content-type") || "").toLowerCase();
-  const text = await res.text();
-  return { status: res.status, ct, text };
+  let current = url;
+  // Redirects are followed manually, at most 3 hops, and every hop must
+  // stay on the allowlist (a whitelisted host must not bounce us elsewhere).
+  for (let hop = 0; hop <= 3; hop++) {
+    if (!isAllowedUrl(current)) throw new Error("disallowed_url");
+    const res = await fetch(current, {
+      headers: {
+        "user-agent": "67-bot-level-import/1.0",
+        accept: "application/json, text/plain, text/html;q=0.5",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      if (!loc || hop === 3) throw new Error("bad_redirect");
+      current = new URL(loc, current).toString();
+      continue;
+    }
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    const cl = Number(res.headers.get("content-length") || 0);
+    if (cl > MAX_BYTES) throw new Error("response_too_large");
+    const reader = res.body?.getReader();
+    const chunks = [];
+    let total = 0;
+    if (reader) {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_BYTES) {
+          await reader.cancel();
+          throw new Error("response_too_large");
+        }
+        chunks.push(value);
+      }
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.byteLength;
+    }
+    return { status: res.status, ct, text: new TextDecoder().decode(merged) };
+  }
+  throw new Error("bad_redirect");
 }
 
 function extractGuildIdFromUrl(u) {
@@ -176,31 +228,31 @@ export async function onRequestPost(context) {
   }
 
   const url = String(body.url || "").trim();
-  if (!url || !/^https?:\/\//i.test(url)) {
+  if (!url || !isAllowedUrl(url)) {
     return json({ error: "need_text_or_url" }, 400);
   }
+  const host = new URL(url).hostname.toLowerCase();
 
-  let host = "";
-  try {
-    host = new URL(url).hostname;
-  } catch {
-    return json({ error: "bad_url" }, 400);
+  // A guild the caller manages is mandatory before any server-side fetch:
+  // explicit guild_id wins, otherwise the id embedded in the URL.
+  const guildId =
+    String(body.guild_id || "").trim() || extractGuildIdFromUrl(url);
+  if (!guildId || !/^\d{17,20}$/.test(guildId)) {
+    return json({ error: "need_guild_id" }, 400);
   }
-
-  const guildFromUrl = extractGuildIdFromUrl(url);
-  if (guildFromUrl && !(await userCanManageGuild(session.access_token, guildFromUrl))) {
+  if (!(await userCanManageGuild(session.access_token, guildId))) {
     return json({ error: "forbidden" }, 403);
   }
   const candidates = [url];
-  if (host.includes("mee6.xyz") && guildFromUrl) {
+  if (host === "mee6.xyz" || host.endsWith(".mee6.xyz")) {
     candidates.unshift(
-      `https://mee6.xyz/api/plugins/levels/leaderboard/${guildFromUrl}?limit=100`
+      `https://mee6.xyz/api/plugins/levels/leaderboard/${guildId}?limit=100`
     );
   }
-  if (host.includes("arcane.bot") && guildFromUrl) {
+  if (host === "arcane.bot" || host.endsWith(".arcane.bot")) {
     candidates.push(
-      `https://api.arcane.bot/leaderboard/${guildFromUrl}`,
-      `https://arcane.bot/api/leaderboard/${guildFromUrl}`
+      `https://api.arcane.bot/leaderboard/${guildId}`,
+      `https://arcane.bot/api/leaderboard/${guildId}`
     );
   }
 
@@ -208,7 +260,7 @@ export async function onRequestPost(context) {
   for (const cand of candidates.slice(0, 4)) {
     try {
       const { status, ct, text } = await fetchUrl(cand);
-      attempts.push({ url: cand, status, ct: ct.slice(0, 40), bytes: text.length });
+      attempts.push({ status });
       if (status >= 400) continue;
 
       if (ct.includes("json") || text.trim().startsWith("{") || text.trim().startsWith("[")) {
@@ -254,7 +306,8 @@ export async function onRequestPost(context) {
         });
       }
     } catch (e) {
-      attempts.push({ url: cand, error: String(e && e.message ? e.message : e) });
+      console.error("level-import fetch failed", e);
+      attempts.push({ error: "fetch_failed" });
     }
   }
 

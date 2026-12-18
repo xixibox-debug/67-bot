@@ -349,7 +349,7 @@ export async function onRequestGet(context) {
     const guildId = url.searchParams.get("guild_id") || "";
 
     const raw = getCookie(request, "session");
-    const session = await openSession(env.SESSION_SECRET || "", raw);
+    const session = await openSession(env.SESSION_SECRET, raw);
     if (!session || !session.id) {
       return new Response(JSON.stringify({ error: "unauthorized" }), {
         status: 401,
@@ -552,7 +552,6 @@ export async function onRequestGet(context) {
       JSON.stringify({
         ok: false,
         error: "profile_get_failed",
-        message: String(e && e.message ? e.message : e),
         fonts: PROFILE_FONTS,
         effects: PROFILE_EFFECTS,
         enabled: 0,
@@ -567,7 +566,7 @@ export async function onRequestPost(context) {
   const { request, env } = context;
   try {
     const raw = getCookie(request, "session");
-    const session = await openSession(env.SESSION_SECRET || "", raw);
+    const session = await openSession(env.SESSION_SECRET, raw);
     if (!session || !session.id) {
       return new Response(JSON.stringify({ error: "unauthorized" }), {
         status: 401,
@@ -873,7 +872,6 @@ export async function onRequestPost(context) {
       JSON.stringify({
         ok: false,
         error: "profile_post_failed",
-        message: String(e && e.message ? e.message : e),
       }),
       { status: 500, headers: { "content-type": "application/json" } }
     );

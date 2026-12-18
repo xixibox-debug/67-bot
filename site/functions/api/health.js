@@ -1,3 +1,5 @@
+import { timingSafeEqualStr } from "../_lib/session.js";
+
 const ONLINE_GRACE_MS = 8 * 60 * 1000; // 心跳每 180 秒；8 分鐘沒心跳（漏兩拍）→ offline，與 status.js 一致
 const UPDATE_MAX_MS = 10 * 60 * 1000; // 離線 ≤10 分鐘再上線 → update，不算故障
 
@@ -88,7 +90,7 @@ export async function onRequestPost(context) {
     });
   }
 
-  if (body.secret !== env.HEARTBEAT_SECRET) {
+  if (!timingSafeEqualStr(body.secret || "", env.HEARTBEAT_SECRET)) {
     return new Response(JSON.stringify({ ok: false, error: "unauthorized" }), {
       status: 401,
       headers: { "content-type": "application/json" },

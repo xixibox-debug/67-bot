@@ -99,7 +99,7 @@ function json(data, status = 200) {
 
 async function requireOwner(request, env) {
   const raw = getCookie(request, "session");
-  const session = await openSession(env.SESSION_SECRET || "", raw);
+  const session = await openSession(env.SESSION_SECRET, raw);
   if (!session || String(session.id) !== OWNER_ID) return null;
   return session;
 }
@@ -153,7 +153,8 @@ export async function onRequestGet(context) {
     if (error) return json({ ok: true, docs: [], error }, 200);
     return json({ ok: true, docs: list });
   } catch (e) {
-    return json({ ok: false, docs: [], error: String(e && e.message ? e.message : e) }, 500);
+    console.error("docs list failed", e);
+    return json({ ok: false, docs: [], error: "docs_failed" }, 500);
   }
 }
 

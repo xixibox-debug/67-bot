@@ -32,16 +32,24 @@ export async function onRequestGet(context) {
     if (!env.DISCORD_CLIENT_ID) {
       return new Response("Missing DISCORD_CLIENT_ID", { status: 500 });
     }
+    const stateBytes = crypto.getRandomValues(new Uint8Array(16));
+    const state = [...stateBytes]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
     const params = new URLSearchParams({
       client_id: env.DISCORD_CLIENT_ID,
       response_type: "code",
       scope: "identify guilds",
       redirect_uri: redirectUri,
+      state,
     });
-    return Response.redirect(
-      `https://discord.com/api/oauth2/authorize?${params}`,
-      302
-    );
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: `https://discord.com/api/oauth2/authorize?${params}`,
+        "Set-Cookie": `oauth_state=${state}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=300`,
+      },
+    });
   }
 
   // —— Discord 拒絕 ——
@@ -51,6 +59,11 @@ export async function onRequestGet(context) {
 
   // —— OAuth callback（有 code）——
   if (code) {
+    const state = url.searchParams.get("state") || "";
+    const cookieState = getCookie(request, "oauth_state") || "";
+    if (!state || !cookieState || state !== cookieState) {
+      return new Response("Invalid OAuth state", { status: 400 });
+    }
     if (!env.DISCORD_CLIENT_ID || !env.DISCORD_CLIENT_SECRET || !env.SESSION_SECRET) {
       return new Response("OAuth env not configured", { status: 500 });
     }
@@ -91,18 +104,18 @@ export async function onRequestGet(context) {
       at: Date.now(),
     });
 
-    return new Response(null, {
-      status: 302,
-      headers: {
-        Location: `${base}/dashboard`,
-        "Set-Cookie": sessionCookie(session),
-      },
-    });
+    const headers = new Headers({ Location: `${base}/dashboard` });
+    headers.append("Set-Cookie", sessionCookie(session));
+    headers.append(
+      "Set-Cookie",
+      "oauth_state=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"
+    );
+    return new Response(null, { status: 302, headers });
   }
 
   // —— 一般查詢：目前登入狀態（JSON）——
   const raw = getCookie(request, "session");
-  const session = await openSession(env.SESSION_SECRET || "", raw);
+  const session = await openSession(env.SESSION_SECRET, raw);
   if (!session || !session.id) {
     return new Response(JSON.stringify({ loggedIn: false }), {
       headers: { "content-type": "application/json" },

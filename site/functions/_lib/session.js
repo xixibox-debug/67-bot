@@ -1,5 +1,23 @@
 const encoder = new TextEncoder();
 
+// Fail-closed: a missing/short SESSION_SECRET must never silently sign or
+// verify sessions (empty-string HMAC would let anyone forge a session).
+export function hasValidSecret(secret) {
+  return typeof secret === "string" && secret.length >= 32;
+}
+
+export function timingSafeEqualStr(a, b) {
+  const ba = encoder.encode(String(a ?? ""));
+  const bb = encoder.encode(String(b ?? ""));
+  if (ba.byteLength !== bb.byteLength) return false;
+  if (crypto.subtle.timingSafeEqual) {
+    return crypto.subtle.timingSafeEqual(ba, bb);
+  }
+  let diff = 0;
+  for (let i = 0; i < ba.byteLength; i++) diff |= ba[i] ^ bb[i];
+  return diff === 0;
+}
+
 async function hmac(secret, data) {
   const key = await crypto.subtle.importKey(
     "raw",
@@ -15,8 +33,10 @@ async function hmac(secret, data) {
     .replace(/=+$/, "");
 }
 
-export async function sealSession(secret, payload) {
-  const body = btoa(unescape(encodeURIComponent(JSON.stringify(payload))))
+export async function sealSession(secret, payload, ttlMs = 7 * 24 * 60 * 60 * 1000) {
+  if (!hasValidSecret(secret)) throw new Error("SESSION_SECRET not configured");
+  const wrapped = { ...payload, exp: Date.now() + ttlMs };
+  const body = btoa(unescape(encodeURIComponent(JSON.stringify(wrapped))))
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
@@ -25,15 +45,19 @@ export async function sealSession(secret, payload) {
 }
 
 export async function openSession(secret, token) {
+  if (!hasValidSecret(secret)) return null;
   if (!token || !token.includes(".")) return null;
   const [body, sig] = token.split(".");
   const expect = await hmac(secret, body);
-  if (sig !== expect) return null;
+  if (!timingSafeEqualStr(sig, expect)) return null;
   try {
     const json = decodeURIComponent(
       escape(atob(body.replace(/-/g, "+").replace(/_/g, "/")))
     );
-    return JSON.parse(json);
+    const data = JSON.parse(json);
+    // Sessions sealed before exp existed are rejected: everyone logs in once.
+    if (typeof data.exp !== "number" || Date.now() >= data.exp) return null;
+    return data;
   } catch {
     return null;
   }

@@ -173,7 +173,7 @@ export async function onRequestGet(context) {
       if (guilds.members != null) members = guilds.members;
       if (guilds.error) discord_error = guilds.error;
     } catch (e) {
-      discord_error = String(e);
+      discord_error = "discord_fetch_failed";
     }
   } else if (servers == null) {
     discord_error = "no_bot_token";

@@ -4,7 +4,7 @@ const OWNER_ID = "936410788242001970";
 
 async function requireOwner(request, env) {
   const raw = getCookie(request, "session");
-  const session = await openSession(env.SESSION_SECRET || "", raw);
+  const session = await openSession(env.SESSION_SECRET, raw);
   if (!session || String(session.id) !== OWNER_ID) {
     return null;
   }
