@@ -18,7 +18,7 @@
       --card: #1d080d; --line: #4a212b;
       --text: #fff; --muted: rgba(255,255,255,.72);
       --ok: #23A55A; --bad: #f23f43;
-      --r-card: 16px; --r-chip: 10px; --r-btn: 12px; --r-input: 12px;
+      --r-card: 32px; /* 同 Time Message .sched-card */ --r-chip: 10px; --r-btn: 12px; --r-input: 12px;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html { scroll-behavior: smooth; }
@@ -187,6 +187,7 @@
       .event-dur { grid-column: 3; grid-row: 1; }
     }
     .err { color: var(--bad); font-size: .9rem; }
+    @media (max-width: 520px) { :root { --r-card: 29px; } }
   </style>
 </head>
 <body>
