@@ -187,6 +187,34 @@
       .event-dur { grid-column: 3; grid-row: 1; }
     }
     .err { color: var(--bad); font-size: .9rem; }
+
+    /* Loading: spinner without a box, then one smooth fade-in (dashboard pattern) */
+    .status-loading {
+      padding: 36px 16px; text-align: center; color: var(--muted); font-size: .92rem;
+      opacity: 1; transition: opacity .3s ease;
+    }
+    .status-loading.out { opacity: 0; pointer-events: none; }
+    .status-loading .spin {
+      width: 26px; height: 26px; margin: 0 auto 10px;
+      border: 3px solid #3f1922; border-top-color: var(--nav);
+      border-radius: 50%; animation: spin .7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .status-enter {
+      opacity: 0; transform: translateY(12px); filter: blur(6px);
+      pointer-events: none; visibility: hidden;
+      transition: opacity .45s ease, transform .45s cubic-bezier(.22, 1, .36, 1), filter .45s ease, visibility 0s linear .45s;
+    }
+    .status-enter.in {
+      opacity: 1; transform: none; filter: none;
+      pointer-events: auto; visibility: visible;
+      transition: opacity .45s ease, transform .45s cubic-bezier(.22, 1, .36, 1), filter .45s ease;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .status-enter { transform: none; filter: none; transition: opacity .2s ease, visibility 0s linear .2s; }
+      .status-enter.in { transition: opacity .2s ease; }
+      .status-loading .spin { animation-duration: 1.6s; }
+    }
     @media (max-width: 520px) { :root { --r-card: 29px; } }
   </style>
 </head>
@@ -199,6 +227,12 @@
       <p>Live bot status and recent events.</p>
     </header>
 
+    <div class="status-loading" id="statusLoading" role="status">
+      <div class="spin" aria-hidden="true"></div>
+      Loading status…
+    </div>
+
+    <div class="status-enter" id="statusContent">
     <section class="card" aria-label="Bot status summary">
       <div class="status-top">
         <div class="status-live">
@@ -253,6 +287,7 @@
     <section class="events" id="eventsList" aria-label="Recent events">
       <div class="event"><div class="empty">Loading...</div></div>
     </section>
+    </div>
   </div>
 
   <script src="/shared-nav.js"></script>
@@ -353,6 +388,31 @@
       });
     }
 
+    var firstLoad = true;
+    function revealContent() {
+      if (!firstLoad) return;
+      firstLoad = false;
+      var loading = document.getElementById("statusLoading");
+      var content = document.getElementById("statusContent");
+      if (loading) {
+        loading.classList.add("out");
+        setTimeout(function () { loading.style.display = "none"; }, 320);
+      }
+      if (content) {
+        // next frame so the fade actually transitions from the hidden state
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () { content.classList.add("in"); });
+        });
+      }
+    }
+    function fetchWithTimeout(url, opts, ms) {
+      var ctrl = ("AbortController" in window) ? new AbortController() : null;
+      var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, ms || 15000) : null;
+      var o = opts || {};
+      if (ctrl) o.signal = ctrl.signal;
+      return fetch(url, o).finally(function () { if (timer) clearTimeout(timer); });
+    }
+
     async function loadAll() {
       var dot = document.getElementById("statusDot");
       var label = document.getElementById("statusLabel");
@@ -364,8 +424,8 @@
       var status = null;
       try {
         var pair = await Promise.all([
-          fetch("/api/health", { cache: "no-store", credentials: "include" }).then(function (r) { return r.json(); }),
-          fetch("/api/status", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
+          fetchWithTimeout("/api/health", { cache: "no-store", credentials: "include" }).then(function (r) { return r.json(); }),
+          fetchWithTimeout("/api/status", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
         ]);
         health = pair[0] || {};
         status = pair[1];
@@ -376,6 +436,7 @@
         meta.innerHTML = '<span class="err">Could not load status</span>';
         list.innerHTML = '<div class="event"><div class="empty">No events.</div></div>';
         annList.innerHTML = '<div class="empty">None.</div>';
+        revealContent();
         return;
       }
 
@@ -385,6 +446,7 @@
         meta.textContent = "Status API is not ready yet.";
         list.innerHTML = '<div class="event"><div class="empty">No events.</div></div>';
         annList.innerHTML = '<div class="empty">None.</div>';
+        revealContent();
         return;
       }
 
@@ -450,6 +512,7 @@
 
       if (!events.length) {
         list.innerHTML = '<div class="event"><div class="empty">No recent events.</div></div>';
+        revealContent();
         return;
       }
 
@@ -482,6 +545,7 @@
       list.querySelectorAll("[data-del-ev]").forEach(function (btn) {
         btn.addEventListener("click", function () { deleteEvent(btn.getAttribute("data-del-ev")); });
       });
+      revealContent();
     }
 
     loadAll();
