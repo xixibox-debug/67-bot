@@ -266,7 +266,12 @@
 
     function fmtTime(ms) {
       if (!ms) return "-";
-      try { return new Date(ms).toLocaleString(); } catch (e) { return "-"; }
+      try {
+        var d = new Date(ms);
+        function p(n) { return String(n).padStart(2, "0"); }
+        return d.getFullYear() + "/" + (d.getMonth() + 1) + "/" + d.getDate() +
+          " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+      } catch (e) { return "-"; }
     }
     function fmtDuration(sec) {
       if (sec == null) return "";
