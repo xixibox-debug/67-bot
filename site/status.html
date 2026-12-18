@@ -455,7 +455,7 @@
       list.innerHTML = events.map(function (e) {
         var type = e.type || "info";
         var title = e.title || defaultEventTitle(type);
-        var range = fmtTime(e.from) + " -> " + fmtTime(e.to);
+        var range = fmtTime(e.from) + " → " + fmtTime(e.to);
         var dur = e.duration_sec != null ? fmtDuration(e.duration_sec) : "";
         var actions = e.at
           ? '<div class="event-actions">' +
