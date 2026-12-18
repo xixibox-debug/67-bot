@@ -1,9 +1,8 @@
 /**
  * Bot-only pull of dashboard settings stored in STATUS_KV.
  * Auth: Authorization: Bearer <secret> matching DASHBOARD_SYNC_SECRET
- * (or HEARTBEAT_SECRET). The legacy ?secret= query is still accepted
- * during transition only — remove it once no caller uses the query form,
- * since URLs leak into logs.
+ * (or HEARTBEAT_SECRET). Bearer header only — no query secret, since
+ * URLs leak into logs.
  * GET /api/dashboard-sync
  */
 import { timingSafeEqualStr } from "../_lib/session.js";
@@ -44,13 +43,11 @@ async function kvGetMany(kv, names) {
 
 export async function onRequestGet(context) {
   const { request, env } = context;
-  const url = new URL(request.url);
   const authHeader = request.headers.get("Authorization") || "";
   const bearer = authHeader.startsWith("Bearer ")
     ? authHeader.slice(7).trim()
     : "";
-  // Transition only: legacy query secret, to be removed (see header note).
-  const secret = bearer || (url.searchParams.get("secret") || "").trim();
+  const secret = bearer;
   const expected =
     (env.DASHBOARD_SYNC_SECRET || env.HEARTBEAT_SECRET || "").trim();
   if (!expected || !timingSafeEqualStr(secret, expected)) {
