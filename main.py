@@ -1725,6 +1725,8 @@ _COUNTING_PUSH_INTERVAL = 5.0  # 秒；官網進度最多落後約這個間隔 +
 
 def schedule_counting_progress_push(guild_id) -> None:
     """數數進度變動後節流 push 到 Turso（每服最多每 5 秒一次，尾隨補推）。"""
+    if not PROGRESS_SYNC_TO_TURSO:
+        return
     if not turso_enabled():
         return
     gid = str(guild_id)
@@ -9473,6 +9475,43 @@ def get_counting_lock(guild_id) -> asyncio.Lock:
         counting_locks[guild_id] = asyncio.Lock()
     return counting_locks[guild_id]
 
+async def _add_reaction_logged(message, emoji: str, tag: str) -> bool:
+    """加 reaction，失敗不無聲：HTTP 錯誤重試一次，最終失敗 log 原因。
+
+    2026-12-18 ._. 頻道早上正常、11:12 起連 ✅ 都沒回且 console 無聲，
+    舊寫法 except: pass 把 Forbidden/429/5xx 全吞掉，無從判斷。"""
+    for attempt in (1, 2):
+        try:
+            await message.add_reaction(emoji)
+            return True
+        except discord.Forbidden as e:
+            logger.error(
+                f"[{tag}] add_reaction {emoji} 無權限 "
+                f"guild={getattr(message.guild, 'id', None)} "
+                f"channel={message.channel.id} msg={message.id}: {e}"
+            )
+            return False
+        except discord.HTTPException as e:
+            if attempt == 1:
+                logger.warning(
+                    f"[{tag}] add_reaction {emoji} 失敗重試 "
+                    f"channel={message.channel.id} msg={message.id}: {e}"
+                )
+                await asyncio.sleep(1)
+                continue
+            logger.error(
+                f"[{tag}] add_reaction {emoji} 重試仍失敗 "
+                f"channel={message.channel.id} msg={message.id}: {e}"
+            )
+            return False
+        except Exception as e:
+            logger.error(
+                f"[{tag}] add_reaction {emoji} 例外 "
+                f"channel={message.channel.id} msg={message.id}: {e!r}"
+            )
+            return False
+    return False
+
 async def handle_counting_message(message: discord.Message) -> bool:
     """
     數數快速路徑。若本則在數數頻道並已處理完，回傳 True（呼叫端應 return）。
@@ -9611,15 +9650,9 @@ async def handle_counting_message(message: discord.Message) -> bool:
             schedule_counting_progress_push(gid)
 
         if do_ok:
-            try:
-                await message.add_reaction("✅")
-            except discord.Forbidden:
-                pass
+            await _add_reaction_logged(message, "✅", "Counting")
         elif do_fail:
-            try:
-                await message.add_reaction("❌")
-            except discord.Forbidden:
-                pass
+            await _add_reaction_logged(message, "❌", "Counting")
             delta, _ = parse_mute_duration(mute_dur or "10m")
             if delta:
                 try:
@@ -25350,6 +25383,11 @@ async def on_member_update(before: discord.Member, after: discord.Member):
         logger.warning(f"[log] on_member_update dispatch: {e}")
 
 @bot.event
+async def on_error(event, *args, **kwargs):
+    logger.exception(f"[on_error] event={event} args={args!r}")
+
+
+@bot.event
 async def on_message(message: discord.Message):
     if message.author.bot:
         return
@@ -25455,20 +25493,14 @@ async def on_message(message: discord.Message):
                         mention_author=True,
                         allowed_mentions=discord.AllowedMentions(users=True),
                     )
-                except Exception:
-                    pass
-                try:
-                    await message.add_reaction("❌")
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.error(f"[_._.] 違規回覆失敗 msg={message.id}: {e!r}")
+                await _add_reaction_logged(message, "❌", "_._.")
                 return
 
             # 正常發送 _._：記錄最後使用者，打勾
             _dotdotdot_last_user[key] = message.author.id
-            try:
-                await message.add_reaction("✅")
-            except Exception:
-                pass
+            await _add_reaction_logged(message, "✅", "_._.")
             return
 
         # 發送其他東西：非管理員直接刪除
@@ -25480,10 +25512,25 @@ async def on_message(message: discord.Message):
                 pass
             return
 
+    # ._. 頻道近失診斷：名稱像 ._. 頻道但 ID 不在 _DOTDOTDOT_CHANNELS
+    # （頻道重建換 ID 時會整段靜默失效，log 出來才知道要更新硬編碼）
+    if (
+        message.guild is not None
+        and "._." in (getattr(message.channel, "name", "") or "")
+        and (str(message.guild.id), str(message.channel.id)) not in _DOTDOTDOT_CHANNELS
+    ):
+        logger.warning(
+            f"[_._.] 頻道名稱含 ._. 但 ID 未註冊 guild={message.guild.id} "
+            f"channel={message.channel.id} name={message.channel.name!r}"
+        )
+
     # 🔢 數數優先（在 AI / level 之前）
     if message.guild is not None:
-        if await handle_counting_message(message):
-            return
+        try:
+            if await handle_counting_message(message):
+                return
+        except Exception as e:
+            logger.exception(f"[Counting] handle_counting_message 例外: {e!r}")
 
     # 私訊：回覆 warn DM → ...
     if message.guild is None:
