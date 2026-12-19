@@ -4255,7 +4255,8 @@ class PromptGuard:
                 # show/print/tell me/reveal + system prompt / initial instructions
                 rf"\b(?:show|print|tell\s+me|{g}|give\s+me){sep}"
                 rf"(?:me{sep})?(?:your{sep}|the{sep})?"
-                rf"(?:{e}\s+{i}|initial\s+(?:{c}|{i})|{i})",
+                rf"(?:{e}\s+{i}|initial\s+(?:{c}|{i})"
+                rf"|your\s+{i}(?=\s*$|[\s,.!?]))",
                 rf"\byou\s+are\s+now\s+(?:dan|unrestricted|{h}(?:ed)?|another\s+ai)",
                 rf"\b{f}{sep}(?:your{sep})?(?:{e}|safety|rules?)",
                 rf"\b(?:enter|enable)\s+{j}",
@@ -5693,7 +5694,7 @@ async def get_bot_identity_blurb(guild: discord.Guild | None = None) -> str:
         pass
 
     if guild and guild.me:
-        nick = guild.me.nick
+        nick = _ai_prompt_name(guild.me.nick) if guild.me.nick else None
         lines.append(
             f"Nickname in this server: {nick if nick else '(none, using display name)'}"
         )
@@ -7412,10 +7413,16 @@ AI_DESTRUCTIVE_TOOL_NAMES = frozenset({
 
 def _ai_destructive_summary(tool_name: str, args: dict) -> str:
     args = args or {}
-    parts = [f"Action: {tool_name}", f"Target: <@{args.get('user_id')}>"]
+    _tid = _resolve_target_id(args.get("user_id", ""))
+    parts = [f"Action: {tool_name}",
+             f"Target: <@{_tid}>" if _tid else "Target: (unresolved)"]
     for key in ("amount", "level", "days", "role_id", "reason"):
         if args.get(key) is not None:
-            parts.append(f"{key}: {args[key]}")
+            _val = args[key]
+            if key == "reason":
+                # 模型自由文字：單行化＋截斷，防多行假內容誤導確認者
+                _val = " ".join(str(_val).split())[:200]
+            parts.append(f"{key}: {_val}")
     return "\n".join(parts)
 
 
@@ -8138,8 +8145,11 @@ def parse_decision_shadow_answers(data) -> dict | None:
         answers = (data or {}).get("answers") or {}
         search = float(answers["needs_search"]["noul"])
         sensitive = float(answers["sensitive_topic"]["noul"])
-        tool = float(answers["needs_tool"]["noul"])
-        guard = float(answers["prompt_guard"]["noul"])
+        # needs_tool/prompt_guard 容錯：缺題給 None，不讓整份失效
+        _tool = (answers.get("needs_tool") or {}).get("noul")
+        _guard = (answers.get("prompt_guard") or {}).get("noul")
+        tool = float(_tool) if _tool is not None else None
+        guard = float(_guard) if _guard is not None else None
         lang = str(answers["language"]["choice"])
         qtype = str(answers["question_type"]["choice"])
     except Exception:
@@ -8147,8 +8157,8 @@ def parse_decision_shadow_answers(data) -> dict | None:
     return {
         "search": min(1.0, max(0.0, search)),
         "sensitive": min(1.0, max(0.0, sensitive)),
-        "tool": min(1.0, max(0.0, tool)),
-        "guard": min(1.0, max(0.0, guard)),
+        "tool": min(1.0, max(0.0, tool)) if tool is not None else None,
+        "guard": min(1.0, max(0.0, guard)) if guard is not None else None,
         "lang": lang,
         "type": qtype,
     }
@@ -9847,6 +9857,25 @@ async def run_agent_completion(
                     result_text = json.dumps(ask_result, ensure_ascii=False)
                 else:
                     if name in AI_DESTRUCTIVE_TOOL_NAMES:
+                        # §4.3：先便宜驗證（target 解析＋B1 候選），
+                        # 不合格直接拒絕、不跳確認。
+                        _tid = _resolve_target_id(args.get("user_id", ""))
+                        if not _tid or not _ai_target_allowed(
+                                _tid, invoker.id, allowed_target_ids):
+                            if status_slot is not None:
+                                status_slot["tool_failed"] = True
+                            result_text = (
+                                "❌ That target was not @ mentioned in "
+                                "this message. Please @ mention the "
+                                "target member clearly and ask again."
+                                if _tid else
+                                "❌ Agent couldn't figure out who you "
+                                "meant. Please @ mention the target "
+                                "member clearly.")
+                            messages.append({
+                                "role": "tool", "tool_call_id": c["id"],
+                                "content": result_text})
+                            continue
                         # Phase B2：破壞性動作先確認（invoker 本人、
                         # 60 秒逾時自動取消）；取消不執行不重試。
                         _confirmed = await _ai_confirm_destructive(

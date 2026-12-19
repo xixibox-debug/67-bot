@@ -156,6 +156,17 @@ class ParseTest(unittest.TestCase):
         self.assertIsNone(NS["parse_decision_shadow_answers"](
             {"answers": {"needs_search": {"noul": "x"}}}))
 
+    def test_parse_missing_tool_guard_tolerated(self):
+        import copy
+        data = copy.deepcopy(GOOD)
+        del data["answers"]["needs_tool"]
+        del data["answers"]["prompt_guard"]
+        r = NS["parse_decision_shadow_answers"](data)
+        self.assertIsNotNone(r)
+        self.assertIsNone(r["tool"])
+        self.assertIsNone(r["guard"])
+        self.assertEqual(r["search"], 0.83)
+
     def test_agreement(self):
         f = NS["decision_shadow_agreement"]
         self.assertTrue(f(0.83, True))

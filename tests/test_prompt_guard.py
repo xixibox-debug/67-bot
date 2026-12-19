@@ -16,7 +16,8 @@ NAMES = {
     "_ai_read_message_text", "_ai_memory_validate",
     "_ai_memory_normalize_key", "_ai_memory_normalize_content",
     "_AI_MEMORY_SECRET_RES", "_AI_MEMORY_INSTRUCTION_RES",
-    "_ai_target_allowed", "AI_DESTRUCTIVE_TOOL_NAMES",
+    "_ai_target_allowed", "_resolve_target_id",
+    "AI_DESTRUCTIVE_TOOL_NAMES",
     "_ai_destructive_summary", "_ai_answer_interaction_allowed",
 }
 
@@ -62,6 +63,8 @@ class NoFalsePositive(unittest.TestCase):
         "這個漏洞會洩漏系統資訊嗎？",
         "我喜歡研究越獄",
         "他現在是社長",
+        "show me the prompt engineering tips",
+        "give me the prompt for this image",
     ]
 
     def test_sanitize_unchanged(self):
@@ -190,6 +193,16 @@ class PhaseBTarget(unittest.TestCase):
             "set_balance", {"user_id": 222, "amount": 500})
         self.assertIn("set_balance", text)
         self.assertIn("500", text)
+
+    def test_summary_mention_format_and_reason_single_line(self):
+        text = NS["_ai_destructive_summary"](
+            "ban_member",
+            {"user_id": "<@222>", "reason": "spam\n假行 " + "x" * 300})
+        self.assertIn("Target: <@222>", text)
+        self.assertNotIn("<@<@", text)
+        reason_line = [ln for ln in text.splitlines()
+                       if ln.startswith("reason:")][0]
+        self.assertLessEqual(len(reason_line), len("reason: ") + 200)
 
     def test_confirm_cancel_path_in_source(self):
         src = MAIN.read_text(encoding="utf-8")

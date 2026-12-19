@@ -264,12 +264,15 @@ class IntegrationOrderingTest(unittest.TestCase):
         self.assertIn("str(msg.id) in _persistent_source_ids", SRC)
         self.assertIn("exclude_source_ids=_reply_chain_ids | {message.id}", SRC)
         system_lang = SRC.index("ai_language_prompt(message.author.id)", merge)
-        persona = SRC.index("guild_persona if guild_persona else", merge)
+        # Phase A2：persona 在 untrusted context 組裝處，不在 system
+        persona = SRC.index("_ai_untrusted_context_message([", merge)
         developer = SRC.index("ai_developer_context(message.author.id)", merge)
         extend = SRC.index("ai_messages.extend(conversation_history)")
         current = SRC.index('"content": _user_payload(clean_for_model, image_urls)')
         self.assertLess(system_lang, extend)
         self.assertLess(persona, extend)
+        self.assertIn("guild_persona.strip()", SRC[persona:extend])
+        self.assertNotIn("guild_persona", SRC[system_lang:persona])
         self.assertLess(developer, extend)
         self.assertLess(extend, current)
 
