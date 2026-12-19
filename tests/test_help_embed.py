@@ -126,11 +126,17 @@ class HelpEmbedTests(unittest.TestCase):
             for line in value.splitlines():
                 match = re.fullmatch(r"`([^`]+)` — (.+)", line)
                 self.assertIsNotNone(match, line)
-                entries[match.group(1)] = (field_name, match.group(2))
+                key = match.group(1)
+                # /tts 的 help 行帶參數提示（`/tts content: [language:] [file_name:]`），
+                # 正規化成註冊名 /tts；保留 main.py 的說明文字（參數提示對使用者有用）。
+                # 其他兩段式指令（afk voice、owner …）不受影響。
+                if key.startswith("/tts ") and ":" in key:
+                    key = "/tts"
+                entries[key] = (field_name, match.group(2))
         return entries
 
     def test_registration_inventory(self):
-        self.assertEqual(len(self.slash), 42)
+        self.assertEqual(len(self.slash), 43)
         self.assertEqual(
             self.owner_only,
             {
@@ -155,7 +161,7 @@ class HelpEmbedTests(unittest.TestCase):
         for name in self.context:
             self.assertIn(name, entries)
             self.assertEqual(entries[name][0], "Context Menu Commands")
-        self.assertEqual(len(entries), 38)
+        self.assertEqual(len(entries), 39)
 
     def test_owner_only_commands_are_absent(self):
         help_text = "\n".join(value for _, value in self.fields)
@@ -186,7 +192,7 @@ class HelpEmbedTests(unittest.TestCase):
             set(self.slash) - self.owner_only - expected_admin,
         )
         self.assertEqual(len(actual_admin), 16)
-        self.assertEqual(len(actual_user), 20)
+        self.assertEqual(len(actual_user), 21)
 
     def test_embed_style_and_discord_limits(self):
         self.assertEqual(

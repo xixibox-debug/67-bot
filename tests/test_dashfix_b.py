@@ -100,6 +100,9 @@ def build_namespace(local_path, fake):
         "_turso_select_rows": fake.select,
         "turso_execute": fake.execute,
         "TURSO_PROGRESS_TABLES": ("levels", "streaks_data", "streaks_weekly"),
+        # 同步函式內部會讀這個旗標；測「同步邏輯正確性」時打開
+        # （main.py 的預設值是刻意暫停的 False，另有專屬 no-op 測試保護該行為）。
+        "PROGRESS_SYNC_TO_TURSO": True,
     }
     nodes = [
         n for n in TREE.body
@@ -284,6 +287,39 @@ class DashfixBTest(unittest.TestCase):
             self.local("SELECT xp, level FROM levels WHERE user_id='22222'")[0],
             (30, 1),
         )
+
+    def test_progress_sync_paused_is_noop_when_flag_false(self):
+        # PROGRESS_SYNC_TO_TURSO=False 是刻意的暫停（main.py）。
+        # 旗標 False 時，進度同步相關函式必須是 no-op：不碰遠端、不碰本地。
+        calls = []
+
+        orig_select = self.ns["_turso_select_rows"]
+        orig_exec = self.ns["turso_execute"]
+
+        def rec_select(*a, **k):
+            calls.append(("select", a))
+            return orig_select(*a, **k)
+
+        def rec_exec(*a, **k):
+            calls.append(("execute", a))
+            return orig_exec(*a, **k)
+
+        self.ns["_turso_select_rows"] = rec_select
+        self.ns["turso_execute"] = rec_exec
+        self.ns["PROGRESS_SYNC_TO_TURSO"] = False
+        try:
+            before_local = self.local("SELECT COUNT(*) FROM levels")[0][0]
+            self.ns["sync_progress_to_turso"]()
+            self.ns["push_counting_settings_to_turso"]("123")  # progress only
+            # 沒有任何遠端呼叫（旗標 False = 刻意暫停的受保護行為）
+            self.assertEqual(calls, [])
+            self.assertEqual(
+                self.local("SELECT COUNT(*) FROM levels")[0][0], before_local
+            )
+        finally:
+            self.ns["_turso_select_rows"] = orig_select
+            self.ns["turso_execute"] = orig_exec
+            self.ns["PROGRESS_SYNC_TO_TURSO"] = True
 
 
 if __name__ == "__main__":

@@ -1,0 +1,43 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Syntax check
+        run: python -m py_compile main.py mod_cards.py migrate_to_turso.py
+      - name: Install deps (runtime tests need real discord.py)
+        run: pip install -r requirements.txt
+      - name: Run all Python tests
+        run: |
+          fail=0
+          for t in tests/test_*.py; do
+            echo "== $t"; python "$t" || fail=1
+          done
+          exit $fail
+
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22" # >= 22.13: node:sqlite built-in
+      - name: JS syntax check
+        run: |
+          find site/functions -name '*.js' -exec node --check {} \;
+      - name: Run all Node tests
+        run: |
+          fail=0
+          for t in tests/*.mjs; do
+            echo "== $t"; node "$t" || fail=1
+          done
+          exit $fail

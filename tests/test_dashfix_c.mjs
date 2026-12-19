@@ -133,7 +133,7 @@ globalThis.fetch = async (url, opts = {}) => {
 };
 
 const env = {
-  SESSION_SECRET: "test-secret",
+  SESSION_SECRET: "test-secret-0123456789abcdef0123456789abcdef",
   DISCORD_BOT_TOKEN: "bot-token",
   TURSO_DATABASE_URL: "libsql://fake.turso.io",
   TURSO_AUTH_TOKEN: "fake",

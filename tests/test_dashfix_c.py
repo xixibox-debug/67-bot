@@ -52,6 +52,8 @@ _EXTRACT = [
     "apply_guild_bot_profile_images", "revert_guild_bot_profile_from_discord",
     "apply_guild_display_name_style", "apply_guild_bot_profile_to_discord",
     "ProfileEditModal", "ProfileSettingsView",
+    # ProfileEditModal / ProfileSettingsView 繼承這個 mixin，必須一併抽取
+    "_SettingsGuardMixin",
 ]
 
 

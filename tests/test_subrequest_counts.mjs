@@ -119,10 +119,10 @@ globalThis.fetch = async (url, opts = {}) => {
 const ENV = {
   TURSO_DATABASE_URL: "https://fake.turso.io",
   TURSO_AUTH_TOKEN: "test-token",
-  SESSION_SECRET: "test-secret",
+  SESSION_SECRET: "test-secret-0123456789abcdef0123456789abcdef",
   DISCORD_BOT_TOKEN: "bot-token",
 };
-const TOKEN = await sealSession("test-secret", { id: "u1", access_token: "tok" });
+const TOKEN = await sealSession("test-secret-0123456789abcdef0123456789abcdef", { id: "u1", access_token: "tok" });
 
 function freshDb() {
   db = new DatabaseSync(":memory:");

@@ -120,7 +120,7 @@ globalThis.fetch = async (url, opts) => {
 const ENV = {
   TURSO_DATABASE_URL: "https://fake.turso.io",
   TURSO_AUTH_TOKEN: "tok",
-  SESSION_SECRET: "test-secret",
+  SESSION_SECRET: "test-secret-0123456789abcdef0123456789abcdef",
 };
 
 let TOKEN;
@@ -252,7 +252,7 @@ async function get(guildId) {
 }
 
 // -- HTTP: gates + GET --
-TOKEN = await sealSession("test-secret", { id: "u1", access_token: "tok123" });
+TOKEN = await sealSession("test-secret-0123456789abcdef0123456789abcdef", { id: "u1", access_token: "tok123" });
 {
   const noSession = await onRequestGet({
     request: new Request("https://x/api/economy?guild_id=123"),

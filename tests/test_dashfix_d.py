@@ -305,6 +305,10 @@ class GenericPullIntersectTest(unittest.TestCase):
             },
             "bot": types.SimpleNamespace(loop=None),
             "_resync_automod_after_settings_pull": lambda: None,
+            # pull_settings_from_turso 現在會呼叫同步防誤刪的 seen 記錄：
+            # 抽真的實作（不 stub），防誤刪邏輯也納入測試覆蓋。
+            "_sync_seen_keys": {},
+            "_sync_seen_lock": threading.Lock(),
         }
         g = extract(
             [
@@ -313,6 +317,9 @@ class GenericPullIntersectTest(unittest.TestCase):
                 "_settings_table_columns",
                 "_turso_table_columns",
                 "_intersect_sync_cols",
+                "_sync_seen_snapshot",
+                "_sync_mark_seen",
+                "_sync_forget_seen",
                 "pull_settings_from_turso",
             ],
             g,
