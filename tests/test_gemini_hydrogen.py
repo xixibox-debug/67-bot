@@ -93,7 +93,7 @@ class GeminiPathTest(unittest.TestCase):
         self.assertIsNone(f("stepfun-ai/step-5-preview"))
         self.assertEqual(SRC.count("ai_gemini_reasoning_effort("), 4)
         self.assertNotIn('reasoning_effort="high",', SRC)
-        self.assertIn('{"thinkingConfig": {"thinkingLevel": "high"}}', SRC)
+        self.assertIn('{"thinkingLevel": "high", "includeThoughts": True}', SRC)
 
     def test_display_names(self):
         self.assertEqual(self.g["ai_model_display_name"]("gemini-4-hydrogen"),

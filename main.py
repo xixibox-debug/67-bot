@@ -5032,13 +5032,13 @@ def _fmt_thought_dur(sec) -> str:
 
 
 def _fmt_thought_secs(sec) -> str:
-    """思考時長 → '-# **Thought for Xs**'（最小 1s）；無資料回空字串。"""
+    """總時長 → '-# **Worked for Xs**'（最小 1s）；無資料回空字串。"""
     dur = _fmt_thought_dur(sec)
-    return f"-# **Thought for {dur}**" if dur else ""
+    return f"-# **Worked for {dur}**" if dur else ""
 
 
 _THOUGHT_LINE_RE = re.compile(
-    r"^\s*-#\s*(?:\[[^\]]*\]\([^)]*\)\s*[｜|]\s*)?\*{0,4}Thought for\s+[^\n]*?\*{0,4}\s*$",
+    r"^\s*-#\s*(?:\[[^\]]*\]\([^)]*\)\s*[｜|]\s*)?\*{0,4}(?:Thought|Worked) for\s+[^\n]*?\*{0,4}\s*$",
     re.I,
 )
 
@@ -5328,7 +5328,7 @@ def build_ai_reply_views(
     thought_text = ""
     if has_progress:
         _dur = _fmt_thought_dur(think_secs)
-        _core = f"**Thought for {_dur}**" if _dur else "**Thought**"
+        _core = f"**Worked for {_dur}**" if _dur else "**Worked**"
         _jump = f"[Jump Back]({jump_back_url})｜" if jump_back_url else ""
         thought_text = f"-# {_jump}{_core}"
     elif search_failed:
@@ -5340,7 +5340,7 @@ def build_ai_reply_views(
             _ts = None
         if _ts is not None and _ts >= 0:
             thought_line = (
-                f"-# ****Thought for {max(1, int(_ts + 0.5))} seconds****")
+                f"-# ****Worked for {max(1, int(_ts + 0.5))} seconds****")
     elif think_text:
         thought_line = think_text
 
@@ -7626,6 +7626,23 @@ def ai_gemini_reasoning_effort(model: str):
         return None
     return "high" if m.startswith("gemini") else None
 
+
+def ai_watermark_version(provider: str, model: str) -> str:
+    """浮水印版本（OSLF 2026-12-19）：Gemini 4 Hydrogen/Helium
+    是 (3)，其他 Gemini 是 (2.8 loop)；NVIDIA 維持
+    3 PRVW Patch 7，Groq 維持 1。"""
+    m = (model or "").strip().lower().split("/")[-1]
+    if provider == "nvidia":
+        return "3 PRVW Patch 7"
+    if provider == "groq":
+        return "1"
+    if m in AI_GEMINI_DEFAULT_THINKING_MODELS:
+        return "3"
+    if m.startswith("gemini") or provider in ("gemini", "gemini_loop",
+                                              "gemini_lite"):
+        return "2.8 loop"
+    return "?"
+
 # 🎯 用戶端看得懂的模型顯示名稱（最終答案展開清單的
 # "Connected to {displayname}" 用；不是 API id 那種
 # -120b-a12b 格式）。roster 全部模型都要有對照。
@@ -8075,9 +8092,13 @@ async def nimstats_refresh() -> bool:
 _AI_DEFAULT_RERUN_IDS: set = set()
 
 def _has_visible_text(raw: str) -> bool:
-    """去掉已閉合與尚未閉合的 <think> 區塊後，還有沒有實際正文"""
+    """去掉已閉合與尚未閉合的思考區塊後，還有沒有實際正文。
+    <thought> 是 Gemini OpenAI 相容端點 include_thoughts 的思考
+    摘要標籤（NIM 用 reasoning_content / <think>）。"""
     s = re.sub(r"<think(?:ing)?>[\s\S]*?</think(?:ing)?>", "", raw, flags=re.I)
+    s = re.sub(r"<thought>[\s\S]*?</thought>", "", s, flags=re.I)
     s = re.sub(r"<think(?:ing)?>[\s\S]*$", "", s, flags=re.I)
+    s = re.sub(r"<thought>[\s\S]*$", "", s, flags=re.I)
     return bool(s.strip())
 
 def _ai_trim_text(s: str, limit: int = AI_HISTORY_MAX_CHARS_PER_MSG) -> str:
@@ -8379,12 +8400,26 @@ def _ai_status_connecting(status_slot: dict | None, model: str = ""):
     if status_slot is None:
         return
     now = time.monotonic()
+    # 🎯 Worked for 總時間起點：本回合第一次 Connecting（之後
+    # cascade 換模型不重置）；t0 是本次嘗試計時，兩者分開。
+    status_slot.setdefault("turn_t0", now)
     status_slot["t0"] = now
     status_slot.pop("first_token", None)
     status_slot["tool"] = ""
     status_slot["chars"] = 0
     status_slot.setdefault("attempt_models", []).append(model or "")
     _ai_step_start(status_slot, "connecting")
+
+
+def _ai_worked_secs(status_slot: dict | None, fallback=None):
+    """Worked for 總時間（OSLF 2026-12-19）：第一次 Connecting
+    到答案交付的總時長（含 cascade 失敗重試、工具執行、生成）；
+    拿不到 turn_t0 退回 fallback（舊 think_secs）。"""
+    if status_slot is not None:
+        _t0 = status_slot.get("turn_t0")
+        if _t0:
+            return max(0.0, time.monotonic() - _t0)
+    return fallback
 
 
 async def _ai_progress_loop(send, ai_status: dict, holder: dict):
@@ -8557,6 +8592,7 @@ async def _stream_once(
     _ai_step_start(status_slot, "thinking")
 
     parts, tools = [], {}
+    usage = None
     got_progress = False
     last_chunk_at = loop.time()  # 🎯 上一次收到片段的時間（閒置逾時用）
     last_finish = None  # 🎯 串流結束原因：length = 被 max_tokens 截斷
@@ -8593,6 +8629,8 @@ async def _stream_once(
                 raise TimeoutError(
                     f"串流無回應逾時（{limit:.0f}s 沒收到新片段, model={_model}）"
                 )
+            if getattr(chunk, "usage", None):
+                usage = chunk.usage
             if not chunk.choices:
                 # 空 keep-alive 不算進度、不重置 stall 計時
                 continue
@@ -8602,7 +8640,8 @@ async def _stream_once(
                 last_finish = _fr
 
             # 思考中 = 已在跑（不算進使用者可見正文）
-            reasoning = getattr(delta, "reasoning_content", None)
+            reasoning = (getattr(delta, "reasoning_content", None)
+                         or getattr(delta, "reasoning", None))
             if reasoning:
                 got_progress = True
                 last_chunk_at = loop.time()
@@ -8615,7 +8654,10 @@ async def _stream_once(
             if text:
                 last_chunk_at = loop.time()
                 parts.append(text)
-                if "<think>" in text or "</think>" in text:
+                if ("<think>" in text or "</think>" in text
+                        or "<thought>" in text or "</thought>" in text):
+                    # Gemini include_thoughts 的思考摘要：算進度、
+                    # 不算可見正文（_has_visible_text 會剝掉）
                     got_progress = True
                 if _has_visible_text("".join(parts)):
                     got_progress = True
@@ -8640,6 +8682,16 @@ async def _stream_once(
                 slot = tools.setdefault(idx, {"id": "", "name": "", "arguments": ""})
                 if tc.id:
                     slot["id"] = tc.id
+                # 🎯 Gemini 3/4 tool call 的 thought_signature 藏在
+                # extra_content.google.thought_signature，下一輪
+                # tool 結果回送時必須原樣帶回，否則 400
+                # "missing a thought_signature"（NIM 無此欄位）。
+                _extra = getattr(tc, "extra_content", None)
+                if not _extra:
+                    _extra = (getattr(tc, "model_extra", None) or {}).get(
+                        "extra_content")
+                if _extra:
+                    slot["extra_content"] = _extra
                 fn = getattr(tc, "function", None)
                 if fn:
                     if fn.name:
@@ -8664,27 +8716,30 @@ async def _stream_once(
     content = "".join(parts)
     # 去掉常見思考包（若正文被包進 content）
     content = re.sub(r"<think>[\s\S]*?</think>", "", content, flags=re.I)
-    content = re.sub(r"<thinking>[\s\S]*?</thinking>", "", content, flags=re.I).strip()
+    content = re.sub(r"<thinking>[\s\S]*?</thinking>", "", content, flags=re.I)
+    content = re.sub(r"<thought>[\s\S]*?</thought>", "", content, flags=re.I).strip()
     if last_finish == "length":
         logger.warning(f"[stream] 回覆被 max_tokens 截斷（visible ~{len(content)} chars）")
 
     calls = []
     for i, k in enumerate(sorted(tools)):
         t = tools[k]
-        calls.append(
-            {
-                "id": t["id"] or f"call_{i}",
-                "name": t["name"],
-                "arguments": t["arguments"],
-            }
-        )
+        _call = {
+            "id": t["id"] or f"call_{i}",
+            "name": t["name"],
+            "arguments": t["arguments"],
+        }
+        if t.get("extra_content"):
+            _call["extra_content"] = t["extra_content"]
+        calls.append(_call)
     # 🎯 時間拆解 log：慢的時候看得出花在開流、首正文還是生成
     logger.info(
         "[67+AI] stream timing model=%s open=%.1fs first_visible=%s "
-        "total=%.1fs chars=%d tool_calls=%d finish=%s",
+        "total=%.1fs chars=%d tool_calls=%d finish=%s usage=%s",
         _model, _open_secs,
         f"{first_visible_at:.1f}s" if first_visible_at is not None else "none",
         loop.time() - start, len(content), len(calls), last_finish,
+        usage,
     )
     if last_finish == "length" and not calls and len(content) < 200:
         # 思考吃光 max_tokens、正文幾乎沒出來：視為失敗讓 cascade
@@ -8701,6 +8756,8 @@ async def _stream_once(
                 "id": c["id"],
                 "type": "function",
                 "function": {"name": c["name"], "arguments": c["arguments"]},
+                **({"extra_content": c["extra_content"]}
+                   if c.get("extra_content") else {}),
             }
             for c in calls
         ]
@@ -8831,7 +8888,34 @@ async def run_agent_completion(
 
     # 關閉思考的參數：被模型拒絕（400/422）就依序降級重試
     variants = [{}]
-    if reasoning_effort:
+    if m.startswith("gemini"):
+        # 🎯 Gemini 完整串流（OSLF 2026-12-19）：OpenAI 相容端點
+        # 預設不串思考，extra_body.google.thinking_config.
+        # include_thoughts=True 才會把思考摘要以 <thought> 標籤
+        # 串進 content（_stream_once 當 reasoning 進度處理、
+        # 不進正文），Thinking 計時/stall 判斷才跟 NIM 同級。
+        # stream_options.include_usage 拿最後一包 usage 進 log。
+        # 被拒（400/422）依序降級：拿掉 include_thoughts、
+        # 再拿掉 stream_options、最後無 extra。
+        _g_thoughts = {"google": {"thinking_config": {
+            "include_thoughts": True}}}
+        _g_usage = {"_stream_options": {"include_usage": True}}
+        if reasoning_effort:
+            variants = [
+                {"reasoning_effort": reasoning_effort,
+                 **_g_thoughts, **_g_usage},
+                {"reasoning_effort": reasoning_effort, **_g_usage},
+                {"reasoning_effort": reasoning_effort},
+                {},
+            ]
+        else:
+            # Hydrogen/Helium 思考維持模型預設，只開 thoughts 串流
+            variants = [
+                {**_g_thoughts, **_g_usage},
+                dict(_g_usage),
+                {},
+            ]
+    elif reasoning_effort:
         # 🎯 指定思考強度（Flash-Lite 開最高）：先用它，被拒絕就退回無 extra
         variants = [
             {"reasoning_effort": reasoning_effort},
@@ -8917,6 +9001,9 @@ async def run_agent_completion(
                 _tc = extra.pop("tool_choice", None)
                 if _tc is not None:
                     kw2["tool_choice"] = _tc
+                _so = extra.pop("_stream_options", None)
+                if _so is not None:
+                    kw2["stream_options"] = _so
                 if extra:
                     merged = dict(kw2.get("extra_body") or {})
                     merged.update(extra)
@@ -8943,14 +9030,19 @@ async def run_agent_completion(
                     _ai_step_start(status_slot, "writing")
                     status_slot["first_token"] = _think
                 msg = resp.choices[0].message
-                calls = [
-                    {
+                calls = []
+                for tc in (getattr(msg, "tool_calls", None) or []):
+                    _call = {
                         "id": tc.id,
                         "name": tc.function.name,
                         "arguments": tc.function.arguments,
                     }
-                    for tc in (getattr(msg, "tool_calls", None) or [])
-                ]
+                    _extra = getattr(tc, "extra_content", None) or (
+                        getattr(tc, "model_extra", None) or {}).get(
+                            "extra_content")
+                    if _extra:
+                        _call["extra_content"] = _extra
+                    calls.append(_call)
                 return msg.content, calls, msg, _think
             except Exception as e:
                 status = getattr(e, "status_code", None)
@@ -8968,6 +9060,7 @@ async def run_agent_completion(
             return s
         s = re.sub(r"<think>[\s\S]*?</think>", "", s, flags=re.I)
         s = re.sub(r"<thinking>[\s\S]*?</thinking>", "", s, flags=re.I)
+        s = re.sub(r"<thought>[\s\S]*?</thought>", "", s, flags=re.I)
         # 擋模型把假 tool / function call 原文吐出來
         s = re.sub(
             r"<tool_call>[\s\S]*?</tool_call>",
@@ -12090,6 +12183,7 @@ class AIFollowupButton(ui.Button):
                     return
 
                 body, _ = parse_ai_followups(ai_reply)
+                _ts_fu = _ai_worked_secs(ai_status, _ts_fu)
                 wm_text = (
                     "-# <:67_plus_AI:1553035960961466368> **67+AI** (follow-up)｜"
                     "[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
@@ -12117,7 +12211,7 @@ class AIFollowupButton(ui.Button):
                         if _jump_url else AI_SEARCH_FAILED_LINE
                     )
                 elif _dur and _jump_url:
-                    _think_line = f"-# [Jump Back]({_jump_url})｜****Thought for {_dur}****"
+                    _think_line = f"-# [Jump Back]({_jump_url})｜****Worked for {_dur}****"
                 else:
                     _think_line = _fmt_thought_secs(_ts_fu)
                 # 📎 長回答轉檔案（工具或自動 fallback）；摘要走既有版面，
@@ -25758,15 +25852,21 @@ async def gemini_native_search_reply(
     system: str,
     user_text: str,
     image_urls: list[str] | None = None,
+    status_slot: dict | None = None,
 ) -> str | None:
-    """原生 generateContent + google_search；失敗回 None。"""
+    """原生 streamGenerateContent + google_search；失敗回 None。
+
+    🎯 Gemini 完整串流（OSLF 2026-12-19）：圖回合 native 路徑
+    改 SSE 串流，includeThoughts 的 thought parts 當 Thinking
+    進度、正文 parts 當 Generating（chars/first_token 同步
+    status_slot），跟 NIM 串流同級，不再整包等完才有反應。"""
     key = os.getenv("GEMINI_API_KEY")
     if not key:
         return None
     model_id = model[len("models/"):] if model.startswith("models/") else model
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{model_id}:generateContent?key={key}"
+        f"{model_id}:streamGenerateContent?alt=sse&key={key}"
     )
     parts = []
     if user_text:
@@ -25807,49 +25907,80 @@ async def gemini_native_search_reply(
         "contents": [{"role": "user", "parts": parts}],
         "tools": [{"google_search": {}}],
         # 🎯 Gemini 思考：4 系 Hydrogen/Helium 用模型預設（不送
-        # thinkingConfig），其他開最高；thinking token 計入
-        # maxOutputTokens，放寬到 8000 防截斷
+        # thinkingLevel），其他開最高；includeThoughts 讓思考
+        # 摘要以 thought parts 串流回來當進度。thinking token
+        # 計入 maxOutputTokens，放寬到 8000 防截斷
         "generationConfig": {
             "temperature": 0.6,
             "maxOutputTokens": 8000,
-            **({} if model_id.lower() in AI_GEMINI_DEFAULT_THINKING_MODELS
-               else {"thinkingConfig": {"thinkingLevel": "high"}}),
+            "thinkingConfig": (
+                {"includeThoughts": True}
+                if model_id.lower() in AI_GEMINI_DEFAULT_THINKING_MODELS
+                else {"thinkingLevel": "high", "includeThoughts": True}
+            ),
         },
     }
-    try:
+    async def _native_stream_once(req_body):
+        """SSE 串流一輪：回 (status, text)。thought parts 只進
+        進度不進正文；正文逐 chunk 累積並同步 chars/first_token。"""
+        out = []
+        _t0 = time.monotonic()
         async with aiohttp.ClientSession() as session:
             async with session.post(
-                url, json=body, timeout=aiohttp.ClientTimeout(total=45)
+                url, json=req_body, timeout=aiohttp.ClientTimeout(total=120)
             ) as resp:
                 if resp.status != 200:
                     err = await resp.text()
-                    logger.warning(f"[Gemini native search] {resp.status}: {err[:300]}")
-                    # 模型不接受 thinkingLevel（如舊款只吃 thinkingBudget）→ 拿掉重試一次
-                    body["generationConfig"].pop("thinkingConfig", None)
-                    async with session.post(
-                        url, json=body, timeout=aiohttp.ClientTimeout(total=45)
-                    ) as resp2:
-                        if resp2.status != 200:
-                            err2 = await resp2.text()
-                            logger.warning(
-                                f"[Gemini native search] retry {resp2.status}: {err2[:300]}"
-                            )
-                            return None
-                        data = await resp2.json()
-                else:
-                    data = await resp.json()
-        cands = data.get("candidates") or []
-        if not cands:
-            return None
-        out = []
-        for p in (cands[0].get("content") or {}).get("parts") or []:
-            if "text" in p:
-                out.append(p["text"])
-        text = "\n".join(out).strip()
-        return text or None
+                    logger.warning(
+                        f"[Gemini native search] {resp.status}: {err[:300]}")
+                    return resp.status, None
+                _ai_step_start(status_slot, "thinking")
+                async for raw_line in resp.content:
+                    line = raw_line.decode("utf-8", "ignore").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if not payload or payload == "[DONE]":
+                        continue
+                    try:
+                        data = json.loads(payload)
+                    except Exception:
+                        continue
+                    for cand in data.get("candidates") or []:
+                        for part in (cand.get("content") or {}).get(
+                                "parts") or []:
+                            txt = part.get("text") or ""
+                            if not txt:
+                                continue
+                            if part.get("thought"):
+                                _ai_step_start(status_slot, "thinking")
+                                continue
+                            if not out and status_slot is not None:
+                                _ft_t0 = status_slot.get("t0")
+                                status_slot["first_token"] = (
+                                    time.monotonic() - _ft_t0
+                                ) if _ft_t0 else (time.monotonic() - _t0)
+                            out.append(txt)
+                            _ai_step_start(status_slot, "writing")
+                            if status_slot is not None:
+                                status_slot["chars"] = len("".join(out))
+        text = "".join(out).strip()
+        return 200, (text or None)
+
+    try:
+        status, text = await _native_stream_once(body)
+        if status != 200:
+            # 模型不接受 thinkingConfig（如舊款只吃 thinkingBudget）
+            # → 拿掉重試一次（串流格式不變）
+            body["generationConfig"].pop("thinkingConfig", None)
+            status, text = await _native_stream_once(body)
+            if status != 200:
+                return None
+        return text
     except Exception as e:
         logger.warning(f"[Gemini native search] {e}")
         return None
+
 
 async def handle_plane_forum_post(thread: discord.Thread):
     """Validate tags, post order message + buttons, or error and delete."""
@@ -27466,6 +27597,7 @@ async def on_message(message: discord.Message):
 
                 ai_reply = None
                 used_provider = None
+                used_model = None
                 tool_embeds = []
                 tool_views = []
                 ai_file_slot = {}  # 📎 send_as_file 交付槽（每台模型呼叫時清空）
@@ -27523,6 +27655,7 @@ async def on_message(message: discord.Message):
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
                             ):
                                 logger.info(f"✨ m. override ({_ov_model}) 成功")
+                                used_model = _ov_model
                                 if _ov_provider == "nvidia":
                                     used_provider = "nvidia"
                                 elif _ov_provider == "groq":
@@ -27635,6 +27768,7 @@ async def on_message(message: discord.Message):
                                 logger.info(f"✨ NVIDIA ({model_name}) 成功")
                                 ai_cooldown_clear(model_name)
                                 used_provider = "nvidia"
+                                used_model = model_name
                                 break
                             ai_cooldown_record(model_name, kind="empty")
                             think_secs = None
@@ -27705,6 +27839,7 @@ async def on_message(message: discord.Message):
                                         sys_txt or "You are 67+AI in Discord.",
                                         clean_for_model,
                                         image_urls=image_urls if image_urls else None,
+                                        status_slot=ai_status,
                                     )
                                 except Exception:
                                     _ai_step_fail(ai_status)
@@ -27714,10 +27849,10 @@ async def on_message(message: discord.Message):
                                     # 沿用這次嘗試，不多一行 Connected
                                     ai_status["reuse_attempt_model"] = model_name
                                 if native and native.strip():
-                                    _ai_step_start(ai_status, "thinking")
                                     _ai_step_start(ai_status, "writing")
-                                    ai_status["first_token"] = (
-                                        time.monotonic() - _t0_native)
+                                    if ai_status.get("first_token") is None:
+                                        ai_status["first_token"] = (
+                                            time.monotonic() - _t0_native)
                                     ai_reply = native.strip()
                                     think_secs = time.monotonic() - _t0_native
                                     # ★ 仍算 Gemini，不要 gemini_native
@@ -27732,6 +27867,7 @@ async def on_message(message: discord.Message):
                                         used_provider = "gemini_lite"
                                     logger.info(f"✨ Gemini native ({model_name}) 成功")
                                     ai_cooldown_clear(model_name)
+                                    used_model = model_name
                                     break
 
                             logger.info(f"🤖 [{tag}/Gemini] ({model_name})...")
@@ -27768,6 +27904,7 @@ async def on_message(message: discord.Message):
                             ):
                                 logger.info(f"✨ Gemini ({model_name}) 成功")
                                 ai_cooldown_clear(model_name)
+                                used_model = model_name
                                 if model_name in (
                                     "gemini-3.8-flash",
                                     "gemini-3.6-flash",
@@ -27842,6 +27979,7 @@ async def on_message(message: discord.Message):
                             ):
                                 ai_cooldown_clear(model_name)
                                 used_provider = "nvidia"
+                                used_model = model_name
                                 break
                             ai_cooldown_record(model_name, kind="empty")
                         except asyncio.TimeoutError as nv_timeout:
@@ -27890,6 +28028,7 @@ async def on_message(message: discord.Message):
                             ):
                                 ai_cooldown_clear(_groq_model)
                                 used_provider = "groq"
+                                used_model = _groq_model
                                 break
                             ai_cooldown_record(_groq_model, kind="empty")
                             think_secs = None
@@ -27940,6 +28079,7 @@ async def on_message(message: discord.Message):
                             ai_cooldown_clear(
                                 "nvidia/nemotron-3.5-lightning-30b-a3b")
                             used_provider = "nvidia"
+                            used_model = "nvidia/nemotron-3.5-lightning-30b-a3b"
                         else:
                             ai_cooldown_record(
                                 "nvidia/nemotron-3.5-lightning-30b-a3b",
@@ -27995,6 +28135,8 @@ async def on_message(message: discord.Message):
 
                 _search_failed = bool(ai_status.get("web_search_failed"))
                 _progress_text = _ai_progress_final_text(ai_status)
+                # 🎯 header 改 Worked for 總時間（Connecting→交付）
+                _worked_secs = _ai_worked_secs(ai_status, think_secs)
 
                 try:
                     if tool_views:
@@ -28012,10 +28154,10 @@ async def on_message(message: discord.Message):
                         sent = None
                         _last_sent = None
                         _ans_state = _ai_answer_state()
-                        _dur = _fmt_thought_dur(think_secs)
+                        _dur = _fmt_thought_dur(_worked_secs)
                         _thought_text = (
-                            f"-# **Thought for {_dur}**" if _dur
-                            else "-# **Thought**")
+                            f"-# **Worked for {_dur}**" if _dur
+                            else "-# **Worked**")
 
                         def _render_tool_chunk(_idx):
                             if _idx == 0 and _progress_text:
@@ -28148,16 +28290,8 @@ async def on_message(message: discord.Message):
                                 logger.warning(f"followup view: {fe}")
 
                     else:
-                        if used_provider == "nvidia":
-                            ver = "3 PRVW Patch 7"
-                        elif used_provider == "gemini_loop":
-                            ver = "2.8 loop"
-                        elif used_provider == "gemini_lite":
-                            ver = "2.5a"
-                        elif used_provider == "groq":
-                            ver = "1"
-                        else:
-                            ver = "?"
+                        ver = ai_watermark_version(
+                            used_provider or "", used_model or "")
                         wm_text = (
                             f"-# <:67_plus_AI:1553035960961466368> **67+AI** ({ver})｜"
                             f"[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
@@ -28167,10 +28301,10 @@ async def on_message(message: discord.Message):
                         _segments = build_ai_reply_views(
                             _display_reply or "",
                             wm_text,
-                            think_text=_fmt_thought_secs(think_secs),
+                            think_text=_fmt_thought_secs(_worked_secs),
                             followup_labels=followup_labels,
                             followup_owner_id=message.author.id,
-                            think_secs=think_secs,
+                            think_secs=_worked_secs,
                             search_failed=_search_failed,
                             progress_text=_progress_text,
                             owner_id=message.author.id,
