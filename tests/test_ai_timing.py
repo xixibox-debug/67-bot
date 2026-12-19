@@ -20,7 +20,8 @@ SRC = MAIN.read_text(encoding="utf-8")
 TREE = ast.parse(SRC)
 
 WANT_ASSIGN = {
-    "AI_LOADING_EMOJI", "AI_PROGRESS_LABEL", "AI_TOOL_LABELS",
+    "AI_LOADING_EMOJI", "AI_EMOJI_SEARCH", "AI_EMOJI_TOOL",
+    "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL", "AI_PROGRESS_LABEL", "AI_TOOL_LABELS",
     "_NV_FAMILY_KEYS", "AGENT_TOOLS", "READ_TOOLS", "MEMORY_TOOLS",
     "SEND_AS_FILE_TOOL", "SEARCH_WEB_TOOL", "AI_READ_TOOL_NAMES",
     "AI_MANAGEMENT_TOOL_NAMES", "AI_MEMORY_TOOL_NAMES",
@@ -36,7 +37,9 @@ WANT_ASSIGN = {
 WANT_FUNC = {
     "_fmt_elapsed", "_fmt_actual_secs", "_fmt_thought_dur",
     "_fmt_thought_secs", "_ai_tool_label", "_ai_progress_view",
-    "run_agent_completion",
+    "_ai_step_detail_text", "_ai_step_done_line", "_ai_step_complete",
+    "_ai_step_start", "_ai_step_fail", "_ai_progress_final_text",
+    "_ai_current_step_line", "_ai_status_connecting", "run_agent_completion",
 }
 
 
@@ -113,12 +116,12 @@ class FormatterTest(unittest.TestCase):
         view = self.ns["_ai_progress_view"]("writing", elapsed=12,
                                             first_token=7)
         txt = view_text(view)
-        self.assertIn("Generating**｜10s", txt)          # 等待計時量化
-        self.assertIn("First token in **7s**", txt)      # 實際秒數
+        self.assertIn("Generating｜10s", txt)          # 等待計時量化
+        self.assertIn("First token in 7s", txt)      # 實際秒數
 
     def test_thinking_view_timer_quantized(self):
         view = self.ns["_ai_progress_view"]("thinking", elapsed=12)
-        self.assertIn("Thinking**｜10s", view_text(view))
+        self.assertIn("Thinking｜10s", view_text(view))
 
 
 class Step5AutoTest(unittest.IsolatedAsyncioTestCase):
@@ -219,7 +222,7 @@ class SourceAuditTest(unittest.TestCase):
     def test_no_quantized_thought_or_first_token(self):
         self.assertNotIn("max(5, (int(sec) // 5) * 5)", SRC)
         self.assertNotIn("max(5, (int(_ts) // 5) * 5)", SRC)
-        self.assertIn("_fmt_actual_secs(first_token", SRC)
+        self.assertIn("_fmt_actual_secs(ft", SRC)
 
 
 if __name__ == "__main__":

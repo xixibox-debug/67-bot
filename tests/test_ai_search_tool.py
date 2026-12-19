@@ -36,7 +36,9 @@ WANT_ASSIGN = {
     "AI_TOOL_LABELS", "_NV_FAMILY_KEYS",
 }
 WANT_FUNC = {
-    "_ai_tool_label", "run_agent_completion",
+    "_ai_tool_label", "_ai_step_detail_text", "_ai_step_done_line", "_ai_step_complete",
+    "_ai_step_start", "_ai_step_fail", "_ai_progress_final_text",
+    "_ai_current_step_line", "_ai_status_connecting", "run_agent_completion",
     "_ai_search_clamp_results", "_ai_search_normalize_time_range",
     "_ai_search_result", "_format_search_web_data",
     "_tavily_search_raw", "execute_search_web_tool",

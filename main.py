@@ -4879,6 +4879,11 @@ _THOUGHT_LINE_RE = re.compile(
 AI_SEARCH_FAILED_LINE = (
     "-# <:error_red:1573271079210713159> Couldn't connect to web search"
 )
+_AI_STEP_LINE_RE = re.compile(
+    r"^\s*-#\s*<(?:a)?:(?:Successful|Fail|Tool|Search):\d+>\s*"
+    r"(?:Connected to model|Connecting to model|Thinking｜|Generating｜"
+    r"|Search\b|Use tool\b)[^\n]*$",
+)
 _SEARCH_FAILED_LINE_RE = re.compile(
     r"^\s*-#\s*(?:\[[^\]]*\]\([^)]*\)\s*[｜|]\s*)?"
     r"<:error_red:1573271079210713159>\s*Couldn't connect to web search\s*$",
@@ -4895,7 +4900,8 @@ def _strip_leading_thought_lines(text: str) -> str:
     lines = (text or "").splitlines()
     i = 0
     while i < len(lines) and (not lines[i].strip() or _THOUGHT_LINE_RE.match(lines[i])
-                              or _SEARCH_FAILED_LINE_RE.match(lines[i])):
+                              or _SEARCH_FAILED_LINE_RE.match(lines[i])
+                              or _AI_STEP_LINE_RE.match(lines[i])):
         if lines[i].strip():
             i += 1
             # Thought 行後可能跟著空行，一併吃掉
@@ -4980,6 +4986,7 @@ def build_ai_reply_views(
     followup_owner_id: int | None = None,
     think_secs=None,
     search_failed: bool = False,
+    progress_text: str = "",
 ) -> list:
     """回答交付 views（可能多則）：內容不截斷，超過單則上限自動分段
     依序送出。Thought 只在第一段、浮水印與 Quick Follow-up 按鈕只在
@@ -4994,7 +5001,11 @@ def build_ai_reply_views(
     # Thought 行（第一段專屬）；搜尋真的被呼叫但連不上時，
     # 這一行換成搜尋失敗提示（取代、不是另外加一組文字）
     thought_line = ""
-    if search_failed:
+    if progress_text:
+        # 累積清單保留在答案上方；Thought 秒數與搜尋失敗提示
+        # 已含在清單（Thinking｜Xs / Fail Search），不再重複一行
+        thought_line = progress_text
+    elif search_failed:
         thought_line = AI_SEARCH_FAILED_LINE
     elif has_fu:
         try:
@@ -7294,6 +7305,12 @@ AI_PROGRESS_LABEL = {
     "thinking": "Thinking",
     "writing": "Generating",
 }
+# 🎯 串流進度累積清單（OSLF 2026-12-19）：執行中顯示即時 emoji，
+# 完成後依結果換 Successful/Fail 併入上方 -# 小字清單。
+AI_EMOJI_SEARCH = "<:Search:1583667746980499536>"
+AI_EMOJI_TOOL = "<:Tool:1583667744115662879>"
+AI_EMOJI_SUCCESS = "<:Successful:1583667738428051608>"
+AI_EMOJI_FAIL = "<:Fail:1583667741666312394>"
 
 def _fmt_elapsed(sec: float) -> str:
     """等待中計時器秒數 → 1m50s / 45s 格式。顯示值一律量化為完整
@@ -7353,135 +7370,219 @@ def _ai_tool_label(tool: str) -> str:
     return human[:1].upper() + human[1:] if human else "Tool"
 
 
-def _ai_progress_view(phase: str, tool: str = "", elapsed: float | None = None,
-                      first_token: float | None = None) -> ui.LayoutView:
-    """進度訊息的 Components V2 view：無配色 Container + 一行粗體狀態文字。
-    Thinking 附上經過時間（如 ｜1m50s）；Generating 用專屬版面（主行 + 分隔線 + First token）。"""
-    if phase == "writing":
-        # 🎯 Generating 專屬版面：Container 內三列（OSLF 指定架構）
-        #    主行：loading_3 動畫 + Generating + 經過時間；小字行：First token 耗時（固定值，不跟著跳）
-        _t = _fmt_elapsed(elapsed if elapsed is not None else 0)
-        # First token 是實際量測值，不量化（量化只有等待計時器 _t）
-        _ft = _fmt_actual_secs(first_token if first_token is not None
-                               else (elapsed if elapsed is not None else 0))
-        view = ui.LayoutView(timeout=None)
-        view.add_item(ui.Container(
-            ui.TextDisplay(f"**<a:67_plus_ai_loading_3:1573969487135506542> Generating**｜{_t}"),
-            ui.Separator(),
-            ui.TextDisplay(f"-# ↑ First token in **{_ft}**"),
-        ))
-        return view
-    if phase == "tool":
-        # Thinking 版面不變，文字加上正在執行的工具與量化經過時間
-        txt = f"**{AI_LOADING_EMOJI['thinking']} Thinking｜🔧 {_ai_tool_label(tool)}…**"
-        if elapsed is not None:
-            txt += f"｜{_fmt_elapsed(elapsed)}"
-    else:
-        emoji = AI_LOADING_EMOJI.get(phase, AI_LOADING_EMOJI["thinking"])
-        label = AI_PROGRESS_LABEL.get(phase, "Thinking")
-        txt = f"**{emoji} {label}**"
-        if phase in ("connecting", "thinking", "writing") and elapsed is not None:
-            txt += f"｜{_fmt_elapsed(elapsed)}"
+def _ai_step_detail_text(detail: str, limit: int = 60) -> str:
+    """Search query / tool 名稱進清單前的清理：去換行與反引號、截斷防爆版。"""
+    text = " ".join(str(detail or "").replace("`", "'").split())
+    if len(text) > limit:
+        text = text[:limit - 1].rstrip() + "…"
+    return text
+
+
+def _ai_step_done_line(cur: dict, ok: bool, dur: float) -> str:
+    """完成步驟 → 上方累積清單一行（-# 小字＋結果 emoji）。
+    Use tool 成功保留 Tool emoji（OSLF 範例），失敗換 Fail；
+    Search 成功 Successful、失敗 Fail；Thinking/Generating 附實際秒數。"""
+    kind = cur.get("kind") or "thinking"
+    detail = _ai_step_detail_text(cur.get("detail") or "")
+    if kind == "connecting":
+        if ok:
+            return f"-# {AI_EMOJI_SUCCESS} Connected to model"
+        return f"-# {AI_EMOJI_FAIL} Connecting to model"
+    if kind == "search":
+        emoji = AI_EMOJI_SUCCESS if ok else AI_EMOJI_FAIL
+        return f"-# {emoji} Search `{detail}`" if detail else f"-# {emoji} Search"
+    if kind == "tool":
+        emoji = AI_EMOJI_TOOL if ok else AI_EMOJI_FAIL
+        return f"-# {emoji} Use tool `{detail}`" if detail else f"-# {emoji} Use tool"
+    label = "Generating" if kind == "writing" else "Thinking"
+    emoji = AI_EMOJI_SUCCESS if ok else AI_EMOJI_FAIL
+    return f"-# {emoji} {label}｜{_fmt_actual_secs(dur)}"
+
+
+def _ai_step_complete(slot: dict | None, ok: bool = True):
+    """把目前進行中步驟結算進累積清單（slot["steps"]）。"""
+    if slot is None:
+        return
+    cur = slot.pop("_cur_step", None)
+    if not cur:
+        return
+    if cur.get("kind") in ("search", "tool") and slot.pop("tool_failed", False):
+        ok = False
+    dur = max(0.0, time.monotonic() - cur.get("start", time.monotonic()))
+    slot.setdefault("steps", []).append(_ai_step_done_line(cur, ok, dur))
+
+
+def _ai_step_start(slot: dict | None, kind: str, detail: str = ""):
+    """開始新步驟：前一步驟先以成功結算（失敗路徑會先 _ai_step_fail）。
+    同 kind+detail 重複呼叫（串流片段反覆切 phase）不重置計時。"""
+    if slot is None:
+        return
+    cur = slot.get("_cur_step")
+    if cur and cur.get("kind") == kind and (cur.get("detail") or "") == (detail or ""):
+        return
+    if cur and cur.get("kind") == kind and not cur.get("detail") and detail:
+        # 串流先切 Search/Tool、執行時才知道 query/名稱：補 detail 不重結算
+        cur["detail"] = detail
+        if kind == "tool":
+            slot["tool"] = detail
+        return
+    _ai_step_complete(slot, ok=True)
+    slot["_cur_step"] = {"kind": kind, "detail": detail or "",
+                         "start": time.monotonic()}
+    slot["phase"] = {"connecting": "connecting", "thinking": "thinking",
+                     "writing": "writing"}.get(kind, "tool")
+    if kind == "tool":
+        slot["tool"] = detail or ""
+    elif kind == "search":
+        slot["tool"] = "search_web"
+
+
+def _ai_step_fail(slot: dict | None):
+    """目前步驟失敗（模型嘗試失敗/cascade 換台前）：清單記 Fail 一行。"""
+    _ai_step_complete(slot, ok=False)
+
+
+def _ai_progress_final_text(slot: dict | None) -> str:
+    """交付前結算最後一步（通常 Generating），回完整累積清單文字；
+    無步驟回空字串，交付端維持舊 Thought 行。"""
+    if slot is None:
+        return ""
+    _ai_step_complete(slot, ok=True)
+    slot["progress_done"] = True
+    return "\n".join(slot.get("steps") or [])
+
+
+def _ai_current_step_line(slot: dict) -> str:
+    """進行中步驟的大字行（即時 emoji）；無進行中回空字串。"""
+    cur = slot.get("_cur_step")
+    if not cur:
+        if slot.get("steps") or slot.get("progress_done"):
+            return ""
+        # 尚未有任何步驟記錄（前處理中）：合成 Connecting 顯示
+        el = time.monotonic() - slot.get("t0", time.monotonic())
+        return (f"{AI_LOADING_EMOJI['connecting']} Connecting to model"
+                f"｜{_fmt_elapsed(el)}")
+    kind = cur.get("kind") or "thinking"
+    detail = _ai_step_detail_text(cur.get("detail") or "")
+    el = time.monotonic() - cur.get("start", time.monotonic())
+    if kind == "connecting":
+        return (f"{AI_LOADING_EMOJI['connecting']} Connecting to model"
+                f"｜{_fmt_elapsed(el)}")
+    if kind == "search":
+        return f"{AI_EMOJI_SEARCH} Search `{detail}`" if detail else f"{AI_EMOJI_SEARCH} Search"
+    if kind == "tool":
+        # OSLF 範例：進行中 Use tool 行 emoji 後無空格
+        return f"{AI_EMOJI_TOOL}Use tool `{detail}`" if detail else f"{AI_EMOJI_TOOL}Use tool"
+    if kind == "writing":
+        ft = slot.get("first_token")
+        _ft = _fmt_actual_secs(ft if ft is not None else el)
+        return (f"{AI_LOADING_EMOJI['writing']} Generating｜{_fmt_elapsed(el)}"
+                f"\n-# ↑ First token in {_ft}")
+    return f"{AI_LOADING_EMOJI['thinking']} Thinking｜{_fmt_elapsed(el)}"
+
+
+def _ai_progress_view(phase: str = "", tool: str = "",
+                      elapsed: float | None = None,
+                      first_token: float | None = None,
+                      slot: dict | None = None) -> ui.LayoutView:
+    """進度訊息 Components V2 view（OSLF 2026-12-19 累積清單版）：
+    Container 內上方 -# 已完成步驟清單、Separator、下方進行中步驟。
+    slot 給定時依累積狀態渲染；未給 slot 時以 phase/tool 合成單一步驟
+    （舊呼叫相容）。"""
+    if slot is None:
+        slot = {"steps": [], "t0": time.monotonic() - (elapsed or 0)}
+        kind = {"connecting": "connecting", "thinking": "thinking",
+                "writing": "writing", "tool": "tool"}.get(phase, "thinking")
+        detail = tool if kind == "tool" else ""
+        if kind == "tool" and tool == "search_web":
+            kind, detail = "search", ""
+        slot["_cur_step"] = {"kind": kind, "detail": detail,
+                             "start": time.monotonic() - (elapsed or 0)}
+        if first_token is not None:
+            slot["first_token"] = first_token
+    items = []
+    steps = slot.get("steps") or []
+    if steps:
+        items.append(ui.TextDisplay("\n".join(steps)))
+    current = _ai_current_step_line(slot)
+    if current:
+        if steps:
+            items.append(ui.Separator())
+        items.append(ui.TextDisplay(current))
+    if not items:
+        items.append(ui.TextDisplay(
+            f"{AI_LOADING_EMOJI['connecting']} Connecting to model｜5s"))
     view = ui.LayoutView(timeout=None)
-    view.add_item(ui.Container(ui.TextDisplay(txt)))
+    view.add_item(ui.Container(*items))
     return view
 
 
 def _ai_status_connecting(status_slot: dict | None):
     """🎯 每次模型嘗試開始（cascade 換模型/follow-up/override 首台）：
-    狀態跳回 Connecting to model，計時與 First token 重新起算，
-    Thinking 計時只算這一台（成功台的 Thought 一行不變）。
-    connecting_until：串流開太快時 Connecting 至少顯示約 1 秒，
-    不被 1 秒輪詢跳過（只影響顯示，不擋模型請求）。"""
+    累積清單新增 Connecting 步驟（前台失敗的 Fail 行保留在清單上方），
+    本次嘗試計時與 First token 重新起算。"""
     if status_slot is None:
         return
     now = time.monotonic()
-    status_slot["phase"] = "connecting"
     status_slot["t0"] = now
-    status_slot["connecting_until"] = now + 1.0
     status_slot.pop("first_token", None)
     status_slot["tool"] = ""
     status_slot["chars"] = 0
+    _ai_step_start(status_slot, "connecting")
 
 
 async def _ai_progress_loop(send, ai_status: dict, holder: dict):
     """67+AI 狀態訊息生命週期（主流程與 follow-up 共用同一套）。
 
-    send：async callable，接受 (view=, mention_author=False,
-    allowed_mentions=AI_NO_PING_MENTIONS) 並回傳訊息（message.reply
-    或等價包裝）。先發 Connecting，之後依 ai_status 的
-    phase/tool/first_token 變化 edit 同一則（Thinking/Generating 等待
-    計時量化為 5 的倍數；First token 顯示實際秒數）。send 與每次 edit 都帶 AI_NO_PING_MENTIONS：
-    edit 未給 allowed_mentions 時 Discord 會以預設值重新判定提及，
-    把 reply 的 replied-user 提及重新套上（黃底+ping）。
-    硬上限 15 分鐘；清理（cancel + delete）由 _stop_ai_progress 負責。
-    """
+    累積清單式（OSLF 2026-12-19）：已完成步驟 -# 小字累積在上方，
+    進行中步驟在 Separator 下方大字；步驟由執行端即時記錄進
+    ai_status（steps/_cur_step），本迴圈只負責渲染與計時更新。
+    send 與每次 edit 都帶 AI_NO_PING_MENTIONS：edit 未給
+    allowed_mentions 時 Discord 會以預設值重新判定提及，把 reply 的
+    replied-user 提及重新套上（黃底+ping）。硬上限 15 分鐘；
+    清理（cancel + delete）由 _stop_ai_progress 負責。"""
     try:
-        _shown = {"phase": None, "since": 0.0}
-
-        def _display_phase():
-            # 🎯 階段顯示不跳步：Connecting 至少顯示約 1 秒（串流開
-            # 太快 phase 已切 Thinking 也先顯示 Connecting）；Connecting/
-            # Thinking 顯示未滿 0.8 秒不切下一階段，保證序列
-            # Connecting→Thinking→Generating 每段都看得到（只影響顯示）。
-            phase = ai_status.get("phase") or "connecting"
-            if phase != "connecting" and time.monotonic() < ai_status.get(
-                    "connecting_until", 0):
-                phase = "connecting"
-            now = time.monotonic()
-            if _shown["phase"] is None:
-                _shown["phase"], _shown["since"] = phase, now
-            elif phase != _shown["phase"]:
-                if (_shown["phase"] in ("connecting", "thinking")
-                        and now - _shown["since"] < 0.8):
-                    return _shown["phase"]
-                # 不跳步：Connecting 後直接 Generating（首 token 太快）
-                # 先補顯示 Thinking 一段再切
-                _rank = {"connecting": 0, "thinking": 1, "tool": 1,
-                         "writing": 2}
-                if _rank.get(phase, 1) > _rank.get(_shown["phase"], 1) + 1:
-                    phase = "thinking"
-                _shown["phase"], _shown["since"] = phase, now
-            return _shown["phase"]
+        def _sync_legacy_phase():
+            # 相容直接改 phase/tool 的舊路徑：與目前步驟不一致時補切步驟
+            phase = ai_status.get("phase") or ""
+            cur = ai_status.get("_cur_step") or {}
+            cur_phase = {"search": "tool", "tool": "tool"}.get(
+                cur.get("kind"), cur.get("kind"))
+            if phase and phase != cur_phase:
+                if phase == "tool":
+                    tool = ai_status.get("tool") or ""
+                    if tool == "search_web":
+                        _ai_step_start(ai_status, "search")
+                    else:
+                        _ai_step_start(ai_status, "tool", tool)
+                elif phase in ("connecting", "thinking", "writing"):
+                    _ai_step_start(ai_status, phase)
 
         def _signature():
-            phase = _display_phase()
-            el = time.monotonic() - ai_status.get("t0", time.monotonic())
-            if phase == "writing":
-                ft = ai_status.get("first_token")
-                return (phase, _fmt_elapsed(el),
-                        _fmt_actual_secs(ft if ft is not None else el))
-            if phase in ("thinking", "tool"):
-                return (phase, ai_status.get("tool") or "", _fmt_elapsed(el))
-            if phase == "connecting":
-                # Connecting 也帶量化計時：開流等很久時畫面看得出在等
-                # （Hydrogen 首回應慢時曾停 Connecting 兩分鐘無計時）
-                return (phase, _fmt_elapsed(el))
-            return (phase,)
+            _sync_legacy_phase()
+            cur = ai_status.get("_cur_step") or {}
+            el = time.monotonic() - cur.get("start", ai_status.get("t0", time.monotonic()))
+            return (tuple(ai_status.get("steps") or []),
+                    cur.get("kind") or "", cur.get("detail") or "",
+                    _fmt_elapsed(el),
+                    _fmt_actual_secs(ai_status.get("first_token"))
+                    if ai_status.get("first_token") is not None else "")
 
         holder["msg"] = await send(
-            view=_ai_progress_view(_display_phase(),
-                                   ai_status.get("tool") or ""),
+            view=_ai_progress_view(slot=ai_status),
             mention_author=False,
             allowed_mentions=AI_NO_PING_MENTIONS,
         )
         _last_sig = _signature()
         _progress_deadline = time.monotonic() + 900
         while holder.get("msg") is not None and time.monotonic() < _progress_deadline:
-            # 每 0.25 秒檢查、顯示內容（階段/工具/量化計時）有變才
-            # edit：階段切換（換模型跳 Connecting、進 Thinking）不被
-            # 輪詢跳過；計時量化 5 秒，edit 頻率仍受 signature 限制。
             await asyncio.sleep(0.25)
             sig = _signature()
             if sig == _last_sig:
                 continue
-            phase = _display_phase()
-            el = time.monotonic() - ai_status.get("t0", time.monotonic())
             try:
                 await holder["msg"].edit(
-                    view=_ai_progress_view(phase, ai_status.get("tool") or "",
-                                           elapsed=el,
-                                           first_token=ai_status.get("first_token")),
+                    view=_ai_progress_view(slot=ai_status),
                     allowed_mentions=AI_NO_PING_MENTIONS,
                 )
                 _last_sig = sig
@@ -7594,8 +7695,7 @@ async def _stream_once(
     # 嘗試開始（Connecting）起算，First token 含開流等待——舊版在
     # 開流時重設 t0，Hydrogen 等 3 分鐘卻顯示 First token in 1s。
     # 換模型時 _ai_status_connecting 會重設 t0，計時照樣重來。
-    if status_slot is not None and status_slot.get("phase") != "thinking":
-        status_slot["phase"] = "thinking"
+    _ai_step_start(status_slot, "thinking")
 
     parts, tools = [], {}
     got_progress = False
@@ -7647,8 +7747,9 @@ async def _stream_once(
             if reasoning:
                 got_progress = True
                 last_chunk_at = loop.time()
-                if status_slot is not None:
-                    status_slot["phase"] = "thinking"
+                if status_slot is not None and \
+                        (status_slot.get("_cur_step") or {}).get("kind") == "connecting":
+                    _ai_step_start(status_slot, "thinking")
                 logger.debug("[stream] reasoning chunk")
 
             text = getattr(delta, "content", None)
@@ -7668,14 +7769,12 @@ async def _stream_once(
                                 time.monotonic() - _ft_t0
                             ) if _ft_t0 else first_visible_at
                     if status_slot is not None:
-                        status_slot["phase"] = "writing"
+                        _ai_step_start(status_slot, "writing")
                         status_slot["chars"] = len("".join(parts))
 
             for tc in (getattr(delta, "tool_calls", None) or []):
                 got_progress = True
                 last_chunk_at = loop.time()
-                if status_slot is not None:
-                    status_slot["phase"] = "tool"
                 idx = tc.index if getattr(tc, "index", None) is not None else (
                     len(tools) - 1 if (tools and not tc.id) else len(tools)
                 )
@@ -7686,8 +7785,15 @@ async def _stream_once(
                 if fn:
                     if fn.name:
                         slot["name"] = fn.name
-                        if status_slot is not None:
-                            status_slot["tool"] = fn.name
+                        if status_slot is not None and \
+                                (status_slot.get("_cur_step") or {}).get("kind") \
+                                in ("connecting", "thinking", "writing"):
+                            # 只在尚未進入工具步驟時切換；多個 tool call
+                            # 的逐步結算由執行迴圈驅動，不在此誤結算
+                            if fn.name == "search_web":
+                                _ai_step_start(status_slot, "search")
+                            else:
+                                _ai_step_start(status_slot, "tool", fn.name)
                     if fn.arguments:
                         slot["arguments"] += fn.arguments
     finally:
@@ -7901,8 +8007,7 @@ async def run_agent_completion(
                 _t0 = time.monotonic()
                 # 🎯 開始呼叫模型 → Thinking。t0 不重設（同串流路徑：
                 # First token 從本次嘗試開始起算，含 Connecting 等待）
-                if status_slot is not None and status_slot.get("phase") != "thinking":
-                    status_slot["phase"] = "thinking"
+                _ai_step_start(status_slot, "thinking")
                 try:
                     resp = await asyncio.wait_for(
                         client.chat.completions.create(**kw2), timeout=45
@@ -7912,7 +8017,7 @@ async def run_agent_completion(
                 _think = time.monotonic() - _t0
                 # 🎯 回覆抵達（first token）→ Writing；_think 即此請求的 First token 耗時
                 if status_slot is not None:
-                    status_slot["phase"] = "writing"
+                    _ai_step_start(status_slot, "writing")
                     status_slot["first_token"] = _think
                 msg = resp.choices[0].message
                 calls = [
@@ -7931,6 +8036,7 @@ async def run_agent_completion(
                     continue
                 # 🎯 逾時就是逾時：不再耗一個 variant 的重試，直接拋出去換下一台模型
                 #    （NIM 系列照原本順序 step5→minimax→nemotron 往下掉，不跳陣營）
+                _ai_step_fail(status_slot)
                 raise
         raise last_err
 
@@ -8000,15 +8106,23 @@ async def run_agent_completion(
                     args = {}
                 if not isinstance(args, dict):
                     args = {}
-                # 🔧 狀態訊息顯示正在執行的工具（串流/非串流、執行期都算）
+                # 🔧 累積清單：search 顯示 Search `query`，其餘 Use tool
                 if status_slot is not None:
-                    status_slot["phase"] = "tool"
-                    status_slot["tool"] = c["name"]
+                    if c["name"] == AI_SEARCH_WEB_TOOL_NAME:
+                        _ai_step_start(status_slot, "search",
+                                       str(args.get("query") or ""))
+                    else:
+                        _ai_step_start(status_slot, "tool", c["name"])
+                    status_slot["tool_failed"] = False
                 name = c["name"]
                 if name not in allowed_tools:
                     # 一般使用者幻覺出管理工具（或反之）一律不執行
+                    if status_slot is not None:
+                        status_slot["tool_failed"] = True
                     result_text = f"Tool '{name}' is not available in this turn."
                 elif name in AI_MANAGEMENT_TOOL_NAMES and round_no > 1:
+                    if status_slot is not None:
+                        status_slot["tool_failed"] = True
                     # 管理動作只在第一回合執行，避免多回合重複 mute/ban 等
                     result_text = (
                         "Management tools can only run in the first tool "
@@ -8018,6 +8132,8 @@ async def run_agent_completion(
                 elif name == "send_as_file":
                     payload, ferr = validate_send_as_file_args(args)
                     if payload is None:
+                        if status_slot is not None:
+                            status_slot["tool_failed"] = True
                         result_text = ferr
                     else:
                         pending_files.append(payload)
@@ -8035,12 +8151,15 @@ async def run_agent_completion(
                         if _searched:
                             status_slot["web_search_used"] = True
                             status_slot.pop("web_search_failed", None)
-                        elif _search_conn_failed and \
-                                not status_slot.get("web_search_used"):
-                            status_slot["web_search_failed"] = True
+                        elif _search_conn_failed:
+                            status_slot["tool_failed"] = True
+                            if not status_slot.get("web_search_used"):
+                                status_slot["web_search_failed"] = True
                 elif name == AI_RUN_CODE_TOOL_NAME:
                     # 🧪 程式碼沙箱：外部執行，失敗回乾淨錯誤不炸回答
                     if run_code_runs >= AI_RUN_CODE_MAX_PER_TURN:
+                        if status_slot is not None:
+                            status_slot["tool_failed"] = True
                         result_text = (
                             "Code sandbox limit for this turn reached "
                             f"({AI_RUN_CODE_MAX_PER_TURN} runs). Answer "
@@ -8050,14 +8169,22 @@ async def run_agent_completion(
                         run_code_runs += 1
                         result_text = await execute_run_code_tool(
                             args, getattr(invoker, "id", None))
+                        if status_slot is not None and \
+                                (result_text or "").startswith('{"ok": false'):
+                            status_slot["tool_failed"] = True
                 elif name in AI_READ_TOOL_NAMES:
                     # 🔎 唯讀工具：權限以提問者為準，結果是不可信資料
                     result_text = await execute_read_tool(
                         name, args, invoker, guild, channel)
+                    if status_slot is not None and \
+                            (result_text or "").startswith('{"ok": false'):
+                        status_slot["tool_failed"] = True
                 elif name in AI_MEMORY_TOOL_NAMES:
                     # 🧠 個人記憶：只作用在提問者自己身上；寫入有每回合上限
                     if name in ("memory_save", "memory_delete") and \
                             memory_writes >= AI_MEMORY_MAX_WRITES_PER_TURN:
+                        if status_slot is not None:
+                            status_slot["tool_failed"] = True
                         result_text = (
                             "Memory write limit for this turn reached "
                             f"({AI_MEMORY_MAX_WRITES_PER_TURN}). Answer "
@@ -8067,6 +8194,9 @@ async def run_agent_completion(
                         if name in ("memory_save", "memory_delete"):
                             memory_writes += 1
                         result_text = execute_memory_tool(name, args, invoker)
+                        if status_slot is not None and \
+                                (result_text or "").startswith('{"ok": false'):
+                            status_slot["tool_failed"] = True
                 elif name == "ask_user":
                     ask_result = await run_ask_user_tool(args, invoker, channel)
                     # 回答進模型前把提及轉可讀（保留 ID）；顯示給使用者的原文不動
@@ -8085,6 +8215,8 @@ async def run_agent_completion(
                             embeds.append(result)
                         result_text = "Action completed successfully."
                     else:
+                        if status_slot is not None:
+                            status_slot["tool_failed"] = True
                         result_text = err or "Action failed."
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": result_text})
 
@@ -8104,6 +8236,7 @@ async def run_agent_completion(
                 ]
                 if follow_tools:
                     follow_kw["tools"] = follow_tools
+            _ai_step_start(status_slot, "thinking")
             try:
                 text, calls, assistant_msg, _ts = await _request(follow_kw)
                 if _ts:
@@ -10964,11 +11097,21 @@ class AIFollowupButton(ui.Button):
                 )
                 # 超長自動分段多則：Thought 第一段、浮水印最後一段，
                 # 只第一段 ping，其餘不提及依序送出
-                _segments = build_ai_reply_views(
-                    _display,
-                    wm_text,
-                    think_text=_think_line,
-                )
+                _progress_text = _ai_progress_final_text(ai_status)
+                if _progress_text:
+                    _head = (f"-# [Jump Back]({_jump_url})\n"
+                             if _jump_url else "")
+                    _segments = build_ai_reply_views(
+                        _display,
+                        wm_text,
+                        progress_text=_head + _progress_text,
+                    )
+                else:
+                    _segments = build_ai_reply_views(
+                        _display,
+                        wm_text,
+                        think_text=_think_line,
+                    )
                 await _stop_ai_progress(progress_task, progress_holder)
                 sent = None
                 for _si, (_sv, _sfiles) in enumerate(_segments):
@@ -25834,6 +25977,12 @@ async def on_message(message: discord.Message):
                                     # 舊 Thought 行不進歷史，免得模型模仿
                                     # 在新回覆開頭再吐一行（雙 Thought）
                                     continue
+                                if all(_AI_STEP_LINE_RE.match(_ln)
+                                       or _SEARCH_FAILED_LINE_RE.match(_ln)
+                                       or not _ln.strip()
+                                       for _ln in t.strip().splitlines()):
+                                    # 進度累積清單不進歷史
+                                    continue
                                 parts.append(t.strip())
                             children = (
                                 getattr(c, "children", None)
@@ -26590,6 +26739,7 @@ async def on_message(message: discord.Message):
                     )
 
                 _search_failed = bool(ai_status.get("web_search_failed"))
+                _progress_text = _ai_progress_final_text(ai_status)
 
                 try:
                     if tool_views:
@@ -26603,7 +26753,9 @@ async def on_message(message: discord.Message):
                         _last_sent = None
                         for _si, _chunk in enumerate(_chunks):
                             view = ui.LayoutView(timeout=None)
-                            if _si == 0 and _search_failed:
+                            if _si == 0 and _progress_text:
+                                view.add_item(ui.TextDisplay(_progress_text))
+                            elif _si == 0 and _search_failed:
                                 view.add_item(
                                     ui.TextDisplay(AI_SEARCH_FAILED_LINE))
                             view.add_item(ui.TextDisplay(_chunk))
@@ -26655,7 +26807,12 @@ async def on_message(message: discord.Message):
                         progress_task = None
                         _chunks = split_ai_reply_chunks(
                             _display_reply or "", 1900) or [""]
-                        if _search_failed:
+                        if _progress_text:
+                            _chunks[0] = (
+                                _progress_text
+                                + ("\n" + _chunks[0] if _chunks[0] else "")
+                            )
+                        elif _search_failed:
                             _chunks[0] = (
                                 AI_SEARCH_FAILED_LINE
                                 + ("\n" + _chunks[0] if _chunks[0] else "")
@@ -26735,6 +26892,7 @@ async def on_message(message: discord.Message):
                             followup_owner_id=message.author.id,
                             think_secs=think_secs,
                             search_failed=_search_failed,
+                            progress_text=_progress_text,
                         )
                         await _stop_ai_progress(progress_task, progress_holder)
                         progress_task = None

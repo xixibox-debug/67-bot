@@ -22,7 +22,8 @@ TREE = ast.parse(SRC)
 WANT_ASSIGN = {
     "SAFE_MENTIONS", "AI_NO_PING_MENTIONS", "AI_PING_MENTIONS",
     "AI_ERROR_TEXT", "AI_REPLY_MAX_CHARS",
-    "AI_LOADING_EMOJI", "AI_PROGRESS_LABEL", "AI_LANGUAGE_PROMPT",
+    "AI_LOADING_EMOJI", "AI_EMOJI_SEARCH", "AI_EMOJI_TOOL",
+    "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL", "AI_PROGRESS_LABEL", "AI_LANGUAGE_PROMPT",
     "AI_TOOL_LABELS", "AI_FILE_MAX_CHARS", "AI_FILE_SUMMARY_MAX_CHARS",
     "AI_READ_TOOLS_PROMPT",  # Phase 3 follow-up prompt
     "AI_MEMORY_PROMPT",  # Phase 5 follow-up prompt
@@ -31,6 +32,9 @@ WANT_ASSIGN = {
 }
 WANT_FUNC = {
     "_fmt_elapsed", "_fmt_actual_secs", "_ai_progress_view", "_ai_progress_loop",
+    "_ai_step_detail_text", "_ai_step_done_line", "_ai_step_complete",
+    "_ai_step_start", "_ai_step_fail", "_ai_progress_final_text",
+    "_ai_current_step_line", "_ai_status_connecting",
     "_stop_ai_progress", "_fmt_thought_dur", "_fmt_thought_secs",
     "_ai_tool_label", "_ai_file_note", "ai_answer_summary",
     "sanitize_ai_filename", "make_ai_answer_file",

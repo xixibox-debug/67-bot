@@ -28,7 +28,8 @@ WANT_ASSIGN = {
     "AI_TOOL_MAX_ROUNDS", "AI_READ_CHANNEL_MAX_LIMIT",
     "AI_READ_CHANNEL_DEFAULT_LIMIT", "AI_SEARCH_MAX_MATCHES",
     "AI_LIST_CHANNELS_MAX",
-    "AI_LOADING_EMOJI", "AI_PROGRESS_LABEL", "AI_TOOL_LABELS",
+    "AI_LOADING_EMOJI", "AI_EMOJI_SEARCH", "AI_EMOJI_TOOL",
+    "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL", "AI_PROGRESS_LABEL", "AI_TOOL_LABELS",
     "_AI_COMMAND_MENTIONS", "_AI_COMMAND_MENTIONS_TTL", "_NV_FAMILY_KEYS",
 }
 WANT_FUNC = {
@@ -37,7 +38,9 @@ WANT_FUNC = {
     "prepare_ai_file_delivery", "_build_command_mention_map",
     "refresh_ai_command_mentions", "render_command_mentions",
     "_fmt_elapsed", "_fmt_actual_secs", "_ai_tool_label", "_ai_progress_view",
-    "_ai_progress_loop", "_stop_ai_progress", "run_agent_completion",
+    "_ai_progress_loop", "_stop_ai_progress", "_ai_step_detail_text", "_ai_step_done_line", "_ai_step_complete",
+    "_ai_step_start", "_ai_step_fail", "_ai_progress_final_text",
+    "_ai_current_step_line", "_ai_status_connecting", "run_agent_completion",
 }
 WANT_CLASS = {"MentionResolver"}
 
@@ -275,15 +278,14 @@ class ToolProgressTest(unittest.IsolatedAsyncioTestCase):
         asyncio.sleep = self._real_sleep
 
     def test_tool_view_text_within_existing_layout(self):
+        # 累積清單版（OSLF 2026-12-19）：進行中 Use tool `name`
         view = self.ns["_ai_progress_view"]("tool", "mute_member", elapsed=12)
         text = view_text(view)
-        self.assertIn("Thinking", text)
-        self.assertIn("Muting member", text)
-        self.assertIn("10s", text)  # 量化 5 的倍數
+        self.assertIn("Use tool `mute_member`", text)
         view = self.ns["_ai_progress_view"]("tool", "send_as_file", elapsed=3)
-        self.assertIn("Preparing file", view_text(view))
+        self.assertIn("Use tool `send_as_file`", view_text(view))
         view = self.ns["_ai_progress_view"]("tool", "some_new_tool", elapsed=3)
-        self.assertIn("Some new tool", view_text(view))
+        self.assertIn("Use tool `some_new_tool`", view_text(view))
 
     async def test_loop_shows_tool_and_no_ping(self):
         events = []
@@ -319,7 +321,7 @@ class ToolProgressTest(unittest.IsolatedAsyncioTestCase):
         for kw in edits:
             self.assertIs(kw["allowed_mentions"],
                           self.ns["AI_NO_PING_MENTIONS"])
-        self.assertIn("Waiting for your answer",
+        self.assertIn("Use tool `ask_user`",
                       view_text(edits[-1]["view"]))
 
 
