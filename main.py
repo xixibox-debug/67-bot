@@ -4680,6 +4680,14 @@ AI_TABLE_FONT_CJK = os.getenv(
     "AI_TABLE_FONT_CJK", "/home/container/fonts/NotoSans-Regular.ttf"
 )
 AI_TABLE_FONT = os.getenv("AI_TABLE_FONT", AI_TABLE_FONT_CJK)
+# 粗體字型（OSLF 2026-12-19：表格 **粗體** 要真的粗；託管 fonts 目錄
+# 應該有 Bold 檔，找不到時由 regular 路徑推導 -Bold，再不行合成加粗）
+AI_TABLE_FONT_LATIN_BOLD = os.getenv(
+    "AI_TABLE_FONT_LATIN_BOLD", "/home/container/fonts/GoogleSans-Bold.ttf"
+)
+AI_TABLE_FONT_CJK_BOLD = os.getenv(
+    "AI_TABLE_FONT_CJK_BOLD", "/home/container/fonts/NotoSans-Bold.ttf"
+)
 
 _CJK_RE = re.compile(
     r"[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff"
@@ -4769,25 +4777,40 @@ def parse_md_segments(text: str) -> list[dict]:
     return segments
 
 
-def _load_table_fonts(size: int = 18):
+def _bold_font_candidates(path: str) -> list[str]:
+    """由 regular 字型路徑推導同目錄 Bold 檔名候選。"""
+    out = []
+    if not path:
+        return out
+    for cand in (
+        path.replace("-Regular", "-Bold").replace("Regular", "Bold"),
+        re.sub(r"(\.[^.]+)$", r"-Bold\1", path),
+        re.sub(r"(\.[^.]+)$", r"Bold\1", path),
+    ):
+        if cand != path and cand not in out:
+            out.append(cand)
+    return out
+
+
+def _load_font_from(paths, size: int):
     from PIL import ImageFont
 
-    latin = cjk = None
-    for path in (AI_TABLE_FONT_LATIN, AI_TABLE_FONT):
-        if latin is not None:
-            break
+    for path in paths:
+        if not path:
+            continue
         try:
-            latin = ImageFont.truetype(path, size)
+            return ImageFont.truetype(path, size)
         except Exception:
-            pass
-    for path in (AI_TABLE_FONT_CJK, AI_TABLE_FONT):
-        if cjk is not None:
-            break
-        try:
-            cjk = ImageFont.truetype(path, size)
-        except Exception:
-            pass
+            continue
+    return None
+
+
+def _load_table_fonts(size: int = 18):
+    latin = _load_font_from((AI_TABLE_FONT_LATIN, AI_TABLE_FONT), size)
+    cjk = _load_font_from((AI_TABLE_FONT_CJK, AI_TABLE_FONT), size)
     if latin is None and cjk is None:
+        from PIL import ImageFont
+
         fb = ImageFont.load_default()
         return fb, fb
     if latin is None:
@@ -4797,10 +4820,40 @@ def _load_table_fonts(size: int = 18):
     return latin, cjk
 
 
+def _load_table_font_set(size: int):
+    """(latin, cjk, latin_bold, cjk_bold)；bold 找不到回 None（合成加粗）。"""
+    latin, cjk = _load_table_fonts(size)
+    latin_bold = _load_font_from(
+        (AI_TABLE_FONT_LATIN_BOLD, *_bold_font_candidates(AI_TABLE_FONT_LATIN),
+         *_bold_font_candidates(AI_TABLE_FONT)), size)
+    cjk_bold = _load_font_from(
+        (AI_TABLE_FONT_CJK_BOLD, *_bold_font_candidates(AI_TABLE_FONT_CJK),
+         *_bold_font_candidates(AI_TABLE_FONT)), size)
+    return latin, cjk, latin_bold, cjk_bold
+
+
 def _pick_font(text: str, font_latin, font_cjk):
     if _CJK_RE.search(text or ""):
         return font_cjk
     return font_latin
+
+
+_BOLD_MD_RE = re.compile(r"\*\*(.+?)\*\*", re.S)
+
+
+def _parse_bold_runs(text: str, force_bold: bool = False) -> list[tuple[str, bool]]:
+    """cell 文字 → [(片段, 是否粗體)]；**...** 粗體、`code` 去反引號。"""
+    text = re.sub(r"`([^`]*)`", r"\1", str(text or ""))
+    runs: list[tuple[str, bool]] = []
+    pos = 0
+    for m in _BOLD_MD_RE.finditer(text):
+        if m.start() > pos:
+            runs.append((text[pos:m.start()], force_bold))
+        runs.append((m.group(1), True))
+        pos = m.end()
+    if pos < len(text):
+        runs.append((text[pos:], force_bold))
+    return [(t, b) for t, b in runs if t] or [("", force_bold)]
 
 
 def render_table_png(
@@ -4808,41 +4861,154 @@ def render_table_png(
     rows: list[list[str]],
     font_path: str | None = None,
 ) -> bytes:
+    """Markdown 表格 → PNG（OSLF 2026-12-19 修復）。
+
+    - cell 依欄寬自動換行（CJK 逐字、拉丁詞彙優先），行高跟著長，
+      不溢出不切字（舊版欄寬封頂 280＋截 80 字，長文直接被切）。
+    - 輸出長寬各 ×2（supersampling：字體/邊距/間距等比放大）。
+    - **粗體** 用 Bold 字型渲染，找不到 Bold 檔合成加粗（stroke）。
+    - 上限：25 列、每 cell 12 行（超出省略號）、總像素封頂防爆 RAM。
+    """
     from PIL import Image, ImageDraw
     import io as _io
 
-    font_latin, font_cjk = _load_table_fonts(18)
-    pad, gap = 10, 1
+    S = 2  # 長寬各 ×2
+    font_latin, font_cjk, latin_bold, cjk_bold = _load_table_font_set(18 * S)
+    pad, gap = 10 * S, 1 * S
+    line_h, vpad = 23 * S, 6 * S
     data = [headers] + (rows or [])[:25]
-    cols = len(headers)
+    cols = max(1, len(headers))
     dummy = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    stroke = 1  # 合成加粗描邊（2x 尺寸下 1px）
 
-    def cell_w(s: str) -> float:
-        f = _pick_font(s, font_latin, font_cjk)
-        return dummy.textlength(str(s)[:80], font=f)
+    def run_font(text: str, bold: bool):
+        if bold:
+            f = _pick_font(text, latin_bold, cjk_bold)
+            if f is not None:
+                return f, 0
+            return _pick_font(text, font_latin, font_cjk), stroke
+        return _pick_font(text, font_latin, font_cjk), 0
 
+    def text_w(text: str, bold: bool) -> float:
+        if not text:
+            return 0.0
+        f, sw = run_font(text, bold)
+        return dummy.textlength(text, font=f) + sw * 2
+
+    def runs_w(runs) -> float:
+        return sum(text_w(t, b) for t, b in runs)
+
+    # 欄寬：自然寬（不換行）封頂，超過的 cell 之後換行吸收
+    max_col = 280 * S if cols <= 6 else max(120 * S, (1680 * S) // cols)
     widths = []
     for c in range(cols):
-        w = max(cell_w(str(data[r][c])) for r in range(len(data)))
-        widths.append(int(min(280, max(72, w + pad * 2))))
+        w = 0.0
+        for r in range(len(data)):
+            cell = str(data[r][c])[:300] if c < len(data[r]) else ""
+            w = max(w, runs_w(_parse_bold_runs(cell, force_bold=(r == 0))))
+        widths.append(int(min(max_col, max(72 * S, w + pad * 2))))
 
-    row_h = 32
+    def wrap_cell(cell: str, col_w: int, force_bold: bool):
+        """回傳 [[(片段, 粗體), ...], ...] 每行 runs，寬度不超過欄內寬。"""
+        avail = max(10 * S, col_w - pad * 2)
+        lines: list[list[tuple[str, bool]]] = []
+        for para in str(cell or "")[:300].split("\n"):
+            # 切單位：空白、CJK 單字、拉丁詞彙（保留粗體屬性）
+            units: list[tuple[str, bool]] = []
+            for text, bold in _parse_bold_runs(para, force_bold):
+                for tok in re.findall(r"\s+|[^\s]+", text):
+                    if tok.isspace():
+                        units.append((" ", bold))
+                    elif _CJK_RE.search(tok) and not re.fullmatch(r"[\x00-\x7f]+", tok):
+                        buf = ""
+                        for ch in tok:
+                            if _CJK_RE.match(ch):
+                                if buf:
+                                    units.append((buf, bold))
+                                    buf = ""
+                                units.append((ch, bold))
+                            else:
+                                buf += ch
+                        if buf:
+                            units.append((buf, bold))
+                    else:
+                        units.append((tok, bold))
+            cur: list[tuple[str, bool]] = []
+            cur_w = 0.0
+
+            def flush():
+                nonlocal cur, cur_w
+                while cur and cur[-1][0] == " ":
+                    cur.pop()
+                lines.append(cur)
+                cur, cur_w = [], 0.0
+
+            for text, bold in units:
+                if text == " " and not cur:
+                    continue  # 行首空白略過
+                w = text_w(text, bold)
+                if cur and cur_w + w > avail:
+                    flush()
+                    if text == " ":
+                        continue
+                    w = text_w(text, bold)
+                if w > avail and len(text) > 1:
+                    # 單一詞彙比欄還寬：逐字切
+                    for ch in text:
+                        cw = text_w(ch, bold)
+                        if cur and cur_w + cw > avail:
+                            flush()
+                        cur.append((ch, bold))
+                        cur_w += cw
+                    continue
+                cur.append((text, bold))
+                cur_w += w
+            flush()
+        lines = [ln for ln in lines if ln] or [[("", force_bold)]]
+        if len(lines) > 12:
+            lines = lines[:12]
+            lines[-1] = lines[-1] + [("…", force_bold)]
+        return lines
+
+    wrapped = [
+        [wrap_cell(str(data[r][c]) if c < len(data[r]) else "",
+                   widths[c], force_bold=(r == 0)) for c in range(cols)]
+        for r in range(len(data))
+    ]
+    row_hs = [
+        max(32 * S, max(len(cell_lines) for cell_lines in row) * line_h + vpad * 2)
+        for row in wrapped
+    ]
     W = sum(widths) + gap * (cols + 1)
-    H = row_h * len(data) + gap * (len(data) + 1)
+    H = sum(row_hs) + gap * (len(data) + 1)
     img = Image.new("RGB", (W, H), (43, 45, 49))
     draw = ImageDraw.Draw(img)
     y = gap
-    for ri, row in enumerate(data):
+    for ri, row in enumerate(wrapped):
         x = gap
         bg = (57, 60, 67) if ri == 0 else ((47, 49, 54) if ri % 2 else (51, 53, 59))
-        for ci, cell in enumerate(row):
-            s = str(cell)[:80]
-            f = _pick_font(s, font_latin, font_cjk)
-            draw.rectangle([x, y, x + widths[ci], y + row_h], fill=bg)
-            draw.text((x + pad, y + 6), s, fill=(242, 243, 245), font=f)
+        for ci, cell_lines in enumerate(row):
+            draw.rectangle([x, y, x + widths[ci], y + row_hs[ri]], fill=bg)
+            ty = y + vpad
+            for ln in cell_lines:
+                tx = x + pad
+                for text, bold in ln:
+                    if not text:
+                        continue
+                    f, sw = run_font(text, bold)
+                    draw.text((tx, ty), text, fill=(242, 243, 245),
+                              font=f, stroke_width=sw,
+                              stroke_fill=(242, 243, 245))
+                    tx += text_w(text, bold)
+                ty += line_h
             x += widths[ci] + gap
-        y += row_h + gap
+        y += row_hs[ri] + gap
 
+    # 512MB RAM 守門：總像素封頂，超限等比縮小（仍遠高於舊版解析度）
+    if W * H > 10_000_000:
+        ratio = (10_000_000 / (W * H)) ** 0.5
+        img = img.resize((max(1, int(W * ratio)), max(1, int(H * ratio))),
+                         Image.LANCZOS)
     buf = _io.BytesIO()
     img.save(buf, format="PNG", optimize=True)
     return buf.getvalue()
