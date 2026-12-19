@@ -6,6 +6,7 @@
 """
 import ast
 import pathlib
+import re
 import time
 import unittest
 
@@ -16,20 +17,20 @@ TREE = ast.parse(SRC)
 WANT_ASSIGN = {
     "AI_NO_PING_MENTIONS", "AI_LOADING_EMOJI", "AI_PROGRESS_LABEL",
     "AI_EMOJI_SEARCH", "AI_EMOJI_TOOL", "AI_EMOJI_ASK",
-    "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL",
+    "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL", "AI_MODEL_DISPLAY_NAMES",
 }
 WANT_FUNC = {
     "_fmt_elapsed", "_fmt_actual_secs", "_ai_step_detail_text",
     "_ai_step_done_line", "_ai_step_complete", "_ai_step_start",
     "_ai_step_fail", "_ai_progress_final_text", "_ai_current_step_line",
-    "_ai_progress_view", "_ai_status_connecting",
+    "_ai_progress_view", "_ai_status_connecting", "ai_model_display_name",
 }
 
 
 def build_ns():
     import discord
     from discord import ui
-    ns = {"discord": discord, "ui": ui, "time": time}
+    ns = {"discord": discord, "ui": ui, "time": time, "re": re}
     nodes = []
     for node in TREE.body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 \

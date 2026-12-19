@@ -4881,7 +4881,7 @@ AI_SEARCH_FAILED_LINE = (
 )
 _AI_STEP_LINE_RE = re.compile(
     r"^\s*-#\s*<(?:a)?:(?:Successful|Fail|Tool|Search|Ask):\d+>\s*"
-    r"(?:Connected to model|Connecting to model|Thinking｜|Generating｜"
+    r"(?:Connected to (?:[^\n]* )?model|Connecting to (?:[^\n]* )?model|Thinking｜|Generating｜"
     r"|Search\b|Use tool\b|Asking\b)[^\n]*$",
 )
 _SEARCH_FAILED_LINE_RE = re.compile(
@@ -4976,6 +4976,119 @@ def split_ai_reply_chunks(text: str, limit: int) -> list[str]:
     return [c for c in chunks if c.strip()]
 
 
+# 🎯 最終答案 Thought 資料按鈕（OSLF 2026-12-19）：Thought 行旁
+# info 按鈕點開看累積步驟清單（展開後 emoji 換 up、清單下方
+# large Separator），再按收合；只有提問者能按；5 分鐘逾期鎖住
+# （disabled）。狀態放共用 state dict，展開/收合/逾期都以
+# render(segment_idx) 重建該段 view 後 edit 原訊息。
+AI_INFO_EMOJI_ID = 1583735143724613755
+AI_UP_EMOJI_ID = 1583737390172995656
+AI_ANSWER_BUTTON_TTL = 300  # 秒；逾期鎖住 info 與 follow-up 按鈕
+
+
+def _ai_answer_state() -> dict:
+    return {
+        "expanded": False,
+        "expired": False,
+        "deadline": time.monotonic() + AI_ANSWER_BUTTON_TTL,
+        "followup_clicked": None,
+        "source_message_id": None,
+    }
+
+
+class _AIAnswerInfoButton(ui.Button):
+    def __init__(self, state: dict, render, segment_idx: int):
+        expanded = bool(state.get("expanded"))
+        super().__init__(
+            style=discord.ButtonStyle.secondary,
+            label="",
+            emoji=discord.PartialEmoji(
+                name="up" if expanded else "info",
+                id=AI_UP_EMOJI_ID if expanded else AI_INFO_EMOJI_ID,
+            ),
+            custom_id="n " + "".join(random.choices(
+                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+                k=20)),
+            disabled=bool(state.get("expired")),
+        )
+        self._state = state
+        self._render = render
+        self._segment_idx = segment_idx
+
+    async def callback(self, interaction: discord.Interaction):
+        if self._state.get("expired"):
+            await interaction.response.defer()
+            return
+        self._state["expanded"] = not self._state.get("expanded")
+        old_view = self.view
+        await interaction.response.edit_message(
+            view=self._render(self._segment_idx),
+            allowed_mentions=AI_NO_PING_MENTIONS,
+        )
+        if old_view is not None:
+            old_view.stop()
+
+
+class AIAnswerLayoutView(ui.LayoutView):
+    """最終答案互動段（info 按鈕段與/或 Quick Follow-up 段）：
+    owner-only；timeout 到期把按鈕鎖住（edit 成 disabled 版）。"""
+
+    def __init__(self, owner_id: int, state: dict, render, segment_idx: int):
+        if state.get("expired"):
+            timeout = None
+        else:
+            timeout = max(1.0, state.get("deadline", 0) - time.monotonic())
+        super().__init__(timeout=timeout)
+        self.owner_id = int(owner_id or 0)
+        self.answer_state = state
+        self._render = render
+        self._segment_idx = segment_idx
+
+    @property
+    def source_message_id(self):
+        return self.answer_state.get("source_message_id")
+
+    @source_message_id.setter
+    def source_message_id(self, value):
+        self.answer_state["source_message_id"] = value
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "❌ Only the original asker can use these.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    async def on_timeout(self):
+        self.answer_state["expired"] = True
+        msg = getattr(self, "message", None)
+        if msg is None:
+            return
+        try:
+            await msg.edit(
+                view=self._render(self._segment_idx),
+                allowed_mentions=AI_NO_PING_MENTIONS,
+            )
+        except Exception:
+            pass
+
+
+def _ai_answer_header_items(state: dict, render, segment_idx: int,
+                            thought_text: str, progress_text: str) -> list:
+    """Thought 行＋info 按鈕 Section；展開時多步驟清單＋
+    large Separator（答案內模型生成的 --- 只用細 separator）。"""
+    items = [ui.Section(
+        ui.TextDisplay(thought_text),
+        accessory=_AIAnswerInfoButton(state, render, segment_idx),
+    )]
+    if state.get("expanded") and progress_text:
+        items.append(ui.TextDisplay(progress_text))
+        items.append(ui.Separator(spacing=discord.SeparatorSpacing.large))
+    return items
+
+
 def build_ai_reply_views(
     ai_reply: str,
     wm_text: str,
@@ -4987,24 +5100,33 @@ def build_ai_reply_views(
     think_secs=None,
     search_failed: bool = False,
     progress_text: str = "",
+    owner_id: int | None = None,
+    jump_back_url: str = "",
 ) -> list:
     """回答交付 views（可能多則）：內容不截斷，超過單則上限自動分段
     依序送出。Thought 只在第一段、浮水印與 Quick Follow-up 按鈕只在
     最後一段。回傳 [(view, files), ...]，呼叫端依序送、只第一段 ping。
-    版面照既有：思考時長 → 文字 → 表圖 → 文字 → … → 浮水印。"""
+    版面（OSLF 2026-12-19）：Thought 行＋info 按鈕（點開才顯示
+    累積步驟清單＋large Separator，預設收合）→ 答案 → _ _ →
+    Quick Follow-up → 浮水印 Container。"""
     import io as _io
 
     ai_reply = _strip_leading_thought_lines(ai_reply or "")
     segments = parse_md_segments(ai_reply)
     has_fu = bool(followup_labels)
+    has_progress = bool(progress_text)
+    owner = int(owner_id or followup_owner_id or 0)
 
-    # Thought 行（第一段專屬）；搜尋真的被呼叫但連不上時，
-    # 這一行換成搜尋失敗提示（取代、不是另外加一組文字）
+    # Thought 行（第一段專屬）；有步驟清單時走收合架構，
+    # 搜尋失敗已含在清單 Fail Search 行，不再另外換行。
+    # 無清單的舊路徑維持：搜尋連不上換搜尋失敗提示。
     thought_line = ""
-    if progress_text:
-        # 累積清單保留在答案上方；Thought 秒數與搜尋失敗提示
-        # 已含在清單（Thinking｜Xs / Fail Search），不再重複一行
-        thought_line = progress_text
+    thought_text = ""
+    if has_progress:
+        _dur = _fmt_thought_dur(think_secs)
+        _core = f"**Thought for {_dur}**" if _dur else "**Thought**"
+        _jump = f"[Jump Back]({jump_back_url})｜" if jump_back_url else ""
+        thought_text = f"-# {_jump}{_core}"
     elif search_failed:
         thought_line = AI_SEARCH_FAILED_LINE
     elif has_fu:
@@ -5041,7 +5163,10 @@ def build_ai_reply_views(
         reserve_last += len("Quick Follow-up") + 10 + sum(
             len(str(x)) for x in followup_labels[:3])
     body_budget = max(1000, 3950 - reserve_last)
-    first_budget = max(1000, body_budget - len(thought_line) - 10)
+    # 展開清單也要塞得進第一段：預留 Thought＋清單全長
+    _header_len = (len(thought_text) + len(progress_text)
+                   if has_progress else len(thought_line))
+    first_budget = max(1000, body_budget - _header_len - 10)
 
     # 表格先轉圖（超過 max_tables 或轉圖失敗 → 全文 markdown 表格文字，
     # 不截斷列數/字數）
@@ -5088,24 +5213,31 @@ def build_ai_reply_views(
     if cur or not packed:
         packed.append(cur)
 
-    out: list = []
-    for idx, msg_items in enumerate(packed):
+    state = _ai_answer_state()
+
+    def render_segment(idx: int):
+        msg_items = packed[idx]
         is_first = idx == 0
         is_last = idx == len(packed) - 1
-        if has_fu and is_last:
-            view = AIFollowupLayoutView(followup_owner_id or 0)
+        interactive = (is_first and has_progress) or (is_last and has_fu)
+        if interactive:
+            view = AIAnswerLayoutView(owner, state, render_segment, idx)
         else:
             view = ui.LayoutView(timeout=None)
-        files: list = []
-        if is_first and thought_line:
+        if is_first and has_progress:
+            for _item in _ai_answer_header_items(
+                    state, render_segment, idx, thought_text, progress_text):
+                view.add_item(_item)
+        elif is_first and thought_line:
             view.add_item(ui.TextDisplay(thought_line))
         for kind, payload, _ln, f in msg_items:
             if kind == "text":
                 view.add_item(ui.TextDisplay(payload))
             elif kind == "sep":
-                view.add_item(ui.Separator(spacing=discord.SeparatorSpacing.large))
+                # 模型生成的 --- 只能用細 separator（large 只給
+                # 展開清單下方那條）
+                view.add_item(ui.Separator(spacing=discord.SeparatorSpacing.small))
             elif kind == "gallery":
-                files.append(f)
                 view.add_item(ui.MediaGallery(discord.MediaGalleryItem(
                     media=f"attachment://{payload}",
                     description="table",
@@ -5124,12 +5256,22 @@ def build_ai_reply_views(
                             k=20,
                         )
                     )
+                    if state.get("expired") or \
+                            state.get("followup_clicked") is not None:
+                        _btn.disabled = True
+                        if state.get("followup_clicked") == _i:
+                            _btn.style = discord.ButtonStyle.primary
                     _fu_row.add_item(_btn)
                 view.add_item(_fu_row)
             else:
                 view.add_item(ui.TextDisplay("\u200b"))
             view.add_item(ui.Container(ui.TextDisplay(wm_text)))
-        out.append((view, files))
+        return view
+
+    out: list = []
+    for idx, msg_items in enumerate(packed):
+        files = [f for _k, _p, _ln, f in msg_items if f is not None]
+        out.append((render_segment(idx), files))
     return out
 
 
@@ -7223,6 +7365,36 @@ AI_OVERRIDE_ONLY_MODELS = (
     ("gemini", "gemini-4-hydrogen"),
 )
 
+# 🎯 用戶端看得懂的模型顯示名稱（最終答案展開清單的
+# "Connected to {displayname} model" 用；不是 API id 那種
+# -120b-a12b 格式）。roster 全部模型都要有對照。
+AI_MODEL_DISPLAY_NAMES = {
+    "stepfun-ai/step-5-preview": "Step 5",
+    "minimaxai/minimax-m3.1-flash": "MiniMax M3.1 Flash",
+    "nvidia/nemotron-3.5-super-vl-120b-a12b": "Nemotron 3.5 Super VL",
+    "gemini-2.5-flash": "Gemini 2.5 Flash",
+    "gemini-3.8-flash": "Gemini 3.8 Flash",
+    "gemini-3.6-flash": "Gemini 3.6 Flash",
+    "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite",
+    "gemini-3.1-flash-lite": "Gemini 3.1 Flash-Lite",
+    "llama-3.3-70b-versatile": "Llama 3.3 70B",
+    "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+}
+
+
+def ai_model_display_name(model: str) -> str:
+    """模型 API id → 友善顯示名稱；未知模型（NVIDIA_MODEL 環境變數
+    自訂等）退回人性化短名，不直接丟 API 格式。"""
+    key = (model or "").strip()
+    if key in AI_MODEL_DISPLAY_NAMES:
+        return AI_MODEL_DISPLAY_NAMES[key]
+    short = key.split("/")[-1]
+    if short in AI_MODEL_DISPLAY_NAMES:
+        return AI_MODEL_DISPLAY_NAMES[short]
+    words = [w for w in re.split(r"[-_]+", short) if w]
+    return " ".join(w if any(c.isdigit() for c in w) else w.capitalize()
+                    for w in words) or "AI"
+
 def _ai_model_roster() -> list:
     roster = list(AI_MODEL_ROSTER) + list(AI_OVERRIDE_ONLY_MODELS)
     env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
@@ -7453,12 +7625,26 @@ def _ai_step_fail(slot: dict | None):
 
 def _ai_progress_final_text(slot: dict | None) -> str:
     """交付前結算最後一步（通常 Generating），回完整累積清單文字；
-    無步驟回空字串，交付端維持舊 Thought 行。"""
+    無步驟回空字串，交付端維持舊 Thought 行。Connected 行在最終
+    清單換成實際模型 display name（串流中維持 Connected to
+    model）；cascade 多台依嘗試順序逐行對應。"""
     if slot is None:
         return ""
     _ai_step_complete(slot, ok=True)
     slot["progress_done"] = True
-    return "\n".join(slot.get("steps") or [])
+    lines = list(slot.get("steps") or [])
+    models = list(slot.get("attempt_models") or [])
+    mi = 0
+    for i, line in enumerate(lines):
+        if "Connected to model" in line or "Connecting to model" in line:
+            if mi < len(models) and models[mi]:
+                name = ai_model_display_name(models[mi])
+                lines[i] = line.replace(
+                    "Connected to model", f"Connected to {name} model"
+                ).replace(
+                    "Connecting to model", f"Connecting to {name} model")
+            mi += 1
+    return "\n".join(lines)
 
 
 def _ai_current_step_line(slot: dict) -> str:
@@ -7530,10 +7716,11 @@ def _ai_progress_view(phase: str = "", tool: str = "",
     return view
 
 
-def _ai_status_connecting(status_slot: dict | None):
+def _ai_status_connecting(status_slot: dict | None, model: str = ""):
     """🎯 每次模型嘗試開始（cascade 換模型/follow-up/override 首台）：
     累積清單新增 Connecting 步驟（前台失敗的 Fail 行保留在清單上方），
-    本次嘗試計時與 First token 重新起算。"""
+    本次嘗試計時與 First token 重新起算。model 記入 attempt_models，
+    最終清單 Connected 行換 display name 用。"""
     if status_slot is None:
         return
     now = time.monotonic()
@@ -7541,6 +7728,7 @@ def _ai_status_connecting(status_slot: dict | None):
     status_slot.pop("first_token", None)
     status_slot["tool"] = ""
     status_slot["chars"] = 0
+    status_slot.setdefault("attempt_models", []).append(model or "")
     _ai_step_start(status_slot, "connecting")
 
 
@@ -7967,7 +8155,7 @@ async def run_agent_completion(
         # 🎯 每次嘗試（含 cascade 換模型）狀態先跳回 Connecting to
         # model，串流開啟/開始呼叫才切 Thinking（計時重來）。工具
         # 回合在同一次呼叫內，不會被重置。
-        _ai_status_connecting(status_slot)
+        _ai_status_connecting(status_slot, model)
     if file_slot is not None:
         file_slot.clear()
         file_slot["files"] = pending_files
@@ -10927,15 +11115,31 @@ class AIFollowupButton(ui.Button):
             row=0,
         )
         self.follow_label = label
+        self.follow_index = index
 
     async def callback(self, interaction: discord.Interaction):
-        view = self.view  # AIFollowupView（tool 分支）或 AIFollowupLayoutView（general 分支）
+        view = self.view  # AIFollowupView（tool 分支）或 AIAnswerLayoutView（general 分支）
+        _state = getattr(view, "answer_state", None)
+        if _state is not None and (
+                _state.get("expired")
+                or _state.get("followup_clicked") is not None):
+            await interaction.response.defer()
+            return
         await interaction.response.defer()
         # interaction_check 已擋非 owner；走到這裡就是 owner 點擊：
-        # 三顆全 disable、被點的變藍，view.stop() 讓它 one-shot；edit 背景跑不擋生成。
-        _mark_ai_followup_clicked(view, self)
-        view.stop()
-        asyncio.create_task(_edit_ai_followup_clicked_message(interaction, view))
+        # 三顆全 disable、被點的變藍，one-shot；edit 背景跑不擋生成。
+        if _state is not None:
+            # 答案架構段：重建該段（保留 Thought 清單展開狀態與
+            # info 按鈕可用性），舊 view stop 防逾期 edit 覆蓋。
+            _state["followup_clicked"] = self.follow_index
+            _new_view = view._render(view._segment_idx)
+            view.stop()
+            asyncio.create_task(
+                _edit_ai_followup_clicked_message(interaction, _new_view))
+        else:
+            _mark_ai_followup_clicked(view, self)
+            view.stop()
+            asyncio.create_task(_edit_ai_followup_clicked_message(interaction, view))
         try:
             # 把追問當成「回覆該則 AI」的新問題，重用現有管線最省事：
             # 在頻道發一則由 bot 觸發的說明後，直接跑 completion 並 reply。
@@ -11124,12 +11328,15 @@ class AIFollowupButton(ui.Button):
                 # 只第一段 ping，其餘不提及依序送出
                 _progress_text = _ai_progress_final_text(ai_status)
                 if _progress_text:
-                    _head = (f"-# [Jump Back]({_jump_url})\n"
-                             if _jump_url else "")
+                    # 同主流程收合架構；Jump Back 併入 Thought 行
                     _segments = build_ai_reply_views(
                         _display,
                         wm_text,
-                        progress_text=_head + _progress_text,
+                        progress_text=_progress_text,
+                        think_secs=_ts_fu,
+                        owner_id=author.id,
+                        jump_back_url=_jump_url or "",
+                        search_failed=bool(ai_status.get("web_search_failed")),
                     )
                 else:
                     _segments = build_ai_reply_views(
@@ -26769,25 +26976,48 @@ async def on_message(message: discord.Message):
                 try:
                     if tool_views:
                         # 超長自動分段：工具 Container 放最後一段，
-                        # 只第一段 ping
+                        # 只第一段 ping；Thought 收合架構同主流程
                         body = (_display_reply or "").strip() or "\u200b"
-                        _chunks = split_ai_reply_chunks(body, 3400) or ["\u200b"]
+                        _chunk_budget = 3400
+                        if _progress_text:
+                            _chunk_budget = max(
+                                1000, 3400 - len(_progress_text) - 60)
+                        _chunks = split_ai_reply_chunks(
+                            body, _chunk_budget) or ["\u200b"]
                         await _stop_ai_progress(progress_task, progress_holder)
                         progress_task = None
                         sent = None
                         _last_sent = None
-                        for _si, _chunk in enumerate(_chunks):
-                            view = ui.LayoutView(timeout=None)
-                            if _si == 0 and _progress_text:
-                                view.add_item(ui.TextDisplay(_progress_text))
-                            elif _si == 0 and _search_failed:
-                                view.add_item(
-                                    ui.TextDisplay(AI_SEARCH_FAILED_LINE))
-                            view.add_item(ui.TextDisplay(_chunk))
-                            if _si == len(_chunks) - 1:
-                                view.add_item(ui.TextDisplay("\u200b"))
+                        _ans_state = _ai_answer_state()
+                        _dur = _fmt_thought_dur(think_secs)
+                        _thought_text = (
+                            f"-# **Thought for {_dur}**" if _dur
+                            else "-# **Thought**")
+
+                        def _render_tool_chunk(_idx):
+                            if _idx == 0 and _progress_text:
+                                _v = AIAnswerLayoutView(
+                                    message.author.id, _ans_state,
+                                    _render_tool_chunk, _idx)
+                                for _item in _ai_answer_header_items(
+                                        _ans_state, _render_tool_chunk, _idx,
+                                        _thought_text, _progress_text):
+                                    _v.add_item(_item)
+                            else:
+                                _v = ui.LayoutView(timeout=None)
+                                if _idx == 0 and _search_failed:
+                                    _v.add_item(ui.TextDisplay(
+                                        AI_SEARCH_FAILED_LINE))
+                            _v.add_item(ui.TextDisplay(_chunks[_idx]))
+                            if _idx == len(_chunks) - 1:
+                                _v.add_item(ui.TextDisplay("\u200b"))
+                                import copy as _copy
                                 for container in tool_views:
-                                    view.add_item(container)
+                                    _v.add_item(_copy.deepcopy(container))
+                            return _v
+
+                        for _si, _chunk in enumerate(_chunks):
+                            view = _render_tool_chunk(_si)
                             if _si == 0:
                                 _send_kw = {
                                     "view": view,
@@ -26918,6 +27148,7 @@ async def on_message(message: discord.Message):
                             think_secs=think_secs,
                             search_failed=_search_failed,
                             progress_text=_progress_text,
+                            owner_id=message.author.id,
                         )
                         await _stop_ai_progress(progress_task, progress_holder)
                         progress_task = None
