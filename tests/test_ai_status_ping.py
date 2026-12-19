@@ -90,13 +90,14 @@ class StatusSendEditAuditTest(unittest.TestCase):
                     if isinstance(k, ast.Constant) and k.value == "allowed_mentions" \
                             and _is_name(v, "AI_PING_MENTIONS"):
                         dict_sites += 1
-        # kwarg 形式：follow-up ban 錯誤回覆 + 答案按鈕 edit
-        # （info 切換/逾期鎖定/follow-up 逾期，帶 PING 保留 reply
-        # 提及，OSLF 2026-12-19；tool_views / tool_embeds 最終
-        # 回答改走 dict 形式以便附檔案）
-        self.assertEqual(kw_sites, 5)
-        # dict 形式：tool_views / tool_embeds / general 最終回答 + follow-up 回答
-        self.assertEqual(dict_sites, 4)
+        # kwarg 形式只剩 follow-up ban 錯誤回覆；答案按鈕 edit 與
+        # 最終回答第一段改走 _ai_answer_mentions(owner)（edit 時
+        # mentions 依 components 重建，replied_user 救不回黃底，
+        # 靠 Thought 行提問者 chip＋只放行提問者，2026-12-19）
+        self.assertEqual(kw_sites, 1)
+        # dict 形式只剩 tool_embeds 最終回答（content 分支無 info edit）
+        self.assertEqual(dict_sites, 1)
+        self.assertGreaterEqual(SRC.count("_ai_answer_mentions("), 8)
         self.assertIn('"mention_author": True', SRC)
 
 

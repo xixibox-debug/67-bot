@@ -95,7 +95,8 @@ class CumulativeProgressTest(unittest.TestCase):
         final = ns["_ai_progress_final_text"](slot)
         self.assertTrue(final.splitlines()[-1].endswith("Generating｜1s")
                         or "Generating｜" in final.splitlines()[-1])
-        self.assertIn("Connected to model", final)
+        # 無模型名的 Connected 行最終清單直接丟掉（OSLF 2026-12-19）
+        self.assertNotIn("Connected to model", final)
 
     def test_fail_and_cascade_accumulate(self):
         ns, slot = self.ns, self.slot
@@ -110,6 +111,20 @@ class CumulativeProgressTest(unittest.TestCase):
         self.assertIn("-# <:Fail:1583667741666312394> Thinking｜", text)
         self.assertIn("-# <:Successful:1583667738428051608> Connected to model", text)
         self.assertIn("-# <:Fail:1583667741666312394> Search `query 'x' line`", text)
+
+    def test_nameless_connected_dropped_named_kept(self):
+        # 截圖路徑：Gemini native 嘗試沒帶模型名（已修來源）＋
+        # 同模型 agent 成功；最終清單不得有無名稱 Connected，
+        # 後面有名稱的對應不錯位。
+        ns, slot = self.ns, self.slot
+        ns["_ai_status_connecting"](slot)  # 舊 native 無名嘗試
+        ns["_ai_step_start"](slot, "thinking")
+        ns["_ai_status_connecting"](slot, "gemini-2.5-flash")
+        ns["_ai_step_start"](slot, "thinking")
+        ns["_ai_step_start"](slot, "writing")
+        final = ns["_ai_progress_final_text"](slot)
+        self.assertNotIn("Connected to model", final)
+        self.assertEqual(final.count("Connected to Gemini 2.5 Flash"), 1)
 
     def test_asking_step_success_and_fail(self):
         ns, slot = self.ns, self.slot

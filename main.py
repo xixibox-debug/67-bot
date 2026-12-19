@@ -4050,6 +4050,25 @@ SAFE_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False
 AI_NO_PING_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=False)
 AI_PING_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=True)
 
+
+def _ai_answer_mentions(owner_id):
+    """最終答案第一段的提及設定（OSLF 2026-12-19 實測修正）。
+
+    Discord edit 時 mentions 陣列依編輯後 components 內容重建，
+    allowed_mentions 只控制重建時哪些提及被解析；replied_user
+    只在建立 reply 時有效，edit 帶 replied_user=True 也救不回
+    黃底（答案 components 裡沒有提及文字，重建結果就是空）。
+    所以 Thought 行固定帶提問者提及 chip，edit 時只放行該
+    提問者（users=[owner]），重建後 mentions 仍含提問者，
+    黃底保留；答案內文提及其他人仍不解析、不 ping。"""
+    try:
+        oid = int(owner_id or 0)
+    except (TypeError, ValueError):
+        oid = 0
+    return discord.AllowedMentions(
+        users=[discord.Object(id=oid)] if oid else False,
+        roles=False, everyone=False, replied_user=True)
+
 class MentionResolver:
     """進模型前：把 Discord 提及轉成可讀文字，避免模型瞎猜。
 
@@ -5194,7 +5213,8 @@ class _AIAnswerInfoButton(ui.Button):
             old_view = self.view
             await interaction.response.edit_message(
                 view=self._render(self._segment_idx),
-                allowed_mentions=AI_PING_MENTIONS,
+                allowed_mentions=_ai_answer_mentions(
+                    getattr(old_view, "owner_id", 0)),
             )
             if old_view is not None:
                 old_view.stop()
@@ -5202,13 +5222,14 @@ class _AIAnswerInfoButton(ui.Button):
         self._state["expanded"] = not self._state.get("expanded")
         old_view = self.view
         new_view = self._render(self._segment_idx)
-        # 🎯 edit 必須帶 AI_PING_MENTIONS（replied_user=True）：
-        # 帶 NO_PING 會把最終回答的 reply 提及（黃底）洗掉，
-        # 變成非提及回覆（OSLF 2026-12-19 實測）。edit 不會
-        # 重新發送通知，只保留提及狀態。
+        # 🎯 edit 帶 _ai_answer_mentions(owner)：Discord edit 時
+        # mentions 依 components 重建，replied_user 救不回黃底；
+        # Thought 行的提問者 chip＋只放行提問者，重建後黃底保留
+        # （OSLF 2026-12-19 實測）。edit 不會重新發送通知。
         await interaction.response.edit_message(
             view=new_view,
-            allowed_mentions=AI_PING_MENTIONS,
+            allowed_mentions=_ai_answer_mentions(
+                getattr(old_view, "owner_id", 0)),
         )
         # 新 view 綁回原訊息，5 分鐘 on_timeout 才 edit 得到
         # disabled 版（discord.py 不會自動綁 view.message）。
@@ -5260,10 +5281,11 @@ class AIAnswerLayoutView(ui.LayoutView):
             return
         try:
             # 逾期 edit 成 disabled 版（變灰、按不下去）；提及
-            # 狀態同 info 切換，帶 AI_PING_MENTIONS 保留黃底。
+            # 狀態同 info 切換，只放行提問者保留黃底。
             await msg.edit(
                 view=self._render(self._segment_idx),
-                allowed_mentions=AI_PING_MENTIONS,
+                allowed_mentions=_ai_answer_mentions(self.owner_id)
+                if self._segment_idx == 0 else AI_NO_PING_MENTIONS,
             )
         except Exception:
             pass
@@ -5277,9 +5299,14 @@ def _ai_bind_answer_view(view, msg):
 
 
 def _ai_answer_header_items(state: dict, render, segment_idx: int,
-                            thought_text: str, progress_text: str) -> list:
+                            thought_text: str, progress_text: str,
+                            owner_id: int = 0) -> list:
     """Thought 行＋info 按鈕 Section；展開時多步驟清單＋
-    large Separator（答案內模型生成的 --- 只用細 separator）。"""
+    large Separator（答案內模型生成的 --- 只用細 separator）。
+    Thought 行尾帶提問者提及 chip：Discord edit 重建 mentions
+    時靠它保留 reply 黃底（見 _ai_answer_mentions）。"""
+    if owner_id:
+        thought_text = f"{thought_text} <@{int(owner_id)}>"
     items = [ui.Section(
         ui.TextDisplay(thought_text),
         accessory=_AIAnswerInfoButton(state, render, segment_idx),
@@ -5428,7 +5455,8 @@ def build_ai_reply_views(
             view = ui.LayoutView(timeout=None)
         if is_first and has_progress:
             for _item in _ai_answer_header_items(
-                    state, render_segment, idx, thought_text, progress_text):
+                    state, render_segment, idx, thought_text, progress_text,
+                    owner_id=owner):
                 view.add_item(_item)
         elif is_first and thought_line:
             view.add_item(ui.TextDisplay(thought_line))
@@ -8129,17 +8157,24 @@ def _ai_progress_final_text(slot: dict | None) -> str:
     lines = list(slot.get("steps") or [])
     models = list(slot.get("attempt_models") or [])
     mi = 0
-    for i, line in enumerate(lines):
+    out = []
+    for line in lines:
         if "Connected to model" in line or "Connecting to model" in line:
-            if mi < len(models) and models[mi]:
-                name = ai_model_display_name(models[mi])
-                # OSLF 2026-12-19：Connected 後面不寫 model
-                lines[i] = line.replace(
-                    "Connected to model", f"Connected to {name}"
-                ).replace(
-                    "Connecting to model", f"Connecting to {name}")
+            model = models[mi] if mi < len(models) else ""
             mi += 1
-    return "\n".join(lines)
+            if not model:
+                # 無模型名的 Connected 行不該出現（OSLF 2026-12-19
+                # 截圖：Gemini native 嘗試沒帶模型名）；來源已修，
+                # 這裡守門直接丟掉，不留莫名其妙的一行。
+                continue
+            name = ai_model_display_name(model)
+            # OSLF 2026-12-19：Connected 後面不寫 model
+            line = line.replace(
+                "Connected to model", f"Connected to {name}"
+            ).replace(
+                "Connecting to model", f"Connecting to {name}")
+        out.append(line)
+    return "\n".join(out)
 
 
 def _ai_current_step_line(slot: dict) -> str:
@@ -8656,8 +8691,11 @@ async def run_agent_completion(
         status_slot.pop("web_search_failed", None)
         # 🎯 每次嘗試（含 cascade 換模型）狀態先跳回 Connecting to
         # model，串流開啟/開始呼叫才切 Thinking（計時重來）。工具
-        # 回合在同一次呼叫內，不會被重置。
-        _ai_status_connecting(status_slot, model)
+        # 回合在同一次呼叫內，不會被重置。Gemini native 先試同
+        # 模型失敗後改走本路徑時，沿用 native 那次嘗試的步驟，
+        # 不再多一行 Connected（OSLF 2026-12-19 截圖）。
+        if status_slot.pop("reuse_attempt_model", None) != model:
+            _ai_status_connecting(status_slot, model)
     if file_slot is not None:
         file_slot.clear()
         file_slot["files"] = pending_files
@@ -11714,7 +11752,9 @@ class AIFollowupButton(ui.Button):
                 try:
                     await interaction.response.edit_message(
                         view=view._render(view._segment_idx),
-                        allowed_mentions=AI_PING_MENTIONS,
+                        allowed_mentions=_ai_answer_mentions(view.owner_id)
+                        if view._segment_idx == 0
+                        else AI_NO_PING_MENTIONS,
                     )
                 except Exception:
                     await interaction.response.defer()
@@ -11734,7 +11774,10 @@ class AIFollowupButton(ui.Button):
             view.stop()
             asyncio.create_task(
                 _edit_ai_followup_clicked_message(
-                    interaction, _new_view, AI_PING_MENTIONS))
+                    interaction, _new_view,
+                    _ai_answer_mentions(view.owner_id)
+                    if view._segment_idx == 0
+                    else AI_NO_PING_MENTIONS))
         else:
             _mark_ai_followup_clicked(view, self)
             view.stop()
@@ -11979,7 +12022,8 @@ class AIFollowupButton(ui.Button):
                     if _ai_files and _si == len(_segments) - 1:
                         _files += _ai_files
                     if _si == 0 and question_msg is not None:
-                        kw = {"view": _sv, "allowed_mentions": AI_PING_MENTIONS}
+                        kw = {"view": _sv,
+                              "allowed_mentions": _ai_answer_mentions(author.id)}
                         if _files:
                             kw["files"] = _files
                         sent = await question_msg.reply(mention_author=True, **kw)
@@ -27486,20 +27530,33 @@ async def on_message(message: discord.Message):
                                         break
                                 ai_file_slot.clear()
                                 # 🎯 native 路徑不經 run_agent_completion，
-                                # 換到這台一樣先跳回 Connecting（顯示保持
-                                # 約 1 秒），隨即切 Thinking 計時
-                                _ai_status_connecting(ai_status)
+                                # 換到這台一樣先跳回 Connecting（帶模型名，
+                                # 最終清單才有 Connected to {name}），
+                                # 隨即切 Thinking 計時
+                                _ai_status_connecting(ai_status, model_name)
                                 ai_status["phase"] = "thinking"
                                 ai_status["t0"] = time.monotonic()
                                 logger.info(f"🤖 [{tag}/Gemini native] ({model_name})...")
                                 _t0_native = time.monotonic()
-                                native = await gemini_native_search_reply(
-                                    model_name,
-                                    sys_txt or "You are 67+AI in Discord.",
-                                    clean_for_model,
-                                    image_urls=image_urls if image_urls else None,
-                                )
+                                try:
+                                    native = await gemini_native_search_reply(
+                                        model_name,
+                                        sys_txt or "You are 67+AI in Discord.",
+                                        clean_for_model,
+                                        image_urls=image_urls if image_urls else None,
+                                    )
+                                except Exception:
+                                    _ai_step_fail(ai_status)
+                                    raise
+                                if not (native and native.strip()):
+                                    # native 空回覆改走同模型 agent 路徑：
+                                    # 沿用這次嘗試，不多一行 Connected
+                                    ai_status["reuse_attempt_model"] = model_name
                                 if native and native.strip():
+                                    _ai_step_start(ai_status, "thinking")
+                                    _ai_step_start(ai_status, "writing")
+                                    ai_status["first_token"] = (
+                                        time.monotonic() - _t0_native)
                                     ai_reply = native.strip()
                                     think_secs = time.monotonic() - _t0_native
                                     # ★ 仍算 Gemini，不要 gemini_native
@@ -27781,7 +27838,8 @@ async def on_message(message: discord.Message):
                                     _render_tool_chunk, _idx)
                                 for _item in _ai_answer_header_items(
                                         _ans_state, _render_tool_chunk, _idx,
-                                        _thought_text, _progress_text):
+                                        _thought_text, _progress_text,
+                                        owner_id=message.author.id):
                                     _v.add_item(_item)
                             else:
                                 _v = ui.LayoutView(timeout=None)
@@ -27801,7 +27859,8 @@ async def on_message(message: discord.Message):
                             if _si == 0:
                                 _send_kw = {
                                     "view": view,
-                                    "allowed_mentions": AI_PING_MENTIONS,
+                                    "allowed_mentions": _ai_answer_mentions(
+                                        message.author.id),
                                     "mention_author": True,
                                 }
                                 if _ai_files and len(_chunks) == 1:
@@ -27942,7 +28001,8 @@ async def on_message(message: discord.Message):
                             if _si == 0:
                                 send_kw = {
                                     "view": _sv,
-                                    "allowed_mentions": AI_PING_MENTIONS,
+                                    "allowed_mentions": _ai_answer_mentions(
+                                        message.author.id),
                                     "mention_author": True,
                                 }
                                 if _files:

@@ -32,7 +32,7 @@ WANT_FUNC = {
     "_ai_step_done_line", "_ai_step_complete", "_ai_step_start",
     "_ai_step_fail", "_ai_progress_final_text", "_ai_current_step_line",
     "_ai_status_connecting", "ai_model_display_name",
-    "_ai_answer_state", "_ai_answer_header_items",
+    "_ai_answer_state", "_ai_answer_header_items", "_ai_answer_mentions",
     "_ai_bind_answer_view", "ai_max_tokens_for_model",
 }
 WANT_CLASS = {"_AIAnswerInfoButton", "AIAnswerLayoutView"}
@@ -135,7 +135,7 @@ class SevenFixesTest(unittest.TestCase):
             view = ns["AIAnswerLayoutView"](42, state, render, idx)
             for item in ns["_ai_answer_header_items"](
                     state, render, idx, "-# **Thought for 1s**",
-                    "-# Connected to Step 5"):
+                    "-# Connected to Step 5", owner_id=42):
                 view.add_item(item)
             return view
 
@@ -162,9 +162,13 @@ class SevenFixesTest(unittest.TestCase):
 
         asyncio.run(btn.callback(Interaction()))
         self.assertEqual(len(edits), 1)
-        self.assertIs(edits[0]["allowed_mentions"],
-                      ns["AI_PING_MENTIONS"])
-        self.assertTrue(edits[0]["allowed_mentions"].replied_user)
+        # edit mentions 依 components 重建：只放行提問者，
+        # Thought 行 chip 才保得住黃底（replied_user 救不回）
+        am = edits[0]["allowed_mentions"]
+        self.assertEqual([u.id for u in am.users], [42])
+        self.assertTrue(am.replied_user)
+        blob = str(edits[0]["view"].to_components())
+        self.assertIn("<@42>", blob)
         # 新 view 已綁訊息，on_timeout edit 得到
         self.assertIs(edits[0]["view"].message, Interaction.message)
         self.assertTrue(state["expanded"])
@@ -206,8 +210,8 @@ class SevenFixesTest(unittest.TestCase):
         asyncio.run(view.on_timeout())
         self.assertTrue(state["expired"])
         self.assertEqual(len(edits), 1)
-        self.assertIs(edits[0]["allowed_mentions"],
-                      ns["AI_PING_MENTIONS"])
+        self.assertEqual(
+            [u.id for u in edits[0]["allowed_mentions"].users], [42])
         self.assertTrue(view_buttons(edits[0]["view"])[0].disabled)
 
 

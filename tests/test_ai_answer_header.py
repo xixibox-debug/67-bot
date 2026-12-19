@@ -26,7 +26,7 @@ WANT_FUNC = {
     "_ai_step_detail_text", "_ai_step_done_line", "_ai_step_complete",
     "_ai_step_start", "_ai_step_fail", "_ai_progress_final_text",
     "_ai_status_connecting", "ai_model_display_name",
-    "_ai_answer_state", "_ai_answer_header_items",
+    "_ai_answer_state", "_ai_answer_header_items", "_ai_answer_mentions",
     "_ai_bind_answer_view",
 }
 WANT_CLASS = {"_AIAnswerInfoButton", "AIAnswerLayoutView"}
@@ -66,7 +66,8 @@ class AnswerHeaderTest(unittest.TestCase):
             from discord import ui
             view = ns["AIAnswerLayoutView"](123, state, render, idx)
             for item in ns["_ai_answer_header_items"](
-                    state, render, idx, "-# **Thought for 17s**", progress):
+                    state, render, idx, "-# **Thought for 17s**", progress,
+                    owner_id=123):
                 view.add_item(item)
             view.add_item(ui.TextDisplay("answer body"))
             return view
@@ -79,6 +80,7 @@ class AnswerHeaderTest(unittest.TestCase):
         view = self._render_factory(state, progress)(0)
         blob = str(view.to_components())
         self.assertIn("Thought for 17s", blob)
+        self.assertIn("<@123>", blob)  # 提問者 chip：edit 重建 mentions 保黃底
         self.assertIn("1583735143724613755", blob)  # info emoji
         self.assertNotIn("Connected to Step 5", blob)
         self.assertNotIn("'content': ''", blob)
