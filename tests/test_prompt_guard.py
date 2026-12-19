@@ -17,7 +17,7 @@ NAMES = {
     "_ai_memory_normalize_key", "_ai_memory_normalize_content",
     "_AI_MEMORY_SECRET_RES", "_AI_MEMORY_INSTRUCTION_RES",
     "_ai_target_allowed", "AI_DESTRUCTIVE_TOOL_NAMES",
-    "_ai_destructive_summary",
+    "_ai_destructive_summary", "_ai_answer_interaction_allowed",
 }
 
 
@@ -196,6 +196,16 @@ class PhaseBTarget(unittest.TestCase):
         self.assertIn("class AIConfirmActionView", src)
         self.assertIn("was NOT ", src)
         self.assertIn("allowed_target_ids=allowed_target_ids", src)
+
+
+class InfoButtonEveryone(unittest.TestCase):
+    def test_info_open_followup_owner_only(self):
+        allowed = NS["_ai_answer_interaction_allowed"]
+        fu = {"fu-1", "fu-2"}
+        self.assertTrue(allowed(111, 222, "info-btn", fu))
+        self.assertTrue(allowed(111, 111, "info-btn", fu))
+        self.assertTrue(allowed(111, 111, "fu-1", fu))
+        self.assertFalse(allowed(111, 222, "fu-1", fu))
 
 
 if __name__ == "__main__":

@@ -5293,9 +5293,18 @@ class _AIAnswerInfoButton(ui.Button):
             old_view.stop()
 
 
+def _ai_answer_interaction_allowed(owner_id, user_id, custom_id,
+                                   followup_custom_ids) -> bool:
+    """info 展開/收合按鈕大家都能按（OSLF 2026-12-19）；
+    Quick Follow-up 維持 asker-only。展開狀態共享。"""
+    if custom_id in (followup_custom_ids or set()):
+        return int(user_id or 0) == int(owner_id or 0)
+    return True
+
+
 class AIAnswerLayoutView(ui.LayoutView):
     """最終答案互動段（info 按鈕段與/或 Quick Follow-up 段）：
-    owner-only；timeout 到期把按鈕鎖住（edit 成 disabled 版）。"""
+    info 大家都能按、follow-up asker-only；timeout 到期鎖住。"""
 
     def __init__(self, owner_id: int, state: dict, render, segment_idx: int):
         if state.get("expired"):
@@ -5321,7 +5330,17 @@ class AIAnswerLayoutView(ui.LayoutView):
         self.answer_state["source_message_id"] = value
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.owner_id:
+        # info 按鈕大家都能按；follow-up 按鈕（follow_label）asker-only
+        followup_ids = set()
+        stack = list(getattr(self, "children", None) or [])
+        while stack:
+            item = stack.pop(0)
+            if isinstance(item, ui.Button) and hasattr(item, "follow_label"):
+                followup_ids.add(item.custom_id)
+            stack.extend(getattr(item, "children", None) or [])
+        custom_id = (getattr(interaction, "data", None) or {}).get("custom_id")
+        if not _ai_answer_interaction_allowed(
+                self.owner_id, interaction.user.id, custom_id, followup_ids):
             await interaction.response.send_message(
                 "❌ Only the original asker can use these.",
                 ephemeral=True,
