@@ -25,7 +25,7 @@ NAMES = {
     "decision_shadow_agreement", "fetch_decision_shadow",
     "decision_shadow_record", "_decision_shadow_run",
     "decision_shadow_start", "decision_shadow_actual_searched",
-    "decision_shadow_finish",
+    "decision_shadow_finish", "decision_shadow_await",
 }
 
 
@@ -108,6 +108,10 @@ GOOD = {"answers": {
                         "confidence": 0.98},
     "language": {"type": "choice", "choice": "zh",
                  "probabilities": {"zh": 0.97}, "confidence": 0.97},
+    "needs_tool": {"type": "noul", "noul": 0.91,
+                   "confidence": 0.91},
+    "prompt_guard": {"type": "noul", "noul": 0.01,
+                     "confidence": 0.99},
     "question_type": {"type": "choice", "choice": "research",
                       "probabilities": {"research": 0.8},
                       "confidence": 0.8},
@@ -119,8 +123,8 @@ class PayloadTest(unittest.TestCase):
         p = NS["build_decision_shadow_payload"]("737 MAX 8-200 存在嗎")
         self.assertEqual(p["model"], "gemini-decision-2")
         self.assertEqual(set(p["questions"]), {
-            "needs_search", "sensitive_topic", "language",
-            "question_type"})
+            "needs_search", "sensitive_topic", "needs_tool",
+            "prompt_guard", "language", "question_type"})
         self.assertEqual(
             p["questions"]["needs_search"]["type"], "noul")
         self.assertEqual(
@@ -138,6 +142,7 @@ class ParseTest(unittest.TestCase):
     def test_parse_good(self):
         r = NS["parse_decision_shadow_answers"](GOOD)
         self.assertEqual(r, {"search": 0.83, "sensitive": 0.02,
+                             "tool": 0.91, "guard": 0.01,
                              "lang": "zh", "type": "research"})
 
     def test_parse_bad(self):
@@ -186,6 +191,7 @@ class RecordTest(unittest.TestCase):
             db = os.path.join(d, "t.db")
             state = {"qhash": "abc123", "manual": "on",
                      "result": {"search": 0.83, "sensitive": 0.02,
+                                "tool": 0.91, "guard": 0.01,
                                 "lang": "zh", "type": "research"},
                      "task": None, "question": "secret question"}
             agree = NS["decision_shadow_record"](state, True, db_path=db)
@@ -193,13 +199,53 @@ class RecordTest(unittest.TestCase):
             conn = sqlite3.connect(db)
             row = conn.execute(
                 "SELECT qhash, manual, search_p, lang, qtype, "
-                "actual_search, agree FROM ai_decision_shadow"
+                "actual_search, agree, tool_p, guard_p "
+                "FROM ai_decision_shadow"
             ).fetchone()
             conn.close()
             self.assertEqual(row, ("abc123", "on", 0.83, "zh",
-                                   "research", 1, 1))
+                                   "research", 1, 1, 0.91, 0.01))
             # 不存問題全文
             self.assertNotIn("secret", str(row))
+
+    def test_await_ok_and_fail(self):
+        f = NS["decision_shadow_await"]
+        self.assertTrue(asyncio.run(f({"result": {"search": 0.5},
+                                       "task": None})))
+        self.assertFalse(asyncio.run(f({"result": None,
+                                        "task": None})))
+        self.assertFalse(asyncio.run(f(None)))
+
+        async def _slow(state):
+            state["result"] = {"search": 0.5}
+        state = {"result": None, "task": None}
+        async def _run():
+            state["task"] = asyncio.create_task(_slow(state))
+            return await f(state)
+        self.assertTrue(asyncio.run(_run()))
+
+    def test_record_old_table_migrates(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = os.path.join(d, "t.db")
+            conn = sqlite3.connect(db)
+            conn.execute(
+                "CREATE TABLE ai_decision_shadow (ts INTEGER, "
+                "qhash TEXT, manual TEXT, search_p REAL, "
+                "sensitive_p REAL, lang TEXT, qtype TEXT, "
+                "actual_search INTEGER, agree INTEGER)")
+            conn.commit(); conn.close()
+            state = {"qhash": "h", "manual": "",
+                     "result": {"search": 0.1, "sensitive": 0.0,
+                                "tool": 0.2, "guard": 0.3,
+                                "lang": "en", "type": "chat"},
+                     "task": None, "question": "q"}
+            NS["decision_shadow_record"](state, False, db_path=db)
+            conn = sqlite3.connect(db)
+            row = conn.execute(
+                "SELECT tool_p, guard_p FROM ai_decision_shadow"
+            ).fetchone()
+            conn.close()
+            self.assertEqual(row, (0.2, 0.3))
 
     def test_actual_searched(self):
         f = NS["decision_shadow_actual_searched"]
