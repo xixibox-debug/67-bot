@@ -13969,6 +13969,31 @@ def _xp_cooldown_ok(gid: str, uid: str) -> bool:
     return True
 
 
+# 🎯 67 自動回覆冷卻（P0-2）：每頻道 AUTOREPLY67_COOLDOWN_SEC 秒最多回
+# 一次，防被當洗版工具（也燒 bot 自己的 Discord rate limit）。
+try:
+    AUTOREPLY67_COOLDOWN_SEC = max(0.0, float(os.getenv("AUTOREPLY67_COOLDOWN_SEC", "10")))
+except ValueError:
+    AUTOREPLY67_COOLDOWN_SEC = 10.0
+_autoreply67_last: dict[str, float] = {}  # "guild:channel" -> monotonic
+
+
+def _autoreply67_cooldown_ok(guild_id, channel_id) -> bool:
+    if AUTOREPLY67_COOLDOWN_SEC <= 0:
+        return True
+    key = f"{guild_id}:{channel_id}"
+    now = time.monotonic()
+    if len(_autoreply67_last) > 50_000:
+        cutoff = now - AUTOREPLY67_COOLDOWN_SEC
+        for k in [k for k, v in _autoreply67_last.items() if v < cutoff]:
+            _autoreply67_last.pop(k, None)
+    last = _autoreply67_last.get(key)
+    if last is not None and now - last < AUTOREPLY67_COOLDOWN_SEC:
+        return False
+    _autoreply67_last[key] = now
+    return True
+
+
 def get_xp_needed(level: int, is_admin: bool = False, admin_xp: int = 500) -> int:
     if is_admin:
         return admin_xp  # 管理員專屬：每一等都固定要這個數字的 XP，可在 /settings 調整
@@ -29272,12 +29297,18 @@ async def on_message(message: discord.Message):
     
     occurrences = cleaned.count("67") + cleaned.count("6️⃣ 7️⃣") + cleaned.count("６７") + cleaned.count("6️⃣7️⃣")
     # 有觸發 AI 就不要再 Auto Reply 67!!!!!
+    # 冷卻判定放 and 鏈最後（短路：付費關閉／AI 觸發時不消耗冷卻名額）；
+    # reply 失敗只 log，不打斷後面的 XP／Streaks 處理（P0-2）。
     if (
         occurrences > 0
         and is_autoreply_enabled(message.guild.id)
         and not trigger_ai
+        and _autoreply67_cooldown_ok(message.guild.id, message.channel.id)
     ):
-        await message.reply(f"# {message.author.mention} 67!!!!!")
+        try:
+            await message.reply(f"# {message.author.mention} 67!!!!!")
+        except discord.HTTPException as e:
+            logger.warning(f"[autoreply67] reply failed: {e}")
         
     # =================================================================
     # 📈 3. 經驗值更新、升等檢查、身分組與通知發放

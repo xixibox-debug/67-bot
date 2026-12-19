@@ -120,5 +120,37 @@ class XpCooldownTest(unittest.TestCase):
         self.assertLess(len(last), 1000)
 
 
+class Autoreply67CooldownTest(unittest.TestCase):
+    def setUp(self):
+        self.clock = FakeClock()
+        self.g = extract(
+            ["AUTOREPLY67_COOLDOWN_SEC", "_autoreply67_last",
+             "_autoreply67_cooldown_ok"],
+            {"os": os, "time": self.clock},
+        )
+        self.g["AUTOREPLY67_COOLDOWN_SEC"] = 10.0
+
+    def test_once_per_channel_per_window(self):
+        ok = self.g["_autoreply67_cooldown_ok"]
+        self.assertTrue(ok(1, 100))
+        for _ in range(19):  # 10 秒內連發 20 則：最多回 1 則
+            self.clock.now += 0.4
+            self.assertFalse(ok(1, 100))
+
+    def test_channels_isolated_and_expiry(self):
+        ok = self.g["_autoreply67_cooldown_ok"]
+        self.assertTrue(ok(1, 100))
+        self.assertTrue(ok(1, 200))  # 不同頻道互不影響
+        self.assertTrue(ok(2, 100))  # 不同服
+        self.clock.now += 10
+        self.assertTrue(ok(1, 100))
+
+    def test_zero_cooldown_restores_old_behavior(self):
+        self.g["AUTOREPLY67_COOLDOWN_SEC"] = 0
+        ok = self.g["_autoreply67_cooldown_ok"]
+        for _ in range(5):
+            self.assertTrue(ok(1, 100))
+
+
 if __name__ == "__main__":
     unittest.main()
