@@ -4880,9 +4880,9 @@ AI_SEARCH_FAILED_LINE = (
     "-# <:error_red:1573271079210713159> Couldn't connect to web search"
 )
 _AI_STEP_LINE_RE = re.compile(
-    r"^\s*-#\s*<(?:a)?:(?:Successful|Fail|Tool|Search):\d+>\s*"
+    r"^\s*-#\s*<(?:a)?:(?:Successful|Fail|Tool|Search|Ask):\d+>\s*"
     r"(?:Connected to model|Connecting to model|Thinking｜|Generating｜"
-    r"|Search\b|Use tool\b)[^\n]*$",
+    r"|Search\b|Use tool\b|Asking\b)[^\n]*$",
 )
 _SEARCH_FAILED_LINE_RE = re.compile(
     r"^\s*-#\s*(?:\[[^\]]*\]\([^)]*\)\s*[｜|]\s*)?"
@@ -7309,6 +7309,7 @@ AI_PROGRESS_LABEL = {
 # 完成後依結果換 Successful/Fail 併入上方 -# 小字清單。
 AI_EMOJI_SEARCH = "<:Search:1583667746980499536>"
 AI_EMOJI_TOOL = "<:Tool:1583667744115662879>"
+AI_EMOJI_ASK = "<:Ask:1583735147813937222>"
 AI_EMOJI_SUCCESS = "<:Successful:1583667738428051608>"
 AI_EMOJI_FAIL = "<:Fail:1583667741666312394>"
 
@@ -7381,7 +7382,8 @@ def _ai_step_detail_text(detail: str, limit: int = 60) -> str:
 def _ai_step_done_line(cur: dict, ok: bool, dur: float) -> str:
     """完成步驟 → 上方累積清單一行（-# 小字＋結果 emoji）。
     Use tool 成功保留 Tool emoji（OSLF 範例），失敗換 Fail；
-    Search 成功 Successful、失敗 Fail；Thinking/Generating 附實際秒數。"""
+    Search/Asking 成功 Successful、失敗 Fail（detail 為 query/問題）；
+    Thinking/Generating 附實際秒數。"""
     kind = cur.get("kind") or "thinking"
     detail = _ai_step_detail_text(cur.get("detail") or "")
     if kind == "connecting":
@@ -7394,6 +7396,9 @@ def _ai_step_done_line(cur: dict, ok: bool, dur: float) -> str:
     if kind == "tool":
         emoji = AI_EMOJI_TOOL if ok else AI_EMOJI_FAIL
         return f"-# {emoji} Use tool `{detail}`" if detail else f"-# {emoji} Use tool"
+    if kind == "ask":
+        emoji = AI_EMOJI_SUCCESS if ok else AI_EMOJI_FAIL
+        return f"-# {emoji} Asking `{detail}`" if detail else f"-# {emoji} Asking"
     label = "Generating" if kind == "writing" else "Thinking"
     emoji = AI_EMOJI_SUCCESS if ok else AI_EMOJI_FAIL
     return f"-# {emoji} {label}｜{_fmt_actual_secs(dur)}"
@@ -7406,7 +7411,7 @@ def _ai_step_complete(slot: dict | None, ok: bool = True):
     cur = slot.pop("_cur_step", None)
     if not cur:
         return
-    if cur.get("kind") in ("search", "tool") and slot.pop("tool_failed", False):
+    if cur.get("kind") in ("search", "tool", "ask") and slot.pop("tool_failed", False):
         ok = False
     dur = max(0.0, time.monotonic() - cur.get("start", time.monotonic()))
     slot.setdefault("steps", []).append(_ai_step_done_line(cur, ok, dur))
@@ -7425,6 +7430,8 @@ def _ai_step_start(slot: dict | None, kind: str, detail: str = ""):
         cur["detail"] = detail
         if kind == "tool":
             slot["tool"] = detail
+        elif kind == "ask":
+            slot["tool"] = "ask_user"
         return
     _ai_step_complete(slot, ok=True)
     slot["_cur_step"] = {"kind": kind, "detail": detail or "",
@@ -7435,6 +7442,8 @@ def _ai_step_start(slot: dict | None, kind: str, detail: str = ""):
         slot["tool"] = detail or ""
     elif kind == "search":
         slot["tool"] = "search_web"
+    elif kind == "ask":
+        slot["tool"] = "ask_user"
 
 
 def _ai_step_fail(slot: dict | None):
@@ -7473,6 +7482,8 @@ def _ai_current_step_line(slot: dict) -> str:
     if kind == "tool":
         # OSLF 範例：進行中 Use tool 行 emoji 後無空格
         return f"{AI_EMOJI_TOOL}Use tool `{detail}`" if detail else f"{AI_EMOJI_TOOL}Use tool"
+    if kind == "ask":
+        return f"{AI_EMOJI_ASK} Asking `{detail}`" if detail else f"{AI_EMOJI_ASK} Asking"
     if kind == "writing":
         ft = slot.get("first_token")
         _ft = _fmt_actual_secs(ft if ft is not None else el)
@@ -7496,6 +7507,8 @@ def _ai_progress_view(phase: str = "", tool: str = "",
         detail = tool if kind == "tool" else ""
         if kind == "tool" and tool == "search_web":
             kind, detail = "search", ""
+        elif kind == "tool" and tool == "ask_user":
+            kind, detail = "ask", ""
         slot["_cur_step"] = {"kind": kind, "detail": detail,
                              "start": time.monotonic() - (elapsed or 0)}
         if first_token is not None:
@@ -7546,13 +7559,16 @@ async def _ai_progress_loop(send, ai_status: dict, holder: dict):
             # 相容直接改 phase/tool 的舊路徑：與目前步驟不一致時補切步驟
             phase = ai_status.get("phase") or ""
             cur = ai_status.get("_cur_step") or {}
-            cur_phase = {"search": "tool", "tool": "tool"}.get(
+            cur_phase = {"search": "tool", "tool": "tool",
+                         "ask": "tool"}.get(
                 cur.get("kind"), cur.get("kind"))
             if phase and phase != cur_phase:
                 if phase == "tool":
                     tool = ai_status.get("tool") or ""
                     if tool == "search_web":
                         _ai_step_start(ai_status, "search")
+                    elif tool == "ask_user":
+                        _ai_step_start(ai_status, "ask")
                     else:
                         _ai_step_start(ai_status, "tool", tool)
                 elif phase in ("connecting", "thinking", "writing"):
@@ -8106,11 +8122,15 @@ async def run_agent_completion(
                     args = {}
                 if not isinstance(args, dict):
                     args = {}
-                # 🔧 累積清單：search 顯示 Search `query`，其餘 Use tool
+                # 🔧 累積清單：search 顯示 Search `query`、ask_user 顯示
+                # Asking `question`，其餘 Use tool
                 if status_slot is not None:
                     if c["name"] == AI_SEARCH_WEB_TOOL_NAME:
                         _ai_step_start(status_slot, "search",
                                        str(args.get("query") or ""))
+                    elif c["name"] == "ask_user":
+                        _ai_step_start(status_slot, "ask",
+                                       str(args.get("question") or ""))
                     else:
                         _ai_step_start(status_slot, "tool", c["name"])
                     status_slot["tool_failed"] = False
@@ -8199,6 +8219,11 @@ async def run_agent_completion(
                             status_slot["tool_failed"] = True
                 elif name == "ask_user":
                     ask_result = await run_ask_user_tool(args, invoker, channel)
+                    if status_slot is not None and not (
+                            isinstance(ask_result, dict)
+                            and ask_result.get("status") == "answered"):
+                        # error / timed_out / cancelled：Asking 行記 Fail
+                        status_slot["tool_failed"] = True
                     # 回答進模型前把提及轉可讀（保留 ID）；顯示給使用者的原文不動
                     if isinstance(ask_result, dict) and isinstance(ask_result.get("answer"), str):
                         ask_result = dict(ask_result)

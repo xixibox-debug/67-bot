@@ -15,7 +15,8 @@ TREE = ast.parse(SRC)
 
 WANT_ASSIGN = {
     "AI_NO_PING_MENTIONS", "AI_LOADING_EMOJI", "AI_PROGRESS_LABEL",
-    "AI_EMOJI_SEARCH", "AI_EMOJI_TOOL", "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL",
+    "AI_EMOJI_SEARCH", "AI_EMOJI_TOOL", "AI_EMOJI_ASK",
+    "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL",
 }
 WANT_FUNC = {
     "_fmt_elapsed", "_fmt_actual_secs", "_ai_step_detail_text",
@@ -108,6 +109,25 @@ class CumulativeProgressTest(unittest.TestCase):
         self.assertIn("-# <:Fail:1583667741666312394> Thinking｜", text)
         self.assertIn("-# <:Successful:1583667738428051608> Connected to model", text)
         self.assertIn("-# <:Fail:1583667741666312394> Search `query 'x' line`", text)
+
+    def test_asking_step_success_and_fail(self):
+        ns, slot = self.ns, self.slot
+        ns["_ai_status_connecting"](slot)
+        ns["_ai_step_start"](slot, "thinking")
+        ns["_ai_step_start"](slot, "ask", "要用哪個方案？")
+        text = view_text(ns["_ai_progress_view"](slot=slot))
+        self.assertIn("<:Ask:1583735147813937222> Asking `要用哪個方案？`", text)
+        ns["_ai_step_start"](slot, "thinking")  # answered：Successful
+        text = view_text(ns["_ai_progress_view"](slot=slot))
+        self.assertIn(
+            "-# <:Successful:1583667738428051608> Asking `要用哪個方案？`", text)
+        # timed_out / error：tool_failed 記 Fail，問題截斷防爆版
+        ns["_ai_step_start"](slot, "ask", "長" * 100)
+        slot["tool_failed"] = True
+        ns["_ai_step_start"](slot, "thinking")
+        text = view_text(ns["_ai_progress_view"](slot=slot))
+        self.assertIn("-# <:Fail:1583667741666312394> Asking `", text)
+        self.assertNotIn("長" * 61, text)
 
     def test_payload_serializes_no_empty_text(self):
         ns, slot = self.ns, self.slot
