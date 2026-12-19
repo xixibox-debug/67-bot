@@ -16,6 +16,8 @@ NAMES = {
     "_ai_read_message_text", "_ai_memory_validate",
     "_ai_memory_normalize_key", "_ai_memory_normalize_content",
     "_AI_MEMORY_SECRET_RES", "_AI_MEMORY_INSTRUCTION_RES",
+    "_ai_target_allowed", "AI_DESTRUCTIVE_TOOL_NAMES",
+    "_ai_destructive_summary",
 }
 
 
@@ -158,6 +160,42 @@ class SourceGuards(unittest.TestCase):
     def test_ask_user_answer_sanitized(self):
         src = MAIN.read_text(encoding="utf-8")
         self.assertIn('ask_result["answer"] = PromptGuard.sanitize(', src)
+
+
+class PhaseBTarget(unittest.TestCase):
+    def test_candidate_and_self_allowed(self):
+        allowed = NS["_ai_target_allowed"]
+        self.assertTrue(allowed(222, 111, {222, 333}))
+        self.assertTrue(allowed(111, 111, {222}))  # invoker 自己
+        self.assertTrue(allowed("222", 111, {222}))
+
+    def test_unmentioned_rejected(self):
+        self.assertFalse(NS["_ai_target_allowed"](999, 111, {222}))
+        self.assertFalse(NS["_ai_target_allowed"](999, 111, set()))
+
+    def test_legacy_none_keeps_old_behavior(self):
+        self.assertTrue(NS["_ai_target_allowed"](999, 111, None))
+
+    def test_destructive_set(self):
+        names = NS["AI_DESTRUCTIVE_TOOL_NAMES"]
+        for name in ("ban_member", "kick_member", "set_balance",
+                     "set_level", "set_streaks", "add_role",
+                     "remove_role"):
+            self.assertIn(name, names)
+        self.assertNotIn("mute_member", names)
+        self.assertNotIn("warn_member", names)
+
+    def test_summary(self):
+        text = NS["_ai_destructive_summary"](
+            "set_balance", {"user_id": 222, "amount": 500})
+        self.assertIn("set_balance", text)
+        self.assertIn("500", text)
+
+    def test_confirm_cancel_path_in_source(self):
+        src = MAIN.read_text(encoding="utf-8")
+        self.assertIn("class AIConfirmActionView", src)
+        self.assertIn("was NOT ", src)
+        self.assertIn("allowed_target_ids=allowed_target_ids", src)
 
 
 if __name__ == "__main__":

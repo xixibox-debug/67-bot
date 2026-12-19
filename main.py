@@ -7335,17 +7335,19 @@ def _resolve_target_id(raw: str) -> str | None:
     return raw if raw.isdigit() else None
 
 
-async def build_target_candidates(message: discord.Message) -> str:
-    """把這則訊息裡 @ 到的人、還有回覆鏈裡出現過的人，整理成一份「候選名單」給 AI 參考，
-    避免 AI 在完全沒有明確 ID 可用時用猜的（猜錯就會直接被 execute_agent_tool 擋下來）。"""
+async def collect_target_candidates(message: discord.Message):
+    """候選 target（被提及者＋回覆鏈作者）→ (prompt 文字, ID 集合)。
+
+    ID 集合一路傳到 execute_agent_tool 做執行端驗證（Phase B1）：
+    模型只能對候選內或 invoker 自己執行管理工具。
+    """
     candidates = {}
     for m in message.mentions:
         if not m.bot:
-            candidates[m.id] = m.name
+            candidates[m.id] = _ai_prompt_name(m.name)
 
     if message.reference and message.reference.message_id:
         ref_author = None
-        # 🎯 先看快取裡有沒有，快取沒有的話（常見情況）主動去 Discord 抓，不能只靠 .resolved
         if isinstance(message.reference.resolved, discord.Message):
             ref_author = message.reference.resolved.author
         else:
@@ -7356,12 +7358,47 @@ async def build_target_candidates(message: discord.Message) -> str:
                 logger.warning(f"⚠️ [候選名單] 抓不到被回覆的訊息: {e}")
 
         if ref_author and not ref_author.bot:
-            candidates[ref_author.id] = ref_author.name
+            candidates[ref_author.id] = _ai_prompt_name(ref_author.name)
 
     if not candidates:
-        return "Available target candidates: (none mentioned in this message — if the user didn't @ mention anyone, ask them to @ mention the target instead of guessing.)"
+        return ("Available target candidates: (none mentioned in this message — if the user didn't @ mention anyone, ask them to @ mention the target instead of guessing.)",
+                set())
     lines = [f"- {name} (user_id: {uid})" for uid, name in candidates.items()]
-    return "Available target candidates:\n" + "\n".join(lines)
+    return "Available target candidates:\n" + "\n".join(lines), set(candidates)
+
+
+async def build_target_candidates(message: discord.Message) -> str:
+    text, _ids = await collect_target_candidates(message)
+    return text
+
+
+def _ai_target_allowed(target_id, invoker_id, allowed_target_ids) -> bool:
+    """Phase B1：allowed 為 None（舊呼叫端）維持舊行為；有傳時
+    target 必須在候選集合內或等於 invoker 自己。"""
+    if allowed_target_ids is None:
+        return True
+    try:
+        tid = int(target_id)
+    except (TypeError, ValueError):
+        return False
+    return tid in allowed_target_ids or tid == int(invoker_id)
+
+
+# Phase B2：破壞性管理動作執行前要 invoker 本人確認
+AI_DESTRUCTIVE_TOOL_NAMES = frozenset({
+    "ban_member", "kick_member", "set_balance", "set_level",
+    "set_streaks", "add_role", "remove_role",
+})
+
+
+def _ai_destructive_summary(tool_name: str, args: dict) -> str:
+    args = args or {}
+    parts = [f"Action: {tool_name}", f"Target: <@{args.get('user_id')}>"]
+    for key in ("amount", "level", "days", "role_id", "reason"):
+        if args.get(key) is not None:
+            parts.append(f"{key}: {args[key]}")
+    return "\n".join(parts)
+
 
 
 AGENT_FOOTER = (
@@ -7421,11 +7458,15 @@ def build_agent_mod_view(
     )
 
 
-async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member, guild: discord.Guild) -> tuple:
+async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member, guild: discord.Guild, allowed_target_ids=None) -> tuple:
     """回傳 (result, err)。result 可為 LayoutView（新版 mod 卡）或 Embed（其餘舊版）。"""
     target_id = _resolve_target_id(args.get("user_id", ""))
     if not target_id:
         return None, "❌ Agent couldn't figure out who you meant. Please @ mention the target member clearly."
+    if not _ai_target_allowed(target_id, invoker.id, allowed_target_ids):
+        return None, ("❌ That target was not @ mentioned in this "
+                      "message. Please @ mention the target member "
+                      "clearly and ask again.")
 
     target = guild.get_member(int(target_id))
     if not target:
@@ -9223,6 +9264,7 @@ async def run_agent_completion(
     allow_search_tool: bool = False,
     allow_run_code_tool: bool = False,
     search_directive: dict | None = None,
+    allowed_target_ids=None,
 ):
     """
     回傳 (ai_reply_text, embeds_list, views_list, think_secs)
@@ -9673,7 +9715,26 @@ async def run_agent_completion(
                             from_user=True)
                     result_text = json.dumps(ask_result, ensure_ascii=False)
                 else:
-                    result, err = await execute_agent_tool(name, args, invoker, guild)
+                    if name in AI_DESTRUCTIVE_TOOL_NAMES:
+                        # Phase B2：破壞性動作先確認（invoker 本人、
+                        # 60 秒逾時自動取消）；取消不執行不重試。
+                        _confirmed = await _ai_confirm_destructive(
+                            channel, invoker,
+                            _ai_destructive_summary(name, args))
+                        if not _confirmed:
+                            if status_slot is not None:
+                                status_slot["tool_failed"] = True
+                            result_text = (
+                                "The user cancelled or did not confirm "
+                                "this action in time. It was NOT "
+                                "executed. Do not retry it.")
+                            messages.append({
+                                "role": "tool", "tool_call_id": c["id"],
+                                "content": result_text})
+                            continue
+                    result, err = await execute_agent_tool(
+                        name, args, invoker, guild,
+                        allowed_target_ids=allowed_target_ids)
                     if result is not None:
                         if isinstance(result, ui.Container):
                             views.append(result)
@@ -12080,6 +12141,95 @@ def parse_ai_followups(text: str) -> tuple[str, list[str]]:
         if len(labels) >= 3:
             break
     return body, labels
+
+class AIConfirmActionView(ui.View):
+    """Phase B2 破壞性管理動作確認：只有 invoker 本人能按，
+    60 秒逾時自動取消。"""
+
+    def __init__(self, user_id: int, timeout: int = 60):
+        super().__init__(timeout=timeout)
+        self.user_id = int(user_id)
+        self.result = None
+        self.bound_message = None
+        self._event = asyncio.Event()
+        confirm_btn = ui.Button(label="Confirm",
+                                style=discord.ButtonStyle.danger, row=0)
+        cancel_btn = ui.Button(label="Cancel",
+                               style=discord.ButtonStyle.secondary, row=0)
+
+        async def _confirm(interaction: discord.Interaction):
+            await self._finish(interaction, True)
+
+        async def _cancel(interaction: discord.Interaction):
+            await self._finish(interaction, False)
+
+        confirm_btn.callback = _confirm
+        cancel_btn.callback = _cancel
+        self.add_item(confirm_btn)
+        self.add_item(cancel_btn)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.user_id:
+            await interaction.response.send_message(
+                "❌ Only the original asker can confirm this.",
+                ephemeral=True)
+            return False
+        return True
+
+    async def _finish(self, interaction, value: bool):
+        if self.result is not None:
+            return
+        self.result = value
+        for item in self.children:
+            if isinstance(item, ui.Button):
+                item.disabled = True
+        self._event.set()
+        self.stop()
+        try:
+            await interaction.response.edit_message(view=self)
+        except Exception:
+            pass
+
+    async def on_timeout(self):
+        if self.result is None:
+            self.result = False
+            for item in self.children:
+                if isinstance(item, ui.Button):
+                    item.disabled = True
+            self._event.set()
+            if self.bound_message is not None:
+                try:
+                    await self.bound_message.edit(view=self)
+                except Exception:
+                    pass
+
+    async def wait_result(self) -> bool:
+        await self._event.wait()
+        return bool(self.result)
+
+
+async def _ai_confirm_destructive(channel, invoker, summary: str) -> bool:
+    """發確認訊息並等 invoker 按；無 channel/發送失敗視為取消
+    （fail-closed，破壞性動作不執行）。"""
+    if channel is None or not hasattr(channel, "send"):
+        return False
+    if getattr(invoker, "id", None) is None:
+        return False
+    view = AIConfirmActionView(invoker.id, timeout=60)
+    try:
+        view.bound_message = await channel.send(
+            f"**Confirm this action?** · <@{invoker.id}>\n{summary}",
+            view=view,
+            allowed_mentions=discord.AllowedMentions(
+                users=[invoker], roles=False, everyone=False))
+    except Exception as e:
+        logger.warning(f"[ai-confirm] send failed: {e}")
+        return False
+    try:
+        return await asyncio.wait_for(view.wait_result(), timeout=65)
+    except asyncio.TimeoutError:
+        return False
+
 
 class AIAskUserModal(ui.Modal, title="AI needs your answer"):
     """Free-text answer for ask_user tool."""
@@ -27856,6 +28006,11 @@ async def on_message(message: discord.Message):
                 )
                 use_tools = bool(can_mod and not image_urls)
 
+                _target_candidates_text = ""
+                _allowed_target_ids = None
+                if use_tools:
+                    (_target_candidates_text,
+                     _allowed_target_ids) = await collect_target_candidates(message)
                 clean_for_model = MentionResolver.resolve(clean_content, message.guild)
                 clean_for_model = PromptGuard.sanitize(clean_for_model, from_user=True)
                 asker = (
@@ -27941,7 +28096,7 @@ async def on_message(message: discord.Message):
                                 "You may end the reply with at most one line: [[fu: option1 | option2 | option3]] "
                                 "for short follow-up clicks (Traditional Chinese or English, max 3, each <= 40 chars). "
                                 "Only when genuine next steps help; otherwise omit this line entirely.\n\n"
-                                f"{await build_target_candidates(message)}\n\n"
+                                f"{_target_candidates_text}\n\n"
                                 if use_tools
                                 else
                                 (
@@ -28125,6 +28280,7 @@ async def on_message(message: discord.Message):
                             allow_run_code_tool=not image_urls,
                                 file_slot=ai_file_slot,
                                 status_slot=ai_status,
+                                allowed_target_ids=_allowed_target_ids,
                             )
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
@@ -28236,6 +28392,7 @@ async def on_message(message: discord.Message):
                                 allow_run_code_tool=not image_urls,
                                 file_slot=ai_file_slot,
                                 status_slot=ai_status,
+                                allowed_target_ids=_allowed_target_ids,
                             )
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
@@ -28312,7 +28469,9 @@ async def on_message(message: discord.Message):
                                     native = await gemini_native_search_reply(
                                         model_name,
                                         sys_txt or "You are 67+AI in Discord.",
-                                        clean_for_model,
+                                        ((_untrusted_ctx["content"] + "\n\n")
+                                         if _untrusted_ctx else "")
+                                        + clean_for_model,
                                         image_urls=image_urls if image_urls else None,
                                         status_slot=ai_status,
                                     )
@@ -28373,6 +28532,7 @@ async def on_message(message: discord.Message):
                                 allow_run_code_tool=not image_urls,
                                 file_slot=ai_file_slot,
                                 status_slot=ai_status,
+                                allowed_target_ids=_allowed_target_ids,
                             )
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
@@ -28448,6 +28608,7 @@ async def on_message(message: discord.Message):
                                 allow_run_code_tool=not image_urls,
                                 file_slot=ai_file_slot,
                                 status_slot=ai_status,
+                                allowed_target_ids=_allowed_target_ids,
                             )
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
@@ -28497,6 +28658,7 @@ async def on_message(message: discord.Message):
                                 allow_run_code_tool=not image_urls,
                                 file_slot=ai_file_slot,
                                 status_slot=ai_status,
+                                allowed_target_ids=_allowed_target_ids,
                             )
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
@@ -28547,6 +28709,7 @@ async def on_message(message: discord.Message):
                             allow_run_code_tool=not image_urls,
                             file_slot=ai_file_slot,
                             status_slot=ai_status,
+                            allowed_target_ids=_allowed_target_ids,
                         )
                         if ai_reply and not re.search(
                             r"<tool_call>|<function\s*=", ai_reply, re.I
