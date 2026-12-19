@@ -43,15 +43,63 @@ DB_PATH = os.getenv("DATABASE_PATH", "data/bot.db")
 if os.path.dirname(DB_PATH):
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
 
-def db_connect() -> sqlite3.Connection:
-    """所有 SQLite 讀寫都走這裡，避免 database is locked 立刻失敗。"""
-    conn = sqlite3.connect(DB_PATH, timeout=30.0)
+_WAL_READY = False
+
+
+def _ensure_wal() -> None:
+    """WAL 是 DB 檔的持久屬性，啟動設一次即可（P0-3）。
+
+    以前 db_connect 每次連線都跑 journal_mode=WAL（寫入操作、要短暫
+    排它鎖），每則訊息多次鎖競爭；synchronous=NORMAL 是 WAL 標準搭配
+    （斷電可能丟最後幾個 transaction，進度類資料可接受）。
+    """
+    global _WAL_READY
+    if _WAL_READY:
+        return
+    conn = sqlite3.connect(DB_PATH, timeout=5.0)
     try:
-        conn.execute("PRAGMA busy_timeout=30000")  # 毫秒，等鎖最多 30 秒
         conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.commit()
+    finally:
+        conn.close()
+    _WAL_READY = True
+
+
+def db_connect() -> sqlite3.Connection:
+    """所有 SQLite 讀寫都走這裡。WAL 已在啟動時設定（_ensure_wal）；
+    鎖等待上限 5 秒（以前 30 秒同步卡事件迴圈，heartbeat 一起停擺）。"""
+    conn = sqlite3.connect(DB_PATH, timeout=5.0)
+    try:
+        conn.execute("PRAGMA busy_timeout=5000")
     except Exception:
         pass
     return conn
+
+
+# 🎯 高頻設定讀取 TTL 快取（P0-3）：is_feature_enabled /
+# is_autoreply_enabled / auto_ban_get / get_guild_streak_tz 每則訊息
+# 都讀 DB；設定變更經 fastpull ~3 秒同步，5 秒 staleness 可接受。
+# 失效點：set_feature_enabled 與 pull_settings_from_turso 結尾 clear。
+# is_paid_guild（金流相關）不加快取，維持即時讀。
+_TOGGLE_CACHE_TTL = 5.0
+_toggle_cache: dict = {}  # key -> (checked_at_monotonic, value)
+
+
+def _toggle_cache_get(key):
+    hit = _toggle_cache.get(key)
+    if hit is not None and time.monotonic() - hit[0] < _TOGGLE_CACHE_TTL:
+        return True, hit[1]
+    return False, None
+
+
+def _toggle_cache_put(key, value):
+    _toggle_cache[key] = (time.monotonic(), value)
+    return value
+
+
+def _toggle_cache_clear() -> None:
+    _toggle_cache.clear()
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("SixSevenBot")
@@ -2608,6 +2656,8 @@ def pull_settings_from_turso(only_tables=None, delete_unseen_local: bool = False
                 asyncio.run_coroutine_threadsafe(_resync_automod_after_settings_pull(), loop)
         except Exception as e:
             logger.warning(f"[Turso] schedule automod resync: {e}")
+        # 設定已套回本地：清高頻讀取快取，官網改的 toggle 立即生效（P0-3）
+        _toggle_cache_clear()
         if failed_tables:
             # 任一表 pull 失敗 = 整體失敗：開機不 push（避免舊值蓋官網/已刪列復活），
             # fastpull 不標 primed、下一輪重試。
@@ -11651,10 +11701,8 @@ def ensure_column(cursor, table: str, column: str, col_def: str):
         cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
 
 def init_db():
+    _ensure_wal()  # P0-3：WAL 只在啟動設一次（持久屬性）
     conn = sqlite3.connect(DB_PATH)
-    # 🎯 開啟 WAL 模式：讀取不會被寫入卡住，大幅降低多個連線互搶造成的阻塞
-    # 這是寫進資料庫檔案本身的設定，只需要在啟動時設一次，之後所有 sqlite3.connect() 都會自動套用
-    conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA busy_timeout=5000;")
     conn.commit()
     cursor = conn.cursor()
@@ -14061,6 +14109,10 @@ async def check_level_roles(
         logger.error(f"[check_level_roles bulk] {e}")
 
 def is_feature_enabled(guild_id, feature: str) -> bool:
+    key = (str(guild_id), feature)
+    hit, val = _toggle_cache_get(key)
+    if hit:
+        return val
     conn = db_connect()
     cursor = conn.cursor()
     cursor.execute(
@@ -14069,7 +14121,7 @@ def is_feature_enabled(guild_id, feature: str) -> bool:
     )
     row = cursor.fetchone()
     conn.close()
-    return (row[0] == 1) if row else False
+    return _toggle_cache_put(key, (row[0] == 1) if row else False)
 
 
 def set_feature_enabled(guild_id, feature: str, enabled: bool):
@@ -14082,6 +14134,7 @@ def set_feature_enabled(guild_id, feature: str, enabled: bool):
     )
     conn.commit()
     conn.close()
+    _toggle_cache_clear()  # P0-3：本地改 toggle 立即失效快取
     # SQLite 當備份；正式以 Turso 為準
     schedule_settings_sync(guild_id)
     if feature == "level":
@@ -14263,10 +14316,14 @@ def list_warns(guild_id, limit=10, target_id=None, warner_id=None):
 
 def is_autoreply_enabled(guild_id) -> bool:
     """67 自動回覆，跟其他功能相反，預設是開啟的"""
-    conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+    key = (str(guild_id), "autoreply67")
+    hit, val = _toggle_cache_get(key)
+    if hit:
+        return val
+    conn = db_connect(); cursor = conn.cursor()
     cursor.execute("SELECT enabled FROM feature_toggles WHERE guild_id = ? AND feature = ?", (str(guild_id), "autoreply67"))
     row = cursor.fetchone(); conn.close()
-    return (row[0] == 1) if row else True  # 🎯 預設開啟
+    return _toggle_cache_put(key, (row[0] == 1) if row else True)  # 🎯 預設開啟
 
 def is_automute_delete_enabled(guild_id) -> bool:
     """AutoMod 觸發時要不要連同封鎖訊息（block_message），預設開啟"""
@@ -25391,9 +25448,13 @@ def _t(interaction: discord.Interaction, en: str, zh: str) -> str:
 
 def get_guild_streak_tz(guild_id: str) -> datetime.timezone:
     """讀 streaks_settings.timezone_offset（小時，預設 0），與官網同步。"""
+    key = ("streaktz", str(guild_id))
+    hit, val = _toggle_cache_get(key)
+    if hit:
+        return val
     offset = 0
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = db_connect()
         cur = conn.cursor()
         cur.execute(
             "SELECT timezone_offset FROM streaks_settings WHERE guild_id = ?",
@@ -25409,7 +25470,8 @@ def get_guild_streak_tz(guild_id: str) -> datetime.timezone:
         offset = -12
     if offset > 14:
         offset = 14
-    return datetime.timezone(datetime.timedelta(hours=offset))
+    return _toggle_cache_put(
+        key, datetime.timezone(datetime.timedelta(hours=offset)))
 
 # @bot.tree.command(name="play", description="Play a song from YouTube in a voice channel")
 # @app_commands.describe(query="Song name or YouTube link", channel="Voice channel (defaults to your current voice channel)")
@@ -27211,6 +27273,10 @@ async def auto_ban_apply_and_announce(
 
 def auto_ban_get(guild_id: str) -> tuple:
     """回傳 (enabled: int, ban_channel_id: str|None, notify_channel_id: str|None)。"""
+    key = ("autoban", str(guild_id))
+    hit, val = _toggle_cache_get(key)
+    if hit:
+        return val
     conn = db_connect()
     cur = conn.cursor()
     cur.execute(
@@ -27224,11 +27290,11 @@ def auto_ban_get(guild_id: str) -> tuple:
     row = cur.fetchone()
     conn.close()
     if not row:
-        return 0, None, None
+        return _toggle_cache_put(key, (0, None, None))
     enabled = int(row[0] or 0)
     ban_ch = str(row[1]) if row[1] else None
     notify_ch = str(row[2]) if row[2] else None
-    return enabled, ban_ch, notify_ch
+    return _toggle_cache_put(key, (enabled, ban_ch, notify_ch))
 
 
 def auto_ban_set(
@@ -27272,6 +27338,7 @@ def auto_ban_set(
     )
     conn.commit()
     conn.close()
+    _toggle_cache_clear()  # P0-3：本地改 auto-ban 立即失效快取
 
     if turso_enabled():
         try:
@@ -27375,8 +27442,12 @@ async def on_message_edit(before: discord.Message, after: discord.Message):
 
 @bot.listen("on_message")
 async def _log_msgcache_on_message(message):
-    """📜 Log 訊息快取寫入（listen，不覆蓋主 on_message）；失敗不影響主流程。"""
-    _log_msgcache_store(message)
+    """📜 Log 訊息快取寫入：丟 thread，不卡事件迴圈（P0-3）；
+    失敗不影響主流程。"""
+    try:
+        await asyncio.to_thread(_log_msgcache_store, message)
+    except Exception as e:
+        logger.debug(f"[log-cache] store async: {e}")
 
 
 @bot.event

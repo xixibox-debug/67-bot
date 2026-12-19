@@ -109,11 +109,16 @@ class Paywall(unittest.TestCase):
         conn.close()
         self.unlimited = set()
         self.ns = extract(
-            ["is_autoreply_enabled", "is_paid_guild", "can_disable_autoreply67_free"],
+            ["_toggle_cache_get", "_toggle_cache_put", "_toggle_cache_clear",
+             "is_autoreply_enabled", "is_paid_guild", "can_disable_autoreply67_free"],
             {
                 "sqlite3": sqlite3,
                 "time": time,
                 "DB_PATH": self.db,
+                # P0-3：is_autoreply_enabled 走 TTL 快取 + db_connect
+                "_TOGGLE_CACHE_TTL": 5.0,
+                "_toggle_cache": {},
+                "db_connect": lambda: sqlite3.connect(self.db),
                 "AUTOREPLY67_OFF_FEATURE": "autoreply67_off",
                 "servercoin_is_unlimited": lambda gid: gid in self.unlimited,
             },

@@ -309,6 +309,10 @@ class GenericPullIntersectTest(unittest.TestCase):
             # 抽真的實作（不 stub），防誤刪邏輯也納入測試覆蓋。
             "_sync_seen_keys": {},
             "_sync_seen_lock": threading.Lock(),
+            # P0-3：pull 結尾清高頻設定快取
+            "_toggle_cache": {},
+            "_TOGGLE_CACHE_TTL": 5.0,
+            "time": time,
         }
         g = extract(
             [
@@ -320,6 +324,7 @@ class GenericPullIntersectTest(unittest.TestCase):
                 "_sync_seen_snapshot",
                 "_sync_mark_seen",
                 "_sync_forget_seen",
+                "_toggle_cache_clear",
                 "pull_settings_from_turso",
             ],
             g,
