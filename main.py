@@ -4913,13 +4913,13 @@ def _strip_leading_thought_lines(text: str) -> str:
 
 
 def ai_max_tokens_for_model(model: str, default: int = 4000) -> int:
-    """thinking 模型（Step 5 自動思考、MiniMax low、Gemini high）的
+    """thinking 模型（Step 5 自動思考、MiniMax low、Qwen 開思考、Gemini high）的
     reasoning token 計入 max_tokens：2000 會被思考吃光、visible 0 字
     就 finish_reason=length。比照 Gemini 既有做法放寬到 8000；
     不思考的模型 default 4000（長回覆不被 token 預算截斷，交付端
     自動分段）。"""
     m = (model or "").lower()
-    if "stepfun" in m or "minimax" in m or m.startswith("gemini"):
+    if "stepfun" in m or "minimax" in m or "qwen" in m or m.startswith("gemini"):
         return 8000
     return default
 
@@ -7341,7 +7341,7 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
 
 _NV_FAMILY_KEYS = (
     "deepseek", "nemotron", "nvidia", "kimi", "glm",
-    "mistral", "minimax", "stepfun",
+    "mistral", "minimax", "stepfun", "qwen",
 )
 
 # 🎯 67+AI 模型 roster（預設 fallback 順序的來源清單；m.{model} override 也對照這份）
@@ -7351,6 +7351,7 @@ AI_MODEL_ROSTER = (
     ("nvidia", "stepfun-ai/step-5-preview"),
     ("nvidia", "minimaxai/minimax-m3.1-flash"),
     ("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+    ("nvidia", "qwen/qwen4-35b-a3b"),
     ("gemini", "gemini-2.5-flash"),
     ("gemini", "gemini-3.8-flash"),
     ("gemini", "gemini-3.6-flash"),
@@ -7372,6 +7373,7 @@ AI_MODEL_DISPLAY_NAMES = {
     "stepfun-ai/step-5-preview": "Step 5",
     "minimaxai/minimax-m3.1-flash": "MiniMax M3.1 Flash",
     "nvidia/nemotron-3.5-super-vl-120b-a12b": "Nemotron 3.5 Super VL",
+    "qwen/qwen4-35b-a3b": "Qwen 4 35B",
     "gemini-2.5-flash": "Gemini 2.5 Flash",
     "gemini-3.8-flash": "Gemini 3.8 Flash",
     "gemini-3.6-flash": "Gemini 3.6 Flash",
@@ -7431,6 +7433,161 @@ def parse_ai_model_override(text: str):
             hit = (provider, model_id)
             break
     return cleaned, typed, hit
+
+
+# 🎯 nimstats 動態呼叫調節（OSLF 2026-12-19「不用太保守」＋
+# 「每次自動叫模型至少要有兩次是叫 NIM 的模型」）：
+# 背景每 10 分鐘抓 nimstats.aathil.com/status.md（第三方 probe，
+# 官方邀請程式化抓取），依 Healthy/Busy/Jammed 調 NIM 段順序：
+# Jammed 直接跳過、Busy 降到 Healthy 之後、Healthy 依 congestion/
+# TTFT 微調（品質偏好權重保留：靜態第一台 Healthy 時仍優先）。
+# 但自動 cascade 至少保留兩台 NIM 候選：跳過 Jammed 後剩 <2 台，
+# 把 Jammed 中相對最好的（congestion 低、uptime 高）補回湊滿兩台；
+# 全 Jammed 就試最好的兩台。m. override 不受影響照打。
+# 資料過舊（Last probe >25 分鐘）或解析失敗 → 回靜態順序。
+NIMSTATS_URL = "https://nimstats.aathil.com/status.md"
+NIMSTATS_STALE_SEC = 25 * 60
+_NIMSTATS_CACHE = {"models": {}, "last_probe": None, "fetched_at": 0.0}
+_NIMSTATS_STATUS_ALIAS = {
+    "healthy": "Healthy", "operational": "Healthy",
+    "busy": "Busy", "degraded": "Busy",
+    "jammed": "Jammed", "disrupted": "Jammed",
+}
+
+
+def parse_nimstats_status_md(text: str):
+    """解析 status.md 表格 → ({短名: {status, ttft, congestion, uptime}},
+    last_probe_epoch|None)。格式變了就回空 dict，呼叫端 fallback 靜態。"""
+    models = {}
+    last_probe = None
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if "Last probe:" in line:
+            m = re.search(r"(\d{4}-\d{2}-\d{2}T[\d:.]+Z)", line)
+            if m:
+                try:
+                    last_probe = datetime.datetime.strptime(
+                        m.group(1).split(".")[0], "%Y-%m-%dT%H:%M:%S"
+                    ).replace(tzinfo=datetime.timezone.utc).timestamp()
+                except Exception:
+                    last_probe = None
+            continue
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) < 7 or cells[0] in ("Model", "---"):
+            continue
+        status = _NIMSTATS_STATUS_ALIAS.get(cells[2].lower())
+        if not status:
+            continue
+        def _num(v, default=0.0):
+            try:
+                return float(str(v).replace("%", "").replace(",", ""))
+            except Exception:
+                return default
+        models[cells[0].lower()] = {
+            "status": status,
+            "uptime": _num(cells[3]),
+            "ttft": _num(cells[4]),
+            "congestion": _num(cells[6]),
+        }
+    return models, last_probe
+
+
+def _nimstats_fresh(cache=None, now_epoch=None) -> bool:
+    cache = _NIMSTATS_CACHE if cache is None else cache
+    if not cache.get("models") or not cache.get("last_probe"):
+        return False
+    now = time.time() if now_epoch is None else now_epoch
+    return (now - cache["last_probe"]) <= NIMSTATS_STALE_SEC
+
+
+def ai_nim_ordered_models(models, cache=None, now_epoch=None):
+    """依 nimstats 調 NIM 候選順序，回傳 (ordered, skipped)。
+
+    - 無新鮮資料 → 靜態順序全保留。
+    - Jammed 跳過、Busy 排 Healthy 之後、Healthy 內依
+      品質偏好權重＋congestion/TTFT 微調（靜態第一台 Healthy 仍第一）。
+    - 至少保留兩台 NIM：不足時把 Jammed 中相對最好的補回尾端；
+      全 Jammed 試最好的兩台（其餘跳過）。
+    未被追蹤的模型（NVIDIA_MODEL 自訂等）視為 Healthy 中性 congestion。
+    """
+    models = list(models or [])
+    if len(models) <= 1 or not _nimstats_fresh(cache, now_epoch):
+        return models, []
+    cache = _NIMSTATS_CACHE if cache is None else cache
+    info = {}
+    for idx, model in enumerate(models):
+        short = (model or "").split("/")[-1].lower()
+        d = cache["models"].get(short)
+        info[model] = {
+            "idx": idx,
+            "status": d["status"] if d else "Healthy",
+            "ttft": d["ttft"] if d else 500.0,
+            "congestion": d["congestion"] if d else 50.0,
+            "uptime": d["uptime"] if d else 50.0,
+        }
+
+    def _score(model):
+        d = info[model]
+        return (d["idx"] * 30 + d["congestion"] * 0.4
+                + min(d["ttft"], 3000.0) / 75.0)
+
+    healthy = [m for m in models if info[m]["status"] == "Healthy"]
+    busy = [m for m in models if info[m]["status"] == "Busy"]
+    jammed = [m for m in models if info[m]["status"] == "Jammed"]
+    # 品質偏好：靜態第一台 Healthy 時固定第一，其餘 Healthy 才微調
+    head = []
+    if healthy and models[0] in healthy:
+        head = [models[0]]
+        healthy = [m for m in healthy if m != models[0]]
+    ordered = (head + sorted(healthy, key=_score)
+               + sorted(busy, key=_score))
+    skipped = list(jammed)
+    # 至少兩台 NIM：Jammed 補回相對最好的（congestion 低、uptime 高、
+    # 靜態順序前）湊滿兩台；全 Jammed 即試最好的兩台
+    if len(ordered) < 2 and jammed:
+        best_jammed = sorted(
+            jammed,
+            key=lambda m: (info[m]["congestion"], -info[m]["uptime"],
+                           info[m]["idx"]))
+        need = min(2 - len(ordered), len(best_jammed))
+        ordered += best_jammed[:need]
+        skipped = best_jammed[need:]
+    return ordered, skipped
+
+
+async def nimstats_refresh() -> bool:
+    """抓一次 status.md 更新 cache；失敗保留舊 cache 回 False。"""
+    try:
+        timeout = aiohttp.ClientTimeout(total=10)
+        headers = {
+            "User-Agent": "67-bot/1.0 (+https://67.bot.cd)",
+            "Accept": "text/markdown",
+        }
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(NIMSTATS_URL, headers=headers) as resp:
+                if resp.status != 200:
+                    logger.warning(f"[nimstats] HTTP {resp.status}，保留舊 cache")
+                    return False
+                text = await resp.text()
+        models, last_probe = parse_nimstats_status_md(text)
+        if not models:
+            logger.warning("[nimstats] 解析不到模型列，保留舊 cache")
+            return False
+        _NIMSTATS_CACHE["models"] = models
+        _NIMSTATS_CACHE["last_probe"] = last_probe
+        _NIMSTATS_CACHE["fetched_at"] = time.monotonic()
+        roster = [m.split("/")[-1] for p, m in AI_MODEL_ROSTER
+                  if p == "nvidia"]
+        summary = ", ".join(
+            f"{name}={models[name]['status']}"
+            for name in roster if name in models)
+        logger.info(f"[nimstats] {summary}")
+        return True
+    except Exception as e:
+        logger.warning(f"[nimstats] 抓取失敗，保留舊 cache: {e!r}")
+        return False
 
 # 🎯 「Use default models」按鈕重跑原訊息時，標記該訊息 id：
 # 重跑時跳過 auto reaction/reply（第一次已套用）且 m. token 只剝除不攔截。
@@ -8182,6 +8339,13 @@ async def run_agent_completion(
             # MiniMax 維持最低 low，不要 none；拒絕就退回無 extra
             variants = [
                 {"reasoning_effort": "low"},
+                {},
+            ]
+        elif "qwen" in m:
+            # Qwen 4 35B：官方 NIM 範例 chat_template_kwargs
+            # enable_thinking=True 開思考；拒絕就退回無 extra
+            variants = [
+                {"chat_template_kwargs": {"enable_thinking": True}},
                 {},
             ]
         else:
@@ -11223,16 +11387,35 @@ class AIFollowupButton(ui.Button):
                 # 標籤進模型前轉可讀提及（保留 ID）；按鈕顯示文字不動
                 {"role": "user", "content": MentionResolver.resolve(label, guild)},
             ]
-            # 有 NVIDIA / Gemini 客戶端就沿用你現有的 fallback 順序（此處示意只打現有函式）
             ai_reply, tool_embeds, tool_views = None, [], []
-            # 呼叫你已有的 run_agent_completion：擇一可用 client
-            client = None
-            model = None
+            # 🎯 follow-up 自動選模型同樣至少兩次 NIM（OSLF 2026-12-19）：
+            # nimstats 調節後依序試前兩台 NIM，失敗才換第二台；
+            # 沒有 NIM 才退 Gemini 單台。
+            _fu_candidates = []
             if nvidia_client is not None:
-                client, model = nvidia_client, (os.getenv("NVIDIA_MODEL") or "stepfun-ai/step-5-preview")
+                _fu_nv = []
+                _fu_env = (os.getenv("NVIDIA_MODEL") or "").strip()
+                if _fu_env:
+                    _fu_nv.append(_fu_env)
+                _fu_nv.extend([
+                    "stepfun-ai/step-5-preview",
+                    "minimaxai/minimax-m3.1-flash",
+                    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                    "qwen/qwen4-35b-a3b",
+                ])
+                _fu_seen = set()
+                _fu_nv = [m for m in _fu_nv
+                          if not (m in _fu_seen or _fu_seen.add(m))]
+                _fu_ordered, _fu_skipped = ai_nim_ordered_models(_fu_nv)
+                if _fu_skipped:
+                    logger.info(
+                        f"[nimstats] follow-up 跳過 Jammed: {_fu_skipped}，"
+                        f"順序: {_fu_ordered}")
+                _fu_candidates = [(nvidia_client, m)
+                                  for m in _fu_ordered[:2]]
             elif os.getenv("GEMINI_API_KEY"):
-                client, model = gemini_client, "gemini-2.5-flash"
-            if client is None:
+                _fu_candidates = [(gemini_client, "gemini-2.5-flash")]
+            if not _fu_candidates:
                 await interaction.followup.send("❌ AI unavailable.", ephemeral=True)
                 return
 
@@ -11255,31 +11438,40 @@ class AIFollowupButton(ui.Button):
                 _ai_progress_loop(_progress_send, ai_status, progress_holder)
             )
             ai_file_slot = {}
+            _ts_fu = None
             try:
-                ai_reply, tool_embeds, tool_views, _ts_fu = await run_agent_completion(
-                    client,
-                    model,
-                    ai_messages,
-                    guild,
-                    author,
-                    use_tools=False,
-                    channel=channel,
-                    allow_read_tools=True,
-                    allow_memory_tools=True,
-                    allow_search_tool=True,
-                    allow_run_code_tool=True,
-                    file_slot=ai_file_slot,
-                    max_tokens=ai_max_tokens_for_model(model),
-                    first_token_timeout=ai_first_token_timeout(
-                        "gemini" if (model or "").lower().startswith("gemini")
-                        else "nvidia", followup=True),
-                    stall_timeout=ai_stall_timeout(
-                        "gemini" if (model or "").lower().startswith("gemini")
-                        else "nvidia", followup=True),
-                    # 🎯 follow-up 若落在 Gemini，思考一樣開最高
-                    reasoning_effort="high" if (model or "").lower().startswith("gemini") else None,
-                    status_slot=ai_status,
-                )
+                for client, model in _fu_candidates:
+                  try:
+                    ai_reply, tool_embeds, tool_views, _ts_fu = await run_agent_completion(
+                        client,
+                        model,
+                        ai_messages,
+                        guild,
+                        author,
+                        use_tools=False,
+                        channel=channel,
+                        allow_read_tools=True,
+                        allow_memory_tools=True,
+                        allow_search_tool=True,
+                        allow_run_code_tool=True,
+                        file_slot=ai_file_slot,
+                        max_tokens=ai_max_tokens_for_model(model),
+                        first_token_timeout=ai_first_token_timeout(
+                            "gemini" if (model or "").lower().startswith("gemini")
+                            else "nvidia", followup=True),
+                        stall_timeout=ai_stall_timeout(
+                            "gemini" if (model or "").lower().startswith("gemini")
+                            else "nvidia", followup=True),
+                        # 🎯 follow-up 若落在 Gemini，思考一樣開最高
+                        reasoning_effort="high" if (model or "").lower().startswith("gemini") else None,
+                        status_slot=ai_status,
+                    )
+                    if ai_reply:
+                        break
+                  except Exception as _fu_err:
+                      logger.warning(
+                          f"⚠️ follow-up ({model}) 失敗: {_fu_err!r}，換下一台")
+                      ai_reply = None
                 if not ai_reply:
                     await _stop_ai_progress(progress_task, progress_holder)
                     await interaction.followup.send("❌ Empty reply.", ephemeral=True)
@@ -14411,6 +14603,8 @@ class SixSevenBot(commands.Bot):
         self.streaks_daily_reset.start()  # 🔥 依各服時區的天重置：斷掉的連擊歸零（不等發言）
         self.temp_ban_release.start()  # ⏳ 臨時停權到期自動解禁（Dyno duration 邏輯）
         self.update_server_stats_task.start()
+        if not self.nimstats_poll.is_running():
+            self.nimstats_poll.start()
         asyncio.create_task(asyncio.to_thread(_log_msgcache_prune))  # 📜 Log 訊息快取：啟動先清 7 天前舊列
 #         self.add_view(MusicControlView())  # 🎯 讓控制面板按鈕重啟後依然有效
         await self.tree.set_translator(EcoTranslator())
@@ -14517,6 +14711,25 @@ class SixSevenBot(commands.Bot):
         except Exception as e:
             logger.warning(f"[status heartbeat] {e}")
             
+    @tasks.loop(minutes=10)
+    async def nimstats_poll(self):
+        # 🎯 nimstats 動態調節資料（首跑在啟動時，之後每 10 分鐘；
+        # collector 本身約 10 分鐘 probe 一次，抓更快也是同一份）
+        try:
+            await nimstats_refresh()
+        except Exception as e:
+            logger.warning(f"[nimstats] poll: {e!r}")
+
+    @nimstats_poll.error
+    async def nimstats_poll_error(self, error):
+        # loop 死亡防護：記 log 後重啟，不要靜默死掉
+        logger.warning(f"[nimstats] loop error，重新啟動: {error!r}")
+        try:
+            if not self.nimstats_poll.is_running():
+                self.nimstats_poll.restart()
+        except Exception as e:
+            logger.warning(f"[nimstats] loop restart 失敗: {e!r}")
+
     @staticmethod
     def _tm_mark_sent(ann_id: int, date_str: str, message_id=None) -> None:
         """每日已發標記（ann_id + date）。補發與即時路徑都寫這張表。"""
@@ -26678,12 +26891,20 @@ async def on_message(message: discord.Message):
                             "stepfun-ai/step-5-preview",
                             "minimaxai/minimax-m3.1-flash",
                             "nvidia/nemotron-3.5-super-vl-120b-a12b",
-                            # "nvidia/nemotron-3.5-lightning-30b-a3b",
+                            "qwen/qwen4-35b-a3b",
                         ]
                     )
                     # 去重保序
                     seen = set()
                     nvidia_models = [m for m in nvidia_models if not (m in seen or seen.add(m))]
+                    # 🎯 nimstats 動態調節：Jammed 跳過（至少留兩台 NIM）、
+                    # Busy 降序；跳過的不顯示 Fail，只寫 console log
+                    nvidia_models, _nim_skipped = ai_nim_ordered_models(
+                        nvidia_models)
+                    if _nim_skipped:
+                        logger.info(
+                            f"[nimstats] 跳過 Jammed: {_nim_skipped}，"
+                            f"NIM 順序: {nvidia_models}")
 
                     # 大型推理模型較慢；輕量維持短逾時
                     # 🎯 總預算放到 180：讓每台模型都照順序輪到（不再被預算用完直接進下一防線）
@@ -26703,10 +26924,10 @@ async def on_message(message: discord.Message):
                             break
                         if "deepseek" in model_name or "glm" in model_name or "stepfun" in model_name:
                             per_model_timeout = min(90, remaining)
-                        elif "minimax" in model_name:
-                            # MiniMax thinking low，首進度（含 reasoning
-                            # 片段）25s 在 NIM 排隊時太短，放寬到 45s；
-                            # 總預算 180s 不變，死透最多多等 20s
+                        elif "minimax" in model_name or "qwen" in model_name:
+                            # MiniMax thinking low／Qwen 開思考，首進度
+                            # （含 reasoning 片段）25s 在 NIM 排隊時太短，
+                            # 放寬到 45s；總預算 180s 不變
                             per_model_timeout = min(45, remaining)
                         else:
                             per_model_timeout = min(25, remaining)
@@ -26855,9 +27076,15 @@ async def on_message(message: discord.Message):
                 # ───【Agent 失敗 → NVIDIA 輕量】───
                 if ai_model_override is None and is_agent and (nvidia_client is not None) and not ai_reply:  # 去掉 not image_url
                     nv_deadline = time.monotonic() + 90
-                    for model_name in (
+                    _agent_nv, _agent_skipped = ai_nim_ordered_models([
                         "nvidia/nemotron-3.5-super-vl-120b-a12b",
-                    ):
+                        "qwen/qwen4-35b-a3b",
+                    ])
+                    if _agent_skipped:
+                        logger.info(
+                            f"[nimstats] agent fallback 跳過 Jammed: "
+                            f"{_agent_skipped}，順序: {_agent_nv}")
+                    for model_name in _agent_nv:
                         if (
                             _is_cn_sensitive_model(model_name)
                             and is_political_topic(clean_content)
