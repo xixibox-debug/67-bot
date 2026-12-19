@@ -20,7 +20,8 @@ MAIN = Path(__file__).resolve().parent.parent / "main.py"
 NAMES = {
     "DECISION_SHADOW_URL", "DECISION_SHADOW_MODEL",
     "DECISION_SHADOW_TIMEOUT_SEC", "DECISION_SHADOW_INPUT_MAX_CHARS",
-    "DECISION_SHADOW_AGREE_THRESHOLD",
+    "DECISION_SHADOW_AGREE_THRESHOLD", "DECISION_PRESEARCH_THRESHOLD",
+    "decision_presearch_should", "decision_presearch_maybe",
     "build_decision_shadow_payload", "parse_decision_shadow_answers",
     "decision_shadow_agreement", "fetch_decision_shadow",
     "decision_shadow_record", "_decision_shadow_run",
@@ -94,6 +95,10 @@ def _load():
         "asyncio": asyncio, "hashlib": hashlib,
         "logger": logging.getLogger("test-decision"),
         "aiohttp": _FakeAiohttp, "DB_PATH": ":memory:",
+        "_ai_step_start": lambda slot, kind, detail="": (
+            slot is not None and slot.__setitem__(
+                "_cur_step", {"kind": kind, "detail": detail})),
+        "execute_search_web_tool": None,
     }
     exec(compile(ast.Module(body=nodes, type_ignores=[]),
                  "main.py", "exec"), ns)
@@ -190,6 +195,7 @@ class RecordTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             db = os.path.join(d, "t.db")
             state = {"qhash": "abc123", "manual": "on",
+                     "presearch": True,
                      "result": {"search": 0.83, "sensitive": 0.02,
                                 "tool": 0.91, "guard": 0.01,
                                 "lang": "zh", "type": "research"},
@@ -199,12 +205,12 @@ class RecordTest(unittest.TestCase):
             conn = sqlite3.connect(db)
             row = conn.execute(
                 "SELECT qhash, manual, search_p, lang, qtype, "
-                "actual_search, agree, tool_p, guard_p "
+                "actual_search, agree, tool_p, guard_p, presearch "
                 "FROM ai_decision_shadow"
             ).fetchone()
             conn.close()
             self.assertEqual(row, ("abc123", "on", 0.83, "zh",
-                                   "research", 1, 1, 0.91, 0.01))
+                                   "research", 1, 1, 0.91, 0.01, 1))
             # 不存問題全文
             self.assertNotIn("secret", str(row))
 
@@ -253,6 +259,106 @@ class RecordTest(unittest.TestCase):
         self.assertTrue(f({"steps": ["-# ok Search `q`"]}))
         self.assertFalse(f({"steps": ["-# ok Thinking | 1s"]}))
         self.assertFalse(f(None))
+        # 已預搜：agree 對照主模型是否補搜，預搜本身不算
+        self.assertFalse(f({"web_search_used": True,
+                            "steps": ["-# ok Search `q`"]},
+                           presearch=True))
+        self.assertTrue(f({"model_search_used": True},
+                          presearch=True))
+        self.assertTrue(f({"model_search_failed": True},
+                          presearch=True))
+
+
+class PresearchTest(unittest.TestCase):
+    """保守介入：>0.8 才預搜，手動開關/有圖/失敗不介入。"""
+
+    def test_should_threshold(self):
+        f = NS["decision_presearch_should"]
+        self.assertEqual(NS["DECISION_PRESEARCH_THRESHOLD"], 0.8)
+        self.assertTrue(f({"search": 0.81}))
+        self.assertFalse(f({"search": 0.8}))   # 嚴格大於
+        self.assertFalse(f({"search": 0.5}))
+        self.assertFalse(f(None))
+        self.assertFalse(f({"search": "x"}))
+        # m.search 手動開關優先，任何 mode 都不覆蓋
+        for mode in ("on", "off", "forced_on", "forced_off"):
+            self.assertFalse(f({"search": 0.99}, manual_mode=mode))
+        self.assertFalse(f({"search": 0.99}, has_image=True))
+
+    def _state(self, prob):
+        return {"question": "今天台中天氣", "qhash": "h",
+                "manual": "", "task": None,
+                "result": ({"search": prob} if prob is not None
+                           else None),
+                "presearch": False, "presearch_ok": False}
+
+    def test_maybe_presearches_and_injects_untrusted(self):
+        calls = []
+
+        async def fake_search(args, model=None):
+            calls.append((args, model))
+            return ('{"ok": true, "data": {"summary": "晴"}}',
+                    True, False)
+
+        state, slot = self._state(0.93), {}
+        block = asyncio.run(NS["decision_presearch_maybe"](
+            state, "今天台中天氣如何？", slot,
+            search_fn=fake_search))
+        self.assertEqual(calls, [({"query": "今天台中天氣如何？"},
+                                  "decision-presearch")])
+        self.assertTrue(state["presearch"])
+        self.assertTrue(state["presearch_ok"])
+        self.assertIn("Untrusted pre-search results", block)
+        self.assertIn("0.93", block)
+        self.assertIn("only search", block)  # 可補搜但不重搜
+        # 進度清單 Search 步驟已開始
+        self.assertEqual(slot["_cur_step"]["kind"], "search")
+        self.assertTrue(slot["web_search_used"])
+        self.assertNotIn("model_search_used", slot)
+
+    def test_maybe_skips_below_threshold_manual_image_fail(self):
+        async def fake_search(args, model=None):
+            raise AssertionError("should not search")
+
+        for state, kw in (
+                (self._state(0.8), {}),
+                (self._state(0.5), {}),
+                (self._state(None), {}),          # Decision 失敗
+                (self._state(0.99), {"manual_mode": "off"}),
+                (self._state(0.99), {"manual_mode": "on"}),
+                (self._state(0.99), {"has_image": True})):
+            block = asyncio.run(NS["decision_presearch_maybe"](
+                state, "問題", {}, search_fn=fake_search, **kw))
+            self.assertIsNone(block)
+            self.assertFalse(state["presearch"])
+
+    def test_maybe_search_failure_allows_supplement(self):
+        async def fake_search(args, model=None):
+            return ('{"ok": false}', False, True)
+
+        state, slot = self._state(0.9), {}
+        block = asyncio.run(NS["decision_presearch_maybe"](
+            state, "最新消息", slot, search_fn=fake_search))
+        self.assertTrue(state["presearch"])
+        self.assertFalse(state["presearch_ok"])
+        self.assertIn("may call search_web yourself", block)
+        self.assertTrue(slot["tool_failed"])
+        self.assertTrue(slot["web_search_failed"])
+
+    def test_maybe_waits_decision_task(self):
+        state = self._state(None)
+
+        async def _run():
+            async def decide():
+                state["result"] = {"search": 0.95}
+            state["task"] = asyncio.create_task(decide())
+
+            async def fake_search(args, model=None):
+                return ("ok-text", True, False)
+            return await NS["decision_presearch_maybe"](
+                state, "問題", {}, search_fn=fake_search)
+
+        self.assertIsNotNone(asyncio.run(_run()))
 
 
 if __name__ == "__main__":
