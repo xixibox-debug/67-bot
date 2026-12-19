@@ -5808,7 +5808,11 @@ AGENT_TOOLS = [
                 "Timeout (mute) a member. Use this not just when explicitly asked, but ALSO whenever the "
                 "conversation clearly describes someone being disruptive right now (e.g. spamming, being annoying, "
                 "being toxic, won't stop talking, being rude). Use your own judgement — you don't need the exact "
-                "word 'mute'. Default to a short duration like '10m' for minor annoyance, longer for worse behavior."
+                "word 'mute'. Default to a short duration like '10m' for minor annoyance, longer for worse behavior. "
+                "IMPORTANT: a mute is only valid when the person asking (the invoker) themselves has the "
+                "moderate_members permission (or administrator). If the invoker does not have that permission, "
+                "do NOT call this tool no matter who is being disruptive — explain that a moderator has to ask. "
+                "The server enforces this check; a call from an unprivileged invoker will be rejected."
             ),
             "parameters": {
                 "type": "object",
@@ -5869,7 +5873,13 @@ AGENT_TOOLS = [
         "type": "function",
         "function": {
             "name": "warn_member",
-            "description": "Send a formal warning to a member, posted in the channel and DMed to them. Use for behavior that deserves a documented warning but not a mute/kick/ban.",
+            "description": (
+                "Send a formal warning to a member, posted in the channel and DMed to them. Use for behavior "
+                "that deserves a documented warning but not a mute/kick/ban. IMPORTANT: a warning is only valid "
+                "when the person asking (the invoker) themselves has the moderate_members permission (or "
+                "administrator). If the invoker does not have that permission, do NOT call this tool — explain "
+                "that a moderator has to ask. The server enforces this check."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -7466,13 +7476,17 @@ def _ai_destructive_summary(tool_name: str, args: dict) -> str:
     _tid = _resolve_target_id(args.get("user_id", ""))
     parts = [f"Action: {tool_name}",
              f"Target: <@{_tid}>" if _tid else "Target: (unresolved)"]
-    for key in ("amount", "level", "days", "role_id", "reason"):
+    for key in ("amount", "level", "days", "role_id", "reason", "duration"):
         if args.get(key) is not None:
             _val = args[key]
-            if key == "reason":
+            if key in ("reason", "duration"):
                 # 模型自由文字：單行化＋截斷，防多行假內容誤導確認者
                 _val = " ".join(str(_val).split())[:200]
             parts.append(f"{key}: {_val}")
+    if tool_name == "warn_member" and args.get("warn_message"):
+        parts.append(
+            "warn_message: "
+            + " ".join(str(args["warn_message"]).split())[:200])
     return "\n".join(parts)
 
 
@@ -7534,6 +7548,21 @@ def build_agent_mod_view(
     )
 
 
+def _ai_invoker_can_moderate(invoker) -> bool:
+    """P1-6（OSLF 補充）：mute/warn 可以自動，但要認「誰」說要 mute——
+    觸發者（invoker）本身必須有 moderate_members（或 administrator）
+    才有效；沒權限的人說某人很吵，模型不得 mute/warn。執行端硬檢查，
+    不靠工具描述自律。administrator 在 discord.py 不自動帶
+    moderate_members bit，所以兩個都要認。"""
+    perms = getattr(invoker, "guild_permissions", None)
+    if perms is None:
+        return False
+    return bool(
+        getattr(perms, "moderate_members", False)
+        or getattr(perms, "administrator", False)
+    )
+
+
 async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member, guild: discord.Guild, allowed_target_ids=None) -> tuple:
     """回傳 (result, err)。result 可為 LayoutView（新版 mod 卡）或 Embed（其餘舊版）。"""
     target_id = _resolve_target_id(args.get("user_id", ""))
@@ -7557,7 +7586,7 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
     bot_member = guild.me
 
     if tool_name == "mute_member":
-        if not invoker.guild_permissions.moderate_members:
+        if not _ai_invoker_can_moderate(invoker):
             return None, "❌ You don't have permission to timeout members."
         duration_str = args.get("duration") or "10m"
         delta, err = parse_mute_duration(duration_str)
@@ -7576,7 +7605,7 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
             return None, "❌ Call any moderator to give me a higher privileges."
 
     elif tool_name == "unmute_member":
-        if not invoker.guild_permissions.moderate_members:
+        if not _ai_invoker_can_moderate(invoker):
             return None, "❌ You don't have permission to unmute members."
         reason = args.get("reason") or "None"
         try:
@@ -7618,7 +7647,7 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
             return None, "❌ Call any moderator to give me a higher privileges."
 
     elif tool_name == "warn_member":
-        if not invoker.guild_permissions.moderate_members:
+        if not _ai_invoker_can_moderate(invoker):
             return None, "❌ You don't have permission to warn members."
         warn_msg = (args.get("warn_message") or "").strip()
         if not warn_msg:
