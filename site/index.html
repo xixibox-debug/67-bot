@@ -870,6 +870,59 @@
         drag = null;
       }
 
+      /* Pair collision solver. Positional correction is deliberately
+         soft per pass (full correction jams the pile solid and tilt
+         gravity can never make it slump/flow), so step() iterates
+         several soft passes instead: a single pass leaves visible
+         residual overlap in a 2-3 layer pile because fixing A-B can
+         push B into C with no revisit. Impulse/spin/contact/landing
+         run only on the first pass; later passes are positional. */
+      function solvePairs(correction, withImpulse) {
+        for (var i = 0; i < discs.length; i++) {
+          for (var j = i + 1; j < discs.length; j++) {
+            var a = discs[i], b = discs[j];
+            var dx = b.x - a.x, dy = b.y - a.y;
+            var min = a.r + b.r, dist2 = dx * dx + dy * dy;
+            if (dist2 >= min * min || dist2 === 0) continue;
+            var dist = Math.sqrt(dist2), nx = dx / dist, ny = dy / dist;
+            var overlap = (min - dist) * correction;
+            var ma = a.r * a.r, mb = b.r * b.r, mt = ma + mb;
+            var aDrag = drag && drag.d === a, bDrag = drag && drag.d === b;
+            if (!aDrag) { a.x -= nx * overlap * (mb / mt); a.y -= ny * overlap * (mb / mt); }
+            if (!bDrag) { b.x += nx * overlap * (ma / mt); b.y += ny * overlap * (ma / mt); }
+            if (!withImpulse) continue;
+            var rvx = b.vx - a.vx, rvy = b.vy - a.vy;
+            var vn = rvx * nx + rvy * ny;
+            if (vn < 0) {
+              /* restitution only on real impacts; bouncing back on
+                 every gentle contact cancels tilt gravity in a pile */
+              var rest = vn < -160 ? 0.55 : 0.02;
+              var imp = -(1 + rest) * vn / (1 / ma + 1 / mb);
+              if (!aDrag) { a.vx -= imp / ma * nx; a.vy -= imp / ma * ny; }
+              if (!bDrag) { b.vx += imp / mb * nx; b.vy += imp / mb * ny; }
+              var tx = -ny, ty = nx, vt = rvx * tx + rvy * ty;
+              if (!aDrag) a.angVel = clamp(a.angVel + vt / Math.max(a.r, 1) * 0.07, -3.2, 3.2);
+              if (!bDrag) b.angVel = clamp(b.angVel + vt / Math.max(b.r, 1) * 0.07, -3.2, 3.2);
+            }
+            a.contact = b.contact = true;
+            if (a.entered && Math.abs(a.vy) < 150) markLanded(a);
+            if (b.entered && Math.abs(b.vy) < 150) markLanded(b);
+          }
+        }
+      }
+
+      /* Position-only wall/floor/ceiling clamp (no velocity changes),
+         used to re-seat discs after the post-clamp pair re-solve. */
+      function clampPositions() {
+        for (var i = 0; i < discs.length; i++) {
+          var d = discs[i];
+          if (drag && drag.d === d) continue;
+          d.x = clamp(d.x, d.r, Math.max(d.r, W - d.r));
+          if (d.y > floorY - d.r) d.y = floorY - d.r;
+          if (d.entered && d.y < d.r) d.y = d.r;
+        }
+      }
+
       /* —— Physics step —— */
       function step(h) {
         var i, j, d;
@@ -897,39 +950,11 @@
           d.angVel = clamp(d.angVel, -3.2, 3.2);             /* spin cap */
           d.angle += d.angVel * h;
         }
-        /* pair collisions: soft restitution, small spin transfer */
-        for (i = 0; i < discs.length; i++) {
-          for (j = i + 1; j < discs.length; j++) {
-            var a = discs[i], b = discs[j];
-            var dx = b.x - a.x, dy = b.y - a.y;
-            var min = a.r + b.r, dist2 = dx * dx + dy * dy;
-            if (dist2 >= min * min || dist2 === 0) continue;
-            var dist = Math.sqrt(dist2), nx = dx / dist, ny = dy / dist;
-            /* soft correction: full correction jams the pile solid
-               and tilt gravity can never make it slump/flow */
-            var overlap = (min - dist) * 0.8;
-            var ma = a.r * a.r, mb = b.r * b.r, mt = ma + mb;
-            var aDrag = drag && drag.d === a, bDrag = drag && drag.d === b;
-            if (!aDrag) { a.x -= nx * overlap * (mb / mt); a.y -= ny * overlap * (mb / mt); }
-            if (!bDrag) { b.x += nx * overlap * (ma / mt); b.y += ny * overlap * (ma / mt); }
-            var rvx = b.vx - a.vx, rvy = b.vy - a.vy;
-            var vn = rvx * nx + rvy * ny;
-            if (vn < 0) {
-              /* restitution only on real impacts; bouncing back on
-                 every gentle contact cancels tilt gravity in a pile */
-              var rest = vn < -160 ? 0.55 : 0.02;
-              var imp = -(1 + rest) * vn / (1 / ma + 1 / mb);
-              if (!aDrag) { a.vx -= imp / ma * nx; a.vy -= imp / ma * ny; }
-              if (!bDrag) { b.vx += imp / mb * nx; b.vy += imp / mb * ny; }
-              var tx = -ny, ty = nx, vt = rvx * tx + rvy * ty;
-              if (!aDrag) a.angVel = clamp(a.angVel + vt / Math.max(a.r, 1) * 0.07, -3.2, 3.2);
-              if (!bDrag) b.angVel = clamp(b.angVel + vt / Math.max(b.r, 1) * 0.07, -3.2, 3.2);
-            }
-            a.contact = b.contact = true;
-            if (a.entered && Math.abs(a.vy) < 150) markLanded(a);
-            if (b.entered && Math.abs(b.vy) < 150) markLanded(b);
-          }
-        }
+        /* pair collisions: 4 soft iterations (first carries impulse) */
+        solvePairs(0.5, true);
+        solvePairs(0.5, false);
+        solvePairs(0.5, false);
+        solvePairs(0.5, false);
         /* walls + floor (the marquee top line) */
         for (i = 0; i < discs.length; i++) {
           d = discs[i];
@@ -966,6 +991,14 @@
             d.vx *= 0.92; if (d.y >= floorY - d.r - 1) d.vy = 0;
           }
         }
+        /* post-clamp re-solve: the wall/floor clamp above can push a
+           disc back into its neighbours (small disc wedged between a
+           big disc and the floor line), so re-solve pairs after it,
+           re-clamping positions between passes. */
+        solvePairs(0.5, false);
+        clampPositions();
+        solvePairs(0.5, false);
+        clampPositions();
       }
 
       function markLanded(d) {
