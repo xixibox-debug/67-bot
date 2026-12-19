@@ -13938,6 +13938,37 @@ class PlaneOrderView(ui.View):
 # =================================================================
 # 🔄 3. CORE UTILITIES (核心工具函式與變數解析)
 # =================================================================
+# 🎯 XP 防洗版（P0-1）：每人每服冷卻 XP_COOLDOWN_SEC 秒才給一次 XP（MEE6 式）。
+# count_67 統計不受冷卻影響（趣味統計），但單則訊息最多採計
+# XP_67_OCCURRENCE_CAP 次，防一則塞滿「67」灌爆 XP 與統計。
+# XP_COOLDOWN_SEC=0 可回到無冷卻舊行為（緊急回滾用）。
+try:
+    XP_COOLDOWN_SEC = max(0.0, float(os.getenv("XP_COOLDOWN_SEC", "60")))
+except ValueError:
+    XP_COOLDOWN_SEC = 60.0
+try:
+    XP_67_OCCURRENCE_CAP = max(0, int(os.getenv("XP_67_OCCURRENCE_CAP", "5")))
+except ValueError:
+    XP_67_OCCURRENCE_CAP = 5
+_xp_last_gain: dict[str, float] = {}  # "guild:uid" -> monotonic 時間
+
+
+def _xp_cooldown_ok(gid: str, uid: str) -> bool:
+    if XP_COOLDOWN_SEC <= 0:
+        return True
+    now = time.monotonic()
+    if len(_xp_last_gain) > 100_000:  # 防記憶體無界成長：過期條目惰性清除
+        cutoff = now - XP_COOLDOWN_SEC
+        for k in [k for k, v in _xp_last_gain.items() if v < cutoff]:
+            _xp_last_gain.pop(k, None)
+    key = f"{gid}:{uid}"
+    last = _xp_last_gain.get(key)
+    if last is not None and now - last < XP_COOLDOWN_SEC:
+        return False
+    _xp_last_gain[key] = now
+    return True
+
+
 def get_xp_needed(level: int, is_admin: bool = False, admin_xp: int = 500) -> int:
     if is_admin:
         return admin_xp  # 管理員專屬：每一等都固定要這個數字的 XP，可在 /settings 調整
@@ -29259,11 +29290,15 @@ async def on_message(message: discord.Message):
         row = cursor.fetchone()
         xp, lvl, count_67 = row if row else (0, 1, 0)
 
+        # P0-1：單則上限 + 冷卻。count_67 不受冷卻影響、但同樣封頂；
+        # 冷卻中 xp_gained=0（不給 XP），升等迴圈自然不會觸發。
+        occurrences = min(occurrences, XP_67_OCCURRENCE_CAP)
         if occurrences > 0:
             count_67 += occurrences
+        if _xp_cooldown_ok(gid, uid):
             xp_gained = (occurrences * 20) + random.randint(15, 25)
         else:
-            xp_gained = random.randint(15, 25)
+            xp_gained = 0
 
         new_xp = xp + xp_gained
         new_lvl = lvl
@@ -29279,20 +29314,23 @@ async def on_message(message: discord.Message):
             new_xp -= get_xp_needed(new_lvl, is_admin, admin_xp)
             new_lvl += 1
 
-        for _attempt in range(5):
-            try:
-                cursor.execute(
-                    "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    (gid, uid, new_xp, new_lvl, count_67, int(time.time() * 1000)),
-                )
-                conn.commit()
-                break
-            except sqlite3.OperationalError as e:
-                if "locked" not in str(e).lower() or _attempt == 4:
-                    raise
-                # 🎯 async 路徑：不阻塞事件迴圈（heartbeat 不會被拖住）
-                await asyncio.sleep(0.05 * (_attempt + 1))
-        schedule_progress_sync()
+        # 冷卻中且沒出現「67」：xp/count 都沒變，跳過無意義寫入與
+        # updated_at 擾動（P0-1 可選微優化）。
+        if xp_gained or occurrences:
+            for _attempt in range(5):
+                try:
+                    cursor.execute(
+                        "INSERT OR REPLACE INTO levels (guild_id, user_id, xp, level, count_67, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        (gid, uid, new_xp, new_lvl, count_67, int(time.time() * 1000)),
+                    )
+                    conn.commit()
+                    break
+                except sqlite3.OperationalError as e:
+                    if "locked" not in str(e).lower() or _attempt == 4:
+                        raise
+                    # 🎯 async 路徑：不阻塞事件迴圈（heartbeat 不會被拖住）
+                    await asyncio.sleep(0.05 * (_attempt + 1))
+            schedule_progress_sync()
 
         if new_lvl > lvl:
             await check_level_roles(message.author, new_lvl, from_level=lvl)
