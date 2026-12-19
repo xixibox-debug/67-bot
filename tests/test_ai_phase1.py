@@ -226,13 +226,9 @@ class SendAsFileTest(unittest.TestCase):
         full = "這是摘要段落。\n\n" + "長" * 4000
         display, files, full_out = self.ns["prepare_ai_file_delivery"](full)
         self.assertEqual(full_out, full)
-        self.assertIn("這是摘要段落。", display)
-        self.assertIn("完整回答已附上檔案", display)
-        self.assertLess(len(display), 1000)
-        self.assertEqual(len(files), 1)
-        files[0].fp.seek(0)
-        self.assertEqual(files[0].fp.read().decode("utf-8"), full)
-        self.assertEqual(files[0].filename, "67-ai-answer.md")
+        # 超長回答不自動轉檔案（OSLF 2026-12-15）：原樣顯示、交付端分段
+        self.assertEqual(display, full)
+        self.assertEqual(files, [])
 
     def test_short_answer_unchanged(self):
         display, files, full = self.ns["prepare_ai_file_delivery"]("hello")
@@ -278,7 +274,7 @@ class ToolProgressTest(unittest.IsolatedAsyncioTestCase):
         real = self._real_sleep
 
         async def fast(sec, *a, **k):
-            await real(0.01 if sec >= 1 else sec)
+            await real(0.01 if sec >= 0.25 else sec)
         asyncio.sleep = fast
 
     async def asyncTearDown(self):
@@ -328,8 +324,8 @@ class ToolProgressTest(unittest.IsolatedAsyncioTestCase):
         for kw in edits:
             self.assertIs(kw["allowed_mentions"],
                           self.ns["AI_NO_PING_MENTIONS"])
-        self.assertIn("Use tool `ask_user`",
-                      view_text(edits[-1]["view"]))
+        # ask_user 走專屬 Asking 步驟（OSLF 2026-12-19）
+        self.assertIn("Asking", view_text(edits[-1]["view"]))
 
 
 # ---------- run_agent_completion 工具流程（fake client，非串流路徑） ----------

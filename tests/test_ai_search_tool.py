@@ -38,6 +38,7 @@ WANT_ASSIGN = {
     "AI_RUN_CODE_TOOL_NAME", "AI_DESTRUCTIVE_TOOL_NAMES",
     "_THOUGHT_LINE_RE", "_AI_STEP_LINE_RE", "_SEARCH_FAILED_LINE_RE",
     "AI_DETECT_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL_NAME",
+    "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL",
     "AI_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL", "AI_DETECT_SPAM_TOOL",
 }
 WANT_FUNC = {
@@ -48,6 +49,7 @@ WANT_FUNC = {
     "_ai_search_result", "_format_search_web_data",
     "_tavily_search_raw", "execute_search_web_tool",
     "_strip_leading_thought_lines", "execute_detect_spam_tool",
+    "_fmt_actual_secs", "_ai_timer_suffix", "_fmt_elapsed",
     "_ai_detect_spam", "detect_spam",
 }
 
@@ -164,10 +166,11 @@ class ExecuteTest(SearchBase):
                  "content": "body"}]}
 
         self.ns["_tavily_search_raw"] = fake_raw
-        text, ok = await self.ns["execute_search_web_tool"](
+        text, ok, failed = await self.ns["execute_search_web_tool"](
             {"query": "  latest   news ", "time_range": "day",
              "max_results": 99})
         self.assertTrue(ok)
+        self.assertFalse(failed)
         self.assertEqual(seen, {"query": "latest news", "max_results": 8,
                                 "time_range": "day"})
         payload = json.loads(text)
@@ -182,19 +185,22 @@ class ExecuteTest(SearchBase):
             raise RuntimeError("tavily_http_500")
 
         self.ns["_tavily_search_raw"] = boom
-        text, ok = await self.ns["execute_search_web_tool"]({"query": "x"})
+        text, ok, failed = await self.ns["execute_search_web_tool"]({"query": "x"})
         self.assertFalse(ok)
+        self.assertTrue(failed)  # 連不上搜尋服務才算 failed
         self.assertFalse(json.loads(text)["ok"])
 
         async def empty(query, max_results, time_range):
             return {"results": []}
 
         self.ns["_tavily_search_raw"] = empty
-        text, ok = await self.ns["execute_search_web_tool"]({"query": "x"})
+        text, ok, failed = await self.ns["execute_search_web_tool"]({"query": "x"})
         self.assertFalse(ok)
+        self.assertFalse(failed)  # 查無結果不算連不上
 
-        text, ok = await self.ns["execute_search_web_tool"]({"query": "  "})
+        text, ok, failed = await self.ns["execute_search_web_tool"]({"query": "  "})
         self.assertFalse(ok)
+        self.assertFalse(failed)
         self.assertIn("query is required", text)
 
     async def test_tavily_payload(self):

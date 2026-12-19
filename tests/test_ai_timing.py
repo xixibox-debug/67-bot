@@ -140,7 +140,7 @@ class Step5AutoTest(unittest.IsolatedAsyncioTestCase):
         self.captured = []
 
         async def fake_stream(client, kw, first_token_timeout,
-                              total_timeout=240.0, status_slot=None, **kw):
+                              total_timeout=240.0, status_slot=None, **_kw):
             self.captured.append(kw)
             if status_slot is not None:
                 status_slot["phase"] = "writing"
@@ -186,7 +186,7 @@ class ThoughtToolRoundsTest(unittest.IsolatedAsyncioTestCase):
         self.calls = 0
 
         async def fake_stream(client, kw, first_token_timeout,
-                              total_timeout=240.0, status_slot=None, **kw):
+                              total_timeout=240.0, status_slot=None, **_kw):
             self.calls += 1
             if self.calls == 1:
                 # 工具回合：思考 0.4s 後回工具呼叫（全算思考）

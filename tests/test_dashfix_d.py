@@ -499,7 +499,7 @@ class SchemaBootstrapTest(unittest.TestCase):
             "logger": logging.getLogger("t"),
             "DB_PATH": local_path,
         }
-        g = extract(["ensure_column", "init_db"], g)
+        g = extract(["ensure_column", "init_db", "_WAL_READY", "_ensure_wal"], g)
         g["init_db"]()
         conn = sqlite3.connect(local_path)
         cols = [r[1] for r in conn.execute("PRAGMA table_info(welcome)")]

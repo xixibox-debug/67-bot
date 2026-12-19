@@ -83,7 +83,7 @@ class WiringTest(unittest.TestCase):
     def test_no_hardcoded_ids_outside_config(self):
         # 設定區之後不應再出現原寫死 ID（Plane TAG/DELIVERY 連結除外：
         # DELIVERY_INFO_LINK 含 guild ID、CDN 圖片 URL 含 thread ID）
-        body = SRC.split("BOT_OWNER_ID = _env_int", 1)[1]
+        body = SRC.split("BOT_OWNER_ID = _env_int", 1)[1].split("\n", 1)[1]
         for needle in ("1344211912539504730", "936410788242001970",
                        "1496743164713766952", "1503362331499958375",
                        "1503393398734717149"):

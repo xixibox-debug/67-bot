@@ -92,7 +92,7 @@ class SevenFixesTest(unittest.TestCase):
         self.assertEqual(f(0), "1s")
         self.assertEqual(f(None), "")
         self.assertEqual(self.ns["_fmt_thought_secs"](0.2),
-                         "-# **Thought for 1s**")
+                         "-# **Worked for 1s**")
 
     def test_timer_hidden_before_five_seconds(self):
         f = self.ns["_ai_timer_suffix"]
@@ -134,7 +134,7 @@ class SevenFixesTest(unittest.TestCase):
         def render(idx):
             view = ns["AIAnswerLayoutView"](42, state, render, idx)
             for item in ns["_ai_answer_header_items"](
-                    state, render, idx, "-# **Thought for 1s**",
+                    state, render, idx, "-# **Worked for 1s**",
                     "-# Connected to Step 5", owner_id=42):
                 view.add_item(item)
             return view

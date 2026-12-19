@@ -1111,7 +1111,8 @@ class EconGamesTestCase(unittest.TestCase):
         # /dice never settles at slash time: the bot rolls first and shows the
         # self-roll card; settlement happens in the DiceRollButton callback.
         dice_src = _src_of("dice")
-        self.assertIn("DiceRollView", dice_src)
+        self.assertIn("_dice_open_game", dice_src)
+        self.assertIn("DiceRollView", _src_of("_dice_open_game"))
         self.assertNotIn("_games_settle", dice_src)
         self.assertNotIn("eco_save_row", dice_src)
         # DiceRollButton settles in the lock (bet re-validation + cooldown claim

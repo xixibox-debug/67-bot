@@ -47,6 +47,7 @@ WANT_ASSIGN = {
     "AI_RUN_CODE_TOOL_NAME", "AI_DESTRUCTIVE_TOOL_NAMES",
     "_THOUGHT_LINE_RE", "_AI_STEP_LINE_RE", "_SEARCH_FAILED_LINE_RE",
     "AI_DETECT_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL_NAME",
+    "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL",
     "AI_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL", "AI_DETECT_SPAM_TOOL",
 }
 WANT_FUNC = {
@@ -71,6 +72,7 @@ WANT_FUNC = {
     "_ai_read_tool_get_user", "_ai_read_tool_list_channels",
     "execute_read_tool",
     "_strip_leading_thought_lines", "execute_detect_spam_tool",
+    "_resolve_target_id", "_ai_invoker_can_moderate",
     "_ai_detect_spam", "detect_spam",
 }
 WANT_CLASS = {"MentionResolver", "PromptGuard"}

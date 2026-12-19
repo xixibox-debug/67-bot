@@ -222,7 +222,7 @@ class FollowupStatusFlowTest(unittest.IsolatedAsyncioTestCase):
         real_sleep = self._real_sleep
 
         async def fast_sleep(sec, *a, **k):
-            await real_sleep(0.01 if sec >= 1 else sec)
+            await real_sleep(0.01 if sec >= 0.25 else sec)
         asyncio.sleep = fast_sleep
 
     async def asyncTearDown(self):

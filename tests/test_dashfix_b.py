@@ -32,6 +32,8 @@ FUNCS = (
     "_settings_val_norm",
     "_turso_row_get",
     "_as_updated_at",
+    "schedule_progress_sync",
+    "schedule_counting_progress_push",
 )
 
 
@@ -48,7 +50,9 @@ class FakeTurso:
                 guild_id TEXT PRIMARY KEY, channel_id TEXT,
                 current_count INTEGER DEFAULT 0, last_user_id TEXT,
                 mute_duration TEXT DEFAULT '10m',
-                reset_requested_at INTEGER DEFAULT 0);
+                reset_requested_at INTEGER DEFAULT 0,
+                allow_positive INTEGER DEFAULT 1,
+                allow_negative INTEGER DEFAULT 1);
             CREATE TABLE levels (
                 guild_id TEXT, user_id TEXT, xp INTEGER DEFAULT 0,
                 level INTEGER DEFAULT 1, count_67 INTEGER DEFAULT 0,
@@ -103,6 +107,10 @@ def build_namespace(local_path, fake):
         # 同步函式內部會讀這個旗標；測「同步邏輯正確性」時打開
         # （main.py 的預設值是刻意暫停的 False，另有專屬 no-op 測試保護該行為）。
         "PROGRESS_SYNC_TO_TURSO": True,
+        "_progress_sync_dirty": False,
+        "_counting_push_last": {},
+        "_counting_push_pending": set(),
+        "_COUNTING_PUSH_INTERVAL": 5.0,
     }
     nodes = [
         n for n in TREE.body
@@ -123,7 +131,9 @@ class DashfixBTest(unittest.TestCase):
             CREATE TABLE counting_settings (
                 guild_id TEXT PRIMARY KEY, channel_id TEXT,
                 current_count INTEGER DEFAULT 0, last_user_id TEXT,
-                mute_duration TEXT DEFAULT '10m');
+                mute_duration TEXT DEFAULT '10m',
+                allow_positive INTEGER DEFAULT 1,
+                allow_negative INTEGER DEFAULT 1);
             CREATE TABLE levels (
                 guild_id TEXT, user_id TEXT, xp INTEGER DEFAULT 0,
                 level INTEGER DEFAULT 1, count_67 INTEGER DEFAULT 0,
@@ -135,7 +145,7 @@ class DashfixBTest(unittest.TestCase):
             CREATE TABLE streaks_weekly (
                 guild_id TEXT, user_id TEXT, week_start TEXT,
                 PRIMARY KEY (guild_id, user_id, week_start));
-            INSERT INTO counting_settings VALUES ('123','55555',42,'99999','10m');
+            INSERT INTO counting_settings VALUES ('123','55555',42,'99999','10m',1,1);
             """
         )
         conn.commit()
@@ -158,7 +168,7 @@ class DashfixBTest(unittest.TestCase):
     # ---------------------------------------------------------- counting
     def test_progress_push_shows_real_count_without_clobbering_settings(self):
         self.fake.conn.execute(
-            "INSERT INTO counting_settings VALUES ('123','77777',0,NULL,'1h',0)"
+            "INSERT INTO counting_settings VALUES ('123','77777',0,NULL,'1h',0,1,1)"
         )
         self.fake.conn.commit()
         self.ns["push_counting_settings_to_turso"]("123")  # progress only
@@ -169,7 +179,7 @@ class DashfixBTest(unittest.TestCase):
     def test_dashboard_reset_applies_once_and_normal_pull_never_rewinds(self):
         # Dashboard reset: marker stamped, displayed progress zeroed.
         self.fake.conn.execute(
-            "INSERT INTO counting_settings VALUES ('123','55555',0,NULL,'10m',1000)"
+            "INSERT INTO counting_settings VALUES ('123','55555',0,NULL,'10m',1000,1,1)"
         )
         self.fake.conn.commit()
         self.assertTrue(self.ns["pull_counting_settings_from_turso"]())
@@ -200,7 +210,7 @@ class DashfixBTest(unittest.TestCase):
 
     def test_push_skipped_while_reset_pending(self):
         self.fake.conn.execute(
-            "INSERT INTO counting_settings VALUES ('123','55555',0,NULL,'10m',1000)"
+            "INSERT INTO counting_settings VALUES ('123','55555',0,NULL,'10m',1000,1,1)"
         )
         self.fake.conn.commit()
         # Local still at 42, reset not yet pulled: push must not overwrite 0.
@@ -310,7 +320,10 @@ class DashfixBTest(unittest.TestCase):
         try:
             before_local = self.local("SELECT COUNT(*) FROM levels")[0][0]
             self.ns["sync_progress_to_turso"]()
-            self.ns["push_counting_settings_to_turso"]("123")  # progress only
+            # 暫停擋在排程入口；push_counting_settings_to_turso 本身不擋，
+            # 設定 push（include_settings）與 reset 套用後回推歸零要用它。
+            self.ns["schedule_progress_sync"]()
+            self.ns["schedule_counting_progress_push"]("123")
             # 沒有任何遠端呼叫（旗標 False = 刻意暫停的受保護行為）
             self.assertEqual(calls, [])
             self.assertEqual(
