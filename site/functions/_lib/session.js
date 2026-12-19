@@ -18,48 +18,69 @@ export function timingSafeEqualStr(a, b) {
   return diff === 0;
 }
 
-async function hmac(secret, data) {
-  const key = await crypto.subtle.importKey(
+// ---------------------------------------------------------------------------
+// Session v2: AES-256-GCM 加密（舊版只是 base64+HMAC，cookie 值可被直接解讀，
+// 裡面含 Discord access_token）。HKDF-SHA256 從 SESSION_SECRET 派 key，
+// info 帶版本字串，未來可輪替。GCM 自帶完整性，不需另加 HMAC。
+// 部署即所有 v1 session 失效（一次性重登）：舊格式一律拒絕，不留明文讀取路徑。
+// ---------------------------------------------------------------------------
+
+async function sessionKey(secret) {
+  const ikm = await crypto.subtle.importKey(
     "raw",
     encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
+    "HKDF",
     false,
-    ["sign"]
+    ["deriveKey"]
   );
-  const sig = await crypto.subtle.sign("HMAC", key, encoder.encode(data));
-  return btoa(String.fromCharCode(...new Uint8Array(sig)))
+  return crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: encoder.encode("67bot-session-v2") },
+    ikm,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+const b64url = (buf) =>
+  btoa(String.fromCharCode(...new Uint8Array(buf)))
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
-}
+
+const unb64url = (s) =>
+  Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
+    c.charCodeAt(0)
+  );
 
 export async function sealSession(secret, payload, ttlMs = 7 * 24 * 60 * 60 * 1000) {
   if (!hasValidSecret(secret)) throw new Error("SESSION_SECRET not configured");
+  const iv = crypto.getRandomValues(new Uint8Array(12));
   const wrapped = { ...payload, exp: Date.now() + ttlMs };
-  const body = btoa(unescape(encodeURIComponent(JSON.stringify(wrapped))))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-  const sig = await hmac(secret, body);
-  return `${body}.${sig}`;
+  const ct = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    await sessionKey(secret),
+    encoder.encode(JSON.stringify(wrapped))
+  );
+  return `v2.${b64url(iv)}.${b64url(ct)}`;
 }
 
 export async function openSession(secret, token) {
   if (!hasValidSecret(secret)) return null;
-  if (!token || !token.includes(".")) return null;
-  const [body, sig] = token.split(".");
-  const expect = await hmac(secret, body);
-  if (!timingSafeEqualStr(sig, expect)) return null;
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3 || parts[0] !== "v2") return null; // 舊格式 / 壞格式：重登
   try {
-    const json = decodeURIComponent(
-      escape(atob(body.replace(/-/g, "+").replace(/_/g, "/")))
+    const pt = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: unb64url(parts[1]) },
+      await sessionKey(secret),
+      unb64url(parts[2])
     );
-    const data = JSON.parse(json);
-    // Sessions sealed before exp existed are rejected: everyone logs in once.
+    const data = JSON.parse(new TextDecoder().decode(pt));
     if (typeof data.exp !== "number" || Date.now() >= data.exp) return null;
     return data;
   } catch {
-    return null;
+    return null; // 竄改 / 壞 key / 壞格式：fail-closed
   }
 }
 

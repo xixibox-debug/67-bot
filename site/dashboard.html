@@ -624,10 +624,15 @@
 
       var ctrl = ("AbortController" in window) ? new AbortController() : null;
       var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 15000) : null;
-      var data = await fetch("/api/guilds", { cache: "no-store", credentials: "include", signal: ctrl ? ctrl.signal : undefined })
-        .then(function (r) { return r.json(); })
+      var res = await fetch("/api/guilds", { cache: "no-store", credentials: "include", signal: ctrl ? ctrl.signal : undefined })
         .catch(function () { return null; });
       if (timer) clearTimeout(timer);
+      // 401 = session/token 失效（token_expired）→ 直接重導登入，不要卡在錯誤訊息
+      if (res && res.status === 401) {
+        location.href = "/api/me?go=login";
+        return;
+      }
+      var data = res ? await res.json().catch(function () { return null; }) : null;
 
       if (!data || data.error) {
         stateBox.className = "state-box err";

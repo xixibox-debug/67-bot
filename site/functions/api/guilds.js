@@ -1,4 +1,5 @@
-import { getCookie, openSession } from "../_lib/session.js";
+import { getCookie, openSession, sealSession, sessionCookie } from "../_lib/session.js";
+import { getValidAccessToken } from "../_lib/discord-token.js";
 
 const MANAGE_GUILD = 0x20; // permission bit
 
@@ -47,12 +48,37 @@ export async function onRequestGet(context) {
     });
   }
 
+  // Token 過期時自動用 refresh_token 換新；換新成功就重包 session cookie（免重登）
+  const { token, refreshed } = await getValidAccessToken(env, session);
+  if (!token) {
+    return new Response(JSON.stringify({ error: "token_expired" }), {
+      status: 401,
+      headers: { "content-type": "application/json" },
+    });
+  }
+  const outHeaders = { "content-type": "application/json", "cache-control": "no-store" };
+  if (refreshed) {
+    try {
+      const resealed = await sealSession(env.SESSION_SECRET, {
+        ...session,
+        ...refreshed,
+      });
+      outHeaders["Set-Cookie"] = sessionCookie(resealed);
+    } catch {
+      // re-seal 失敗不擋查詢；下次過期再重登
+    }
+  }
+
   const res = await fetch("https://discord.com/api/users/@me/guilds", {
-    headers: { Authorization: `Bearer ${session.access_token}` },
+    headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) {
-    return new Response(JSON.stringify({ error: "discord_guilds_failed" }), {
-      status: 400,
+    // Discord 401 = access_token 已過期/失效 → 明確回 401 token_expired，
+    // 讓 dashboard 直接重導登入，而不是包成 400 卡死在使用者面前。
+    const status = res.status === 401 ? 401 : 400;
+    const code = res.status === 401 ? "token_expired" : "discord_guilds_failed";
+    return new Response(JSON.stringify({ error: code }), {
+      status,
       headers: { "content-type": "application/json" },
     });
   }
@@ -76,6 +102,6 @@ export async function onRequestGet(context) {
     }));
 
   return new Response(JSON.stringify({ guilds: managed }), {
-    headers: { "content-type": "application/json" },
+    headers: outHeaders,
   });
 }

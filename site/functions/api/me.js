@@ -101,6 +101,8 @@ export async function onRequestGet(context) {
       global_name: me.global_name || me.username,
       avatar: me.avatar,
       access_token: accessToken,
+      refresh_token: tokenJson.refresh_token || null,
+      token_exp: Date.now() + (Number(tokenJson.expires_in) || 604800) * 1000,
       at: Date.now(),
     });
 
