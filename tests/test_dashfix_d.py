@@ -63,6 +63,8 @@ class FakeInteraction:
     def __init__(self, guild_id=111, guild=None):
         self.guild_id = guild_id
         self.guild = guild or types.SimpleNamespace(id=guild_id, name="G")
+        self.user = types.SimpleNamespace(
+            guild_permissions=types.SimpleNamespace(manage_guild=True))
         self.response = FakeResponse()
         self.followup = FakeResponse()
         # followup.send 用 send_message 形狀即可
@@ -134,6 +136,9 @@ class PanelRuntimeTest(unittest.TestCase):
         }
         self.g = extract(
             [
+                "_settings_can_manage",
+                "_settings_guard_reply",
+                "_SettingsGuardMixin",
                 "TIME_MESSAGE_TIMEZONES",
                 "_utc_hhmm_to_local",
                 "_local_hhmm_to_utc",

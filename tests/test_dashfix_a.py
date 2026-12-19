@@ -214,6 +214,7 @@ class RuntimePanels(unittest.TestCase):
         }
         return extract(
             [
+                "_SettingsGuardMixin",
                 "SettingsSelect",
                 "SettingsLayoutView",
                 "AIConfigView",

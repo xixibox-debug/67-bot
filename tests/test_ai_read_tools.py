@@ -43,6 +43,11 @@ WANT_ASSIGN = {
     "AI_MEMORY_MAX_CHARS_PER_MEMORY", "AI_MEMORY_SEARCH_MAX_RESULTS",
     "AI_MEMORY_MAX_WRITES_PER_TURN",
     "_AI_READ_TOOL_IMPL", "AI_TOOL_LABELS", "_NV_FAMILY_KEYS",
+    # run_agent_completion dispatch/strip 新增參照（CI 修復）
+    "AI_RUN_CODE_TOOL_NAME", "AI_DESTRUCTIVE_TOOL_NAMES",
+    "_THOUGHT_LINE_RE", "_AI_STEP_LINE_RE", "_SEARCH_FAILED_LINE_RE",
+    "AI_DETECT_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL_NAME",
+    "AI_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL", "AI_DETECT_SPAM_TOOL",
 }
 WANT_FUNC = {
     "_ai_search_clamp_results", "_ai_search_normalize_time_range",
@@ -65,6 +70,8 @@ WANT_FUNC = {
     "_ai_read_tool_search_message", "_ai_read_user_basic",
     "_ai_read_tool_get_user", "_ai_read_tool_list_channels",
     "execute_read_tool",
+    "_strip_leading_thought_lines", "execute_detect_spam_tool",
+    "_ai_detect_spam", "detect_spam",
 }
 WANT_CLASS = {"MentionResolver", "PromptGuard"}
 
@@ -542,7 +549,7 @@ class AllowlistFlowTest(ReadToolsBase):
         super().setUp()
         self.executed = []
 
-        async def fake_execute(name, args, invoker, guild):
+        async def fake_execute(name, args, invoker, guild, **kw):
             self.executed.append(name)
             return None, "executed"
 

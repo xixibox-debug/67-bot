@@ -31,6 +31,11 @@ WANT_ASSIGN = {
     "AI_LOADING_EMOJI", "AI_EMOJI_SEARCH", "AI_EMOJI_TOOL", "AI_EMOJI_ASK",
     "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL", "AI_PROGRESS_LABEL", "AI_TOOL_LABELS",
     "_AI_COMMAND_MENTIONS", "_AI_COMMAND_MENTIONS_TTL", "_NV_FAMILY_KEYS",
+    # run_agent_completion dispatch/strip 新增參照（CI 修復）
+    "AI_RUN_CODE_TOOL_NAME", "AI_DESTRUCTIVE_TOOL_NAMES", "AI_SEARCH_WEB_TOOL_NAME",
+    "_THOUGHT_LINE_RE", "_AI_STEP_LINE_RE", "_SEARCH_FAILED_LINE_RE",
+    "AI_DETECT_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL_NAME",
+    "AI_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL", "AI_DETECT_SPAM_TOOL",
 }
 WANT_FUNC = {
     "_ai_file_note", "ai_answer_summary", "sanitize_ai_filename",
@@ -41,6 +46,8 @@ WANT_FUNC = {
     "_ai_progress_loop", "_stop_ai_progress", "_ai_step_detail_text", "_ai_step_done_line", "_ai_step_complete",
     "_ai_step_start", "_ai_step_fail", "_ai_progress_final_text",
     "_ai_current_step_line", "_ai_status_connecting", "run_agent_completion",
+    "_strip_leading_thought_lines", "execute_detect_spam_tool",
+    "_ai_detect_spam", "detect_spam",
 }
 WANT_CLASS = {"MentionResolver"}
 
@@ -362,7 +369,7 @@ class AgentToolFlowTest(unittest.IsolatedAsyncioTestCase):
             self.skipTest("discord.py not installed")
         self.executed = []
 
-        async def fake_execute(name, args, invoker, guild):
+        async def fake_execute(name, args, invoker, guild, **kw):
             self.executed.append(name)
             return None, "executed"
 

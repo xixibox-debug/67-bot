@@ -28,6 +28,7 @@ WANT_ASSIGN = {
     "AI_READ_TOOLS_PROMPT",  # Phase 3 follow-up prompt
     "AI_MEMORY_PROMPT",  # Phase 5 follow-up prompt
     "AI_SEARCH_PROMPT",  # search_web follow-up prompt
+    "AI_RUN_CODE_PROMPT", "AI_SEARCH_FAILED_LINE",
     "_CJK_RE",
 }
 WANT_FUNC = {
@@ -39,6 +40,8 @@ WANT_FUNC = {
     "_ai_tool_label", "_ai_file_note", "ai_answer_summary",
     "sanitize_ai_filename", "make_ai_answer_file",
     "prepare_ai_file_delivery", "render_command_mentions",
+    "_ai_untrusted_context_message", "_ai_worked_secs",
+    "ai_model_display_name",
 }
 WANT_CLASS = {"MentionResolver"}
 
@@ -125,6 +128,14 @@ def _build_namespace(events, *, banned=False, run_impl=None):
         # Phase 5 個人記憶 stub：記錄注入查詢，ban 時不應被呼叫
         "ai_memory_prompt_block": lambda uid, query="": (
             events.append(("memory_load", (uid,), {})), "")[1],
+        # nimstats/冷卻/模型參數 stub：原順序直通
+        "ai_nim_ordered_models": lambda ms: (list(ms), []),
+        "ai_cooldown_ordered": lambda ms: (list(ms), []),
+        "ai_cooldown_clear": lambda model: None,
+        "ai_cooldown_record": lambda model, *a, **k: None,
+        "ai_max_tokens_for_model": lambda model: 8000,
+        "ai_stall_timeout": lambda provider, **k: 90.0,
+        "ai_gemini_reasoning_effort": lambda model: None,
     }
 
     async def _edit_clicked(interaction, view, allowed_mentions=None):
@@ -132,12 +143,20 @@ def _build_namespace(events, *, banned=False, run_impl=None):
     ns["_edit_ai_followup_clicked_message"] = _edit_clicked
     ns["_ai_bind_answer_view"] = lambda view, msg: setattr(view, "message", msg)
 
-    def build_view(body, wm, think_text=None):
+    def build_view(body, wm, think_text=None, progress_text="",
+                   think_secs=None, jump_back_url="", **kw):
+        # 比照 build_ai_reply_views 的 Thought 行組法（progress 路徑）
+        if not think_text and progress_text:
+            _dur = ns["_fmt_thought_dur"](think_secs)
+            _core = f"**Worked for {_dur}**" if _dur else "**Worked**"
+            _jump = f"[Jump Back]({jump_back_url})｜" if jump_back_url else ""
+            think_text = f"-# {_jump}{_core}"
         events.append(("build_view", think_text, {}))
         v = ui.LayoutView(timeout=None)
         v.add_item(ui.TextDisplay(think_text or ""))
         v.add_item(ui.TextDisplay(body))
-        return v, []
+        return [(v, [])]
+    ns["build_ai_reply_views"] = build_view
     ns["build_ai_reply_view_and_files"] = build_view
     ns["run_agent_completion"] = run_impl
 
@@ -272,7 +291,7 @@ class FollowupStatusFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             think,
             "-# [Jump Back](https://discord.com/channels/777/555/2002)"
-            "｜****Thought for 17s****",
+            "｜**Worked for 17s**",
         )
 
     async def test_banned_no_status(self):
@@ -318,7 +337,7 @@ class JumpBackSourceTest(unittest.TestCase):
     def test_jump_back_line_has_dash_prefix(self):
         self.assertIn(
             '_think_line = f"-# [Jump Back]({_jump_url})'
-            '｜****Thought for {_dur}****"',
+            '｜****Worked for {_dur}****"',
             SRC,
         )
         self.assertNotIn('_think_line = f"[Jump Back]', SRC)

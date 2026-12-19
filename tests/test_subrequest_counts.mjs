@@ -308,9 +308,12 @@ console.log("resolveNames subrequests:", fetchCount);
   };
   const env = { STATUS_KV: kv, HEARTBEAT_SECRET: "s3cret" };
   const r = await dashboardSync.onRequestGet({
-    request: new Request("https://x/api/dashboard-sync?secret=s3cret"),
+    request: new Request("https://x/api/dashboard-sync", {
+      headers: { Authorization: "Bearer s3cret" },
+    }),
     env,
   });
+  assert.equal(r.status, 200);
   const data = await r.json();
   assert.equal(Object.keys(data.auto_reactions).length, 60);
   assert.ok(kvOps <= 4, `dashboard-sync KV ops ${kvOps} <= 4 (was 122)`);

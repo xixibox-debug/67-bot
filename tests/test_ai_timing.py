@@ -33,6 +33,10 @@ WANT_ASSIGN = {
     "AI_MEMORY_MAX_CHARS_PER_MEMORY", "AI_MEMORY_SEARCH_MAX_RESULTS",
     "AI_READ_RESULT_MAX_CHARS", "AI_SEARCH_SUMMARY_MAX_CHARS",
     "AI_SEARCH_MAX_CITATIONS", "AI_SEARCH_TIMEOUT_SEC", "AI_SEARCH_PROMPT",
+    "AI_RUN_CODE_TOOL_NAME", "AI_DESTRUCTIVE_TOOL_NAMES",
+    "_THOUGHT_LINE_RE", "_AI_STEP_LINE_RE", "_SEARCH_FAILED_LINE_RE",
+    "AI_DETECT_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL_NAME",
+    "AI_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL", "AI_DETECT_SPAM_TOOL",
 }
 WANT_FUNC = {
     "_fmt_elapsed", "_ai_timer_suffix", "_fmt_actual_secs", "_fmt_thought_dur",
@@ -40,6 +44,8 @@ WANT_FUNC = {
     "_ai_step_detail_text", "_ai_step_done_line", "_ai_step_complete",
     "_ai_step_start", "_ai_step_fail", "_ai_progress_final_text",
     "_ai_current_step_line", "_ai_status_connecting", "run_agent_completion",
+    "_strip_leading_thought_lines", "execute_detect_spam_tool",
+    "_ai_detect_spam", "detect_spam",
 }
 
 
@@ -111,7 +117,7 @@ class FormatterTest(unittest.TestCase):
         self.assertEqual(f(0), "1s")
         self.assertEqual(f(None), "")
         self.assertEqual(self.ns["_fmt_thought_secs"](17),
-                         "-# **Thought for 17s**")
+                         "-# **Worked for 17s**")
 
     def test_generating_view_first_token_actual_timer_quantized(self):
         view = self.ns["_ai_progress_view"]("writing", elapsed=12,
@@ -134,7 +140,7 @@ class Step5AutoTest(unittest.IsolatedAsyncioTestCase):
         self.captured = []
 
         async def fake_stream(client, kw, first_token_timeout,
-                              total_timeout=240.0, status_slot=None):
+                              total_timeout=240.0, status_slot=None, **kw):
             self.captured.append(kw)
             if status_slot is not None:
                 status_slot["phase"] = "writing"
@@ -180,7 +186,7 @@ class ThoughtToolRoundsTest(unittest.IsolatedAsyncioTestCase):
         self.calls = 0
 
         async def fake_stream(client, kw, first_token_timeout,
-                              total_timeout=240.0, status_slot=None):
+                              total_timeout=240.0, status_slot=None, **kw):
             self.calls += 1
             if self.calls == 1:
                 # 工具回合：思考 0.4s 後回工具呼叫（全算思考）

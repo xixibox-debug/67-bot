@@ -22,19 +22,23 @@ DEVELOPER_ID = 936410788242001970
 
 
 def _extract():
+    # AI_DEVELOPER_ID = BOT_OWNER_ID (env-configurable, P2-8); extract the
+    # whole chain (_env_int + BOT_OWNER_ID) so the default is really tested.
+    want_assign = {"AI_DEVELOPER_ID", "BOT_OWNER_ID"}
+    want_func = {"ai_developer_context", "_env_int"}
     nodes = []
     for node in TREE.body:
         if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == "AI_DEVELOPER_ID"
-            for t in node.targets
+            isinstance(t, ast.Name) and t.id in want_assign for t in node.targets
         ):
             nodes.append(node)
-        elif isinstance(node, ast.FunctionDef) and node.name == "ai_developer_context":
+        elif isinstance(node, ast.FunctionDef) and node.name in want_func:
             nodes.append(node)
-    assert len(nodes) == 2, "AI_DEVELOPER_ID / ai_developer_context not found"
+    assert len(nodes) == 4, "AI_DEVELOPER_ID chain / ai_developer_context not found"
     mod = ast.Module(body=nodes, type_ignores=[])
     ast.fix_missing_locations(mod)
-    ns = {}
+    import os
+    ns = {"os": os}
     exec(compile(mod, str(MAIN), "exec"), ns)
     return ns
 

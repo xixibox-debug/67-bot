@@ -209,8 +209,8 @@ class SevenFixesTest(unittest.TestCase):
         asyncio.run(view.on_timeout())
         self.assertTrue(state["expired"])
         self.assertEqual(len(edits), 1)
-        self.assertEqual(
-            [u.id for u in edits[0]["allowed_mentions"].users], [42])
+        # segment 0 用 AI_PING_MENTIONS（replied_user ping 提問者）
+        self.assertIs(edits[0]["allowed_mentions"], ns["AI_PING_MENTIONS"])
         self.assertTrue(view_buttons(edits[0]["view"])[0].disabled)
 
 

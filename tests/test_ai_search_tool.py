@@ -34,6 +34,11 @@ WANT_ASSIGN = {
     "AI_SEARCH_MAX_RESULTS", "AI_SEARCH_TIMEOUT_SEC",
     "AI_SEARCH_TIME_RANGES", "AI_SEARCH_PROMPT", "SEARCH_WEB_TOOL",
     "AI_TOOL_LABELS", "_NV_FAMILY_KEYS",
+    # run_agent_completion dispatch/strip 新增參照（CI 修復）
+    "AI_RUN_CODE_TOOL_NAME", "AI_DESTRUCTIVE_TOOL_NAMES",
+    "_THOUGHT_LINE_RE", "_AI_STEP_LINE_RE", "_SEARCH_FAILED_LINE_RE",
+    "AI_DETECT_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL_NAME",
+    "AI_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL", "AI_DETECT_SPAM_TOOL",
 }
 WANT_FUNC = {
     "_ai_tool_label", "_ai_step_detail_text", "_ai_step_done_line", "_ai_step_complete",
@@ -42,6 +47,8 @@ WANT_FUNC = {
     "_ai_search_clamp_results", "_ai_search_normalize_time_range",
     "_ai_search_result", "_format_search_web_data",
     "_tavily_search_raw", "execute_search_web_tool",
+    "_strip_leading_thought_lines", "execute_detect_spam_tool",
+    "_ai_detect_spam", "detect_spam",
 }
 
 
