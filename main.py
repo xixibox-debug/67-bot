@@ -104,6 +104,64 @@ def _toggle_cache_clear() -> None:
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("SixSevenBot")
 
+# ===== 單服專屬功能設定（P2-8 多租戶化；不設定 = 維持現行行為）=====
+# 預設值 = 原寫死 ID；env 留空字串 = 停用該功能（DOTDOTDOT / KUANLEE /
+# GUILD_SYNC），PLANE_FORUM_ID=0 = 停用 Plane handlers。壞值退回預設。
+def _csv_ids(name: str, default: str = "") -> tuple[int, ...]:
+    raw = os.getenv(name)
+    if raw is None:
+        raw = default
+    out = []
+    for x in raw.split(","):
+        x = x.strip()
+        if not x:
+            continue
+        try:
+            out.append(int(x))
+        except ValueError:
+            continue
+    return tuple(out)
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return int(raw.strip())
+    except ValueError:
+        return default
+
+
+def _dotdotdot_channels() -> set:
+    raw = os.getenv("DOTDOTDOT_CHANNELS")
+    if raw is None:
+        raw = ("1458114486442524904:1572208919785246790,"
+               "1543150212246151220:1576054399573172295")
+    out = set()
+    for pair in raw.split(","):
+        pair = pair.strip()
+        if ":" not in pair:
+            continue
+        gid, cid = (x.strip() for x in pair.split(":", 1))
+        if gid.isdigit() and cid.isdigit():
+            out.add((gid, cid))
+    return out
+
+
+# ._. 數數頻道："guild:channel,guild:channel"；留空 = 停用
+DOTDOTDOT_CHANNELS = _dotdotdot_channels()
+# Plane 訂單論壇；0 = 停用 Plane handlers（TAG_* 隨之啟用，見 OSLF ASC 區）
+PLANE_FORUM_ID = _env_int("PLANE_FORUM_ID", 1496743164713766952)
+# Kuanlee 每日關心：guild,channel,thread；留空或不足 3 個 = 停用排程
+KUANLEE_CHANNEL_IDS = _csv_ids(
+    "KUANLEE_CHANNEL_IDS",
+    "1503362331499958375,1503393398734717149,1555830778519359518")
+# 開機要 sync guild tree 的 guild；留空 = 不做
+GUILD_SYNC_IDS = _csv_ids("GUILD_SYNC_IDS", "1344211912539504730")
+# Bot owner / 開發者 Discord ID（AI_DEVELOPER_ID 與 Pages 共用同名 env）
+BOT_OWNER_ID = _env_int("BOT_OWNER_ID", 936410788242001970)
+
 # ===== Turso（可選；沒設就不連，不影響啟動）=====
 TURSO_URL = (os.getenv("TURSO_DATABASE_URL") or "").strip()
 TURSO_TOKEN = (os.getenv("TURSO_AUTH_TOKEN") or "").strip()
@@ -10212,7 +10270,7 @@ def ai_language_prompt(asker_id=None) -> str:
 
 # 👨‍💻 67+AI 開發者身分（純知識，不給任何工具/權限）：讓模型知道開發者是誰、
 # 以及目前說話的人是不是開發者本人。
-AI_DEVELOPER_ID = 936410788242001970
+AI_DEVELOPER_ID = BOT_OWNER_ID
 
 def ai_developer_context(asker_id) -> str:
     """組出給 system prompt 的開發者身分段落。"""
@@ -11347,15 +11405,11 @@ def execute_memory_tool(tool_name: str, args: dict, invoker,
 # =====================================================
 PLANE_GUILD_ID = 1458114486442524904
 
-# 🎯 _._ Counting 頻道（同一功能可有多組； key = (guild_id, channel_id)）
-_DOTDOTDOT_CHANNELS = {
-    ("1458114486442524904", "1572208919785246790"),
-    ("1543150212246151220", "1576054399573172295"),
-}
+# 🎯 _._ Counting 頻道在設定區 DOTDOTDOT_CHANNELS（P2-8，env 可改/停用）
 _dotdotdot_last_user: dict[str, int] = {}   # "guild:channel" -> 最後發送 _._ 的使用者 id
 # "guild:channel:uid" -> 禁言結束的 monotonic 時間（每個頻道各自獨立）
 _dotdotdot_timeout_until: dict[str, float] = {}
-PLANE_FORUM_ID = 1496743164713766952
+# PLANE_FORUM_ID 在設定區（P2-8，env 可改，0=停用）；以下 TAG_* 為 Plane 專用
 
 TAG_MAIN_A = 1496744588751274057          # 主標籤 A → 兩種文案分支
 TAG_MAIN_B = 1496883628523917464          # 主標籤 B
@@ -11377,10 +11431,10 @@ PLANE_LOCATION_TAGS = {
 ROLE_SELL_A = 1547189642540089384         # A + 特定地點
 ROLE_SELL_B = 1505934626202452079         # A + 其他／無上述兩地點
 ROLE_HELP_B = 1513789778225659904         # 主標籤 B
-USER_PING_C = 936410788242001970          # 主標籤 C
+USER_PING_C = BOT_OWNER_ID          # 主標籤 C
 
 USER_RC_REVIEW_1 = 1137258253949079683    # 定期定額審核
-USER_RC_REVIEW_2 = 936410788242001970
+USER_RC_REVIEW_2 = BOT_OWNER_ID
 
 DELIVERY_INFO_LINK = "https://discord.com/channels/1458114486442524904/1542445353591111750"
 
@@ -16135,11 +16189,12 @@ class KuanleeCheckinView(ui.View):
     async def _handle(self, interaction: discord.Interaction, status: str):
         # 只在指定伺服器/頻道/討論串
         if (
-            not interaction.guild
-            or str(interaction.guild.id) != "1503362331499958375"
-            or str(interaction.channel_id) != "1503393398734717149"
+            len(KUANLEE_CHANNEL_IDS) < 3
+            or not interaction.guild
+            or interaction.guild.id != KUANLEE_CHANNEL_IDS[0]
+            or interaction.channel_id != KUANLEE_CHANNEL_IDS[1]
             or not isinstance(interaction.channel, discord.Thread)
-            or str(interaction.channel.id) != "1555830778519359518"
+            or interaction.channel.id != KUANLEE_CHANNEL_IDS[2]
         ):
             return await interaction.response.send_message(
                 "❌ 這個按鈕只能在指定的討論串使用。", ephemeral=True
@@ -16224,7 +16279,8 @@ class SixSevenBot(commands.Bot):
 
     async def setup_hook(self):
         self.rotate_status.start()
-        self.add_view(KuanleeCheckinView())  # 🎯 每日關心 Kuanlee 按鈕重啟後依然有效
+        if len(KUANLEE_CHANNEL_IDS) >= 3:
+            self.add_view(KuanleeCheckinView())  # 🎯 每日關心 Kuanlee 按鈕重啟後依然有效
         if hasattr(self, "status_heartbeat") and not self.status_heartbeat.is_running():
             self.status_heartbeat.start()
         self.check_time_announcements.start()
@@ -16237,7 +16293,7 @@ class SixSevenBot(commands.Bot):
 #         self.add_view(MusicControlView())  # 🎯 讓控制面板按鈕重啟後依然有效
         await self.tree.set_translator(EcoTranslator())
         await self.tree.sync()
-        for _gid in (1344211912539504730,):
+        for _gid in GUILD_SYNC_IDS:
             try:
                 _g = discord.Object(id=_gid)
                 self.tree.copy_global_to(guild=_g)
@@ -26292,7 +26348,7 @@ _kuanlee_sent_date: str | None = None  # 記錄今天是否已發過每日關心
 
 @tasks.loop(minutes=1)
 async def check_kuanlee_daily():
-    """+8 中午12點：在 1503362331499958375 / 1503393398734717149 / 1555830778519359518 發送每日關心 Kuanlee Container。"""
+    """+8 中午12點：在 KUANLEE_CHANNEL_IDS（guild/channel/thread）發送每日關心 Kuanlee Container。"""
     global _kuanlee_sent_date
     await bot.wait_until_ready()
     tz = datetime.timezone(datetime.timedelta(hours=8))
@@ -26303,21 +26359,23 @@ async def check_kuanlee_daily():
     if _kuanlee_sent_date == today:
         return  # 今天已經發過
 
-    guild = bot.get_guild(1503362331499958375)
+    if len(KUANLEE_CHANNEL_IDS) < 3:
+        return
+    guild = bot.get_guild(KUANLEE_CHANNEL_IDS[0])
     if guild is None:
         return
-    channel = guild.get_channel(1503393398734717149)
+    channel = guild.get_channel(KUANLEE_CHANNEL_IDS[1])
     if channel is None:
         try:
-            channel = await guild.fetch_channel(1503393398734717149)
+            channel = await guild.fetch_channel(KUANLEE_CHANNEL_IDS[1])
         except Exception:
             return
     if not isinstance(channel, discord.TextChannel):
         return
-    thread = channel.get_thread(1555830778519359518)
+    thread = channel.get_thread(KUANLEE_CHANNEL_IDS[2])
     if thread is None:
         try:
-            thread = await channel.fetch_channel(1555830778519359518)
+            thread = await channel.fetch_channel(KUANLEE_CHANNEL_IDS[2])
         except Exception:
             return
     if not isinstance(thread, discord.Thread):
@@ -26416,7 +26474,7 @@ async def on_ready():
     if not plane_rc_delivery_reminders.is_running():
         plane_rc_delivery_reminders.start()
     # 🎯 每日關心 Kuanlee：+8 中午12點發送（module-level task，on_ready 可能多次觸發）
-    if not check_kuanlee_daily.is_running():
+    if len(KUANLEE_CHANNEL_IDS) >= 3 and not check_kuanlee_daily.is_running():
         check_kuanlee_daily.start()
     # 🎯 AFK 語音看門狗：on_ready 可能多次觸發，確保只有一個在跑
     global _afk_watchdog_task
@@ -26907,6 +26965,8 @@ async def gemini_native_search_reply(
 
 async def handle_plane_forum_post(thread: discord.Thread):
     """Validate tags, post order message + buttons, or error and delete."""
+    if not PLANE_FORUM_ID:  # P2-8：PLANE_FORUM_ID=0 停用
+        return
     if plane_order_exists(thread.id):
         logger.info(f"[plane] skip, order exists thread={thread.id}")
         return
@@ -27707,10 +27767,10 @@ async def on_message(message: discord.Message):
         except Exception as abe:
             logger.warning(f"[auto-ban] on_message: {abe}")
 
-    # 🎯 _._ Counting：只在 _DOTDOTDOT_CHANNELS 裡的頻道
+    # 🎯 _._ Counting：只在 DOTDOTDOT_CHANNELS 裡的頻道
     if (
         message.guild is not None
-        and (str(message.guild.id), str(message.channel.id)) in _DOTDOTDOT_CHANNELS
+        and (str(message.guild.id), str(message.channel.id)) in DOTDOTDOT_CHANNELS
         and isinstance(message.author, discord.Member)
     ):
         now = time.monotonic()
@@ -27779,12 +27839,12 @@ async def on_message(message: discord.Message):
                 pass
             return
 
-    # ._. 頻道近失診斷：名稱像 ._. 頻道但 ID 不在 _DOTDOTDOT_CHANNELS
+    # ._. 頻道近失診斷：名稱像 ._. 頻道但 ID 不在 DOTDOTDOT_CHANNELS
     # （頻道重建換 ID 時會整段靜默失效，log 出來才知道要更新硬編碼）
     if (
         message.guild is not None
         and "._." in (getattr(message.channel, "name", "") or "")
-        and (str(message.guild.id), str(message.channel.id)) not in _DOTDOTDOT_CHANNELS
+        and (str(message.guild.id), str(message.channel.id)) not in DOTDOTDOT_CHANNELS
     ):
         logger.warning(
             f"[_._.] 頻道名稱含 ._. 但 ID 未註冊 guild={message.guild.id} "
