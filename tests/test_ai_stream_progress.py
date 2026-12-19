@@ -145,6 +145,60 @@ class CumulativeProgressTest(unittest.TestCase):
         self.assertIn("-# <:Fail:1583667741666312394> Asking `", text)
         self.assertNotIn("長" * 61, text)
 
+    def test_decision_presearch_line_after_connected(self):
+        # OSLF 2026-12-19：Decision 預搜行在 Connected 之後、
+        # 第一個 Thinking 之前，串流與最終清單同位置、只一行；
+        # 手動 m.search 的一般 Search 行不受影響（其他測試覆蓋）。
+        ns, slot = self.ns, self.slot
+        slot["decision_presearch_line_ok"] = True
+        ns["_ai_status_connecting"](slot, "gemini-2.5-flash")
+        # Connecting 中不先出現預搜行
+        self.assertNotIn(
+            "Search with prompt",
+            view_text(ns["_ai_progress_view"](slot=slot)))
+        ns["_ai_step_start"](slot, "thinking")
+        text = view_text(ns["_ai_progress_view"](slot=slot))
+        lines = text.splitlines()
+        ci = next(i for i, l in enumerate(lines)
+                  if "Connected to model" in l)
+        si = next(i for i, l in enumerate(lines)
+                  if "Search with prompt" in l)
+        ti = next(i for i, l in enumerate(lines) if "Thinking" in l)
+        self.assertLess(ci, si)
+        self.assertLess(si, ti)
+        self.assertIn(
+            "-# <:Successful:1583667738428051608> Search with prompt",
+            text)
+        ns["_ai_step_start"](slot, "writing")
+        final = ns["_ai_progress_final_text"](slot, decision_ok=True)
+        flines = final.splitlines()
+        self.assertEqual(
+            sum("Search with prompt" in l for l in flines), 1)
+        ci = next(i for i, l in enumerate(flines)
+                  if "Connected to Gemini 2.5 Flash" in l)
+        si = next(i for i, l in enumerate(flines)
+                  if "Search with prompt" in l)
+        ti = next(i for i, l in enumerate(flines)
+                  if "Thinking｜" in l)
+        self.assertLess(ci, si)
+        self.assertLess(si, ti)
+
+    def test_decision_presearch_fail_line_and_cascade(self):
+        # 預搜失敗顯示 Fail 版；Connecting 失敗不消耗 pending，
+        # 等成功那台 Connected 後才插入。
+        ns, slot = self.ns, self.slot
+        slot["decision_presearch_line_ok"] = False
+        ns["_ai_status_connecting"](slot, "model-a")
+        ns["_ai_step_fail"](slot)
+        self.assertNotIn("Search with prompt",
+                         "\n".join(slot.get("steps") or []))
+        ns["_ai_status_connecting"](slot, "gemini-2.5-flash")
+        ns["_ai_step_start"](slot, "thinking")
+        text = view_text(ns["_ai_progress_view"](slot=slot))
+        self.assertIn(
+            "-# <:Fail:1583667741666312394> Search with prompt", text)
+        self.assertEqual(text.count("Search with prompt"), 1)
+
     def test_payload_serializes_no_empty_text(self):
         ns, slot = self.ns, self.slot
         ns["_ai_status_connecting"](slot)

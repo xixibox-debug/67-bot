@@ -8316,9 +8316,12 @@ async def decision_presearch_maybe(state, question, ai_status,
     Tavily），回傳要注入的 untrusted user context 內容；
     不預搜/失敗回 None，永不 raise、絕不擋主流程。
 
-    進度清單顯示 Search 行（同手動強制搜尋）；主模型仍可
+    進度清單不顯示一般 Search 行（OSLF 2026-12-19）：掛
+    decision_presearch_line_ok pending，等 Connected 結算時在
+    Connected 之後、第一個 Thinking 之前插入一行
+    「Search with prompt」（串流與最終清單同位置）；主模型仍可
     自行 search_web 補搜。等待 Decision 有界（其 2s timeout），
-    串流進度維持 Connecting 直到 Search 步驟開始。"""
+    串流進度維持 Connecting 直到主模型 200。"""
     if not state or manual_mode or has_image:
         return None
     if not (question or "").strip():
@@ -8336,20 +8339,21 @@ async def decision_presearch_maybe(state, question, ai_status,
             return None
         query = " ".join(str(question).split())[:400]
         state["presearch"] = True
-        _ai_step_start(ai_status, "search", query)
         if ai_status is not None:
-            ai_status["tool_failed"] = False
             ai_status["decision_presearch"] = True
         fn = search_fn or execute_search_web_tool
         text, ok, conn_failed = await fn(
             {"query": query}, model="decision-presearch")
         state["presearch_ok"] = bool(ok)
         if ai_status is not None:
+            # Search with prompt 行 pending：Connected 結算時插入
+            # （_ai_step_complete）；失敗不設 tool_failed，避免
+            # 誤傷主模型第一個 tool/search 步驟的結算。
+            ai_status["decision_presearch_line_ok"] = bool(ok)
             if ok:
                 ai_status["web_search_used"] = True
                 ai_status.pop("web_search_failed", None)
             elif conn_failed:
-                ai_status["tool_failed"] = True
                 if not ai_status.get("web_search_used"):
                     ai_status["web_search_failed"] = True
         logger.info(
@@ -8375,7 +8379,7 @@ async def decision_presearch_maybe(state, question, ai_status,
             f"Pre-search query: {query}\n{text}")
     except Exception as e:
         if ai_status is not None and state.get("presearch"):
-            ai_status["tool_failed"] = True
+            ai_status["decision_presearch_line_ok"] = False
         logger.debug("[decision] presearch failed: %r", e)
         return None
 
@@ -8862,6 +8866,14 @@ def _ai_step_complete(slot: dict | None, ok: bool = True):
         ok = False
     dur = max(0.0, time.monotonic() - cur.get("start", time.monotonic()))
     slot.setdefault("steps", []).append(_ai_step_done_line(cur, ok, dur))
+    if cur.get("kind") == "connecting" and ok \
+            and "decision_presearch_line_ok" in slot:
+        # OSLF 2026-12-19：Decision 預搜行固定在 Connected 之後、
+        # 第一個 Thinking 之前（串流累積清單與最終清單同位置）；
+        # Connecting 失敗不消耗 pending，等成功那台的 Connected。
+        _ps_ok = slot.pop("decision_presearch_line_ok")
+        _ps_emoji = AI_EMOJI_SUCCESS if _ps_ok else AI_EMOJI_FAIL
+        slot["steps"].append(f"-# {_ps_emoji} Search with prompt")
 
 
 def _ai_step_start(slot: dict | None, kind: str, detail: str = ""):
@@ -8931,6 +8943,19 @@ def _ai_progress_final_text(slot: dict | None,
             ).replace(
                 "Connecting to model", f"Connecting to {name}")
         out.append(line)
+    if "decision_presearch_line_ok" in slot:
+        # 保底：全程沒有成功 Connected 結算（pending 未被
+        # _ai_step_complete 消耗）時，最終清單仍只補一行，
+        # 放在第一行 Connected 之後、沒有就放清單尾。
+        _ps_ok = slot.pop("decision_presearch_line_ok")
+        _ps_emoji = AI_EMOJI_SUCCESS if _ps_ok else AI_EMOJI_FAIL
+        _ps_line = f"-# {_ps_emoji} Search with prompt"
+        _ci = next((i for i, _l in enumerate(out)
+                    if "Connected to " in _l), None)
+        if _ci is None:
+            out.append(_ps_line)
+        else:
+            out.insert(_ci + 1, _ps_line)
     if decision_ok is not None:
         _d_emoji = AI_EMOJI_SUCCESS if decision_ok else AI_EMOJI_FAIL
         out.insert(0, f"-# {_d_emoji} Decision")

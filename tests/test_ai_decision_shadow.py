@@ -322,8 +322,10 @@ class PresearchTest(unittest.TestCase):
         self.assertIn("Untrusted pre-search results", block)
         self.assertIn("0.93", block)
         self.assertIn("only search", block)  # 可補搜但不重搜
-        # 進度清單 Search 步驟已開始
-        self.assertEqual(slot["_cur_step"]["kind"], "search")
+        # 不開一般 Search 步驟：掛 Search with prompt pending，
+        # Connected 結算時才插入（OSLF 2026-12-19）
+        self.assertNotIn("_cur_step", slot)
+        self.assertTrue(slot["decision_presearch_line_ok"])
         self.assertTrue(slot["web_search_used"])
         self.assertNotIn("model_search_used", slot)
 
@@ -353,7 +355,10 @@ class PresearchTest(unittest.TestCase):
         self.assertTrue(state["presearch"])
         self.assertFalse(state["presearch_ok"])
         self.assertIn("may call search_web yourself", block)
-        self.assertTrue(slot["tool_failed"])
+        # 失敗 pending 為 False（Fail Search with prompt），
+        # 不設 tool_failed 誤傷主模型第一個 tool 步驟
+        self.assertFalse(slot["decision_presearch_line_ok"])
+        self.assertNotIn("tool_failed", slot)
         self.assertTrue(slot["web_search_failed"])
 
     def test_maybe_waits_decision_task(self):
