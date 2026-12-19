@@ -1,11 +1,12 @@
 import { getCookie, openSession } from "../_lib/session.js";
 
-const OWNER_ID = "936410788242001970";
+// 單服專屬設定抽環境變數（P2-8）：不設定 = 維持現行 owner ID，行為不變。
+const OWNER_ID_DEFAULT = "936410788242001970";
 
 async function requireOwner(request, env) {
   const raw = getCookie(request, "session");
   const session = await openSession(env.SESSION_SECRET, raw);
-  if (!session || String(session.id) !== OWNER_ID) {
+  if (!session || String(session.id) !== String(env.BOT_OWNER_ID || OWNER_ID_DEFAULT)) {
     return null;
   }
   return session;
