@@ -35,7 +35,7 @@ WANT_ASSIGN = {
     "AI_SEARCH_MAX_CITATIONS", "AI_SEARCH_TIMEOUT_SEC", "AI_SEARCH_PROMPT",
 }
 WANT_FUNC = {
-    "_fmt_elapsed", "_fmt_actual_secs", "_fmt_thought_dur",
+    "_fmt_elapsed", "_ai_timer_suffix", "_fmt_actual_secs", "_fmt_thought_dur",
     "_fmt_thought_secs", "_ai_tool_label", "_ai_progress_view",
     "_ai_step_detail_text", "_ai_step_done_line", "_ai_step_complete",
     "_ai_step_start", "_ai_step_fail", "_ai_progress_final_text",
@@ -107,7 +107,8 @@ class FormatterTest(unittest.TestCase):
         self.assertEqual(f(17), "17s")       # 不再量化成 15s
         self.assertEqual(f(17.6), "18s")
         self.assertEqual(f(65), "1m 5s")
-        self.assertEqual(f(0.5), "")         # <1 秒不顯示（舊行為）
+        self.assertEqual(f(0.5), "1s")       # <1 秒最小顯示 1s（OSLF 2026-12-19）
+        self.assertEqual(f(0), "1s")
         self.assertEqual(f(None), "")
         self.assertEqual(self.ns["_fmt_thought_secs"](17),
                          "-# **Thought for 17s**")

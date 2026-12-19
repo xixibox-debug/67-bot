@@ -20,7 +20,7 @@ WANT_ASSIGN = {
     "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL", "AI_MODEL_DISPLAY_NAMES",
 }
 WANT_FUNC = {
-    "_fmt_elapsed", "_fmt_actual_secs", "_ai_step_detail_text",
+    "_fmt_elapsed", "_ai_timer_suffix", "_fmt_actual_secs", "_ai_step_detail_text",
     "_ai_step_done_line", "_ai_step_complete", "_ai_step_start",
     "_ai_step_fail", "_ai_progress_final_text", "_ai_current_step_line",
     "_ai_progress_view", "_ai_status_connecting", "ai_model_display_name",
@@ -90,7 +90,7 @@ class CumulativeProgressTest(unittest.TestCase):
         text = view_text(ns["_ai_progress_view"](slot=slot))
         # Use tool 完成保留 Tool emoji（OSLF 範例）
         self.assertIn("-# <:Tool:1583667744115662879> Use tool `read_channel`", text)
-        self.assertIn("<a:67_plus_ai_loading_1:1573966502464323645> Generating｜5s", text)
+        self.assertIn("<a:67_plus_ai_loading_1:1573966502464323645> Generating\n", text)  # 未滿5秒不寫計時器
         self.assertIn("-# ↑ First token in 31s", text)
         final = ns["_ai_progress_final_text"](slot)
         self.assertTrue(final.splitlines()[-1].endswith("Generating｜1s")

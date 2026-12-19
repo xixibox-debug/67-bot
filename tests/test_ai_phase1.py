@@ -37,7 +37,7 @@ WANT_FUNC = {
     "make_ai_answer_file", "validate_send_as_file_args",
     "prepare_ai_file_delivery", "_build_command_mention_map",
     "refresh_ai_command_mentions", "render_command_mentions",
-    "_fmt_elapsed", "_fmt_actual_secs", "_ai_tool_label", "_ai_progress_view",
+    "_fmt_elapsed", "_ai_timer_suffix", "_fmt_actual_secs", "_ai_tool_label", "_ai_progress_view",
     "_ai_progress_loop", "_stop_ai_progress", "_ai_step_detail_text", "_ai_step_done_line", "_ai_step_complete",
     "_ai_step_start", "_ai_step_fail", "_ai_progress_final_text",
     "_ai_current_step_line", "_ai_status_connecting", "run_agent_completion",

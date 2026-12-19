@@ -31,7 +31,7 @@ WANT_ASSIGN = {
     "_CJK_RE",
 }
 WANT_FUNC = {
-    "_fmt_elapsed", "_fmt_actual_secs", "_ai_progress_view", "_ai_progress_loop",
+    "_fmt_elapsed", "_ai_timer_suffix", "_fmt_actual_secs", "_ai_progress_view", "_ai_progress_loop",
     "_ai_step_detail_text", "_ai_step_done_line", "_ai_step_complete",
     "_ai_step_start", "_ai_step_fail", "_ai_progress_final_text",
     "_ai_current_step_line", "_ai_status_connecting",
@@ -127,9 +127,10 @@ def _build_namespace(events, *, banned=False, run_impl=None):
             events.append(("memory_load", (uid,), {})), "")[1],
     }
 
-    async def _edit_clicked(interaction, view):
+    async def _edit_clicked(interaction, view, allowed_mentions=None):
         events.append(("edit_clicked", None, {}))
     ns["_edit_ai_followup_clicked_message"] = _edit_clicked
+    ns["_ai_bind_answer_view"] = lambda view, msg: setattr(view, "message", msg)
 
     def build_view(body, wm, think_text=None):
         events.append(("build_view", think_text, {}))
