@@ -1,4 +1,10 @@
-"""Gemini 4 Hydrogen（override-only, High）+ 其他 Gemini 思考開最高 測試。"""
+"""Gemini 段改版（OSLF 2026-12-19）測試。
+
+預設路徑 Hydrogen → Helium → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL
+（靜態順序、無動態分流）；Hydrogen/Helium 思考調回模型預設
+（不送 reasoning_effort/thinkingConfig），其他 Gemini 維持 high；
+Helium 官方 id gemini-helium，m.gemini-4-helium alias 可打。
+"""
 import ast
 import os
 import pathlib
@@ -8,6 +14,16 @@ import unittest
 MAIN = pathlib.Path(__file__).resolve().parent.parent / "main.py"
 SRC = MAIN.read_text(encoding="utf-8")
 TREE = ast.parse(SRC)
+
+GEMINI_PATH = [
+    "gemini-4-hydrogen",
+    "gemini-helium",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-2.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
 
 
 def _extract(names):
@@ -26,71 +42,66 @@ def _extract(names):
     return g
 
 
-class HydrogenTest(unittest.TestCase):
+class GeminiPathTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.environ.pop("NVIDIA_MODEL", None)
-        g = _extract({"AI_MODEL_ROSTER", "AI_OVERRIDE_ONLY_MODELS", "_ai_model_roster",
-                      "_AI_MODEL_TOKEN_RE", "parse_ai_model_override"})
+        g = _extract({"AI_MODEL_ROSTER", "AI_OVERRIDE_ONLY_MODELS",
+                      "AI_GEMINI_DEFAULT_THINKING_MODELS", "AI_MODEL_ALIASES",
+                      "ai_gemini_reasoning_effort", "AI_MODEL_DISPLAY_NAMES",
+                      "ai_model_display_name",
+                      "_ai_model_roster", "_AI_MODEL_TOKEN_RE",
+                      "parse_ai_model_override"})
+        cls.g = g
         cls.parse = staticmethod(g["parse_ai_model_override"])
         cls.roster = g["AI_MODEL_ROSTER"]
         cls.override_only = g["AI_OVERRIDE_ONLY_MODELS"]
         cls.full_roster = g["_ai_model_roster"]()
 
-    def test_hydrogen_resolves_via_override(self):
-        cleaned, typed, hit = self.parse("給我一首詩\nm.gemini-4-hydrogen")
-        self.assertEqual(cleaned, "給我一首詩")
-        self.assertEqual(hit, ("gemini", "gemini-4-hydrogen"))
-        # 大小寫不拘
-        self.assertEqual(self.parse("hi\nM.Gemini-4-Hydrogen")[2],
+    def test_hydrogen_and_helium_resolve_via_override(self):
+        self.assertEqual(self.parse("給我一首詩\nm.gemini-4-hydrogen")[2],
                          ("gemini", "gemini-4-hydrogen"))
+        self.assertEqual(self.parse("hi\nm.gemini-helium")[2],
+                         ("gemini", "gemini-helium"))
+        self.assertEqual(self.parse("hi\nm.gemini-4-helium")[2],
+                         ("gemini", "gemini-helium"))
+        self.assertEqual(self.parse("hi\nM.Gemini-4-Helium")[2],
+                         ("gemini", "gemini-helium"))
 
-    def test_hydrogen_override_only_not_in_default_roster(self):
-        self.assertIn(("gemini", "gemini-4-hydrogen"), self.override_only)
-        self.assertNotIn(("gemini", "gemini-4-hydrogen"), self.roster)
-        # m. 對照清單（含 override-only）認得它
+    def test_gemini_default_path_order_in_roster(self):
+        gemini = [m for p, m in self.roster if p == "gemini"]
+        self.assertEqual(gemini, GEMINI_PATH)
+        self.assertEqual(self.override_only, ())
         self.assertIn(("gemini", "gemini-4-hydrogen"), self.full_roster)
+        self.assertIn(("gemini", "gemini-helium"), self.full_roster)
 
-    def test_default_cascade_has_no_hydrogen(self):
-        # 預設輪巡的寫死清單：NVIDIA / Gemini / agent fallback / Groq / follow-up
-        self.assertEqual(SRC.count("gemini-4-hydrogen"), 1)  # 只在 override-only 定義出現一次
-        for marker in (
-            '"stepfun-ai/step-5-preview"',
-            '"minimaxai/minimax-m3.1-flash"',
-            '"nvidia/nemotron-3.5-super-vl-120b-a12b"',
-            '"llama-3.3-70b-versatile"',
-        ):
-            self.assertIn(marker, SRC)
-        # Gemini cascade 清單原樣、順序不變，且不含 hydrogen
+    def test_cascade_list_matches_default_path(self):
         m = re.search(r"gemini_models = \[(.*?)\]", SRC, re.S)
         self.assertIsNotNone(m)
         cascade = re.findall(r'"([^"]+)"', m.group(1))
-        self.assertEqual(cascade, [
-            "gemini-2.5-flash",
-            "gemini-3.8-flash",
-            "gemini-3.6-flash",
-            "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite",
-        ])
+        self.assertEqual(cascade, GEMINI_PATH)
+        self.assertIn('_fu_candidates = [(gemini_client, "gemini-4-hydrogen")]',
+                      SRC)
 
-    def test_all_gemini_thinking_max(self):
-        # override 呼叫點：所有 Gemini（含 Hydrogen）high，非 Gemini 維持 None
-        self.assertIn(
-            'reasoning_effort="high" if _ov_provider == "gemini" else None', SRC)
-        # cascade Gemini 呼叫點：無條件 high
-        self.assertIn('reasoning_effort="high",', SRC)
-        # follow-up 落在 Gemini 時 high
-        self.assertIn(
-            'reasoning_effort="high" if (model or "").lower().startswith("gemini") else None',
-            SRC)
-        # native search：thinkingLevel high（被拒自動退回重試）
-        self.assertIn('"thinkingConfig": {"thinkingLevel": "high"}', SRC)
-        # 舊的「只有 -lite 開 high」條件已不存在
-        self.assertNotIn('"-lite" in _ov_model.lower()', SRC)
-        self.assertNotIn('"-lite" in model_name.lower()', SRC)
+    def test_hydrogen_helium_thinking_default_others_high(self):
+        f = self.g["ai_gemini_reasoning_effort"]
+        self.assertIsNone(f("gemini-4-hydrogen"))
+        self.assertIsNone(f("gemini-helium"))
+        self.assertIsNone(f("gemini-4-helium"))
+        for model in GEMINI_PATH[2:]:
+            self.assertEqual(f(model), "high", model)
+        self.assertIsNone(f("stepfun-ai/step-5-preview"))
+        self.assertEqual(SRC.count("ai_gemini_reasoning_effort("), 4)
+        self.assertNotIn('reasoning_effort="high",', SRC)
+        self.assertIn('{"thinkingConfig": {"thinkingLevel": "high"}}', SRC)
+
+    def test_display_names(self):
+        self.assertEqual(self.g["ai_model_display_name"]("gemini-4-hydrogen"),
+                         "Gemini 4 Hydrogen")
+        self.assertEqual(self.g["ai_model_display_name"]("gemini-helium"),
+                         "Gemini 4 Helium")
 
     def test_non_gemini_reasoning_unchanged(self):
-        # Step 5（stepfun）思考自動不送 reasoning_effort；MiniMax 維持 low；其他 NV 系關 thinking
         self.assertIn('{"reasoning_effort": "low"}', SRC)
         self.assertIn('{"chat_template_kwargs": ctk, "reasoning_effort": "none"}', SRC)
 

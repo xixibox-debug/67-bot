@@ -26,7 +26,7 @@ WANT_FUNC = {
     "_ai_step_detail_text", "_ai_step_done_line", "_ai_step_complete",
     "_ai_step_start", "_ai_step_fail", "_ai_progress_final_text",
     "_ai_status_connecting", "ai_model_display_name",
-    "_ai_answer_state", "_ai_answer_header_items", "_ai_answer_mentions",
+    "_ai_answer_state", "_ai_answer_header_items",
     "_ai_bind_answer_view",
 }
 WANT_CLASS = {"_AIAnswerInfoButton", "AIAnswerLayoutView"}
@@ -80,7 +80,7 @@ class AnswerHeaderTest(unittest.TestCase):
         view = self._render_factory(state, progress)(0)
         blob = str(view.to_components())
         self.assertIn("Thought for 17s", blob)
-        self.assertIn("<@123>", blob)  # 提問者 chip：edit 重建 mentions 保黃底
+        self.assertNotIn("<@123>", blob)  # 無 chip（OSLF 放棄 mention 方案）
         self.assertIn("1583735143724613755", blob)  # info emoji
         self.assertNotIn("Connected to Step 5", blob)
         self.assertNotIn("'content': ''", blob)
@@ -117,6 +117,7 @@ class AnswerHeaderTest(unittest.TestCase):
             "gemini-3.1-flash-lite": "Gemini 3.1 Flash-Lite",
             "llama-3.3-70b-versatile": "Llama 3.3 70B",
             "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+            "gemini-helium": "Gemini 4 Helium",
         }
         for model, name in expect.items():
             self.assertEqual(ns["ai_model_display_name"](model), name)

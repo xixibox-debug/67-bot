@@ -32,7 +32,7 @@ WANT_FUNC = {
     "_ai_step_done_line", "_ai_step_complete", "_ai_step_start",
     "_ai_step_fail", "_ai_progress_final_text", "_ai_current_step_line",
     "_ai_status_connecting", "ai_model_display_name",
-    "_ai_answer_state", "_ai_answer_header_items", "_ai_answer_mentions",
+    "_ai_answer_state", "_ai_answer_header_items",
     "_ai_bind_answer_view", "ai_max_tokens_for_model",
 }
 WANT_CLASS = {"_AIAnswerInfoButton", "AIAnswerLayoutView"}
@@ -141,7 +141,7 @@ class SevenFixesTest(unittest.TestCase):
 
         return render(0), render
 
-    def test_info_edit_keeps_reply_mention_and_binds_message(self):
+    def test_info_edit_no_chip_and_binds_message(self):
         ns = self.ns
         state = ns["_ai_answer_state"]()
         view, _render = self._make_answer_view(state)
@@ -162,13 +162,12 @@ class SevenFixesTest(unittest.TestCase):
 
         asyncio.run(btn.callback(Interaction()))
         self.assertEqual(len(edits), 1)
-        # edit mentions 依 components 重建：只放行提問者，
-        # Thought 行 chip 才保得住黃底（replied_user 救不回）
+        # 無 chip 方案（OSLF 放棄 mention）：edit 帶 AI_PING_MENTIONS，
+        # Thought 行不出現提問者提及，黃底消失接受
         am = edits[0]["allowed_mentions"]
-        self.assertEqual([u.id for u in am.users], [42])
-        self.assertTrue(am.replied_user)
+        self.assertIs(am, ns["AI_PING_MENTIONS"])
         blob = str(edits[0]["view"].to_components())
-        self.assertIn("<@42>", blob)
+        self.assertNotIn("<@42>", blob)
         # 新 view 已綁訊息，on_timeout edit 得到
         self.assertIs(edits[0]["view"].message, Interaction.message)
         self.assertTrue(state["expanded"])

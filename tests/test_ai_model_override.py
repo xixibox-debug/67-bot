@@ -35,7 +35,7 @@ class ParserTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.environ.pop("NVIDIA_MODEL", None)
-        g = _extract({"AI_MODEL_ROSTER", "AI_OVERRIDE_ONLY_MODELS", "_ai_model_roster",
+        g = _extract({"AI_MODEL_ROSTER", "AI_OVERRIDE_ONLY_MODELS", "AI_MODEL_ALIASES", "_ai_model_roster",
                       "_AI_MODEL_TOKEN_RE",
                       "parse_ai_model_override", "_AI_DEFAULT_RERUN_IDS"})
         cls.parse = staticmethod(g["parse_ai_model_override"])

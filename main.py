@@ -4050,25 +4050,6 @@ SAFE_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False
 AI_NO_PING_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=False)
 AI_PING_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=True)
 
-
-def _ai_answer_mentions(owner_id):
-    """最終答案第一段的提及設定（OSLF 2026-12-19 實測修正）。
-
-    Discord edit 時 mentions 陣列依編輯後 components 內容重建，
-    allowed_mentions 只控制重建時哪些提及被解析；replied_user
-    只在建立 reply 時有效，edit 帶 replied_user=True 也救不回
-    黃底（答案 components 裡沒有提及文字，重建結果就是空）。
-    所以 Thought 行固定帶提問者提及 chip，edit 時只放行該
-    提問者（users=[owner]），重建後 mentions 仍含提問者，
-    黃底保留；答案內文提及其他人仍不解析、不 ping。"""
-    try:
-        oid = int(owner_id or 0)
-    except (TypeError, ValueError):
-        oid = 0
-    return discord.AllowedMentions(
-        users=[discord.Object(id=oid)] if oid else False,
-        roles=False, everyone=False, replied_user=True)
-
 class MentionResolver:
     """進模型前：把 Discord 提及轉成可讀文字，避免模型瞎猜。
 
@@ -5213,8 +5194,7 @@ class _AIAnswerInfoButton(ui.Button):
             old_view = self.view
             await interaction.response.edit_message(
                 view=self._render(self._segment_idx),
-                allowed_mentions=_ai_answer_mentions(
-                    getattr(old_view, "owner_id", 0)),
+                allowed_mentions=AI_PING_MENTIONS,
             )
             if old_view is not None:
                 old_view.stop()
@@ -5222,14 +5202,12 @@ class _AIAnswerInfoButton(ui.Button):
         self._state["expanded"] = not self._state.get("expanded")
         old_view = self.view
         new_view = self._render(self._segment_idx)
-        # 🎯 edit 帶 _ai_answer_mentions(owner)：Discord edit 時
-        # mentions 依 components 重建，replied_user 救不回黃底；
-        # Thought 行的提問者 chip＋只放行提問者，重建後黃底保留
-        # （OSLF 2026-12-19 實測）。edit 不會重新發送通知。
+        # edit 帶 AI_PING_MENTIONS；Discord edit 重建 mentions，
+        # 展開後黃底消失（OSLF 2026-12-19 放棄 chip 方案，接受）。
+        # edit 不會重新發送通知。
         await interaction.response.edit_message(
             view=new_view,
-            allowed_mentions=_ai_answer_mentions(
-                getattr(old_view, "owner_id", 0)),
+            allowed_mentions=AI_PING_MENTIONS,
         )
         # 新 view 綁回原訊息，5 分鐘 on_timeout 才 edit 得到
         # disabled 版（discord.py 不會自動綁 view.message）。
@@ -5280,11 +5258,10 @@ class AIAnswerLayoutView(ui.LayoutView):
         if msg is None:
             return
         try:
-            # 逾期 edit 成 disabled 版（變灰、按不下去）；提及
-            # 狀態同 info 切換，只放行提問者保留黃底。
+            # 逾期 edit 成 disabled 版（變灰、按不下去）。
             await msg.edit(
                 view=self._render(self._segment_idx),
-                allowed_mentions=_ai_answer_mentions(self.owner_id)
+                allowed_mentions=AI_PING_MENTIONS
                 if self._segment_idx == 0 else AI_NO_PING_MENTIONS,
             )
         except Exception:
@@ -5303,10 +5280,9 @@ def _ai_answer_header_items(state: dict, render, segment_idx: int,
                             owner_id: int = 0) -> list:
     """Thought 行＋info 按鈕 Section；展開時多步驟清單＋
     large Separator（答案內模型生成的 --- 只用細 separator）。
-    Thought 行尾帶提問者提及 chip：Discord edit 重建 mentions
-    時靠它保留 reply 黃底（見 _ai_answer_mentions）。"""
-    if owner_id:
-        thought_text = f"{thought_text} <@{int(owner_id)}>"
+    不帶提問者 chip（OSLF 2026-12-19「mention那個放棄了」）：
+    Discord edit 重建 mentions，info 展開後 reply 黃底消失接受。
+    owner_id 參數保留給呼叫端相容，不再顯示。"""
     items = [ui.Section(
         ui.TextDisplay(thought_text),
         accessory=_AIAnswerInfoButton(state, render, segment_idx),
@@ -7601,9 +7577,16 @@ AI_MODEL_ROSTER = (
     ("nvidia", "minimaxai/minimax-m3.1-flash"),
     ("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
     ("nvidia", "qwen/qwen4-35b-a3b"),
-    ("gemini", "gemini-2.5-flash"),
+    # 🎯 Gemini 段預設路徑（OSLF 2026-12-19）：
+    # Hydrogen → Helium → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL。
+    # 靜態順序，無動態分流（nimstats 只涵蓋 NIM）。
+    # Helium 官方 model id 是 gemini-helium（無代數；
+    # gemini-4-helium 是未文件化 alias，m. 打法另有對照）。
+    ("gemini", "gemini-4-hydrogen"),
+    ("gemini", "gemini-helium"),
     ("gemini", "gemini-3.8-flash"),
     ("gemini", "gemini-3.6-flash"),
+    ("gemini", "gemini-2.5-flash"),
     ("gemini", "gemini-3.5-flash-lite"),
     ("gemini", "gemini-3.1-flash-lite"),
     ("groq", "llama-3.3-70b-versatile"),
@@ -7617,10 +7600,31 @@ AI_MODEL_ROSTER = (
 )
 
 # 🎯 只給 m.{model} override 打的模型：預設輪巡（cascade 清單）不含它們，
-# 沒打 m. 就永遠不會被選到。Gemini 4 Hydrogen 思考 High（見 override 呼叫點）。
-AI_OVERRIDE_ONLY_MODELS = (
-    ("gemini", "gemini-4-hydrogen"),
-)
+# 沒打 m. 就永遠不會被選到。目前無此類模型（Hydrogen/Helium
+# 已進 Gemini 預設路徑，OSLF 2026-12-19）；保留空清單供對照邏輯。
+AI_OVERRIDE_ONLY_MODELS = ()
+
+# 🎯 Gemini 4 系（Hydrogen/Helium）思考調回模型預設（OSLF
+# 2026-12-19）：不送 reasoning_effort / thinkingConfig，強度
+# 交給模型預設（官方預設 high）。其他 Gemini 維持 high。
+AI_GEMINI_DEFAULT_THINKING_MODELS = frozenset({
+    "gemini-4-hydrogen", "gemini-helium", "gemini-4-helium",
+})
+
+# m.{model} 打法 alias → roster 正式 id（Helium 官方 id 無代數，
+# 但使用者自然會打 m.gemini-4-helium）。
+AI_MODEL_ALIASES = {
+    "gemini-4-helium": "gemini-helium",
+}
+
+
+def ai_gemini_reasoning_effort(model: str):
+    """Gemini 思考強度：4 系 Hydrogen/Helium 回 None（不送參數，
+    用模型預設）；其他 Gemini 回 "high"；非 Gemini 回 None。"""
+    m = (model or "").strip().lower().split("/")[-1]
+    if m in AI_GEMINI_DEFAULT_THINKING_MODELS:
+        return None
+    return "high" if m.startswith("gemini") else None
 
 # 🎯 用戶端看得懂的模型顯示名稱（最終答案展開清單的
 # "Connected to {displayname}" 用；不是 API id 那種
@@ -7639,6 +7643,7 @@ AI_MODEL_DISPLAY_NAMES = {
     "openai/gpt-oss-120b": "GPT-OSS 120B",
     "nvidia/nemotron-3.5-lightning-30b-a3b": "Nemotron 3.5 Lightning",
     "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+    "gemini-helium": "Gemini 4 Helium",
 }
 
 
@@ -7686,8 +7691,9 @@ def parse_ai_model_override(text: str):
     cleaned = _AI_MODEL_TOKEN_RE.sub("", text)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
     hit = None
+    _typed_key = AI_MODEL_ALIASES.get(typed.lower(), typed.lower())
     for provider, model_id in _ai_model_roster():
-        if typed.lower() in (model_id.lower(), model_id.split("/")[-1].lower()):
+        if _typed_key in (model_id.lower(), model_id.split("/")[-1].lower()):
             hit = (provider, model_id)
             break
     return cleaned, typed, hit
@@ -7912,6 +7918,124 @@ def ai_nim_ordered_models(models, cache=None, now_epoch=None):
         ordered += best_jammed[:need]
         skipped = best_jammed[need:]
     return ordered, skipped
+
+
+# 🎯 本地失敗冷卻＋429 學習（OSLF 2026-12-19 追加）：cascade
+# 實際失敗記 timestamp，冷卻中模型降到該段尾（不跳過到零，
+# 全段冷卻照靜態順序試）；成功清除。Gemini 段為主，NIM 段
+# 疊加在 nimstats 調節之後（只重排不跳過，不衝突、至少兩台
+# NIM 不受影響）。m. override 不查冷卻、照打，也不記錄。
+# 分類：429 看 Retry-After 短冷卻；RPD 型 429（per-day quota）
+# 冷卻到太平洋午夜（Gemini RPD 以太平洋時間重置）；503 約
+# 10 分鐘；stall/逾時/空回覆約 5 分鐘；其他 5xx 5 分鐘。
+# 400 等請求本身的問題不冷卻（換模型也一樣、不是模型壞）。
+_AI_MODEL_COOLDOWN: dict = {}  # model -> (until_epoch, reason)
+AI_COOLDOWN_429_DEFAULT_SEC = 120.0
+AI_COOLDOWN_429_MAX_SEC = 900.0
+AI_COOLDOWN_503_SEC = 600.0
+AI_COOLDOWN_STALL_SEC = 300.0
+_AI_RPD_MARKERS = ("perday", "per day", "per-day", "daily", "rpd",
+                   "requests per day")
+
+
+def _ai_next_pacific_midnight(now_epoch=None) -> float:
+    """下一個太平洋午夜的 epoch（RPD 重置點）。"""
+    now = time.time() if now_epoch is None else now_epoch
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("America/Los_Angeles")
+    except Exception:
+        tz = datetime.timezone(datetime.timedelta(hours=-8))
+    local = datetime.datetime.fromtimestamp(now, tz)
+    nxt = (local + datetime.timedelta(days=1)).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    return nxt.timestamp()
+
+
+def _ai_retry_after_secs(exc, text: str):
+    """從例外 header/body 抓 Retry-After 秒數，抓不到回 None。"""
+    resp = getattr(exc, "response", None)
+    headers = getattr(resp, "headers", None) or getattr(exc, "headers", None)
+    if headers is not None:
+        try:
+            for key in ("retry-after", "Retry-After"):
+                val = headers.get(key)
+                if val:
+                    return float(val)
+        except Exception:
+            pass
+    m = re.search(r"retry(?:delay|[-_ ]?after)?[^0-9]{0,12}(\d+(?:\.\d+)?)\s*s",
+                  text, re.I)
+    if m:
+        return float(m.group(1))
+    m = re.search(r"retry in (\d+(?:\.\d+)?)\s*s", text, re.I)
+    return float(m.group(1)) if m else None
+
+
+def ai_cooldown_record(model: str, exc=None, *, kind: str = "",
+                       now_epoch=None):
+    """cascade 失敗後記錄冷卻。回傳 (until, reason) 或 None
+    （不冷卻的錯誤類型）。kind: "stall"/"empty" 等無例外分類。"""
+    if not model:
+        return None
+    now = time.time() if now_epoch is None else now_epoch
+    text = f"{exc!r} {exc}".lower() if exc is not None else ""
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    try:
+        status = int(status) if status is not None else None
+    except (TypeError, ValueError):
+        status = None
+    until = None
+    reason = ""
+    if kind in ("stall", "timeout", "empty") or isinstance(
+            exc, (TimeoutError, asyncio.TimeoutError)):
+        until, reason = now + AI_COOLDOWN_STALL_SEC, kind or "stall"
+    elif status == 429 or "429" in text or "resource_exhausted" in text \
+            or "rate limit" in text or "rate_limit" in text:
+        if any(k in text for k in _AI_RPD_MARKERS):
+            until, reason = _ai_next_pacific_midnight(now), "429-rpd"
+        else:
+            ra = _ai_retry_after_secs(exc, text)
+            secs = (min(max(ra, 5.0), AI_COOLDOWN_429_MAX_SEC)
+                    if ra else AI_COOLDOWN_429_DEFAULT_SEC)
+            until, reason = now + secs, "429"
+    elif status == 503 or "503" in text or "unavailable" in text \
+            or "overloaded" in text:
+        until, reason = now + AI_COOLDOWN_503_SEC, "503"
+    elif status is not None and status >= 500:
+        until, reason = now + AI_COOLDOWN_STALL_SEC, f"http-{status}"
+    if until is None:
+        return None
+    prev = _AI_MODEL_COOLDOWN.get(model)
+    if prev and prev[0] > until:
+        until = prev[0]  # 只延長不縮短
+    _AI_MODEL_COOLDOWN[model] = (until, reason)
+    logger.info(
+        f"[cooldown] {model} 冷卻至 "
+        f"{datetime.datetime.fromtimestamp(until).strftime('%H:%M:%S')} "
+        f"（{reason}，{max(0, until - now):.0f}s）")
+    return until, reason
+
+
+def ai_cooldown_clear(model: str) -> None:
+    if model and _AI_MODEL_COOLDOWN.pop(model, None) is not None:
+        logger.info(f"[cooldown] {model} 成功，冷卻清除")
+
+
+def ai_cooldown_ordered(models, now_epoch=None):
+    """冷卻中模型降到段尾（依到期先後），其餘保序；全段冷卻
+    時依到期先後排（照試、不跳過到零）。回傳 (ordered, cooling)。"""
+    models = list(models or [])
+    now = time.time() if now_epoch is None else now_epoch
+    cooling = [m for m in models
+               if _AI_MODEL_COOLDOWN.get(m, (0, ""))[0] > now]
+    if not cooling or len(cooling) == len(models) and len(models) <= 1:
+        return models, cooling
+    ready = [m for m in models if m not in cooling]
+    cooling.sort(key=lambda m: _AI_MODEL_COOLDOWN[m][0])
+    return ready + cooling, cooling
 
 
 async def nimstats_refresh() -> bool:
@@ -8349,8 +8473,8 @@ def ai_first_token_timeout(provider: str, *, override: bool = False,
                            followup: bool = False) -> float:
     """各路徑「等第一個進度」的逾時（秒）。
 
-    Gemini 全系列思考開最高（reasoning high），開流/首 token 本來就慢：
-    cascade 維持 60s（五台輪巡不能每台等太久），follow-up 90s，
+    Gemini 思考（4 系模型預設、其他 high）開流/首 token 本來就慢：
+    cascade 維持 60s（七台輪巡不能每台等太久），follow-up 90s，
     m. 指定（override，含 Hydrogen）是使用者明選的單台，給 120s
     容納長思考。NVIDIA override 90s（Step 5 等大型推理模型）；
     NVIDIA cascade 的 per-model 逾時由呼叫端依模型決定，不走這裡。
@@ -8376,11 +8500,11 @@ def ai_stall_timeout(provider: str, *, override: bool = False,
                      followup: bool = False) -> float:
     """串流停擺（無進度片段）逾時（秒）。
 
-    Gemini thinking High 的思考內容不經 OpenAI 相容端點串流出來，
+    Gemini thinking（4 系預設 high、其他強制 high）的思考內容不經 OpenAI 相容端點串流出來，
     首 token 後長時間無 chunk 是正常思考：45s 會誤殺（Hydrogen
     實測 first token 1s 後停滯被砍）。override 是使用者明選單台，
     給 180s（總上限 300s 內）；follow-up 120s；cascade 90s
-    （五台輪巡不能每台等太久）。其他 provider 維持 45s。"""
+    （七台輪巡不能每台等太久）。其他 provider 維持 45s。"""
     if provider == "gemini":
         if override:
             return 180.0
@@ -11752,7 +11876,7 @@ class AIFollowupButton(ui.Button):
                 try:
                     await interaction.response.edit_message(
                         view=view._render(view._segment_idx),
-                        allowed_mentions=_ai_answer_mentions(view.owner_id)
+                        allowed_mentions=AI_PING_MENTIONS
                         if view._segment_idx == 0
                         else AI_NO_PING_MENTIONS,
                     )
@@ -11775,7 +11899,7 @@ class AIFollowupButton(ui.Button):
             asyncio.create_task(
                 _edit_ai_followup_clicked_message(
                     interaction, _new_view,
-                    _ai_answer_mentions(view.owner_id)
+                    AI_PING_MENTIONS
                     if view._segment_idx == 0
                     else AI_NO_PING_MENTIONS))
         else:
@@ -11890,10 +12014,15 @@ class AIFollowupButton(ui.Button):
                     logger.info(
                         f"[nimstats] follow-up 跳過 Jammed: {_fu_skipped}，"
                         f"順序: {_fu_ordered}")
+                _fu_ordered, _fu_cooling = ai_cooldown_ordered(_fu_ordered)
+                if _fu_cooling:
+                    logger.info(
+                        f"[cooldown] follow-up 冷卻中降尾: {_fu_cooling}，"
+                        f"順序: {_fu_ordered}")
                 _fu_candidates = [(nvidia_client, m)
                                   for m in _fu_ordered[:2]]
             elif os.getenv("GEMINI_API_KEY"):
-                _fu_candidates = [(gemini_client, "gemini-2.5-flash")]
+                _fu_candidates = [(gemini_client, "gemini-4-hydrogen")]  # Gemini 預設路徑第一台
             if not _fu_candidates:
                 await interaction.followup.send("❌ AI unavailable.", ephemeral=True)
                 return
@@ -11941,13 +12070,17 @@ class AIFollowupButton(ui.Button):
                         stall_timeout=ai_stall_timeout(
                             "gemini" if (model or "").lower().startswith("gemini")
                             else "nvidia", followup=True),
-                        # 🎯 follow-up 若落在 Gemini，思考一樣開最高
-                        reasoning_effort="high" if (model or "").lower().startswith("gemini") else None,
+                        # 🎯 follow-up 若落在 Gemini，思考規則同主流程
+                        # （4 系預設、其他 high）
+                        reasoning_effort=ai_gemini_reasoning_effort(model),
                         status_slot=ai_status,
                     )
                     if ai_reply:
+                        ai_cooldown_clear(model)
                         break
+                    ai_cooldown_record(model, kind="empty")
                   except Exception as _fu_err:
+                      ai_cooldown_record(model, _fu_err)
                       logger.warning(
                           f"⚠️ follow-up ({model}) 失敗: {_fu_err!r}，換下一台")
                       ai_reply = None
@@ -12023,7 +12156,7 @@ class AIFollowupButton(ui.Button):
                         _files += _ai_files
                     if _si == 0 and question_msg is not None:
                         kw = {"view": _sv,
-                              "allowed_mentions": _ai_answer_mentions(author.id)}
+                              "allowed_mentions": AI_PING_MENTIONS}
                         if _files:
                             kw["files"] = _files
                         sent = await question_msg.reply(mention_author=True, **kw)
@@ -25673,11 +25806,14 @@ async def gemini_native_search_reply(
         "system_instruction": {"parts": [{"text": system or "You are 67+AI in Discord."}]},
         "contents": [{"role": "user", "parts": parts}],
         "tools": [{"google_search": {}}],
-        # 🎯 Gemini 思考開最高；thinking token 計入 maxOutputTokens，放寬到 8000 防截斷
+        # 🎯 Gemini 思考：4 系 Hydrogen/Helium 用模型預設（不送
+        # thinkingConfig），其他開最高；thinking token 計入
+        # maxOutputTokens，放寬到 8000 防截斷
         "generationConfig": {
             "temperature": 0.6,
             "maxOutputTokens": 8000,
-            "thinkingConfig": {"thinkingLevel": "high"},
+            **({} if model_id.lower() in AI_GEMINI_DEFAULT_THINKING_MODELS
+               else {"thinkingConfig": {"thinkingLevel": "high"}}),
         },
     }
     try:
@@ -27369,8 +27505,10 @@ async def on_message(message: discord.Message):
                                     _ov_provider, override=True),
                                 total_timeout=ai_total_timeout(
                                     _ov_provider, override=True),
-                                # 🎯 Gemini（含 override-only 的 4 Hydrogen）思考一律開最高
-                                reasoning_effort="high" if _ov_provider == "gemini" else None,
+                                # 🎯 Gemini 思考：4 系 Hydrogen/Helium 用模型預設，
+                                # 其他 Gemini 開最高（ai_gemini_reasoning_effort）
+                                reasoning_effort=ai_gemini_reasoning_effort(_ov_model)
+                                if _ov_provider == "gemini" else None,
                                 channel=message.channel,
                                 allow_file_tool=not image_urls,
                             allow_read_tools=not image_urls,
@@ -27436,6 +27574,13 @@ async def on_message(message: discord.Message):
                         logger.info(
                             f"[nimstats] 跳過 Jammed: {_nim_skipped}，"
                             f"NIM 順序: {nvidia_models}")
+                    # 本地冷卻疊加：冷卻中降段尾（不跳過，至少兩台不變）
+                    nvidia_models, _nim_cooling = ai_cooldown_ordered(
+                        nvidia_models)
+                    if _nim_cooling:
+                        logger.info(
+                            f"[cooldown] NIM 冷卻中降尾: {_nim_cooling}，"
+                            f"順序: {nvidia_models}")
 
                     # 大型推理模型較慢；輕量維持短逾時
                     # 🎯 總預算放到 180：讓每台模型都照順序輪到（不再被預算用完直接進下一防線）
@@ -27488,30 +27633,46 @@ async def on_message(message: discord.Message):
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
                             ):
                                 logger.info(f"✨ NVIDIA ({model_name}) 成功")
+                                ai_cooldown_clear(model_name)
                                 used_provider = "nvidia"
                                 break
+                            ai_cooldown_record(model_name, kind="empty")
                             think_secs = None
                         except (TimeoutError, asyncio.TimeoutError) as nv_timeout:
+                            ai_cooldown_record(model_name, nv_timeout,
+                                               kind="stall")
                             think_secs = None
                             logger.warning(
                                 f"⏱️ NVIDIA ({model_name}) 逾時（{per_model_timeout:.0f}s 首進度）: "
                                 f"{nv_timeout}，照順序換下一個"
                             )
                         except Exception as nv_err:
+                            ai_cooldown_record(model_name, nv_err)
                             think_secs = None
                             logger.warning(f"⚠️ NVIDIA ({model_name}) 失敗: {nv_err!r}")
 
                 # ───【Gemini】───
                 if ai_model_override is None and os.getenv("GEMINI_API_KEY") and not ai_reply:
-                    # 🎯 順序：快且確認可用的先試（2.5-flash 實測最穩），新的 3.x 放後面；
-                    #    gemini-3-flash 已 404（模型不存在）→ 移除，不要每次卡一次 404
+                    # 🎯 Gemini 預設路徑（OSLF 2026-12-19）：Hydrogen →
+                    # Helium → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL。
+                    # 靜態順序、無動態分流（nimstats 只涵蓋 NIM）；
+                    # gemini-3-flash 已 404（模型不存在）→ 不放。
                     gemini_models = [
-                        "gemini-2.5-flash",
+                        "gemini-4-hydrogen",
+                        "gemini-helium",
                         "gemini-3.8-flash",
                         "gemini-3.6-flash",
+                        "gemini-2.5-flash",
                         "gemini-3.5-flash-lite",
                         "gemini-3.1-flash-lite",
                     ]
+                    # 本地冷卻：冷卻中降段尾，全段冷卻照靜態試
+                    gemini_models, _gem_cooling = ai_cooldown_ordered(
+                        gemini_models)
+                    if _gem_cooling:
+                        logger.info(
+                            f"[cooldown] Gemini 冷卻中降尾: {_gem_cooling}，"
+                            f"順序: {gemini_models}")
                     tag = "agent" if is_agent else "chat"
 
                     # Phase 3：唯讀/檔案工具需要 OpenAI 相容路徑，一般聊天
@@ -27570,6 +27731,7 @@ async def on_message(message: discord.Message):
                                     else:
                                         used_provider = "gemini_lite"
                                     logger.info(f"✨ Gemini native ({model_name}) 成功")
+                                    ai_cooldown_clear(model_name)
                                     break
 
                             logger.info(f"🤖 [{tag}/Gemini] ({model_name})...")
@@ -27584,11 +27746,12 @@ async def on_message(message: discord.Message):
                                 # 放寬到 8000 讓長回覆不再結尾被截斷
                                 max_tokens=8000,
                                 # 串流：第一個進度最多等 60s（Gemini 思考 high 開流偏慢；
-                                # cascade 五台輪巡維持 60，不跟 override 的 120）
+                                # cascade 七台輪巡維持 60，不跟 override 的 120）
                                 first_token_timeout=ai_first_token_timeout("gemini"),
                                 stall_timeout=ai_stall_timeout("gemini"),
-                                # 🎯 Gemini 全系列：reasoning 開到最高（模型不接受就自動降級）
-                                reasoning_effort="high",
+                                # 🎯 Gemini 思考：4 系 Hydrogen/Helium 用模型預設
+                                # （不送參數），其他開最高（不接受自動降級）
+                                reasoning_effort=ai_gemini_reasoning_effort(model_name),
                                 # 不要再傳 enable_google_search；相容端點無效
                                 channel=message.channel,
                                 allow_file_tool=not image_urls,
@@ -27604,6 +27767,7 @@ async def on_message(message: discord.Message):
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
                             ):
                                 logger.info(f"✨ Gemini ({model_name}) 成功")
+                                ai_cooldown_clear(model_name)
                                 if model_name in (
                                     "gemini-3.8-flash",
                                     "gemini-3.6-flash",
@@ -27614,7 +27778,9 @@ async def on_message(message: discord.Message):
                                 else:
                                     used_provider = "gemini_lite"
                                 break
+                            ai_cooldown_record(model_name, kind="empty")
                         except Exception as gemini_err:
+                            ai_cooldown_record(model_name, gemini_err)
                             logger.warning(
                                 f"⚠️ Gemini ({model_name}) 失敗: {gemini_err!r}"
                             )
@@ -27630,6 +27796,11 @@ async def on_message(message: discord.Message):
                         logger.info(
                             f"[nimstats] agent fallback 跳過 Jammed: "
                             f"{_agent_skipped}，順序: {_agent_nv}")
+                    _agent_nv, _agent_cooling = ai_cooldown_ordered(_agent_nv)
+                    if _agent_cooling:
+                        logger.info(
+                            f"[cooldown] agent fallback 冷卻中降尾: "
+                            f"{_agent_cooling}，順序: {_agent_nv}")
                     for model_name in _agent_nv:
                         if (
                             _is_cn_sensitive_model(model_name)
@@ -27669,11 +27840,16 @@ async def on_message(message: discord.Message):
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
                             ):
+                                ai_cooldown_clear(model_name)
                                 used_provider = "nvidia"
                                 break
-                        except asyncio.TimeoutError:
+                            ai_cooldown_record(model_name, kind="empty")
+                        except asyncio.TimeoutError as nv_timeout:
+                            ai_cooldown_record(model_name, nv_timeout,
+                                               kind="stall")
                             logger.warning(f"⏱️ NVIDIA fallback ({model_name}) 逾時，換下一個")
                         except Exception as nv_err:
+                            ai_cooldown_record(model_name, nv_err)
                             logger.warning(f"⚠️ NVIDIA fallback 失敗: {nv_err!r}")
 
                 # ───【Groq：Llama → GPT-OSS】───
@@ -27712,11 +27888,14 @@ async def on_message(message: discord.Message):
                             if ai_reply and not re.search(
                                 r"<tool_call>|<function\s*=", ai_reply, re.I
                             ):
+                                ai_cooldown_clear(_groq_model)
                                 used_provider = "groq"
                                 break
+                            ai_cooldown_record(_groq_model, kind="empty")
                             think_secs = None
                             ai_reply = None
                         except Exception as groq_err:
+                            ai_cooldown_record(_groq_model, groq_err)
                             think_secs = None
                             logger.error(
                                 f"❌ Groq ({_groq_model}) 失敗: {groq_err}")
@@ -27758,11 +27937,18 @@ async def on_message(message: discord.Message):
                         if ai_reply and not re.search(
                             r"<tool_call>|<function\s*=", ai_reply, re.I
                         ):
+                            ai_cooldown_clear(
+                                "nvidia/nemotron-3.5-lightning-30b-a3b")
                             used_provider = "nvidia"
                         else:
+                            ai_cooldown_record(
+                                "nvidia/nemotron-3.5-lightning-30b-a3b",
+                                kind="empty")
                             think_secs = None
                             ai_reply = None
                     except Exception as tail_err:
+                        ai_cooldown_record(
+                            "nvidia/nemotron-3.5-lightning-30b-a3b", tail_err)
                         think_secs = None
                         logger.error(
                             f"❌ NIM Lightning 尾段失敗: {tail_err!r}")
@@ -27859,8 +28045,7 @@ async def on_message(message: discord.Message):
                             if _si == 0:
                                 _send_kw = {
                                     "view": view,
-                                    "allowed_mentions": _ai_answer_mentions(
-                                        message.author.id),
+                                    "allowed_mentions": AI_PING_MENTIONS,
                                     "mention_author": True,
                                 }
                                 if _ai_files and len(_chunks) == 1:
@@ -28001,8 +28186,7 @@ async def on_message(message: discord.Message):
                             if _si == 0:
                                 send_kw = {
                                     "view": _sv,
-                                    "allowed_mentions": _ai_answer_mentions(
-                                        message.author.id),
+                                    "allowed_mentions": AI_PING_MENTIONS,
                                     "mention_author": True,
                                 }
                                 if _files:
