@@ -4913,13 +4913,14 @@ def _strip_leading_thought_lines(text: str) -> str:
 
 
 def ai_max_tokens_for_model(model: str, default: int = 4000) -> int:
-    """thinking 模型（Step 5 自動思考、MiniMax low、Qwen 開思考、Gemini high）的
+    """thinking 模型（Step 5 自動思考、MiniMax low、Qwen 開思考、GPT-OSS medium、Gemini high）的
     reasoning token 計入 max_tokens：2000 會被思考吃光、visible 0 字
     就 finish_reason=length。比照 Gemini 既有做法放寬到 8000；
     不思考的模型 default 4000（長回覆不被 token 預算截斷，交付端
     自動分段）。"""
     m = (model or "").lower()
-    if "stepfun" in m or "minimax" in m or "qwen" in m or m.startswith("gemini"):
+    if ("stepfun" in m or "minimax" in m or "qwen" in m
+            or "gpt-oss" in m or m.startswith("gemini")):
         return 8000
     return default
 
@@ -7358,6 +7359,13 @@ AI_MODEL_ROSTER = (
     ("gemini", "gemini-3.5-flash-lite"),
     ("gemini", "gemini-3.1-flash-lite"),
     ("groq", "llama-3.3-70b-versatile"),
+    # 🎯 cascade 尾段（OSLF 2026-12-19）：Groq Llama 失敗 → GPT-OSS，
+    # GPT-OSS 失敗再倒回 NIM Nemotron 3.5 Lightning 當最後手段。
+    # Lightning 雖在 roster（m. override＋nimstats log 對照用），
+    # 但不進前段 NIM 調節清單：都掉到尾段了照打，Jammed 不跳過，
+    # 也不算「至少兩台 NIM」的湊數。
+    ("groq", "openai/gpt-oss-120b"),
+    ("nvidia", "nvidia/nemotron-3.5-lightning-30b-a3b"),
 )
 
 # 🎯 只給 m.{model} override 打的模型：預設輪巡（cascade 清單）不含它們，
@@ -7380,6 +7388,8 @@ AI_MODEL_DISPLAY_NAMES = {
     "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite",
     "gemini-3.1-flash-lite": "Gemini 3.1 Flash-Lite",
     "llama-3.3-70b-versatile": "Llama 3.3 70B",
+    "openai/gpt-oss-120b": "GPT-OSS 120B",
+    "nvidia/nemotron-3.5-lightning-30b-a3b": "Nemotron 3.5 Lightning",
     "gemini-4-hydrogen": "Gemini 4 Hydrogen",
 }
 
@@ -8328,6 +8338,15 @@ async def run_agent_completion(
         # 🎯 指定思考強度（Flash-Lite 開最高）：先用它，被拒絕就退回無 extra
         variants = [
             {"reasoning_effort": reasoning_effort},
+            {},
+        ]
+    elif "gpt-oss" in m:
+        # GPT-OSS（Groq）：reasoning_effort medium（官方預設）＋
+        # include_reasoning=False 不回傳思考文字；被拒依序降級。
+        # 非串流路徑同 Groq Llama（45s 上限），Groq 速度夠。
+        variants = [
+            {"reasoning_effort": "medium", "include_reasoning": False},
+            {"reasoning_effort": "medium"},
             {},
         ]
     elif is_nv_family:
@@ -26833,7 +26852,9 @@ async def on_message(message: discord.Message):
                                 message.guild,
                                 message.author,
                                 use_tools,
-                                max_tokens=2000 if _ov_provider == "groq" else ai_max_tokens_for_model(_ov_model),
+                                max_tokens=(2000 if _ov_provider == "groq"
+                                            and "gpt-oss" not in _ov_model
+                                            else ai_max_tokens_for_model(_ov_model)),
                                 first_token_timeout=_ov_first_timeout,
                                 stall_timeout=ai_stall_timeout(
                                     _ov_provider, override=True),
@@ -27129,33 +27150,93 @@ async def on_message(message: discord.Message):
                         except Exception as nv_err:
                             logger.warning(f"⚠️ NVIDIA fallback 失敗: {nv_err!r}")
 
-                # ───【Groq】───
+                # ───【Groq：Llama → GPT-OSS】───
+                # 🎯 尾段順序（OSLF 2026-12-19）：Groq Llama 失敗叫
+                # GPT-OSS，GPT-OSS 失敗再倒回 NIM Lightning（下一段）。
                 if ai_model_override is None and not ai_reply:
-                    try:
-                        logger.info("🤖 [Groq] llama-3.3-70b-versatile...")
-                        ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
-                            groq_client,
-                            "llama-3.3-70b-versatile",
-                            ai_messages,
-                            message.guild,
-                            message.author,
-                            use_tools,
-                            max_tokens=2000,
-                            channel=message.channel,
-                            allow_file_tool=not image_urls,
+                    for _groq_model in (
+                        "llama-3.3-70b-versatile",
+                        "openai/gpt-oss-120b",
+                    ):
+                        if ai_reply:
+                            break
+                        think_secs = None
+                        try:
+                            logger.info(f"🤖 [Groq] {_groq_model}...")
+                            ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
+                                groq_client,
+                                _groq_model,
+                                ai_messages,
+                                message.guild,
+                                message.author,
+                                use_tools,
+                                max_tokens=(ai_max_tokens_for_model(_groq_model)
+                                            if "gpt-oss" in _groq_model
+                                            else 2000),
+                                channel=message.channel,
+                                allow_file_tool=not image_urls,
                                 allow_read_tools=not image_urls,
                                 allow_memory_tools=not image_urls,
                                 allow_search_tool=not image_urls,
                                 allow_run_code_tool=not image_urls,
+                                file_slot=ai_file_slot,
+                                status_slot=ai_status,
+                            )
+                            if ai_reply and not re.search(
+                                r"<tool_call>|<function\s*=", ai_reply, re.I
+                            ):
+                                used_provider = "groq"
+                                break
+                            think_secs = None
+                            ai_reply = None
+                        except Exception as groq_err:
+                            think_secs = None
+                            logger.error(
+                                f"❌ Groq ({_groq_model}) 失敗: {groq_err}")
+
+                # ───【尾段最後手段：NIM Nemotron 3.5 Lightning】───
+                # 🎯 GPT-OSS 也失敗就倒回 NIM 打 Lightning。都掉到這了
+                # 照打：nimstats Jammed 跳過規則不適用（狀態只進
+                # nimstats log 對照），也不算至少兩台 NIM 的湊數。
+                # thinking 比照 Nemotron 家族關閉（run_agent_completion
+                # 內 variants 降級），串流開啟，首進度 45s。
+                if (ai_model_override is None and not ai_reply
+                        and nvidia_client is not None):
+                    think_secs = None
+                    try:
+                        logger.info(
+                            "🤖 [tail/NV] "
+                            "(nvidia/nemotron-3.5-lightning-30b-a3b)...")
+                        ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
+                            nvidia_client,
+                            "nvidia/nemotron-3.5-lightning-30b-a3b",
+                            ai_messages,
+                            message.guild,
+                            message.author,
+                            use_tools,
+                            max_tokens=ai_max_tokens_for_model(
+                                "nvidia/nemotron-3.5-lightning-30b-a3b"),
+                            first_token_timeout=45,
+                            channel=message.channel,
+                            allow_file_tool=not image_urls,
+                            allow_read_tools=not image_urls,
+                            allow_memory_tools=not image_urls,
+                            allow_search_tool=not image_urls,
+                            allow_run_code_tool=not image_urls,
                             file_slot=ai_file_slot,
                             status_slot=ai_status,
                         )
                         if ai_reply and not re.search(
                             r"<tool_call>|<function\s*=", ai_reply, re.I
                         ):
-                            used_provider = "groq"
-                    except Exception as groq_err:
-                        logger.error(f"❌ Groq 失敗: {groq_err}")
+                            used_provider = "nvidia"
+                        else:
+                            think_secs = None
+                            ai_reply = None
+                    except Exception as tail_err:
+                        think_secs = None
+                        logger.error(
+                            f"❌ NIM Lightning 尾段失敗: {tail_err!r}")
 
                 if not ai_reply:
                     await message.reply(

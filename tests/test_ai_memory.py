@@ -511,8 +511,8 @@ class AllowlistFlowTest(unittest.IsolatedAsyncioTestCase):
 
 class SourceAuditTest(unittest.TestCase):
     def test_integration_points(self):
-        # 主流程 5 個 provider 呼叫點 + follow-up 都開記憶工具
-        self.assertEqual(SRC.count("allow_memory_tools=not image_urls"), 5)
+        # 主流程 6 個 provider 呼叫點（尾段 Lightning 新增一處） + follow-up 都開記憶工具
+        self.assertEqual(SRC.count("allow_memory_tools=not image_urls"), 6)
         self.assertIn("allow_memory_tools=True", SRC)
         # 記憶 prompt 進主流程與 follow-up；注入只在兩處組裝
         self.assertGreaterEqual(SRC.count("AI_MEMORY_PROMPT"), 3)

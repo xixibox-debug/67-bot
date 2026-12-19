@@ -621,8 +621,8 @@ class AllowlistFlowTest(ReadToolsBase):
 
 class SourceAuditTest(unittest.TestCase):
     def test_integration_points(self):
-        # 主流程 5 個 provider 呼叫點 + follow-up 都開唯讀工具
-        self.assertEqual(SRC.count("allow_read_tools=not image_urls"), 5)
+        # 主流程 6 個 provider 呼叫點（尾段 Lightning 新增一處） + follow-up 都開唯讀工具
+        self.assertEqual(SRC.count("allow_read_tools=not image_urls"), 6)
         self.assertIn("allow_read_tools=True", SRC)
         self.assertIn("channel=channel", SRC)
         # 不可信資料 prompt 進主流程與 follow-up

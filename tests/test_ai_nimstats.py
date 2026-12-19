@@ -110,6 +110,50 @@ class NimstatsTest(unittest.TestCase):
         self.assertEqual(
             self.ns["ai_max_tokens_for_model"]("qwen/qwen4-35b-a3b"), 8000)
 
+    def test_cascade_tail_gpt_oss_then_lightning(self):
+        # 尾段（OSLF 2026-12-19）：Groq Llama → GPT-OSS → NIM Lightning
+        roster = self.ns["AI_MODEL_ROSTER"]
+        models = [m for _, m in roster]
+        self.assertEqual(
+            models[-3:],
+            ["llama-3.3-70b-versatile", "openai/gpt-oss-120b",
+             "nvidia/nemotron-3.5-lightning-30b-a3b"])
+        self.assertEqual(dict((m, p) for p, m in roster)
+                         ["openai/gpt-oss-120b"], "groq")
+        self.assertEqual(dict((m, p) for p, m in roster)
+                         ["nvidia/nemotron-3.5-lightning-30b-a3b"],
+                         "nvidia")
+        self.assertEqual(
+            self.ns["ai_model_display_name"]("openai/gpt-oss-120b"),
+            "GPT-OSS 120B")
+        self.assertEqual(
+            self.ns["ai_model_display_name"](
+                "nvidia/nemotron-3.5-lightning-30b-a3b"),
+            "Nemotron 3.5 Lightning")
+        _, _, hit = self.ns["parse_ai_model_override"](
+            "hi\nm.gpt-oss-120b")
+        self.assertEqual(hit, ("groq", "openai/gpt-oss-120b"))
+        _, _, hit = self.ns["parse_ai_model_override"](
+            "hi\nm.nemotron-3.5-lightning-30b-a3b")
+        self.assertEqual(
+            hit, ("nvidia", "nvidia/nemotron-3.5-lightning-30b-a3b"))
+        # GPT-OSS reasoning token 計入 max_tokens，比照 thinking 模型
+        self.assertEqual(
+            self.ns["ai_max_tokens_for_model"]("openai/gpt-oss-120b"),
+            8000)
+        # Lightning 是尾段最後手段：不進前段 NIM 調節清單
+        # （主 cascade／follow-up／agent fallback 的硬編清單都沒有它），
+        # Jammed 跳過不適用，也不算至少兩台 NIM 的湊數
+        front = SRC.split("【尾段最後手段")[0]
+        self.assertEqual(
+            front.count("nemotron-3.5-lightning"), 2)  # roster＋display
+        # cascade 呼叫順序：llama → gpt-oss → lightning
+        tail = SRC.split("【Groq：Llama → GPT-OSS】")[1]
+        self.assertLess(tail.index("llama-3.3-70b-versatile"),
+                        tail.index("openai/gpt-oss-120b"))
+        self.assertLess(tail.index("openai/gpt-oss-120b"),
+                        tail.index("nemotron-3.5-lightning-30b-a3b"))
+
     def test_jammed_skipped_healthy_first(self):
         c = cache(self.ns, {
             "step-5-preview": ("Jammed", 100, 0, 0),

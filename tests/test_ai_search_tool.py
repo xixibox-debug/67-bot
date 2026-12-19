@@ -318,8 +318,8 @@ class SourceAuditTest(unittest.TestCase):
         self.assertNotIn("async def tavily_search(", SRC)
 
     def test_integration_points(self):
-        # 主流程 5 個 provider 呼叫點 + follow-up 都開 search 工具
-        self.assertEqual(SRC.count("allow_search_tool=not image_urls"), 5)
+        # 主流程 6 個 provider 呼叫點（尾段 Lightning 新增一處） + follow-up 都開 search 工具
+        self.assertEqual(SRC.count("allow_search_tool=not image_urls"), 6)
         self.assertIn("allow_search_tool=True", SRC)
         # 搜尋指示進主流程與 follow-up（定義 + 2 處使用）
         self.assertGreaterEqual(SRC.count("AI_SEARCH_PROMPT"), 3)
