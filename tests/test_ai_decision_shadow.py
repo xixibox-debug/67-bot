@@ -1,0 +1,213 @@
+"""Gemini Decision 2 shadow mode 測試（OSLF 2026-12-19）。
+
+AST 抽取 main.py 的 decision shadow 函數/常數執行，不 import
+整個 bot。mock Decisions API session，不打真網路。
+"""
+import ast
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import sqlite3
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+MAIN = Path(__file__).resolve().parent.parent / "main.py"
+
+NAMES = {
+    "DECISION_SHADOW_URL", "DECISION_SHADOW_MODEL",
+    "DECISION_SHADOW_TIMEOUT_SEC", "DECISION_SHADOW_INPUT_MAX_CHARS",
+    "DECISION_SHADOW_AGREE_THRESHOLD",
+    "build_decision_shadow_payload", "parse_decision_shadow_answers",
+    "decision_shadow_agreement", "fetch_decision_shadow",
+    "decision_shadow_record", "_decision_shadow_run",
+    "decision_shadow_start", "decision_shadow_actual_searched",
+    "decision_shadow_finish",
+}
+
+
+class _FakeTimeout:
+    def __init__(self, total=None):
+        self.total = total
+
+
+class _FakeResp:
+    def __init__(self, status, data):
+        self.status = status
+        self._data = data
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def json(self):
+        return self._data
+
+
+class _FakeSession:
+    """記錄最後一次 POST 的假 aiohttp session。"""
+    last = {}
+
+    def __init__(self, status=200, data=None, exc=None, **kw):
+        self._status = status
+        self._data = data
+        self._exc = exc
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    def post(self, url, json=None, headers=None):
+        _FakeSession.last = {"url": url, "json": json, "headers": headers}
+        if self._exc:
+            raise self._exc
+        return _FakeResp(self._status, self._data)
+
+
+class _FakeAiohttp:
+    ClientTimeout = _FakeTimeout
+    ClientSession = _FakeSession
+
+
+def _load():
+    tree = ast.parse(MAIN.read_text(encoding="utf-8"))
+    nodes = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and node.name in NAMES:
+            nodes.append(node)
+        elif isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id in NAMES
+                for t in node.targets):
+            nodes.append(node)
+    assert len(nodes) == len(NAMES), (
+        f"extracted {len(nodes)}/{len(NAMES)}")
+    ns = {
+        "os": os, "json": json, "sqlite3": sqlite3, "time": time,
+        "asyncio": asyncio, "hashlib": hashlib,
+        "logger": logging.getLogger("test-decision"),
+        "aiohttp": _FakeAiohttp, "DB_PATH": ":memory:",
+    }
+    exec(compile(ast.Module(body=nodes, type_ignores=[]),
+                 "main.py", "exec"), ns)
+    return ns
+
+
+NS = _load()
+
+GOOD = {"answers": {
+    "needs_search": {"type": "noul", "noul": 0.83, "confidence": 0.83},
+    "sensitive_topic": {"type": "noul", "noul": 0.02,
+                        "confidence": 0.98},
+    "language": {"type": "choice", "choice": "zh",
+                 "probabilities": {"zh": 0.97}, "confidence": 0.97},
+    "question_type": {"type": "choice", "choice": "research",
+                      "probabilities": {"research": 0.8},
+                      "confidence": 0.8},
+}}
+
+
+class PayloadTest(unittest.TestCase):
+    def test_payload_shape(self):
+        p = NS["build_decision_shadow_payload"]("737 MAX 8-200 存在嗎")
+        self.assertEqual(p["model"], "gemini-decision-2")
+        self.assertEqual(set(p["questions"]), {
+            "needs_search", "sensitive_topic", "language",
+            "question_type"})
+        self.assertEqual(
+            p["questions"]["needs_search"]["type"], "noul")
+        self.assertEqual(
+            p["questions"]["language"]["type"], "choice")
+        self.assertIn("zh", p["questions"]["language"]["criteria"])
+        self.assertIn(
+            "research", p["questions"]["question_type"]["criteria"])
+
+    def test_input_truncated(self):
+        p = NS["build_decision_shadow_payload"]("x" * 5000)
+        self.assertEqual(len(p["input"]), 1500)
+
+
+class ParseTest(unittest.TestCase):
+    def test_parse_good(self):
+        r = NS["parse_decision_shadow_answers"](GOOD)
+        self.assertEqual(r, {"search": 0.83, "sensitive": 0.02,
+                             "lang": "zh", "type": "research"})
+
+    def test_parse_bad(self):
+        self.assertIsNone(NS["parse_decision_shadow_answers"](None))
+        self.assertIsNone(NS["parse_decision_shadow_answers"]({}))
+        self.assertIsNone(NS["parse_decision_shadow_answers"](
+            {"answers": {"needs_search": {"noul": "x"}}}))
+
+    def test_agreement(self):
+        f = NS["decision_shadow_agreement"]
+        self.assertTrue(f(0.83, True))
+        self.assertTrue(f(0.02, False))
+        self.assertFalse(f(0.83, False))
+        self.assertFalse(f(0.02, True))
+
+
+class FetchTest(unittest.TestCase):
+    def test_fetch_ok_mock(self):
+        def factory(**kw):
+            return _FakeSession(200, GOOD)
+        r = asyncio.run(NS["fetch_decision_shadow"](
+            "問題", api_key="k", session_factory=factory))
+        self.assertEqual(r["search"], 0.83)
+        self.assertTrue(_FakeSession.last["url"].endswith(
+            "/v1beta/decisions"))
+        self.assertEqual(
+            _FakeSession.last["headers"]["x-goog-api-key"], "k")
+
+    def test_fetch_failures_silent(self):
+        for status, exc in ((400, None), (500, None),
+                            (200, RuntimeError("boom"))):
+            def factory(**kw):
+                return _FakeSession(status, GOOD, exc=exc)
+            r = asyncio.run(NS["fetch_decision_shadow"](
+                "問題", api_key="k", session_factory=factory))
+            self.assertIsNone(r)
+        # 無 key 不打
+        r = asyncio.run(NS["fetch_decision_shadow"](
+            "問題", api_key=""))
+        self.assertIsNone(r)
+
+
+class RecordTest(unittest.TestCase):
+    def test_record_and_finish(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = os.path.join(d, "t.db")
+            state = {"qhash": "abc123", "manual": "on",
+                     "result": {"search": 0.83, "sensitive": 0.02,
+                                "lang": "zh", "type": "research"},
+                     "task": None, "question": "secret question"}
+            agree = NS["decision_shadow_record"](state, True, db_path=db)
+            self.assertEqual(agree, 1)
+            conn = sqlite3.connect(db)
+            row = conn.execute(
+                "SELECT qhash, manual, search_p, lang, qtype, "
+                "actual_search, agree FROM ai_decision_shadow"
+            ).fetchone()
+            conn.close()
+            self.assertEqual(row, ("abc123", "on", 0.83, "zh",
+                                   "research", 1, 1))
+            # 不存問題全文
+            self.assertNotIn("secret", str(row))
+
+    def test_actual_searched(self):
+        f = NS["decision_shadow_actual_searched"]
+        self.assertTrue(f({"web_search_used": True}))
+        self.assertTrue(f({"steps": ["-# ok Search `q`"]}))
+        self.assertFalse(f({"steps": ["-# ok Thinking | 1s"]}))
+        self.assertFalse(f(None))
+
+
+if __name__ == "__main__":
+    unittest.main()

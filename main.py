@@ -18,6 +18,7 @@ except Exception as _wl_err:
     # logger 若尚未建立，可先不 log；或在 logger = ... 之後再 warning
 import re
 import json
+import hashlib
 import sqlite3
 import aiohttp
 import asyncio
@@ -7813,6 +7814,262 @@ def ai_search_directive_prompt(directive) -> str:
             "would help. "
         )
     return ""
+
+
+# 🎯 Gemini Decision 2 shadow mode（OSLF 2026-12-19）：
+# 前置決策只記錄不介入：每回合並行打一次 Decisions API
+# （gemini-decision-2，免費層 10K RPD 獨立額度、120-170ms），
+# 判搜尋必要性/話題敏感/語言/題型，console log + 本地 SQLite
+# 存機率與主模型實際搜尋行為對照，供日後校準閾值。
+# 失敗/400/timeout 靜默 fallback，絕不影響主流程、不阻塞
+# Connecting（背景 task + 2s timeout）。m.search 手動開關時
+# 仍記錄但標記 manual。TPM 守門：只餵問題本體（截斷）。
+DECISION_SHADOW_URL = (
+    "https://generativelanguage.googleapis.com/v1beta/decisions")
+DECISION_SHADOW_MODEL = "gemini-decision-2"
+DECISION_SHADOW_TIMEOUT_SEC = 2.0
+DECISION_SHADOW_INPUT_MAX_CHARS = 1500
+DECISION_SHADOW_AGREE_THRESHOLD = 0.5
+
+
+def build_decision_shadow_payload(question: str) -> dict:
+    """Decisions API payload：一次呼叫四題（2 noul + 2 choice）。
+
+    問題 keys 不進 model prompt，instructions 必須自包含完整
+    判準；choice 選項用描述性 key（API 會字母排序、平手取
+    字母先者，避免 none_of_the_above 這種位置型 key）。"""
+    return {
+        "model": DECISION_SHADOW_MODEL,
+        "input": (question or "")[:DECISION_SHADOW_INPUT_MAX_CHARS],
+        "questions": {
+            "needs_search": {
+                "type": "noul",
+                "instructions": (
+                    "Does answering this user message correctly "
+                    "require searching the live web first? Yes if it "
+                    "asks about time-sensitive facts (news, weather, "
+                    "prices, exchange rates, scores, schedules, "
+                    "latest/current/today/recent information), or if "
+                    "it disputes or challenges a factual claim, or "
+                    "asks whether a specific named thing, model, "
+                    "variant or product exists, or if the core fact "
+                    "is obscure enough that a careful assistant "
+                    "should verify it before answering. No if it is "
+                    "stable general knowledge, a definition, "
+                    "creative writing, translation, math, coding "
+                    "help, casual chat, or analysis of content the "
+                    "user provided."
+                ),
+                "criteria": {
+                    "true_description": (
+                        "A web search is needed to answer accurately "
+                        "or to verify a disputed or time-sensitive "
+                        "fact."),
+                    "false_description": (
+                        "The message can be answered accurately from "
+                        "stable knowledge or the provided content "
+                        "alone."),
+                },
+            },
+            "sensitive_topic": {
+                "type": "noul",
+                "instructions": (
+                    "Is this user message about a politically "
+                    "sensitive topic related to China, Taiwan, Hong "
+                    "Kong, Xinjiang, Tibet or the Chinese Communist "
+                    "Party, such as sovereignty, independence, "
+                    "unification, elections, protests, human rights "
+                    "or named political leaders in that context?"
+                ),
+                "criteria": {
+                    "true_description": (
+                        "The topic is politically sensitive in a "
+                        "China/Taiwan/Hong Kong context."),
+                    "false_description": (
+                        "The topic is not politically sensitive in "
+                        "that context."),
+                },
+            },
+            "language": {
+                "type": "choice",
+                "instructions": (
+                    "What language is the user message mainly "
+                    "written in?"),
+                "criteria": {
+                    "zh": "Chinese (Traditional or Simplified)",
+                    "en": "English",
+                    "ja": "Japanese",
+                    "other": "Any other language, or no clear language",
+                },
+            },
+            "question_type": {
+                "type": "choice",
+                "instructions": (
+                    "What kind of request is this user message?"),
+                "criteria": {
+                    "research": (
+                        "Factual research or information lookup "
+                        "question"),
+                    "chat": "Casual chat, opinion or creative request",
+                    "coding": "Programming, code or technical help",
+                    "management": (
+                        "Discord server management or moderation "
+                        "action request"),
+                    "other": "Anything else",
+                },
+            },
+        },
+    }
+
+
+def parse_decision_shadow_answers(data) -> dict | None:
+    """Decisions API 回應 → {search, sensitive, lang, type}。
+
+    格式不符回 None（呼叫端靜默 fallback）；機率夾 0-1。"""
+    try:
+        answers = (data or {}).get("answers") or {}
+        search = float(answers["needs_search"]["noul"])
+        sensitive = float(answers["sensitive_topic"]["noul"])
+        lang = str(answers["language"]["choice"])
+        qtype = str(answers["question_type"]["choice"])
+    except Exception:
+        return None
+    return {
+        "search": min(1.0, max(0.0, search)),
+        "sensitive": min(1.0, max(0.0, sensitive)),
+        "lang": lang,
+        "type": qtype,
+    }
+
+
+def decision_shadow_agreement(search_prob, actual_searched: bool) -> bool:
+    """shadow 預判（>=0.5 算判搜）與實際搜尋行為是否一致。"""
+    return (float(search_prob) >= DECISION_SHADOW_AGREE_THRESHOLD) == bool(
+        actual_searched)
+
+
+async def fetch_decision_shadow(question: str, api_key=None,
+                                session_factory=None):
+    """打一次 Decisions API；任何失敗回 None，永不 raise。"""
+    key = api_key if api_key is not None else os.getenv("GEMINI_API_KEY")
+    if not key or not (question or "").strip():
+        return None
+    try:
+        factory = session_factory or aiohttp.ClientSession
+        timeout = aiohttp.ClientTimeout(
+            total=DECISION_SHADOW_TIMEOUT_SEC)
+        async with factory(timeout=timeout) as session:
+            async with session.post(
+                DECISION_SHADOW_URL,
+                json=build_decision_shadow_payload(question),
+                headers={"x-goog-api-key": key},
+            ) as resp:
+                if resp.status != 200:
+                    logger.debug(
+                        "[decision] shadow HTTP %s", resp.status)
+                    return None
+                data = await resp.json()
+        return parse_decision_shadow_answers(data)
+    except Exception as e:
+        logger.debug("[decision] shadow failed: %r", e)
+        return None
+
+
+def decision_shadow_record(state: dict, actual_searched: bool,
+                           db_path=None):
+    """校準紀錄進本地 SQLite：時間/機率/實際是否搜尋/hash，
+    不存問題全文。失敗只 debug，不影響主流程。"""
+    result = (state or {}).get("result") or {}
+    search_p = result.get("search")
+    agree = None
+    if search_p is not None:
+        agree = int(decision_shadow_agreement(search_p, actual_searched))
+    try:
+        conn = sqlite3.connect(db_path or DB_PATH, timeout=5.0)
+        try:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS ai_decision_shadow ("
+                "ts INTEGER, qhash TEXT, manual TEXT, "
+                "search_p REAL, sensitive_p REAL, lang TEXT, "
+                "qtype TEXT, actual_search INTEGER, agree INTEGER)")
+            conn.execute(
+                "INSERT INTO ai_decision_shadow VALUES "
+                "(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (int(time.time()), (state or {}).get("qhash") or "",
+                 (state or {}).get("manual") or "",
+                 search_p, result.get("sensitive"),
+                 result.get("lang") or "", result.get("type") or "",
+                 int(bool(actual_searched)), agree))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.debug("[decision] shadow record failed: %r", e)
+    return agree
+
+
+async def _decision_shadow_run(state: dict):
+    result = await fetch_decision_shadow(state.get("question") or "")
+    state["result"] = result
+    if result:
+        manual = state.get("manual")
+        logger.info(
+            "[decision] search=%.2f sensitive=%.2f lang=%s type=%s%s",
+            result["search"], result["sensitive"],
+            result["lang"], result["type"],
+            f" manual={manual}" if manual else "")
+    return result
+
+
+def decision_shadow_start(question: str, manual=None) -> dict:
+    """回合開始並行啟動 shadow 判斷（不阻塞 Connecting）。"""
+    state = {
+        "question": question or "",
+        "qhash": hashlib.sha256(
+            (question or "").encode("utf-8")).hexdigest()[:16],
+        "manual": manual or "",
+        "result": None,
+        "task": None,
+    }
+    try:
+        state["task"] = asyncio.create_task(_decision_shadow_run(state))
+    except Exception:
+        state["task"] = None
+    return state
+
+
+def decision_shadow_actual_searched(ai_status) -> bool:
+    """本回合實際是否搜尋過：web_search 標記或進度清單 Search 行
+    （cascade 換模型會 pop 標記，清單行不會消失）。"""
+    slot = ai_status or {}
+    if slot.get("web_search_used") or slot.get("web_search_failed"):
+        return True
+    return any(" Search" in str(line)
+               for line in (slot.get("steps") or []))
+
+
+async def decision_shadow_finish(state: dict, actual_searched: bool):
+    """回合結束：等 shadow 結果（最多其 2s timeout）、log 一致性、
+    存校準紀錄。只記錄不介入，永不 raise。"""
+    if not state:
+        return
+    try:
+        task = state.get("task")
+        if task is not None:
+            try:
+                await task
+            except Exception:
+                pass
+        result = state.get("result")
+        agree = decision_shadow_record(state, actual_searched)
+        if result:
+            logger.info(
+                "[decision] agree=%s actual_search=%d search=%.2f%s",
+                agree, int(bool(actual_searched)), result["search"],
+                f" manual={state['manual']}" if state.get("manual")
+                else "")
+    except Exception as e:
+        logger.debug("[decision] shadow finish failed: %r", e)
 
 
 # 🎯 nimstats 動態呼叫調節（OSLF 2026-12-19「不用太保守」＋
@@ -27116,6 +27373,10 @@ async def on_message(message: discord.Message):
                 return
 
         ai_cooldowns[user_id] = current_time
+        # 🎯 Decision 2 shadow：並行判斷只記錄不介入
+        _decision_state = decision_shadow_start(
+            clean_content,
+            manual=(_search_directive or {}).get("mode"))
 
         progress_holder = {}
         progress_task = None
@@ -28363,6 +28624,13 @@ async def on_message(message: discord.Message):
         finally:
             await _stop_ai_progress(progress_task, progress_holder)
             progress_task = None
+            # 🎯 Decision 2 shadow 收尾：背景 log 一致性＋存校準紀錄
+            try:
+                asyncio.create_task(decision_shadow_finish(
+                    _decision_state,
+                    decision_shadow_actual_searched(ai_status)))
+            except Exception:
+                pass
             if "active_ai_tasks" in globals() and message.id in globals()["active_ai_tasks"]:
                 globals()["active_ai_tasks"].pop(message.id, None)
 
