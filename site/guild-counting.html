@@ -188,6 +188,16 @@
           <input type="text" id="f-mute" maxlength="20" placeholder="10m" />
           <p class="hint">Examples: <code>10m</code>, <code>1h</code>, <code>0</code> / <code>none</code> to disable muting.</p>
         </div>
+
+        <div class="field">
+          <span class="field-label">Shame role (wrong number)</span>
+          <button type="button" class="picker-btn" id="btnPickShameRole">
+            <span class="chan" id="shameRoleLabel">None (disabled)</span>
+            <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
+          </button>
+          <input type="hidden" id="f-shame-role" value="" />
+          <p class="hint">Forced onto whoever breaks the count, until the next person breaks it. Pick a role below the bot's top role; None disables it and removes it from the current holder.</p>
+        </div>
       </div>
 
       <div class="card">
@@ -255,12 +265,15 @@
       allow_negative: 1,
       channel_id: "",
       mute_duration: "10m",
+      shame_role_id: "",
       current_count: 0,
       reset_requested_at: 0,
     };
     let saved = null;
     let channels = [];
     let channelsOk = true;
+    let roles = [];
+    let pickerMode = "channel";
     let pendingReset = false;
     let preResetCount = null;
     let refreshingProgress = false;
@@ -283,6 +296,7 @@
         allow_negative: counting.allow_negative,
         channel_id: counting.channel_id,
         mute_duration: counting.mute_duration,
+        shame_role_id: counting.shame_role_id || "",
         pendingReset: pendingReset,
       });
     }
@@ -293,6 +307,11 @@
     function channelName(id) {
       const c = channels.find(function (x) { return String(x.id) === String(id); });
       return c ? "#" + c.name : id ? "#" + id : "Select channel…";
+    }
+    function shameRoleName(id) {
+      if (!id) return "None (disabled)";
+      const r = roles.find(function (x) { return String(x.id) === String(id); });
+      return r ? "@" + r.name : "Role " + id;
     }
     function nextHint() {
       const cur = Number(counting.current_count) || 0;
@@ -341,6 +360,8 @@
       document.getElementById("f-channel").value = counting.channel_id || "";
       document.getElementById("channelLabel").textContent = channelName(counting.channel_id);
       document.getElementById("f-mute").value = counting.mute_duration || "10m";
+      document.getElementById("f-shame-role").value = counting.shame_role_id || "";
+      document.getElementById("shameRoleLabel").textContent = shameRoleName(counting.shame_role_id);
       paintProgress(!!animateProgress);
       paintEnabled();
       paintDirection();
@@ -349,6 +370,7 @@
     function readFormToState() {
       counting.channel_id = document.getElementById("f-channel").value.trim();
       counting.mute_duration = document.getElementById("f-mute").value.trim().slice(0, 20) || "10m";
+      counting.shame_role_id = document.getElementById("f-shame-role").value.trim();
       counting.enabled = Number(counting.enabled) === 0 ? 0 : 1;
       counting.allow_positive = Number(counting.allow_positive) === 0 ? 0 : 1;
       counting.allow_negative = Number(counting.allow_negative) === 0 ? 0 : 1;
@@ -362,7 +384,10 @@
       else counting.allow_negative = neg ? 0 : 1;
       syncFormFromState(true);
     }
-    function openPicker() {
+    function openPicker(mode) {
+      pickerMode = mode === "role" ? "role" : "channel";
+      document.getElementById("pickerTitle").textContent =
+        pickerMode === "role" ? "Select shame role" : "Select channel";
       document.getElementById("pickerSheet").hidden = false;
       document.getElementById("pickerSearch").value = "";
       renderPicker();
@@ -373,7 +398,41 @@
       const box = document.getElementById("pickerList");
       box.innerHTML = "";
       if (!channelsOk) {
-        box.innerHTML = '<p class="hint" style="padding:12px">Channels unavailable — retry loading the page</p>';
+        box.innerHTML = '<p class="hint" style="padding:12px">' +
+          (pickerMode === "role" ? "Roles" : "Channels") +
+          ' unavailable — retry loading the page</p>';
+        return;
+      }
+      if (pickerMode === "role") {
+        const none = document.createElement("button");
+        none.type = "button";
+        none.className = "picker-item" + (!counting.shame_role_id ? " active" : "");
+        none.textContent = "None (disabled)";
+        none.onclick = function () {
+          counting.shame_role_id = "";
+          document.getElementById("f-shame-role").value = "";
+          document.getElementById("shameRoleLabel").textContent = shameRoleName("");
+          closePicker();
+          updateBar();
+        };
+        box.appendChild(none);
+        roles
+          .filter(function (r) { return !r.managed; })
+          .filter(function (r) { return !q || (r.name || "").toLowerCase().indexOf(q) >= 0; })
+          .forEach(function (r) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "picker-item" + (String(r.id) === String(counting.shame_role_id) ? " active" : "");
+            b.textContent = "@" + r.name;
+            b.onclick = function () {
+              counting.shame_role_id = r.id;
+              document.getElementById("f-shame-role").value = r.id;
+              document.getElementById("shameRoleLabel").textContent = "@" + r.name;
+              closePicker();
+              updateBar();
+            };
+            box.appendChild(b);
+          });
         return;
       }
       channels
@@ -446,7 +505,8 @@
       readFormToState();
       updateBar();
     });
-    document.getElementById("btnPickChannel").onclick = openPicker;
+    document.getElementById("btnPickChannel").onclick = function () { openPicker("channel"); };
+    document.getElementById("btnPickShameRole").onclick = function () { openPicker("role"); };
     document.getElementById("pickerClose").onclick = closePicker;
     document.getElementById("pickerBackdrop").onclick = closePicker;
     document.getElementById("pickerSearch").oninput = renderPicker;
@@ -475,6 +535,7 @@
       counting.allow_negative = o.allow_negative;
       counting.channel_id = o.channel_id;
       counting.mute_duration = o.mute_duration;
+      counting.shame_role_id = o.shame_role_id || "";
       if (pendingReset && preResetCount != null) counting.current_count = preResetCount;
       pendingReset = false;
       preResetCount = null;
@@ -498,6 +559,7 @@
             allow_negative: counting.allow_negative,
             channel_id: counting.channel_id,
             mute_duration: counting.mute_duration,
+            shame_role_id: counting.shame_role_id || "",
           },
         };
         if (pendingReset) body.action = "reset_count";
@@ -564,10 +626,11 @@
         let gr = {};
         if (grRes && grRes.ok) gr = await grRes.json().catch(function () { return {}; });
         channels = Array.isArray(gr.channels) ? gr.channels : [];
+        roles = Array.isArray(gr.roles) ? gr.roles : [];
         channelsOk = !!(grRes && grRes.ok);
 
         counting = Object.assign(
-          { enabled: 1, allow_positive: 1, allow_negative: 1, channel_id: "", mute_duration: "10m", current_count: 0, reset_requested_at: 0 },
+          { enabled: 1, allow_positive: 1, allow_negative: 1, channel_id: "", mute_duration: "10m", shame_role_id: "", current_count: 0, reset_requested_at: 0 },
           ct.counting || {}
         );
         if (counting.enabled === undefined || counting.enabled === null) counting.enabled = 1;

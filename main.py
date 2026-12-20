@@ -451,7 +451,8 @@ def turso_ensure_schema():
             guild_id TEXT PRIMARY KEY, channel_id TEXT, current_count INTEGER DEFAULT 0,
             last_user_id TEXT, mute_duration TEXT DEFAULT '10m',
             reset_requested_at INTEGER DEFAULT 0,
-            allow_positive INTEGER DEFAULT 1, allow_negative INTEGER DEFAULT 1)""",
+            allow_positive INTEGER DEFAULT 1, allow_negative INTEGER DEFAULT 1,
+            shame_role_id TEXT)""",
         # 🎰 經濟小遊戲 + /eco 各指令開關與數值設定（官網 Economy & Items 頁寫入，bot 只讀）。
         # 欄位名 = API 欄位名（與 site/functions/api/economy.js 共用，勿改名）。
         # 缺列 = 全預設（遊戲全開、下注下限 10、上限為餘額一半、冷卻 5s、daily 100、rob 成功率 33%、預設百分比範圍 33–50%、固定金額範圍 50–500、失敗賠 100）。
@@ -608,6 +609,8 @@ def turso_ensure_schema():
             # 計數方向：單切正數/負數或兩者都開（官網 Counting 頁設定，預設都開）
             "ALTER TABLE counting_settings ADD COLUMN allow_positive INTEGER DEFAULT 1",
             "ALTER TABLE counting_settings ADD COLUMN allow_negative INTEGER DEFAULT 1",
+            # 羞恥身分組：數錯炸掉的人強制戴著，直到下一個人數錯才移交；空/NULL = 未啟用
+            "ALTER TABLE counting_settings ADD COLUMN shame_role_id TEXT",
             # levels 列版本（ms）：官網匯入 vs 本地較新進度誰贏靠它判斷
             "ALTER TABLE levels ADD COLUMN updated_at INTEGER DEFAULT 0",
         ):
@@ -1725,6 +1728,232 @@ def schedule_welcome_push(guild_id) -> None:
         except Exception as e:
             logger.warning(f"[Turso] schedule_welcome_push: {e}")
 
+
+# 🎭 Counting 羞恥身分組（OSLF 2026-12-20）：數錯炸掉的人強制戴上自訂身分組，
+# 直到下一個人數錯才移除舊持有者的、加給新的；同一人連續炸掉維持戴著。
+# 設定 = counting_settings.shame_role_id（空/NULL = 未啟用，dashboard 與
+# /settings Counting 面板都能設，經 Turso 同步）；現任持有者只記本地
+# counting_shame_holder（guild_id, user_id, role_id），重啟後仍知道誰戴著。
+# role_id 記「實際戴著的那個」：設定改成別的身分組時舊持有者先戴舊的，
+# 下次炸掉移交時摘舊的、加新的；清除設定則立即摘掉現任持有者。
+# 所有失敗只 log，絕不影響數數主流程（重置/反應/公告照常）。
+
+def _counting_shame_ensure_local(conn) -> None:
+    """本地 schema self-heal：舊 DB 補 shame_role_id 欄 + holder 表。"""
+    cur = conn.cursor()
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS counting_shame_holder ("
+        "guild_id TEXT PRIMARY KEY, user_id TEXT, role_id TEXT, "
+        "updated_at INTEGER DEFAULT 0)"
+    )
+    cols = [r[1] for r in cur.execute("PRAGMA table_info(counting_settings)")]
+    if cols and "shame_role_id" not in cols:
+        cur.execute("ALTER TABLE counting_settings ADD COLUMN shame_role_id TEXT")
+    conn.commit()
+
+
+def _counting_shame_holder_get(conn, guild_id):
+    """回傳 (user_id, role_id) 或 None。"""
+    row = conn.execute(
+        "SELECT user_id, role_id FROM counting_shame_holder WHERE guild_id = ?",
+        (str(guild_id),),
+    ).fetchone()
+    if not row or not row[0]:
+        return None
+    return (str(row[0]), str(row[1] or ""))
+
+
+def _counting_shame_holder_set(conn, guild_id, user_id, role_id) -> None:
+    conn.execute(
+        "INSERT INTO counting_shame_holder (guild_id, user_id, role_id, updated_at) "
+        "VALUES (?, ?, ?, ?) ON CONFLICT(guild_id) DO UPDATE SET "
+        "user_id = excluded.user_id, role_id = excluded.role_id, "
+        "updated_at = excluded.updated_at",
+        (str(guild_id), str(user_id), str(role_id), int(time.time())),
+    )
+    conn.commit()
+
+
+def _counting_shame_holder_clear(conn, guild_id) -> None:
+    conn.execute(
+        "DELETE FROM counting_shame_holder WHERE guild_id = ?", (str(guild_id),)
+    )
+    conn.commit()
+
+
+def _counting_shame_role_usable(guild, role):
+    """(可用?, 原因)：bot 需 manage_roles 且身分組階層低於 bot 最高身分組；
+    @everyone / managed（整合身分組）不可用。"""
+    if role is None:
+        return False, "role not found (deleted?)"
+    if str(getattr(role, "id", "")) == str(getattr(guild, "id", "")):
+        return False, "role is @everyone"
+    if getattr(role, "managed", False):
+        return False, "role is managed by an integration"
+    me = getattr(guild, "me", None)
+    if me is None:
+        return False, "bot member not in cache"
+    perms = getattr(me, "guild_permissions", None)
+    if not (perms is not None and getattr(perms, "manage_roles", False)):
+        return False, "bot lacks manage_roles"
+    top = getattr(me, "top_role", None)
+    if top is None or not (role.position < top.position):
+        return False, "role is not below the bot's top role"
+    return True, ""
+
+
+def _counting_shame_target_ok(guild, member):
+    """炸掉的人適不適合戴：bot / 服主不適用，安全跳過（舊持有者維持）。"""
+    if member is None or getattr(member, "bot", False):
+        return False
+    if str(getattr(member, "id", "")) == str(getattr(guild, "owner_id", "")):
+        return False
+    return True
+
+
+async def _counting_shame_resolve_member(guild, user_id):
+    """cache 優先，miss 才 fetch（重啟後舊持有者可能不在 cache）；
+    已離服回 None，其他錯誤往上拋給呼叫端 log。"""
+    member = guild.get_member(int(user_id))
+    if member is not None:
+        return member
+    try:
+        return await guild.fetch_member(int(user_id))
+    except discord.NotFound:
+        return None
+
+
+async def _counting_shame_apply_break(guild, breaker, shame_role_id) -> bool:
+    """數數炸掉後移交羞恥身分組。回傳是否已戴到炸掉的人身上。
+    未設定 / 不適用 / 權限不足 / 任何失敗都只 log 並回 False，
+    holder 記錄不動（舊持有者維持，下次炸掉再試移交）。"""
+    try:
+        if not shame_role_id or not str(shame_role_id).isdigit():
+            return False  # 未設定 = 未啟用
+        if guild is None or not _counting_shame_target_ok(guild, breaker):
+            logger.info(
+                f"[Counting shame] skip: breaker not applicable "
+                f"guild={getattr(guild, 'id', None)} user={getattr(breaker, 'id', None)}"
+            )
+            return False
+        role = guild.get_role(int(shame_role_id))
+        usable, why = _counting_shame_role_usable(guild, role)
+        if not usable:
+            logger.warning(
+                f"[Counting shame] skip guild={guild.id} role={shame_role_id}: {why}"
+            )
+            return False
+        conn = db_connect()
+        try:
+            _counting_shame_ensure_local(conn)
+            holder = _counting_shame_holder_get(conn, guild.id)
+        finally:
+            conn.close()
+        # 同一人連續炸掉：維持戴著（缺了就補上），idempotent
+        if holder and holder[0] == str(breaker.id) and holder[1] == str(role.id):
+            if role not in breaker.roles:
+                await breaker.add_roles(
+                    role, reason="Broke the counting channel (shame role)"
+                )
+            return True
+        # 先驗舊持有者那邊摘得掉，再動手，避免兩個人同時戴著
+        old_member = None
+        old_role = None
+        if holder and holder[0] != str(breaker.id):
+            old_member = await _counting_shame_resolve_member(guild, holder[0])
+            if old_member is not None and holder[1].isdigit():
+                old_role = guild.get_role(int(holder[1]))
+                if old_role is not None and old_role in old_member.roles:
+                    usable, why = _counting_shame_role_usable(guild, old_role)
+                    if not usable:
+                        logger.warning(
+                            f"[Counting shame] cannot remove from previous holder "
+                            f"guild={guild.id} user={holder[0]} role={holder[1]}: {why}"
+                        )
+                        return False
+                else:
+                    old_role = None  # 已沒戴著 / 身分組已刪，不用摘
+        # 先加新的、再摘舊的：加失敗時舊持有者還戴著，記錄不動
+        if role not in breaker.roles:
+            await breaker.add_roles(
+                role, reason="Broke the counting channel (shame role)"
+            )
+        if old_member is not None and old_role is not None:
+            await old_member.remove_roles(
+                old_role, reason="Counting shame role moved to the next breaker"
+            )
+        conn = db_connect()
+        try:
+            _counting_shame_ensure_local(conn)
+            _counting_shame_holder_set(conn, guild.id, breaker.id, role.id)
+        finally:
+            conn.close()
+        return True
+    except Exception as e:
+        logger.warning(
+            f"[Counting shame] apply failed guild={getattr(guild, 'id', None)} "
+            f"user={getattr(breaker, 'id', None)}: {e!r}"
+        )
+        return False
+
+
+async def _counting_shame_clear_holder(guild) -> bool:
+    """清除設定時摘掉現任持有者。成員已離服 / 身分組已刪 = 直接清記錄；
+    摘除失敗（權限/階層）保留記錄，下次清除/pull 再重試。"""
+    try:
+        if guild is None:
+            return False
+        conn = db_connect()
+        try:
+            _counting_shame_ensure_local(conn)
+            holder = _counting_shame_holder_get(conn, guild.id)
+        finally:
+            conn.close()
+        if not holder:
+            return True
+        member = await _counting_shame_resolve_member(guild, holder[0])
+        role = guild.get_role(int(holder[1])) if holder[1].isdigit() else None
+        if member is not None and role is not None and role in member.roles:
+            usable, why = _counting_shame_role_usable(guild, role)
+            if not usable:
+                logger.warning(
+                    f"[Counting shame] clear blocked guild={guild.id} "
+                    f"user={holder[0]} role={holder[1]}: {why}"
+                )
+                return False
+            await member.remove_roles(
+                role, reason="Counting shame role setting cleared"
+            )
+        conn = db_connect()
+        try:
+            _counting_shame_ensure_local(conn)
+            _counting_shame_holder_clear(conn, guild.id)
+        finally:
+            conn.close()
+        return True
+    except Exception as e:
+        logger.warning(
+            f"[Counting shame] clear failed guild={getattr(guild, 'id', None)}: {e!r}"
+        )
+        return False
+
+
+def _counting_shame_schedule_clear(guild_id) -> None:
+    """sync pull（worker thread）發現設定被清掉時，把摘除排回 bot 主 loop；
+    bot 還沒 ready / guild 不在 cache 就先放著，下次 pull 會再排。"""
+    try:
+        _bot = globals().get("bot")
+        if _bot is None:
+            return
+        guild = _bot.get_guild(int(guild_id))
+        loop = getattr(_bot, "loop", None)
+        if guild is None or loop is None or not loop.is_running():
+            return
+        asyncio.run_coroutine_threadsafe(_counting_shame_clear_holder(guild), loop)
+    except Exception as e:
+        logger.warning(f"[Counting shame] schedule clear guild={guild_id}: {e!r}")
+
+
 def push_counting_settings_to_turso(guild_id: str | None = None, include_settings: bool = False) -> None:
     """Counting 進度（+ 可選設定）→ Turso，讓官網顯示真實進度。
 
@@ -1745,17 +1974,18 @@ def push_counting_settings_to_turso(guild_id: str | None = None, include_setting
         try:
             _dashfix_ensure_local(conn)
             cur = conn.cursor()
+            _counting_shame_ensure_local(conn)
             if guild_id:
                 cur.execute(
                     "SELECT guild_id, channel_id, mute_duration, current_count, last_user_id, "
-                    "allow_positive, allow_negative "
+                    "allow_positive, allow_negative, shame_role_id "
                     "FROM counting_settings WHERE guild_id = ?",
                     (str(guild_id),),
                 )
             else:
                 cur.execute(
                     "SELECT guild_id, channel_id, mute_duration, current_count, last_user_id, "
-                    "allow_positive, allow_negative "
+                    "allow_positive, allow_negative, shame_role_id "
                     "FROM counting_settings"
                 )
             rows = cur.fetchall()
@@ -1783,7 +2013,7 @@ def push_counting_settings_to_turso(guild_id: str | None = None, include_setting
             vals = _turso_row_get(r, ["guild_id", "reset_requested_at"])
             if len(vals) == 2:
                 pending_reset[str(vals[0])] = _as_updated_at(vals[1])
-        for gid, channel_id, mute_duration, current_count, last_user_id, allow_pos, allow_neg in rows:
+        for gid, channel_id, mute_duration, current_count, last_user_id, allow_pos, allow_neg, shame_role_id in rows:
             gid = str(gid)
             if pending_reset.get(gid, 0) > applied.get(gid, 0):
                 continue  # reset 待套用，pull 套用後會再 push 歸零進度
@@ -1792,34 +2022,37 @@ def push_counting_settings_to_turso(guild_id: str | None = None, include_setting
                     """
                     INSERT INTO counting_settings
                         (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at,
-                         allow_positive, allow_negative)
-                    VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+                         allow_positive, allow_negative, shame_role_id)
+                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
                     ON CONFLICT(guild_id) DO UPDATE SET
                       channel_id = excluded.channel_id,
                       mute_duration = excluded.mute_duration,
                       allow_positive = excluded.allow_positive,
                       allow_negative = excluded.allow_negative,
+                      shame_role_id = excluded.shame_role_id,
                       current_count = excluded.current_count,
                       last_user_id = excluded.last_user_id
                     """,
                     [gid, channel_id or "", mute_duration,
                      int(current_count or 0), last_user_id,
-                     0 if allow_pos == 0 else 1, 0 if allow_neg == 0 else 1],
+                     0 if allow_pos == 0 else 1, 0 if allow_neg == 0 else 1,
+                     shame_role_id or ""],
                 )
             else:
                 turso_execute(
                     """
                     INSERT INTO counting_settings
                         (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at,
-                         allow_positive, allow_negative)
-                    VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+                         allow_positive, allow_negative, shame_role_id)
+                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
                     ON CONFLICT(guild_id) DO UPDATE SET
                       current_count = excluded.current_count,
                       last_user_id = excluded.last_user_id
                     """,
                     [gid, channel_id or "", mute_duration,
                      int(current_count or 0), last_user_id,
-                     0 if allow_pos == 0 else 1, 0 if allow_neg == 0 else 1],
+                     0 if allow_pos == 0 else 1, 0 if allow_neg == 0 else 1,
+                     shame_role_id or ""],
                 )
     except Exception as e:
         logger.warning(f"[Turso] push_counting: {e}")
@@ -1877,24 +2110,29 @@ def pull_counting_settings_from_turso() -> bool:
         turso_ensure_schema()
         rows = _turso_select_rows(
             "SELECT guild_id, channel_id, mute_duration, reset_requested_at, "
-            "allow_positive, allow_negative "
+            "allow_positive, allow_negative, shame_role_id "
             "FROM counting_settings"
         )
         if rows is None:
             return False
         conn = db_connect()
         reset_applied = []
+        shame_clear_guilds = []
         try:
             _dashfix_ensure_local(conn)
+            _counting_shame_ensure_local(conn)
             cur = conn.cursor()
             for r in rows:
                 vals = _turso_row_get(
                     r, ["guild_id", "channel_id", "mute_duration", "reset_requested_at",
-                        "allow_positive", "allow_negative"]
+                        "allow_positive", "allow_negative", "shame_role_id"]
                 )
-                if len(vals) != 6:
+                if len(vals) != 7:
                     continue
                 gid, ch, mute = str(vals[0]), vals[1], vals[2]
+                shame_role_id = str(vals[6] or "").strip()
+                if shame_role_id and not shame_role_id.isdigit():
+                    shame_role_id = ""
                 allow_pos = 0 if vals[4] == 0 else 1
                 allow_neg = 0 if vals[5] == 0 else 1
                 if not allow_pos and not allow_neg:
@@ -1902,38 +2140,48 @@ def pull_counting_settings_from_turso() -> bool:
                 reset_at = _as_updated_at(vals[3])
                 do_reset = reset_at > _dashfix_state_get(conn, f"counting_reset:{gid}")
                 cur.execute(
-                    "SELECT 1 FROM counting_settings WHERE guild_id = ?", (gid,)
+                    "SELECT shame_role_id FROM counting_settings WHERE guild_id = ?",
+                    (gid,),
                 )
-                if cur.fetchone():
+                _prev = cur.fetchone()
+                if _prev:
                     if do_reset:
                         cur.execute(
                             "UPDATE counting_settings SET channel_id = ?, "
                             "mute_duration = ?, allow_positive = ?, allow_negative = ?, "
+                            "shame_role_id = ?, "
                             "current_count = 0, last_user_id = NULL "
                             "WHERE guild_id = ?",
-                            (ch or "", mute, allow_pos, allow_neg, gid),
+                            (ch or "", mute, allow_pos, allow_neg, shame_role_id, gid),
                         )
                     else:
                         cur.execute(
                             "UPDATE counting_settings SET channel_id = ?, "
-                            "mute_duration = ?, allow_positive = ?, allow_negative = ? "
+                            "mute_duration = ?, allow_positive = ?, allow_negative = ?, "
+                            "shame_role_id = ? "
                             "WHERE guild_id = ?",
-                            (ch or "", mute, allow_pos, allow_neg, gid),
+                            (ch or "", mute, allow_pos, allow_neg, shame_role_id, gid),
                         )
                 else:
                     cur.execute(
                         "INSERT INTO counting_settings "
                         "(guild_id, channel_id, current_count, last_user_id, mute_duration, "
-                        "allow_positive, allow_negative) "
-                        "VALUES (?, ?, 0, NULL, ?, ?, ?)",
-                        (gid, ch or "", mute, allow_pos, allow_neg),
+                        "allow_positive, allow_negative, shame_role_id) "
+                        "VALUES (?, ?, 0, NULL, ?, ?, ?, ?)",
+                        (gid, ch or "", mute, allow_pos, allow_neg, shame_role_id),
                     )
+                # 設定被清掉（或先前清除摘除失敗、holder 還在）→ 摘掉現任持有者；
+                # 改成別的身分組不立即移交，舊持有者戴到下一個人炸掉為止。
+                if not shame_role_id and _counting_shame_holder_get(conn, gid):
+                    shame_clear_guilds.append(gid)
                 if do_reset:
                     _dashfix_state_set(conn, f"counting_reset:{gid}", reset_at)
                     reset_applied.append(gid)
             conn.commit()
         finally:
             conn.close()
+        for gid in shame_clear_guilds:
+            _counting_shame_schedule_clear(gid)
         for gid in reset_applied:
             logger.info(f"[Turso] counting reset applied guild={gid}")
             # 回推歸零進度，官網顯示與 bot 一致（標記已套用，不會被擋）
@@ -11833,6 +12081,7 @@ async def handle_counting_message(message: discord.Message) -> bool:
         do_fail = False
         reason = ""
         mute_dur = "10m"
+        shame_role_id = ""
         start_hint = "1 or -1"
 
         async with get_counting_lock(message.guild.id):
@@ -11906,6 +12155,16 @@ async def handle_counting_message(message: discord.Message) -> bool:
                 )
                 conn.commit()
                 do_fail = True
+                # 羞恥身分組只在炸掉時讀（數對的熱路徑不多查）；欄位缺失不擋主流程
+                try:
+                    _counting_shame_ensure_local(conn)
+                    _srow = cursor.execute(
+                        "SELECT shame_role_id FROM counting_settings WHERE guild_id = ?",
+                        (gid,),
+                    ).fetchone()
+                    shame_role_id = str(_srow[0] or "") if _srow else ""
+                except Exception as _shame_err:
+                    logger.warning(f"[Counting shame] read setting: {_shame_err!r}")
         # 鎖已釋放
         if do_ok or do_fail:
             schedule_counting_progress_push(gid)
@@ -11932,6 +12191,12 @@ async def handle_counting_message(message: discord.Message) -> bool:
                 )
             except Exception as e:
                 logger.error(f"[Counting 重置訊息發送失敗]: {e}")
+            # 羞恥身分組移交（內部全 catch、只 log）：反應/禁言/公告都已完成，
+            # 這裡失敗不影響數數主流程。
+            if shame_role_id and isinstance(message.author, discord.Member):
+                await _counting_shame_apply_break(
+                    message.guild, message.author, shame_role_id
+                )
 
         return True
     finally:
@@ -12463,11 +12728,22 @@ def init_db():
             last_user_id TEXT,
             mute_duration TEXT DEFAULT '10m',
             allow_positive INTEGER DEFAULT 1,
-            allow_negative INTEGER DEFAULT 1
+            allow_negative INTEGER DEFAULT 1,
+            shame_role_id TEXT
         )
     """)
     ensure_column(cursor, "counting_settings", "allow_positive", "INTEGER DEFAULT 1")
     ensure_column(cursor, "counting_settings", "allow_negative", "INTEGER DEFAULT 1")
+    ensure_column(cursor, "counting_settings", "shame_role_id", "TEXT")
+    # 🎭 羞恥身分組現任持有者（只記本地；role_id = 實際戴著的那個）
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS counting_shame_holder (
+            guild_id TEXT PRIMARY KEY,
+            user_id TEXT,
+            role_id TEXT,
+            updated_at INTEGER DEFAULT 0
+        )
+    """)
     # 📊 Server Stats 語音頻道
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS server_stats (
@@ -19250,12 +19526,17 @@ class CountingConfigView(_SettingsGuardMixin, ui.View):
             self.remove_item(self.set_channel)
             self.remove_item(self.set_mute_duration)
             self.remove_item(self.reset_count)
+            self.remove_item(self.set_shame_role)
+            self.remove_item(self.clear_shame_role)
         elif guild_id:
             conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-            cursor.execute("SELECT channel_id FROM counting_settings WHERE guild_id = ?", (str(guild_id),))
+            _counting_shame_ensure_local(conn)
+            cursor.execute("SELECT channel_id, shame_role_id FROM counting_settings WHERE guild_id = ?", (str(guild_id),))
             row = cursor.fetchone(); conn.close()
             if row and row[0] and str(row[0]).isdigit():
                 self.set_channel.default_values = [discord.Object(id=int(row[0]))]
+            if row and row[1] and str(row[1]).isdigit():
+                self.set_shame_role.default_values = [discord.Object(id=int(row[1]))]
 
     def build_embed(self, guild: discord.Guild) -> discord.Embed:
         enabled = is_feature_enabled(self.guild_id, "counting")
@@ -19264,16 +19545,19 @@ class CountingConfigView(_SettingsGuardMixin, ui.View):
             embed.description = "Status: **`off`**"
         else:
             conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
-            cursor.execute("SELECT channel_id, current_count, mute_duration FROM counting_settings WHERE guild_id = ?", (str(self.guild_id),))
+            _counting_shame_ensure_local(conn)
+            cursor.execute("SELECT channel_id, current_count, mute_duration, shame_role_id FROM counting_settings WHERE guild_id = ?", (str(self.guild_id),))
             row = cursor.fetchone(); conn.close()
-            cid, count, dur = row if row else (None, 0, "10m")
+            cid, count, dur, shame_rid = row if row else (None, 0, "10m", None)
             ch_text = f"<#{cid}>" if cid else "Not set"
             dur_text = "Disabled (no mute)" if (dur or "").lower() in ("0", "none", "off") else dur
+            shame_text = f"<@&{shame_rid}>" if shame_rid and str(shame_rid).isdigit() else "Not set"
             embed.description = (
                 f"Status: **`on`**\n"
                 f"Counting channel: {ch_text}\n"
                 f"Current count: **`{count}`**\n"
-                f"Mute duration if broken: **`{dur_text}`**"
+                f"Mute duration if broken: **`{dur_text}`**\n"
+                f"Shame role if broken: {shame_text}"
             )
         embed.set_footer(text=f"{guild.name}｜67")
         return embed
@@ -19315,6 +19599,47 @@ class CountingConfigView(_SettingsGuardMixin, ui.View):
         cursor.execute("UPDATE counting_settings SET current_count = 0, last_user_id = NULL WHERE guild_id = ?", (str(interaction.guild_id),))
         conn.commit(); conn.close()
         push_counting_settings_to_turso(str(interaction.guild_id), include_settings=True)
+        new_view = CountingConfigView(interaction.guild_id)
+        await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
+
+    @ui.select(cls=ui.RoleSelect, placeholder="🎭 Shame role (whoever breaks the count)", min_values=0, max_values=1, row=3)
+    async def set_shame_role(self, interaction: discord.Interaction, select: ui.RoleSelect):
+        role = select.values[0] if select.values else None
+        if role is not None:
+            usable, why = _counting_shame_role_usable(interaction.guild, role)
+            if not usable:
+                return await interaction.response.send_message(
+                    f"❌ I can't use **{role.name}** as the shame role: {why}. "
+                    "Pick a role below my top role (and give me Manage Roles).",
+                    ephemeral=True,
+                )
+        conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+        _counting_shame_ensure_local(conn)
+        cursor.execute(
+            "INSERT INTO counting_settings (guild_id, shame_role_id) VALUES (?, ?) "
+            "ON CONFLICT(guild_id) DO UPDATE SET shame_role_id = excluded.shame_role_id",
+            (str(interaction.guild_id), str(role.id) if role else "")
+        )
+        conn.commit(); conn.close()
+        push_counting_settings_to_turso(str(interaction.guild_id), include_settings=True)
+        if role is None:
+            # 清除設定 = 立即摘掉現任持有者（失敗保留記錄，可再按 Clear 重試）
+            await _counting_shame_clear_holder(interaction.guild)
+        new_view = CountingConfigView(interaction.guild_id)
+        await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
+
+    @ui.button(label="🧹 Clear Shame Role", style=discord.ButtonStyle.secondary, row=4)
+    async def clear_shame_role(self, interaction: discord.Interaction, button: ui.Button):
+        conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
+        _counting_shame_ensure_local(conn)
+        cursor.execute(
+            "INSERT INTO counting_settings (guild_id, shame_role_id) VALUES (?, '') "
+            "ON CONFLICT(guild_id) DO UPDATE SET shame_role_id = ''",
+            (str(interaction.guild_id),)
+        )
+        conn.commit(); conn.close()
+        push_counting_settings_to_turso(str(interaction.guild_id), include_settings=True)
+        await _counting_shame_clear_holder(interaction.guild)
         new_view = CountingConfigView(interaction.guild_id)
         await interaction.response.edit_message(embed=new_view.build_embed(interaction.guild), view=new_view)
 

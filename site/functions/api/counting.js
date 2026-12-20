@@ -51,6 +51,9 @@ function json(data, status = 200) {
  *   Turso when they change (throttled), so GET shows the real progress.
  *   A normal dashboard save NEVER writes current_count/last_user_id (the
  *   page's loaded snapshot may be stale and must not rewind live counting).
+ * - shame_role_id: custom role forced onto whoever breaks the count until
+ *   the next breaker (empty = off). The bot owns the current holder locally;
+ *   clearing this setting makes the bot pull remove it from the holder.
  * - Reset is explicit: reset_count stamps reset_requested_at (ms) and zeroes
  *   the Turso progress for display; the bot applies the reset locally iff
  *   reset_requested_at is newer than the last reset it applied, then pushes
@@ -68,7 +71,8 @@ async function ensureCountingSchema(env) {
         "last_user_id TEXT, " +
         "mute_duration TEXT DEFAULT '10m', " +
         "allow_positive INTEGER DEFAULT 1, " +
-        "allow_negative INTEGER DEFAULT 1)",
+        "allow_negative INTEGER DEFAULT 1, " +
+        "shame_role_id TEXT)",
     },
     {
       sql:
@@ -92,6 +96,7 @@ async function ensureCountingSchema(env) {
     "ALTER TABLE counting_settings ADD COLUMN reset_requested_at INTEGER DEFAULT 0",
     "ALTER TABLE counting_settings ADD COLUMN allow_positive INTEGER DEFAULT 1",
     "ALTER TABLE counting_settings ADD COLUMN allow_negative INTEGER DEFAULT 1",
+    "ALTER TABLE counting_settings ADD COLUMN shame_role_id TEXT",
   ]);
 }
 
@@ -107,6 +112,10 @@ function normalize(raw) {
 
   let mute_duration = String(o.mute_duration || "10m").trim().slice(0, 20);
   if (!mute_duration) mute_duration = "10m";
+
+  // Shame role: empty = off; anything non-numeric reads as off.
+  let shame_role_id = String(o.shame_role_id || "").trim();
+  if (shame_role_id && !/^\d{5,20}$/.test(shame_role_id)) shame_role_id = "";
 
   // Counting runs in either direction (1,2,3… or -1,-2,-3…): keep the sign.
   let current_count = parseInt(o.current_count, 10);
@@ -124,6 +133,7 @@ function normalize(raw) {
     allow_negative,
     channel_id,
     mute_duration,
+    shame_role_id,
     current_count,
     last_user_id: o.last_user_id ? String(o.last_user_id) : null,
     reset_requested_at: o.reset_requested_at != null ? Number(o.reset_requested_at) || 0 : 0,
@@ -168,15 +178,57 @@ async function fetchGuildTextChannels(env, guildId, accessToken) {
   return null;
 }
 
+/** Roles of the guild via bot token (user-token fallback, same attempts as
+ * channels). Returns [{id, managed, name}] or null on failure (fail-closed).
+ * Only called when shame_role_id changes to a non-empty value, so a normal
+ * save costs no extra Discord subrequest. */
+async function fetchGuildRoles(env, guildId, accessToken) {
+  const attempts = [];
+  const botToken = (env.DISCORD_BOT_TOKEN || env.BOT_TOKEN || "").trim();
+  if (botToken) attempts.push("Bot " + botToken);
+  if (accessToken) attempts.push("Bearer " + accessToken);
+  for (const auth of attempts) {
+    let res;
+    try {
+      res = await fetch(
+        "https://discord.com/api/v10/guilds/" + encodeURIComponent(guildId) + "/roles",
+        { headers: { Authorization: auth } }
+      );
+    } catch (_) {
+      continue;
+    }
+    if (res.status === 429 || res.status >= 500) {
+      await new Promise((r) => setTimeout(r, 700));
+      try {
+        res = await fetch(
+          "https://discord.com/api/v10/guilds/" + encodeURIComponent(guildId) + "/roles",
+          { headers: { Authorization: auth } }
+        );
+      } catch (_) {
+        continue;
+      }
+    }
+    if (!res.ok) continue;
+    const list = await res.json().catch(() => null);
+    if (!Array.isArray(list)) continue;
+    return list.map((r) => ({
+      id: String(r.id),
+      managed: !!r.managed,
+      name: r.name || "role",
+    }));
+  }
+  return null;
+}
+
 async function loadCountingRow(env, guildId) {
   const r = await tursoExecute(
     env,
-    "SELECT channel_id, mute_duration, current_count, last_user_id, reset_requested_at, allow_positive, allow_negative FROM counting_settings WHERE guild_id = ?",
+    "SELECT channel_id, mute_duration, current_count, last_user_id, reset_requested_at, allow_positive, allow_negative, shame_role_id FROM counting_settings WHERE guild_id = ?",
     [String(guildId)]
   );
   const row = r.rows && r.rows[0];
   if (!row)
-    return { channel_id: "", mute_duration: "10m", current_count: 0, last_user_id: null, reset_requested_at: 0, allow_positive: 1, allow_negative: 1 };
+    return { channel_id: "", mute_duration: "10m", current_count: 0, last_user_id: null, reset_requested_at: 0, allow_positive: 1, allow_negative: 1, shame_role_id: "" };
   const cols = r.columns || [];
   const get = (name, idx) =>
     Array.isArray(row) ? (cols.indexOf(name) >= 0 ? row[cols.indexOf(name)] : row[idx]) : row[name];
@@ -188,6 +240,7 @@ async function loadCountingRow(env, guildId) {
     reset_requested_at: parseInt(get("reset_requested_at", 4), 10) || 0,
     allow_positive: get("allow_positive", 5),
     allow_negative: get("allow_negative", 6),
+    shame_role_id: String(get("shame_role_id", 7) || ""),
   };
 }
 
@@ -280,10 +333,24 @@ export async function onRequestPost(context) {
       channel_id: incoming.channel_id !== undefined ? incoming.channel_id : prevRow.channel_id,
       mute_duration:
         incoming.mute_duration !== undefined ? incoming.mute_duration : prevRow.mute_duration,
+      shame_role_id:
+        incoming.shame_role_id !== undefined ? incoming.shame_role_id : prevRow.shame_role_id,
       current_count: prevRow.current_count,
       last_user_id: prevRow.last_user_id,
       reset_requested_at: prevRow.reset_requested_at,
     });
+
+    // @everyone check on the raw value too: normalize() blanks short /
+    // non-numeric ids, which would otherwise turn this into a silent clear.
+    if (
+      incoming.shame_role_id !== undefined &&
+      String(incoming.shame_role_id).trim() === String(guildId)
+    ) {
+      return json(
+        { error: "invalid_shame_role", message: "Shame role cannot be @everyone" },
+        400
+      );
+    }
 
     const reset = body.action === "reset_count" || incoming.reset_count === true;
     if (reset) {
@@ -314,6 +381,40 @@ export async function onRequestPost(context) {
       }
     }
 
+    // shame role must belong to this guild and be assignable (not @everyone,
+    // not integration-managed). Verified only when it changes to non-empty:
+    // unchanged/cleared saves skip the extra Discord subrequest. The bot
+    // re-checks manage_roles + hierarchy at break time (dashboard cannot see
+    // the bot's top role), and fails safe (log only) if it cannot assign.
+    if (next.shame_role_id && next.shame_role_id !== String(prevRow.shame_role_id || "")) {
+      if (next.shame_role_id === String(guildId)) {
+        return json(
+          { error: "invalid_shame_role", message: "Shame role cannot be @everyone" },
+          400
+        );
+      }
+      const roles = await fetchGuildRoles(env, guildId, session.access_token);
+      if (!roles) {
+        return json(
+          {
+            error: "roles_unavailable",
+            message: "Cannot verify guild roles (bot token missing or Discord fetch failed)",
+          },
+          500
+        );
+      }
+      const found = roles.find((r) => r.id === next.shame_role_id);
+      if (!found || found.managed) {
+        return json(
+          {
+            error: "invalid_shame_role",
+            message: "Shame role not in this guild or managed by an integration: " + next.shame_role_id,
+          },
+          400
+        );
+      }
+    }
+
     const gid = String(guildId);
 
     const stmts = [
@@ -322,24 +423,26 @@ export async function onRequestPost(context) {
             // Explicit reset: stamp the marker and zero the displayed
             // progress. The bot pull applies it locally (fastpull ~3s).
             sql:
-              "INSERT INTO counting_settings (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at, allow_positive, allow_negative) " +
-              "VALUES (?, ?, ?, 0, NULL, ?, ?, ?) " +
+              "INSERT INTO counting_settings (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at, allow_positive, allow_negative, shame_role_id) " +
+              "VALUES (?, ?, ?, 0, NULL, ?, ?, ?, ?) " +
               "ON CONFLICT(guild_id) DO UPDATE SET " +
               "channel_id = excluded.channel_id, mute_duration = excluded.mute_duration, " +
               "allow_positive = excluded.allow_positive, allow_negative = excluded.allow_negative, " +
+              "shame_role_id = excluded.shame_role_id, " +
               "current_count = 0, last_user_id = NULL, " +
               "reset_requested_at = excluded.reset_requested_at",
-            args: [gid, next.channel_id, next.mute_duration, next.reset_requested_at, next.allow_positive, next.allow_negative],
+            args: [gid, next.channel_id, next.mute_duration, next.reset_requested_at, next.allow_positive, next.allow_negative, next.shame_role_id],
           }
         : {
             // Normal save: settings only — progress columns untouched.
             sql:
-              "INSERT INTO counting_settings (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at, allow_positive, allow_negative) " +
-              "VALUES (?, ?, ?, 0, NULL, 0, ?, ?) " +
+              "INSERT INTO counting_settings (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at, allow_positive, allow_negative, shame_role_id) " +
+              "VALUES (?, ?, ?, 0, NULL, 0, ?, ?, ?) " +
               "ON CONFLICT(guild_id) DO UPDATE SET " +
               "channel_id = excluded.channel_id, mute_duration = excluded.mute_duration, " +
-              "allow_positive = excluded.allow_positive, allow_negative = excluded.allow_negative",
-            args: [gid, next.channel_id, next.mute_duration, next.allow_positive, next.allow_negative],
+              "allow_positive = excluded.allow_positive, allow_negative = excluded.allow_negative, " +
+              "shame_role_id = excluded.shame_role_id",
+            args: [gid, next.channel_id, next.mute_duration, next.allow_positive, next.allow_negative, next.shame_role_id],
           },
     ];
     stmts.push({

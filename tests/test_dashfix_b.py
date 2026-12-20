@@ -34,6 +34,9 @@ FUNCS = (
     "_as_updated_at",
     "schedule_progress_sync",
     "schedule_counting_progress_push",
+    "_counting_shame_ensure_local",
+    "_counting_shame_holder_get",
+    "_counting_shame_schedule_clear",
 )
 
 
@@ -52,7 +55,8 @@ class FakeTurso:
                 mute_duration TEXT DEFAULT '10m',
                 reset_requested_at INTEGER DEFAULT 0,
                 allow_positive INTEGER DEFAULT 1,
-                allow_negative INTEGER DEFAULT 1);
+                allow_negative INTEGER DEFAULT 1,
+                shame_role_id TEXT);
             CREATE TABLE levels (
                 guild_id TEXT, user_id TEXT, xp INTEGER DEFAULT 0,
                 level INTEGER DEFAULT 1, count_67 INTEGER DEFAULT 0,
@@ -133,7 +137,8 @@ class DashfixBTest(unittest.TestCase):
                 current_count INTEGER DEFAULT 0, last_user_id TEXT,
                 mute_duration TEXT DEFAULT '10m',
                 allow_positive INTEGER DEFAULT 1,
-                allow_negative INTEGER DEFAULT 1);
+                allow_negative INTEGER DEFAULT 1,
+                shame_role_id TEXT);
             CREATE TABLE levels (
                 guild_id TEXT, user_id TEXT, xp INTEGER DEFAULT 0,
                 level INTEGER DEFAULT 1, count_67 INTEGER DEFAULT 0,
@@ -145,7 +150,7 @@ class DashfixBTest(unittest.TestCase):
             CREATE TABLE streaks_weekly (
                 guild_id TEXT, user_id TEXT, week_start TEXT,
                 PRIMARY KEY (guild_id, user_id, week_start));
-            INSERT INTO counting_settings VALUES ('123','55555',42,'99999','10m',1,1);
+            INSERT INTO counting_settings VALUES ('123','55555',42,'99999','10m',1,1,'');
             """
         )
         conn.commit()
@@ -168,7 +173,7 @@ class DashfixBTest(unittest.TestCase):
     # ---------------------------------------------------------- counting
     def test_progress_push_shows_real_count_without_clobbering_settings(self):
         self.fake.conn.execute(
-            "INSERT INTO counting_settings VALUES ('123','77777',0,NULL,'1h',0,1,1)"
+            "INSERT INTO counting_settings VALUES ('123','77777',0,NULL,'1h',0,1,1,'')"
         )
         self.fake.conn.commit()
         self.ns["push_counting_settings_to_turso"]("123")  # progress only
@@ -179,7 +184,7 @@ class DashfixBTest(unittest.TestCase):
     def test_dashboard_reset_applies_once_and_normal_pull_never_rewinds(self):
         # Dashboard reset: marker stamped, displayed progress zeroed.
         self.fake.conn.execute(
-            "INSERT INTO counting_settings VALUES ('123','55555',0,NULL,'10m',1000,1,1)"
+            "INSERT INTO counting_settings VALUES ('123','55555',0,NULL,'10m',1000,1,1,'')"
         )
         self.fake.conn.commit()
         self.assertTrue(self.ns["pull_counting_settings_from_turso"]())
@@ -210,7 +215,7 @@ class DashfixBTest(unittest.TestCase):
 
     def test_push_skipped_while_reset_pending(self):
         self.fake.conn.execute(
-            "INSERT INTO counting_settings VALUES ('123','55555',0,NULL,'10m',1000,1,1)"
+            "INSERT INTO counting_settings VALUES ('123','55555',0,NULL,'10m',1000,1,1,'')"
         )
         self.fake.conn.commit()
         # Local still at 42, reset not yet pulled: push must not overwrite 0.

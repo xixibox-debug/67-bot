@@ -73,6 +73,14 @@ globalThis.fetch = async (url, opts) => {
   if (u.includes("/channels")) {
     return Response.json([{ id: "55555", type: 0 }]);
   }
+  if (u.includes("/roles")) {
+    globalThis.__roleFetches = (globalThis.__roleFetches || 0) + 1;
+    return Response.json([
+      { id: "123", name: "@everyone", managed: false },
+      { id: "88888", name: "shame", managed: false },
+      { id: "77777", name: "botrole", managed: true },
+    ]);
+  }
   if (u.startsWith("https://fake.turso.io")) {
     const body = JSON.parse(opts.body);
     const results = [];
@@ -173,9 +181,53 @@ const q = (sql, ...args) => db.prepare(sql).all(...args);
   check("counting save after reset: marker preserved", row.reset_requested_at === marker, row);
   check("counting save after reset: progress untouched", row.current_count === 0, row);
 
+  // Shame role: set (verified against guild roles), reject invalid/managed,
+  // unchanged save skips the roles fetch, clear writes empty.
+  r = await call(countingPost, "POST", "https://x/api/counting", {
+    guild_id: "123",
+    counting: { enabled: 1, channel_id: "55555", mute_duration: "10m", shame_role_id: "88888" },
+  });
+  row = q("SELECT * FROM counting_settings WHERE guild_id='123'")[0];
+  check("counting shame: role saved", r.status === 200 && row.shame_role_id === "88888", r.data);
+  const roleFetchesAfterSet = globalThis.__roleFetches || 0;
+  check("counting shame: roles verified once on change", roleFetchesAfterSet >= 1);
+  r = await call(countingPost, "POST", "https://x/api/counting", {
+    guild_id: "123",
+    counting: { enabled: 1, channel_id: "55555", mute_duration: "10m", shame_role_id: "88888" },
+  });
+  check("counting shame: unchanged save skips roles fetch",
+    r.status === 200 && (globalThis.__roleFetches || 0) === roleFetchesAfterSet);
+  r = await call(countingPost, "POST", "https://x/api/counting", {
+    guild_id: "123",
+    counting: { enabled: 1, channel_id: "55555", mute_duration: "10m", shame_role_id: "99999" },
+  });
+  check("counting shame: role outside guild rejected", r.status === 400, r.data);
+  r = await call(countingPost, "POST", "https://x/api/counting", {
+    guild_id: "123",
+    counting: { enabled: 1, channel_id: "55555", mute_duration: "10m", shame_role_id: "77777" },
+  });
+  check("counting shame: managed role rejected", r.status === 400, r.data);
+  r = await call(countingPost, "POST", "https://x/api/counting", {
+    guild_id: "123",
+    counting: { enabled: 1, channel_id: "55555", mute_duration: "10m", shame_role_id: "123" },
+  });
+  check("counting shame: @everyone rejected", r.status === 400, r.data);
+  row = q("SELECT * FROM counting_settings WHERE guild_id='123'")[0];
+  check("counting shame: rejected saves keep previous role", row.shame_role_id === "88888", row);
+  r = await call(countingPost, "POST", "https://x/api/counting", {
+    guild_id: "123",
+    counting: { enabled: 1, channel_id: "55555", mute_duration: "10m", shame_role_id: "" },
+  });
+  row = q("SELECT * FROM counting_settings WHERE guild_id='123'")[0];
+  check("counting shame: clear writes empty", r.status === 200 && row.shame_role_id === "", r.data);
+  r = await call(countingGet, "GET", "https://x/api/counting?guild_id=123");
+  check("counting shame: GET echoes cleared role", r.data.counting.shame_role_id === "", r.data);
+
   const html = readFileSync(new URL("../site/guild-counting.html", import.meta.url), "utf8");
   check("counting page: save payload carries no current_count",
     !/current_count: counting\.current_count/.test(html));
+  check("counting page: save payload carries shame_role_id",
+    /shame_role_id: counting\.shame_role_id/.test(html));
 }
 
 // ---------------------------------------------------------------- 5. Levels
