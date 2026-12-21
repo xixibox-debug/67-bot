@@ -1,4 +1,4 @@
-"""/ai ask 表單指令（OSLF 2026-12-21；/ai 群組化後 form 在 ask）。
+"""/67-ai ask 表單指令（OSLF 2026-12-21；/67-ai 群組化後 form 在 ask）。
 
 打了先公開發 Wait container 再開 FormModal（提示詞 + 上傳檔案）；送出後編輯已發出的 container，以合成訊息進既有
 on_message 67+AI 流程。form 五分鐘內要填完，逾時刪 container、
@@ -35,13 +35,13 @@ def _extract_classes(names, extra_globals):
 
 class SourceTest(unittest.TestCase):
     def test_command_description_localized(self):
-        self.assertIn('name="ai"', SRC)
+        self.assertIn('name="67-ai"', SRC)
         self.assertIn('"Ask 67+AI"', SRC)
         self.assertIn('**{"zh-TW": "問問67+AI", "zh-CN": "問問67+AI"}', SRC)
 
     def test_help_lists_ai(self):
-        self.assertIn("`/ai ask` — Ask 67+AI", SRC)
-        self.assertIn("`/ai memory` — Turn on/off 67+AI personal memory", SRC)
+        self.assertIn("`/67-ai ask` — Ask 67+AI", SRC)
+        self.assertIn("`/67-ai memory` — Turn on/off 67+AI personal memory", SRC)
 
     def test_modal_spec_verbatim(self):
         self.assertIn('class FormModal(ui.Modal, title="67+AI"):', SRC)
@@ -63,7 +63,7 @@ class SourceTest(unittest.TestCase):
         self.assertIn("_is_ai_cmd = message.id in _AI_COMMAND_IDS", SRC)
         self.assertIn("not _is_ai_cmd and isinstance(message.author", SRC)
         self.assertIn("if message.guild is not None and not _is_ai_cmd:", SRC)
-        self.assertIn("# /ai 合成訊息到此為止", SRC)
+        self.assertIn("# /67-ai 合成訊息到此為止", SRC)
 
 
 @unittest.skipIf(discord is None, "discord.py not installed")
@@ -106,10 +106,10 @@ class RuntimeTest(unittest.TestCase):
         # 以真 discord.py 建構同形指令並 to_dict（註冊 payload 合法）
         async def _cb(interaction):
             pass
-        # /ai 是群組（與 /ai memory、/ai knowledge 共存），
-        # form 在 /ai ask，說明不變
+        # /67-ai 是群組（與 /67-ai memory、/67-ai knowledge 共存），
+        # form 在 /67-ai ask，說明不變
         group = app_commands.Group(
-            name="ai",
+            name="67-ai",
             description=app_commands.locale_str(
                 "67+AI", **{"zh-TW": "67+AI", "zh-CN": "67+AI"}),
         )
@@ -126,7 +126,7 @@ class RuntimeTest(unittest.TestCase):
         tree = app_commands.CommandTree(client)
         tree.add_command(group)
         payload = group.to_dict(tree)
-        self.assertEqual(payload["name"], "ai")
+        self.assertEqual(payload["name"], "67-ai")
         ask = payload["options"][0]
         self.assertEqual(ask["name"], "ask")
         self.assertEqual(ask["description"], "Ask 67+AI")

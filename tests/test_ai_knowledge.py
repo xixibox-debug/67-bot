@@ -1,9 +1,9 @@
 """67+AI 知識層（OSLF 2026-12-21）：全服共享知識 guild_shared、
-投稿＋審核、search_bot_docs、/ai memory switch 個人記憶開關。
+投稿＋審核、search_bot_docs、/67-ai memory switch 個人記憶開關。
 
 權限模型：全服知識讀取全員，寫入/刪除/審核需 invoker
 moderate/admin（執行端硬檢查）；投稿全員、待審上限防洗版；
-寫入過 PromptGuard。/ai 群組：ask（原 form）/ memory /
+寫入過 PromptGuard。/67-ai 群組：ask（原 form）/ memory /
 knowledge 子群組，runtime 以真 discord.py 建構並 to_dict。
 """
 import ast
@@ -369,10 +369,10 @@ class SourceTest(unittest.TestCase):
             '"zh-CN": "開關67+AI個人記憶"}', SRC)
         self.assertIn("AIConfirmActionView(uid, timeout=60)", SRC)
         self.assertIn("既有的記憶會保留、不會刪除", SRC)
-        self.assertIn("`/ai memory` — Turn on/off 67+AI personal memory",
+        self.assertIn("`/67-ai memory` — Turn on/off 67+AI personal memory",
             SRC)
-        self.assertIn("`/ai ask` — Ask 67+AI", SRC)
-        self.assertIn("`/ai knowledge submit`", SRC)
+        self.assertIn("`/67-ai ask` — Ask 67+AI", SRC)
+        self.assertIn("`/67-ai knowledge submit`", SRC)
         # 本批不做 clear/history 指令
         self.assertNotIn('name="ai-clear"', SRC)
         self.assertNotIn('name="ai-history"', SRC)
@@ -381,7 +381,7 @@ class SourceTest(unittest.TestCase):
 @unittest.skipIf(discord is None, "discord.py not installed")
 class RuntimeRegistrationTest(unittest.TestCase):
     def test_ai_group_structure_to_dict(self):
-        start = SRC.index("# /ai 群組")
+        start = SRC.index("# /67-ai 群組")
         end = SRC.index('@bot.tree.command(name="help"')
         segment = SRC[start:end]
         client = discord.Client(intents=discord.Intents.none())
@@ -414,7 +414,7 @@ class RuntimeRegistrationTest(unittest.TestCase):
         }
         exec(compile(segment, str(MAIN), "exec"), g)
         payloads = [c.to_dict(tree) for c in tree.get_commands()]
-        ai = [p for p in payloads if p["name"] == "ai"][0]
+        ai = [p for p in payloads if p["name"] == "67-ai"][0]
         subs = {o["name"]: o for o in ai["options"]}
         self.assertEqual(set(subs), {"ask", "memory", "knowledge"})
         self.assertEqual(subs["ask"]["description"], "Ask 67+AI")
