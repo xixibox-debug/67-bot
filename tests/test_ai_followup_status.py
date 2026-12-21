@@ -27,6 +27,7 @@ WANT_ASSIGN = {
     "AI_TOOL_LABELS", "AI_FILE_MAX_CHARS", "AI_FILE_SUMMARY_MAX_CHARS",
     "AI_READ_TOOLS_PROMPT",  # Phase 3 follow-up prompt
     "AI_MEMORY_PROMPT",  # Phase 5 follow-up prompt
+    "AI_KNOWLEDGE_PROMPT",  # 知識層 follow-up prompt
     "AI_SEARCH_PROMPT",  # search_web follow-up prompt
     "AI_RUN_CODE_PROMPT", "AI_SEARCH_FAILED_LINE",
     "_CJK_RE",
@@ -128,6 +129,9 @@ def _build_namespace(events, *, banned=False, run_impl=None):
         # Phase 5 個人記憶 stub：記錄注入查詢，ban 時不應被呼叫
         "ai_memory_prompt_block": lambda uid, query="": (
             events.append(("memory_load", (uid,), {})), "")[1],
+        # 知識層注入 stub：記錄查詢，ban 時不應被呼叫
+        "ai_guild_knowledge_prompt_block": lambda gid, query="": (
+            events.append(("knowledge_load", (gid,), {})), "")[1],
         # nimstats/冷卻/模型參數 stub：原順序直通
         "ai_nim_ordered_models": lambda ms: (list(ms), []),
         "ai_cooldown_ordered": lambda ms: (list(ms), []),

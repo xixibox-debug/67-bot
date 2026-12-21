@@ -49,6 +49,12 @@ WANT_ASSIGN = {
     "AI_DETECT_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL_NAME",
     "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL",
     "AI_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL", "AI_DETECT_SPAM_TOOL",
+    # 知識層（run_agent_completion dispatch 會查）
+    "AI_KNOWLEDGE_TOOL_NAMES", "AI_KNOWLEDGE_WRITE_TOOL_NAMES",
+    "AI_KNOWLEDGE_READ_TOOL_NAMES", "AI_KNOWLEDGE_MAX_WRITES_PER_TURN",
+    "AI_KNOWLEDGE_MAX_KEY_CHARS", "AI_KNOWLEDGE_MAX_CHARS_PER_ENTRY",
+    "AI_KNOWLEDGE_SEARCH_MAX_RESULTS", "KNOWLEDGE_TOOLS",
+    "_AI_KNOWLEDGE_INITED_PATHS", "_AI_MEMORY_SWITCH_INITED_PATHS",
 }
 WANT_FUNC = {
     "_ai_search_clamp_results", "_ai_search_normalize_time_range",
@@ -71,6 +77,7 @@ WANT_FUNC = {
     "_ai_read_tool_search_message", "_ai_read_user_basic",
     "_ai_read_tool_get_user", "_ai_read_tool_list_channels",
     "execute_read_tool",
+    "execute_knowledge_tool",
     "_strip_leading_thought_lines", "execute_detect_spam_tool",
     "_resolve_target_id", "_ai_invoker_can_moderate",
     "_ai_detect_spam", "detect_spam",

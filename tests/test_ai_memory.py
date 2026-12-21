@@ -49,6 +49,12 @@ WANT_ASSIGN = {
     "_THOUGHT_LINE_RE", "_AI_STEP_LINE_RE", "_SEARCH_FAILED_LINE_RE",
     "AI_DETECT_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL_NAME",
     "AI_SPAM_TOOL_NAME", "DETECT_SPAM_TOOL", "AI_DETECT_SPAM_TOOL",
+    # 知識層（run_agent_completion dispatch 會查）
+    "AI_KNOWLEDGE_TOOL_NAMES", "AI_KNOWLEDGE_WRITE_TOOL_NAMES",
+    "AI_KNOWLEDGE_READ_TOOL_NAMES", "AI_KNOWLEDGE_MAX_WRITES_PER_TURN",
+    "AI_KNOWLEDGE_MAX_KEY_CHARS", "AI_KNOWLEDGE_MAX_CHARS_PER_ENTRY",
+    "AI_KNOWLEDGE_SEARCH_MAX_RESULTS", "KNOWLEDGE_TOOLS",
+    "_AI_KNOWLEDGE_INITED_PATHS", "_AI_MEMORY_SWITCH_INITED_PATHS",
 }
 WANT_FUNC = {
     "_ai_search_clamp_results", "_ai_search_normalize_time_range",
@@ -64,6 +70,9 @@ WANT_FUNC = {
     "_ai_memory_score", "ai_memory_save", "ai_memory_search",
     "ai_memory_delete", "ai_memory_prompt_block", "ai_memory_prune",
     "_ai_memory_maybe_prune", "execute_memory_tool",
+    "ai_memory_switch_enabled", "ai_memory_switch_set",
+    "_ai_memory_switch_conn", "_ai_knowledge_conn",
+    "execute_knowledge_tool",
     "_strip_leading_thought_lines", "execute_detect_spam_tool",
     "_ai_detect_spam", "detect_spam",
 }
@@ -372,7 +381,7 @@ class BanTest(MemoryBase):
 class PromptTest(MemoryBase):
     def test_prompt_rules_and_tool_surface(self):
         prompt = self.ns["AI_MEMORY_PROMPT"]
-        for phrase in ("CURRENT ASKER", "no shared/server memory",
+        for phrase in ("CURRENT ASKER", "no access to the separate server shared knowledge",
                        "durable, low-risk", "NEVER save: secrets",
                        "one-time codes", "jokes, sarcasm, roleplay",
                        "claims about other people", "MERGE instead of "

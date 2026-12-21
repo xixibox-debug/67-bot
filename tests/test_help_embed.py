@@ -136,7 +136,7 @@ class HelpEmbedTests(unittest.TestCase):
         return entries
 
     def test_registration_inventory(self):
-        self.assertEqual(len(self.slash), 43)
+        self.assertEqual(len(self.slash), 51)
         self.assertEqual(
             self.owner_only,
             {
@@ -161,7 +161,7 @@ class HelpEmbedTests(unittest.TestCase):
         for name in self.context:
             self.assertIn(name, entries)
             self.assertEqual(entries[name][0], "Context Menu Commands")
-        self.assertEqual(len(entries), 39)
+        self.assertEqual(len(entries), 47)
 
     def test_owner_only_commands_are_absent(self):
         help_text = "\n".join(value for _, value in self.fields)
@@ -184,7 +184,7 @@ class HelpEmbedTests(unittest.TestCase):
         actual_user = {
             key[1:]
             for key, (field, _) in entries.items()
-            if key.startswith("/") and field == "User Commands"
+            if key.startswith("/") and field in ("User Commands", "67+AI Commands")
         }
         self.assertEqual(actual_admin, expected_admin)
         self.assertEqual(
@@ -192,12 +192,12 @@ class HelpEmbedTests(unittest.TestCase):
             set(self.slash) - self.owner_only - expected_admin,
         )
         self.assertEqual(len(actual_admin), 16)
-        self.assertEqual(len(actual_user), 21)
+        self.assertEqual(len(actual_user), 29)
 
     def test_embed_style_and_discord_limits(self):
         self.assertEqual(
             [name for name, _ in self.fields],
-            ["Admin Commands", "User Commands", "Context Menu Commands"],
+            ["Admin Commands", "User Commands", "67+AI Commands", "Context Menu Commands"],
         )
         embed_kwargs = {kw.arg: kw.value for kw in self.embed_call.keywords if kw.arg}
         self.assertEqual(const_str(embed_kwargs["title"]), "Bot Help Menu")
