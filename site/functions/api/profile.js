@@ -508,6 +508,15 @@ export async function onRequestGet(context) {
     // 付費判定 fail closed；enabled 只看 stored 值（不再 soft-on，
     // 否則關閉後一存檔就被寫回開啟，toggle 語意壞掉）。
     const paid = guildId ? await isProfilePaid(env, guildId) : false;
+    if (!paid) {
+      // Level Card / AI Persona 跟 Customize Profile 同付費牆同開關
+      // （OSLF 2026-12-21）：未付費不回傳已存值（stored 保留，付費後恢復）。
+      ai_persona = "";
+      level_bg_url = "";
+      level_watermark = 1;
+      level_accent = "";
+      level_board_bg_url = "";
+    }
 
     return new Response(
       JSON.stringify({

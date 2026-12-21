@@ -254,4 +254,23 @@ assert.equal(data.avatar_url, avatarData, "重整後待套用 avatar 還在");
 assert.equal(data.enabled, 0);
 console.log("disabled pending persist ok");
 
+// ---- paywall: unpaid GET masks level/persona, POST still 403 ----
+paidRows = [];
+profileRow = { ...profileRow, ai_persona: "secret persona",
+  level_bg_url: "https://x/bg.png", level_board_bg_url: "https://x/board.png",
+  level_watermark: 0, level_accent: "#aabbcc", enabled: 1 };
+res = await onRequestGet(req("GET"));
+data = await res.json();
+assert.equal(data.paid, false);
+assert.equal(data.ai_persona, "", "未付費不回傳 persona");
+assert.equal(data.level_bg_url, "", "未付費不回傳 level bg");
+assert.equal(data.level_board_bg_url, "");
+assert.equal(data.level_accent, "");
+assert.equal(data.level_watermark, 1);
+discordPatches = [];
+res = await onRequestPost(req("POST", { ...baseBody, ai_persona: "x" }));
+assert.equal(res.status, 403, "未付費存 persona/level 仍擋");
+assert.equal(discordPatches.length, 0);
+console.log("paywall mask + post block ok");
+
 console.log("ALL DASHFIX C JS TESTS PASSED");

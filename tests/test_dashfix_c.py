@@ -45,6 +45,8 @@ _EXTRACT = [
     "DISPLAY_NAME_FONTS", "DISPLAY_NAME_EFFECTS",
     "_normalize_style_colors", "get_guild_bot_profile",
     "is_guild_bot_profile_active", "set_guild_bot_profile_enabled",
+    "get_guild_ai_persona", "get_guild_level_card_settings",
+    "get_guild_board_settings", "_valid_hex_color",
     "_validate_profile_image", "_image_ext", "_patch_guild_profile",
     "_PROFILE_CDN_HOSTS", "_profile_image_base_url",
     "get_guild_bot_profile_images", "set_guild_bot_profile_image",
@@ -221,6 +223,29 @@ class ProfileBotTest(unittest.TestCase):
         self.assertTrue(self.ns["is_guild_bot_profile_active"](123))
         self.set_profile(enabled=0, persona="some persona")
         self.assertFalse(self.ns["is_guild_bot_profile_active"](123))
+
+    def test_level_card_and_persona_inside_profile_paywall(self):
+        # 2026-12-21：Level Card / AI Persona 跟 Customize Profile
+        # 同付費牆（67profile）同開關（enabled），同開同關。
+        self.set_profile(enabled=1, persona="paid persona")
+        self.sql("UPDATE guild_bot_profile SET level_bg_url='https://x/bg.png',"
+                 " level_board_bg_url='https://x/board.png', level_watermark=0,"
+                 " level_accent='#AABBCC' WHERE guild_id='123'")
+        # 未付費（即使 enabled=1）：全部不生效
+        self.assertEqual(self.ns["get_guild_ai_persona"](123), "")
+        self.assertEqual(self.ns["get_guild_level_card_settings"](123), ("", 1, ""))
+        self.assertEqual(self.ns["get_guild_board_settings"](123), ("", 1, ""))
+        # 付費 + 開啟：生效
+        self.pay()
+        self.assertEqual(self.ns["get_guild_ai_persona"](123), "paid persona")
+        self.assertEqual(self.ns["get_guild_level_card_settings"](123),
+                         ("https://x/bg.png", 0, "#aabbcc"))
+        self.assertEqual(self.ns["get_guild_board_settings"](123),
+                         ("https://x/board.png", 0, "#aabbcc"))
+        # 付費 + 關閉開關：跟著關
+        self.set_profile(enabled=0, persona="paid persona")
+        self.assertEqual(self.ns["get_guild_ai_persona"](123), "")
+        self.assertEqual(self.ns["get_guild_level_card_settings"](123), ("", 1, ""))
 
     def test_paid_exact_feature_and_expiry(self):
         self.set_profile(enabled=1)
