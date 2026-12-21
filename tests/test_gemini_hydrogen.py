@@ -96,10 +96,11 @@ class GeminiPathTest(unittest.TestCase):
         self.assertIn('{"thinkingLevel": "high", "includeThoughts": True}', SRC)
 
     def test_display_names(self):
+        # 顯示名無代數（OSLF 2026-12-21）；m. 別名 token 保留相容
         self.assertEqual(self.g["ai_model_display_name"]("gemini-4-hydrogen"),
-                         "Gemini 4 Hydrogen")
+                         "Gemini Hydrogen")
         self.assertEqual(self.g["ai_model_display_name"]("gemini-helium"),
-                         "Gemini 4 Helium")
+                         "Gemini Helium")
 
     def test_non_gemini_reasoning_unchanged(self):
         self.assertIn('{"reasoning_effort": "low"}', SRC)

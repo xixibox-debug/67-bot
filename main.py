@@ -8418,7 +8418,7 @@ def ai_gemini_reasoning_effort(model: str):
 
 def ai_watermark_version(provider: str, model: str) -> str:
     """浮水印版本（OSLF 2026-12-19，2026-12-21 修正）：
-    Gemini 4 Hydrogen/Helium 跟 NIM 同一個 (3 PRVW Patch 7)，
+    Gemini Hydrogen/Helium 跟 NIM 同一個 (3 PRVW Patch 7)，
     正式版 3 還沒出；其他 Gemini 是 (2.8 loop)，NVIDIA 維持
     3 PRVW Patch 7，Groq 維持 1。"""
     m = (model or "").strip().lower().split("/")[-1]
@@ -8449,8 +8449,8 @@ AI_MODEL_DISPLAY_NAMES = {
     "llama-3.3-70b-versatile": "Llama 3.3 70B",
     "openai/gpt-oss-120b": "GPT-OSS 120B",
     "nvidia/nemotron-3.5-lightning-30b-a3b": "Nemotron 3.5 Lightning",
-    "gemini-4-hydrogen": "Gemini 4 Hydrogen",
-    "gemini-helium": "Gemini 4 Helium",
+    "gemini-4-hydrogen": "Gemini Hydrogen",
+    "gemini-helium": "Gemini Helium",
 }
 
 

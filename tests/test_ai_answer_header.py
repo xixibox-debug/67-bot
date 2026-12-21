@@ -116,8 +116,8 @@ class AnswerHeaderTest(unittest.TestCase):
             "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite",
             "gemini-3.1-flash-lite": "Gemini 3.1 Flash-Lite",
             "llama-3.3-70b-versatile": "Llama 3.3 70B",
-            "gemini-4-hydrogen": "Gemini 4 Hydrogen",
-            "gemini-helium": "Gemini 4 Helium",
+            "gemini-4-hydrogen": "Gemini Hydrogen",
+            "gemini-helium": "Gemini Helium",
         }
         for model, name in expect.items():
             self.assertEqual(ns["ai_model_display_name"](model), name)
