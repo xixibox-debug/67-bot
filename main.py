@@ -8417,8 +8417,9 @@ def ai_gemini_reasoning_effort(model: str):
 
 
 def ai_watermark_version(provider: str, model: str) -> str:
-    """浮水印版本（OSLF 2026-12-19）：Gemini 4 Hydrogen/Helium
-    是 (3)，其他 Gemini 是 (2.8 loop)；NVIDIA 維持
+    """浮水印版本（OSLF 2026-12-19，2026-12-21 修正）：
+    Gemini 4 Hydrogen/Helium 跟 NIM 同一個 (3 PRVW Patch 7)，
+    正式版 3 還沒出；其他 Gemini 是 (2.8 loop)，NVIDIA 維持
     3 PRVW Patch 7，Groq 維持 1。"""
     m = (model or "").strip().lower().split("/")[-1]
     if provider == "nvidia":
@@ -8426,7 +8427,7 @@ def ai_watermark_version(provider: str, model: str) -> str:
     if provider == "groq":
         return "1"
     if m in AI_GEMINI_DEFAULT_THINKING_MODELS:
-        return "3"
+        return "3 PRVW Patch 7"
     if m.startswith("gemini") or provider in ("gemini", "gemini_loop",
                                               "gemini_lite"):
         return "2.8 loop"

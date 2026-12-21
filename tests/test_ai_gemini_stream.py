@@ -4,7 +4,8 @@
   當進度不進正文）、stream_options.include_usage、
   tool_calls extra_content.thought_signature 原樣帶回下一輪。
 - native 圖回合改 streamGenerateContent SSE + includeThoughts。
-- 浮水印：Hydrogen/Helium (3)，其他 Gemini (2.8 loop)。
+- 浮水印：Hydrogen/Helium 跟 NIM 同一個 (3 PRVW Patch 7，
+  正式版 3 未出，OSLF 2026-12-21 修正)，其他 Gemini (2.8 loop)。
 - header Thought for → Worked for 總時間，舊行仍可剝除。
 """
 import ast
@@ -41,10 +42,14 @@ class WatermarkTest(unittest.TestCase):
                           "ai_watermark_version"})
         cls.ver = staticmethod(cls.g["ai_watermark_version"])
 
-    def test_hydrogen_helium_are_3(self):
-        self.assertEqual(self.ver("gemini", "gemini-4-hydrogen"), "3")
-        self.assertEqual(self.ver("gemini", "gemini-helium"), "3")
-        self.assertEqual(self.ver("gemini_lite", "gemini-4-helium"), "3")
+    def test_hydrogen_helium_are_3_prvw_patch_7(self):
+        # 正式版 3 未出，跟 NIM 同一個 preview 浮水印（OSLF 2026-12-21）
+        self.assertEqual(self.ver("gemini", "gemini-4-hydrogen"),
+                         "3 PRVW Patch 7")
+        self.assertEqual(self.ver("gemini", "gemini-helium"),
+                         "3 PRVW Patch 7")
+        self.assertEqual(self.ver("gemini_lite", "gemini-4-helium"),
+                         "3 PRVW Patch 7")
 
     def test_other_gemini_are_28_loop(self):
         for m in ("gemini-3.8-flash", "gemini-3.6-flash",
