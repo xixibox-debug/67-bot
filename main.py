@@ -13654,8 +13654,14 @@ class AIFollowupButton(ui.Button):
 
                 body, _ = parse_ai_followups(ai_reply)
                 _ts_fu = _ai_worked_secs(ai_status, _ts_fu)
+                # 🎯 follow-up 浮水印照實際模型顯示（OSLF 2026-12-21）：
+                # 同主回合 ai_watermark_version 規則，不寫 (follow-up)。
+                _fu_provider = (
+                    "gemini" if (model or "").lower().startswith("gemini")
+                    else "nvidia")
+                _fu_ver = ai_watermark_version(_fu_provider, model or "")
                 wm_text = (
-                    "-# <:67_plus_AI:1553035960961466368> **67+AI** (follow-up)｜"
+                    f"-# <:67_plus_AI:1553035960961466368> **67+AI** ({_fu_ver})｜"
                     "[Disclaimer](https://67.bot.cd/doc?id=1790483039215-fio8ys)"
                 )
                 # follow-up 回答的 Thought 行帶 Jump Back 連結跳回含按鈕的原回答：

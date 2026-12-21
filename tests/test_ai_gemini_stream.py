@@ -5,7 +5,8 @@
   tool_calls extra_content.thought_signature 原樣帶回下一輪。
 - native 圖回合改 streamGenerateContent SSE + includeThoughts。
 - 浮水印：Hydrogen/Helium 跟 NIM 同一個 (3 PRVW Patch 7，
-  正式版 3 未出，OSLF 2026-12-21 修正)，其他 Gemini (2.8 loop)。
+  正式版 3 未出，OSLF 2026-12-21 修正)，其他 Gemini (2.8 loop)；
+  follow-up 照實際模型，不寫 (follow-up)。
 - header Thought for → Worked for 總時間，舊行仍可剝除。
 """
 import ast
@@ -56,6 +57,18 @@ class WatermarkTest(unittest.TestCase):
                   "gemini-2.5-flash", "gemini-3.5-flash-lite",
                   "gemini-3.1-flash-lite"):
             self.assertEqual(self.ver("gemini", m), "2.8 loop", m)
+
+    def test_followup_watermark_uses_actual_model(self):
+        # follow-up 不寫 (follow-up)，依實際 provider/model 同主回合
+        # 規則（OSLF 2026-12-21）：NIM/Hydrogen 都是 preview 標示。
+        self.assertNotIn("**67+AI** (follow-up)", SRC)
+        self.assertIn("_fu_ver = ai_watermark_version(_fu_provider, model",
+                      SRC)
+        self.assertIn("**67+AI** ({_fu_ver})", SRC)
+        self.assertEqual(self.ver("nvidia", "qwen/qwen4-35b-a3b"),
+                         "3 PRVW Patch 7")
+        self.assertEqual(self.ver("gemini", "gemini-4-hydrogen"),
+                         "3 PRVW Patch 7")
 
     def test_other_providers_unchanged(self):
         self.assertEqual(self.ver("nvidia", "qwen/qwen4-35b-a3b"),
