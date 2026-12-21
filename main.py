@@ -7852,11 +7852,17 @@ async def execute_spam_tool(args, invoker, guild, current_channel):
 
 
 # =================================================================
-# 🌐 search_web：模型自己呼叫的網路搜尋工具（Tavily 後端）
+# 🌐 search_web：模型自己呼叫的網路搜尋工具（Tavily 主、
+# DuckDuckGo 備援，OSLF 2026-12-21 同意配備用）
 # 參考 AvianJay 的 search_ai/search_google 模式：搜尋不再由 bot
 # 預先查好塞進 prompt，而是模型在生成途中自己決定要不要查、
 # 自己寫 query，結果以 tool result 回來。一般使用者也可用；
 # 結果是不可信資料（可能過時/有噪音），摘要與引用都有硬上限。
+# Tavily 失敗（429 額度/HTTP 錯誤/逾時/無 key）或無結果時，
+# 同一入口（search_web 工具、Decision presearch、m.search 強制
+# 搜尋都走 execute_search_web_tool）自動 fallback DuckDuckGo
+# lite（免 key）；DDG 被擋（403/202/captcha）或失敗就靜默降級
+# 回原本的失敗/無結果語意，不重試、不拖垮回合。
 # =================================================================
 AI_SEARCH_WEB_TOOL_NAME = "search_web"
 AI_SEARCH_SUMMARY_MAX_CHARS = 900
@@ -7865,6 +7871,13 @@ AI_SEARCH_DEFAULT_RESULTS = 5
 AI_SEARCH_MAX_RESULTS = 8
 AI_SEARCH_TIMEOUT_SEC = 25
 AI_SEARCH_TIME_RANGES = ("day", "week", "month", "year")
+# DuckDuckGo 備援：短逾時 + 回應大小上限（512MB 友善、不新增依賴，
+# 解析只用 stdlib html.parser；aiohttp 本來就有）
+AI_SEARCH_DDG_TIMEOUT_SEC = 9
+AI_SEARCH_DDG_MAX_BYTES = 512 * 1024
+AI_SEARCH_DDG_URL = "https://lite.duckduckgo.com/lite/"
+AI_SEARCH_DDG_TIME_RANGES = {
+    "day": "d", "week": "w", "month": "m", "year": "y"}
 
 AI_SEARCH_PROMPT = (
     "【Web search — search when it matters, do not over-search】You "
@@ -7932,7 +7945,7 @@ SEARCH_WEB_TOOL = {
     "function": {
         "name": "search_web",
         "description": (
-            "Search the live web (Tavily). Use with judgment, do not "
+            "Search the live web. Use with judgment, do not "
             "over-search. Call BEFORE answering when the question "
             "clearly needs live or recent facts: news/current events, "
             "weather, stock prices/exchange rates, sports scores and "
@@ -8014,7 +8027,12 @@ def _ai_search_result(ok: bool, data=None, error: str | None = None) -> str:
 
 
 def _format_search_web_data(query: str, raw: dict) -> dict:
-    """Tavily 原始回應 → 有界摘要 + 去重限量引用（純函式，可測）。"""
+    """搜尋原始回應 → 有界摘要 + 去重限量引用（純函式，可測）。
+
+    Tavily 與 DuckDuckGo 備援共用同一形狀（results[].title/url/
+    content，Tavily 另有 answer）：同 untrusted envelope、引用
+    格式、數量/長度上限；title/snippet/answer 進模型前都過
+    PromptGuard（外部網頁文字是不可信資料）。"""
     results = raw.get("results") if isinstance(raw, dict) else None
     if not isinstance(results, list):
         results = []
@@ -8025,8 +8043,14 @@ def _format_search_web_data(query: str, raw: dict) -> dict:
         if not isinstance(item, dict):
             continue
         url = str(item.get("url") or "").strip()
-        title = re.sub(r"\s+", " ", str(item.get("title") or "")).strip()
-        content = re.sub(r"\s+", " ", str(item.get("content") or "")).strip()
+        if not url.lower().startswith(("http://", "https://")):
+            url = ""
+        title = PromptGuard.sanitize(
+            re.sub(r"\s+", " ", str(item.get("title") or "")).strip(),
+            from_user=True)
+        content = PromptGuard.sanitize(
+            re.sub(r"\s+", " ", str(item.get("content") or "")).strip(),
+            from_user=True)
         if url and url not in seen_urls and len(citations) < AI_SEARCH_MAX_CITATIONS:
             seen_urls.add(url)
             citations.append({"title": title[:200], "url": url})
@@ -8034,7 +8058,9 @@ def _format_search_web_data(query: str, raw: dict) -> dict:
             snippets.append(content)
     answer = ""
     if isinstance(raw, dict):
-        answer = re.sub(r"\s+", " ", str(raw.get("answer") or "")).strip()
+        answer = PromptGuard.sanitize(
+            re.sub(r"\s+", " ", str(raw.get("answer") or "")).strip(),
+            from_user=True)
     summary = answer or " ".join(snippets)
     if len(summary) > AI_SEARCH_SUMMARY_MAX_CHARS:
         summary = summary[:AI_SEARCH_SUMMARY_MAX_CHARS].rstrip() + "…"
@@ -8068,12 +8094,179 @@ async def _tavily_search_raw(query: str, max_results: int,
     return data
 
 
+def _ddg_unwrap_url(href: str) -> str:
+    """DuckDuckGo 結果連結 → 真實 URL；非 http(s) 一律回空字串。
+
+    lite/html 版結果 href 多半是 //duckduckgo.com/l/?uddg=<編碼
+    後的真實 URL>&rut=...，解出 uddg；直連 http(s) 原樣保留。"""
+    import html as _html
+    from urllib.parse import parse_qs, unquote, urlparse
+
+    url = _html.unescape(str(href or "")).strip()
+    if not url:
+        return ""
+    if url.startswith("//"):
+        url = "https:" + url
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return ""
+    if parsed.netloc.lower().endswith("duckduckgo.com") \
+            and parsed.path.startswith("/l/"):
+        target = (parse_qs(parsed.query).get("uddg") or [""])[0]
+        url = unquote(target).strip()
+        try:
+            parsed = urlparse(url)
+        except Exception:
+            return ""
+    if parsed.scheme.lower() not in ("http", "https") \
+            or not parsed.netloc:
+        return ""
+    return url
+
+
+def _parse_duckduckgo_html(text: str, max_results: int) -> list:
+    """DuckDuckGo lite/html 結果頁 → [{title, url, content}]。
+
+    純函式、stdlib html.parser、數量有界；認 lite 版
+    （a.result-link + td.result-snippet）與 html 版
+    （a.result__a + a.result__snippet）兩種版面。解析不到
+    （被擋頁/改版）回空 list，呼叫端靜默降級。"""
+    from html.parser import HTMLParser
+
+    limit = max(1, min(AI_SEARCH_MAX_RESULTS, int(max_results or 1)))
+    results = []
+    seen_urls = set()
+
+    class _Parser(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.current = None     # 正在組的結果 dict
+            self.capture = None     # "title" | "snippet" | None
+            self.buf = []
+
+        def _flush_capture(self):
+            if self.current is None or self.capture is None:
+                self.capture = None
+                self.buf = []
+                return
+            value = re.sub(r"\s+", " ", "".join(self.buf)).strip()
+            if self.capture == "title":
+                self.current["title"] = value[:200]
+            elif value and not self.current["content"]:
+                self.current["content"] = value
+            self.capture = None
+            self.buf = []
+
+        def _flush_result(self):
+            self._flush_capture()
+            item, self.current = self.current, None
+            if not item or not item["url"] \
+                    or item["url"] in seen_urls:
+                return
+            if len(results) >= limit:
+                return
+            seen_urls.add(item["url"])
+            results.append(item)
+
+        def handle_starttag(self, tag, attrs):
+            attr = dict(attrs)
+            classes = (attr.get("class") or "").split()
+            if tag == "a" and ("result-link" in classes
+                               or "result__a" in classes):
+                self._flush_result()
+                url = _ddg_unwrap_url(attr.get("href") or "")
+                if url:
+                    self.current = {
+                        "title": "", "url": url, "content": ""}
+                    self.capture = "title"
+                    self.buf = []
+            elif "result-snippet" in classes \
+                    or "result__snippet" in classes:
+                if self.current is not None:
+                    self._flush_capture()
+                    self.capture = "snippet"
+                    self.buf = []
+
+        def handle_endtag(self, tag):
+            if self.capture == "title" and tag == "a":
+                self._flush_capture()
+            elif self.capture == "snippet" \
+                    and tag in ("a", "td", "div"):
+                self._flush_capture()
+
+        def handle_data(self, data):
+            if self.capture is not None:
+                self.buf.append(data)
+
+    parser = _Parser()
+    try:
+        parser.feed(str(text or "")[:AI_SEARCH_DDG_MAX_BYTES])
+        parser.close()
+    except Exception:
+        return results[:limit]
+    parser._flush_result()
+    return results[:limit]
+
+
+async def _duckduckgo_search_raw(query: str, max_results: int,
+                                 time_range: str | None = None) -> dict:
+    """打 DuckDuckGo lite（免 key），回 Tavily 同形 dict；失敗 raise。
+
+    短逾時、回應大小有界、只打一次不重試；被擋（403/202 等非
+    200、captcha/anomaly 頁）raise duckduckgo_*，呼叫端靜默
+    降級回原本失敗/無結果語意。"""
+    data = {"q": query}
+    df = AI_SEARCH_DDG_TIME_RANGES.get(time_range or "")
+    if df:
+        data["df"] = df
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36"),
+        "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
+    }
+    timeout = aiohttp.ClientTimeout(total=AI_SEARCH_DDG_TIMEOUT_SEC)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(
+                AI_SEARCH_DDG_URL, data=data,
+                headers=headers) as response:
+            if response.status != 200:
+                raise RuntimeError(
+                    f"duckduckgo_http_{response.status}")
+            chunks = []
+            total = 0
+            while total <= AI_SEARCH_DDG_MAX_BYTES:
+                chunk = await response.content.read(
+                    min(65536, AI_SEARCH_DDG_MAX_BYTES + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+    text = b"".join(chunks)[:AI_SEARCH_DDG_MAX_BYTES].decode(
+        "utf-8", errors="replace")
+    results = _parse_duckduckgo_html(text, max_results)
+    if not results:
+        lowered = text.lower()
+        if any(marker in lowered for marker in (
+                "anomaly", "captcha", "bots use duckduckgo",
+                "challenge-form", "unusual traffic")):
+            raise RuntimeError("duckduckgo_blocked")
+    return {"results": results}
+
+
 async def execute_search_web_tool(args: dict, model: str | None = None) -> tuple[str, bool, bool]:
     """執行 search_web；永不 raise。
 
     回傳 (結果信封字串, 是否真的查到, 是否連不上搜尋服務)。
     連不上（未設定/HTTP 錯誤/逾時等例外）才算第三項 True；
-    查無結果或 query 空不算連不上。"""
+    查無結果或 query 空不算連不上。Tavily 失敗/無結果/無 key
+    時 fallback DuckDuckGo（OSLF 2026-12-21）；DDG 也失敗或
+    被擋就靜默降級回原本語意（Tavily 例外→failed、Tavily
+    無結果→no_results），不重試。search_web 工具、Decision
+    presearch、m.search 強制搜尋共用此入口，fallback 全覆蓋。
+    """
     if not isinstance(args, dict):
         args = {}
     query = re.sub(r"\s+", " ", str(args.get("query") or "")).strip()
@@ -8082,38 +8275,69 @@ async def execute_search_web_tool(args: dict, model: str | None = None) -> tuple
     query = query[:400]
     max_results = _ai_search_clamp_results(args.get("max_results"))
     time_range = _ai_search_normalize_time_range(args.get("time_range"))
+    source = "tavily"
+    tavily_error = None
+    data = None
     try:
         raw = await asyncio.wait_for(
             _tavily_search_raw(query, max_results, time_range),
             timeout=AI_SEARCH_TIMEOUT_SEC + 5,
         )
+        data = _format_search_web_data(query, raw)
     except Exception as e:
-        # 後台 log 明示搜尋決策（OSLF 2026-12-15）：有開但失敗
+        tavily_error = e
         logger.info(
-            '[67+AI] search=failed model=%s query="%s" reason=%r',
+            '[search] source=tavily failed model=%s query="%s" '
+            'reason=%r; trying duckduckgo fallback',
             model or "?", query[:80], e,
         )
-        logger.warning(f"[ai-search] search_web failed: {e!r}")
+    if data is None or (not data["summary"] and not data["citations"]):
+        # Tavily 失敗或無結果 → DuckDuckGo 備援（只打一次）
+        try:
+            ddg_raw = await asyncio.wait_for(
+                _duckduckgo_search_raw(query, max_results, time_range),
+                timeout=AI_SEARCH_DDG_TIMEOUT_SEC + 2,
+            )
+            ddg_data = _format_search_web_data(query, ddg_raw)
+            if ddg_data["summary"] or ddg_data["citations"]:
+                data = ddg_data
+                source = "duckduckgo"
+        except Exception as e:
+            # 被擋/逾時/解析失敗：靜默降級，不拖垮回合
+            logger.info(
+                '[search] source=duckduckgo failed model=%s '
+                'query="%s" reason=%r',
+                model or "?", query[:80], e,
+            )
+    if data is not None and (data["summary"] or data["citations"]):
+        logger.info(
+            '[67+AI] search=used source=%s model=%s query="%s" '
+            'results=%d',
+            source, model or "?", query[:80], len(data["citations"]),
+        )
+        logger.info("[search] source=%s", source)
+        data["time_range"] = time_range
+        data["source"] = source
+        return _ai_search_result(True, data=data), True, False
+    if tavily_error is not None:
+        # 後台 log 明示搜尋決策（OSLF 2026-12-15）：有開但失敗
+        logger.info(
+            '[67+AI] search=failed source=tavily model=%s '
+            'query="%s" reason=%r',
+            model or "?", query[:80], tavily_error,
+        )
+        logger.warning(
+            f"[ai-search] search_web failed: {tavily_error!r}")
         return _ai_search_result(False, error=(
             "Web search failed or is unavailable. Tell the user you do "
             "not have enough live info; do not invent facts.")), False, True
-    data = _format_search_web_data(query, raw)
-    if data["summary"] or data["citations"]:
-        logger.info(
-            '[67+AI] search=used model=%s query="%s" results=%d',
-            model or "?", query[:80], len(data["citations"]),
-        )
-    else:
-        logger.info(
-            '[67+AI] search=no_results model=%s query="%s"',
-            model or "?", query[:80],
-        )
-    if not data["summary"] and not data["citations"]:
-        return _ai_search_result(False, error=(
-            "Web search returned no results. Tell the user you do not "
-            "have enough live info; do not invent facts.")), False, False
-    data["time_range"] = time_range
-    return _ai_search_result(True, data=data), True, False
+    logger.info(
+        '[67+AI] search=no_results source=%s model=%s query="%s"',
+        source, model or "?", query[:80],
+    )
+    return _ai_search_result(False, error=(
+        "Web search returned no results. Tell the user you do not "
+        "have enough live info; do not invent facts.")), False, False
 
 
 # =================================================================
@@ -9015,7 +9239,8 @@ def ai_search_directive_prompt(directive) -> str:
 # 存機率與主模型實際搜尋行為對照，供日後校準閾值。
 # 保守介入（OSLF 2026-12-19「上保守」）：needs_search 機率
 # >0.8 且無 m.search 手動開關、無圖時，bot 先用問題原文打
-# Tavily 預搜、結果以 untrusted user context 注入主模型，
+# Tavily 預搜（失敗 fallback DuckDuckGo）、結果以 untrusted
+# user context 注入主模型，
 # 省一輪 tool round（NIM 40 RPM 每 POST 都算）；主模型覺得
 # 不夠仍可自己 search_web 補搜（原本流程保留）。其餘判讀
 # （敏感/tool/guard/語言/題型）仍只記錄不介入。
@@ -9350,7 +9575,8 @@ async def decision_presearch_maybe(state, question, ai_status,
                                    manual_mode=None, has_image=False,
                                    search_fn=None):
     """Decision 判搜機率 >0.8 時 bot 預搜一次（問題原文打
-    Tavily），回傳要注入的 untrusted user context 內容；
+    Tavily，失敗 fallback DuckDuckGo），回傳要注入的
+    untrusted user context 內容；
     不預搜/失敗回 None，永不 raise、絕不擋主流程。
 
     進度清單不顯示一般 Search 行（OSLF 2026-12-19）：掛
@@ -10515,7 +10741,8 @@ async def run_agent_completion(
     allow_run_code_tool：run_code 程式碼沙箱工具（OnlineCompiler
                      外部沙盒，無網路、不碰主機）。一般使用者也
                      可用；每回合上限 AI_RUN_CODE_MAX_PER_TURN。
-    allow_search_tool：search_web 網路搜尋工具（Tavily 後端）。
+    allow_search_tool：search_web 網路搜尋工具（Tavily 主、
+                     DuckDuckGo 備援）。
                      一般使用者也可用；模型自己決定要不要查，
                      bot 不再預先塞搜尋摘要進 prompt。成功查到時
                      在 status_slot 標記 web_search_used；真的呼叫
@@ -29791,7 +30018,7 @@ async def gemini_native_search_reply(
     🎯 native search 全關（OSLF 2026-12-21 定案「那直接關」）：
     Gemini 3+ 免費層 Search grounding Not available、開了
     直接 429，2.5 Flash-Lite 也不留；搜尋全走 Tavily
-    search_web 工具。429/503 是模型層級問題，最終失敗在
+    （失敗 fallback DuckDuckGo）search_web 工具。429/503 是模型層級問題，最終失敗在
     status_slot["native_failed"] 記 (status, 摘要, 原文節錄)，
     呼叫端記冷卻直接換下一台，不再用相容路徑重打同台。"""
     key = os.getenv("GEMINI_API_KEY")
@@ -31417,7 +31644,8 @@ async def on_message(message: discord.Message):
                 )
 
                 # 🌐 搜尋改由模型自己呼叫 search_web 工具（Tavily
-                # 後端），bot 不再預先查好塞進 prompt。要不要搜尋
+                # 主、DuckDuckGo 備援），bot 不再預先查好塞進
+                # prompt。要不要搜尋
                 # 是模型自己判斷，浮水印不再標 No internet search；
                 # 真的呼叫但連不上才在 Thought 行換搜尋失敗提示
                 # （ai_status["web_search_failed"]，見下方交付）。
@@ -31637,7 +31865,8 @@ async def on_message(message: discord.Message):
 
                 # 🎯 Decision 保守預搜（OSLF 2026-12-19「上保守」）：
                 # needs_search >0.8 且無 m.search 手動開關、無圖時，
-                # bot 用問題原文打 Tavily 預搜、結果 untrusted user
+                # bot 用問題原文預搜（Tavily，失敗 fallback
+                # DuckDuckGo）、結果 untrusted user
                 # 注入（不進 system），主模型可再自行補搜，省一輪
                 # tool round / NIM POST。失敗/機率不足照原本流程。
                 if not _search_directive and not image_urls:

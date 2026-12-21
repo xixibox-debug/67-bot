@@ -32,6 +32,8 @@ WANT_ASSIGN = {
     "AI_SEARCH_MAX_CITATIONS", "AI_SEARCH_DEFAULT_RESULTS",
     "AI_SEARCH_MAX_RESULTS", "AI_SEARCH_TIMEOUT_SEC",
     "AI_SEARCH_TIME_RANGES", "AI_SEARCH_PROMPT", "SEARCH_WEB_TOOL",
+    "AI_SEARCH_DDG_TIMEOUT_SEC", "AI_SEARCH_DDG_MAX_BYTES",
+    "AI_SEARCH_DDG_URL", "AI_SEARCH_DDG_TIME_RANGES",
     "AI_REPLY_MAX_CHARS", "AI_FILE_MAX_CHARS", "AI_FILE_SUMMARY_MAX_CHARS",
     "_CJK_RE", "SEND_AS_FILE_TOOL", "AGENT_TOOLS",
     "AI_READ_TOOL_NAMES", "AI_MANAGEMENT_TOOL_NAMES", "AI_TOOL_MAX_ROUNDS",
@@ -59,7 +61,9 @@ WANT_ASSIGN = {
 WANT_FUNC = {
     "_ai_search_clamp_results", "_ai_search_normalize_time_range",
     "_ai_search_result", "_format_search_web_data",
-    "_tavily_search_raw", "execute_search_web_tool",
+    "_tavily_search_raw", "_ddg_unwrap_url",
+    "_parse_duckduckgo_html", "_duckduckgo_search_raw",
+    "execute_search_web_tool",
     "_ai_file_note", "ai_answer_summary", "sanitize_ai_filename",
     "validate_send_as_file_args", "_ai_tool_label", "_ai_step_detail_text", "_ai_step_done_line", "_ai_step_complete",
     "_ai_step_start", "_ai_step_fail", "_ai_progress_final_text",
@@ -545,14 +549,15 @@ class SourceAuditTest(unittest.TestCase):
         for m in re.finditer(r"ai_conv_append_turn\((.{0,400}?)\)",
                              SRC, re.S):
             self.assertNotIn("memory", m.group(1).lower())
-        # 個人版 only：表沒有 guild_id、無 guild_shared 表、無新指令
+        # 個人版 only：表沒有 guild_id、無 guild_shared 表
+        # （/ai-memory 指令後來已上線，不在此禁列）
         schema = SRC[SRC.index("CREATE TABLE IF NOT EXISTS "
                                "ai_user_memories"):]
         schema = schema[:schema.index("UNIQUE (user_id, mem_key)")]
         self.assertNotIn("guild_id", schema)
         self.assertNotIn("ai_guild_memories", SRC)
         for name in ("memory_save", "memory_search", "memory_delete",
-                     "ai-memory", "ai_memory"):
+                     "ai_memory"):
             self.assertNotIn(f'name="{name}"', SRC)
             self.assertNotIn(f"name='{name}'", SRC)
         # 本地表進 init_db；錯誤文字逐字不變
