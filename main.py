@@ -20278,9 +20278,10 @@ def set_ai_channel(guild_id, channel_id: str | None):
 
 # =================================================================
 # 🤖 /ai — 表單提問（OSLF 2026-12-21）
-# 打了開 form；送出後先公開發 Wait container（modal 的 initial
-# response 只能是 form 本身，Wait 必須在 submit 後發），再把
-# prompt/上傳檔案包成合成訊息餵進既有 on_message 67+AI 流程：
+# 打了先公開發 Wait container 再開 form（OSLF 2026-12-21 更正：
+# 編輯已經發出來的那個 container）；form 五分鐘內要填完，逾時
+# 刪掉 container、之後 submit 無效。送出後把 prompt/上傳檔案
+# 包成合成訊息餵進既有 on_message 67+AI 流程：
 # 合成訊息的 reply() 一律編輯那則 Wait 訊息（進度→最終答案同則），
 # 超長分段的後續段照舊 channel.send。ephemeral 不能編輯成公開，
 # 故全程公開訊息編輯，不走 ephemeral。
@@ -20346,33 +20347,86 @@ class _AICommandMessage:
         return _AICommandSentMessage(self._wait)
 
 
+AI_FORM_TIMEOUT_SEC = 300  # form 五分鐘內要填完（OSLF 2026-12-21）
+
+
 class FormModal(ui.Modal, title="67+AI"):
     prompt = ui.Label(
-        text="Prompt",
+        text="提示詞",
         component=ui.TextInput(custom_id="LkHik2Jv", style=discord.TextStyle.paragraph),
     )
 
     upload_file = ui.Label(
-        text="Upload file",
+        text="上傳檔案",
         component=ui.FileUpload(custom_id="MxDk3rth", max_values=5, required=False),
     )
 
-    def __init__(self):
-        super().__init__(custom_id="67_ai")
+    def __init__(self, wait_msg=None, owner_id=None):
+        # timeout=300：五分鐘後 modal 本身失效，submit 不再 dispatch
+        super().__init__(custom_id="67_ai", timeout=AI_FORM_TIMEOUT_SEC)
+        self.wait_msg = wait_msg
+        self.owner_id = owner_id
+        self._deadline = time.monotonic() + AI_FORM_TIMEOUT_SEC
+        self._submitted = False
+        self._expired = False
+        self._timeout_task = None
+
+    def start_timeout(self):
+        """五分鐘未送出：刪掉已發出的 Wait container，form 作廢。"""
+        async def _expire():
+            try:
+                await asyncio.sleep(AI_FORM_TIMEOUT_SEC)
+            except asyncio.CancelledError:
+                return
+            if self._submitted:
+                return
+            self._expired = True
+            self.stop()
+            if self.wait_msg is not None:
+                try:
+                    await self.wait_msg.delete()
+                except Exception:
+                    pass
+        self._timeout_task = asyncio.create_task(_expire())
+
+    async def on_timeout(self):
+        # modal timeout 與計時任務雙保險（任一先到都刪 container）
+        if self._submitted or self._expired:
+            return
+        self._expired = True
+        if self.wait_msg is not None:
+            try:
+                await self.wait_msg.delete()
+            except Exception:
+                pass
 
     async def on_submit(self, interaction: discord.Interaction):
+        if (self._expired or self._submitted
+                or time.monotonic() > self._deadline
+                or (self.owner_id is not None
+                    and interaction.user.id != self.owner_id)):
+            # 逾時/重複送出：不能用（container 已刪或即將刪）
+            try:
+                await interaction.response.send_message(
+                    AI_ERROR_TEXT, ephemeral=True,
+                    allowed_mentions=SAFE_MENTIONS)
+            except Exception:
+                pass
+            return
+        self._submitted = True
+        if self._timeout_task is not None:
+            self._timeout_task.cancel()
         prompt_text = self.prompt.component.value or ""
         uploaded = list(self.upload_file.component.values or [])
-        view = ui.LayoutView()
-        view.add_item(ui.Container(ui.TextDisplay("**<:67_plus_AI:1553035960961466368> Wait for response**")))
+        wait_msg = self.wait_msg
         try:
-            await interaction.response.send_message(
-                view=view,
-                allowed_mentions=AI_NO_PING_MENTIONS,
-            )
-            wait_msg = await interaction.original_response()
+            # 先 ack submit（不發新訊息），答案編輯已發出的 container
+            await interaction.response.defer()
         except Exception as e:
-            logger.error(f"[/ai] Wait 訊息發送失敗: {e!r}")
+            logger.error(f"[/ai] submit defer 失敗: {e!r}")
+            return
+        if wait_msg is None:
+            logger.error("[/ai] Wait 訊息不存在，無法編輯 container")
             return
         synthetic = _AICommandMessage(
             wait_msg,
@@ -20405,7 +20459,34 @@ class FormModal(ui.Modal, title="67+AI"):
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ai_cmd(interaction: discord.Interaction):
-    await interaction.response.send_modal(FormModal())
+    # 先公開發 Wait container，再開 form；submit 後編輯這個 container
+    view = ui.LayoutView(timeout=None)
+    view.add_item(ui.Container(ui.TextDisplay("**<:67_plus_AI:1553035960961466368> Wait for response**")))
+    try:
+        wait_msg = await interaction.channel.send(
+            view=view,
+            allowed_mentions=AI_NO_PING_MENTIONS,
+        )
+    except Exception as e:
+        logger.error(f"[/ai] Wait container 發送失敗: {e!r}")
+        try:
+            await interaction.response.send_message(
+                AI_ERROR_TEXT, ephemeral=True,
+                allowed_mentions=SAFE_MENTIONS)
+        except Exception:
+            pass
+        return
+    modal = FormModal(wait_msg=wait_msg, owner_id=interaction.user.id)
+    try:
+        await interaction.response.send_modal(modal)
+    except Exception as e:
+        logger.error(f"[/ai] form 開啟失敗: {e!r}")
+        try:
+            await wait_msg.delete()
+        except Exception:
+            pass
+        return
+    modal.start_timeout()
 
 
 @bot.tree.command(name="help", description="Show help menu")

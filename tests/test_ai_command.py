@@ -1,13 +1,14 @@
 """/ai 表單指令（OSLF 2026-12-21）。
 
-打了開 FormModal（Prompt + Upload file）；送出後公開發 Wait
-container，再以合成訊息進既有 on_message 67+AI 流程，reply()
-編輯 Wait 訊息（進度→最終答案同則）。指令說明 EN「Ask 67+AI」、
+打了先公開發 Wait container 再開 FormModal（提示詞 + 上傳檔案）；送出後編輯已發出的 container，以合成訊息進既有
+on_message 67+AI 流程。form 五分鐘內要填完，逾時刪 container、
+submit 無效。指令說明 EN「Ask 67+AI」、
 中文「問問67+AI」（zh-TW/zh-CN 皆繁體）。
 """
 import ast
 import asyncio
 import logging
+import time
 import pathlib
 import unittest
 
@@ -43,9 +44,16 @@ class SourceTest(unittest.TestCase):
 
     def test_modal_spec_verbatim(self):
         self.assertIn('class FormModal(ui.Modal, title="67+AI"):', SRC)
+        self.assertIn('text="提示詞"', SRC)
+        self.assertIn('text="上傳檔案"', SRC)
         self.assertIn('custom_id="LkHik2Jv"', SRC)
         self.assertIn('custom_id="MxDk3rth", max_values=5, required=False', SRC)
-        self.assertIn('super().__init__(custom_id="67_ai")', SRC)
+        self.assertIn('super().__init__(custom_id="67_ai", timeout=AI_FORM_TIMEOUT_SEC)', SRC)
+        self.assertIn("AI_FORM_TIMEOUT_SEC = 300", SRC)
+        # 先發 container 再開 form
+        _ai_cmd = SRC[SRC.index("async def ai_cmd"):]
+        self.assertLess(_ai_cmd.index("interaction.channel.send("),
+                        _ai_cmd.index("send_modal(modal)"))
         self.assertIn(
             '"**<:67_plus_AI:1553035960961466368> Wait for response**"', SRC)
 
@@ -69,6 +77,9 @@ class RuntimeTest(unittest.TestCase):
             {
                 "discord": discord,
                 "ui": ui,
+                "asyncio": asyncio,
+                "time": time,
+                "AI_FORM_TIMEOUT_SEC": 300,
                 "logger": logging.getLogger("test"),
                 "AI_NO_PING_MENTIONS": discord.AllowedMentions.none(),
                 "SAFE_MENTIONS": discord.AllowedMentions.none(),
@@ -147,6 +158,51 @@ class RuntimeTest(unittest.TestCase):
             await msg.reply("❌ Wait for 3 seconds.")
             self.assertEqual(edits[-1]["content"], "❌ Wait for 3 seconds.")
             self.assertIsNone(edits[-1]["view"])
+
+        asyncio.run(run())
+
+
+    def test_expired_submit_blocked_and_timeout_deletes(self):
+        deleted = []
+        sent = []
+
+        class FakeWait:
+            id = 777
+            channel = object()
+            author = object()
+            guild = None
+            created_at = None
+
+            async def delete(self):
+                deleted.append(self.id)
+
+            async def edit(self, **k):
+                return self
+
+        class FakeResponse:
+            async def send_message(self, *a, **k):
+                sent.append((a, k))
+
+            async def defer(self):
+                sent.append(("defer", {}))
+
+        class FakeInteraction:
+            class user:
+                id = 123
+            guild = None
+            channel = object()
+            response = FakeResponse()
+
+        async def run():
+            modal = self.g["FormModal"](wait_msg=FakeWait(), owner_id=123)
+            modal._deadline = time.monotonic() - 1  # 已逾五分鐘
+            await modal.on_submit(FakeInteraction())
+            # 逾時 submit 不能用：只回 ephemeral 錯誤，不進 on_message
+            self.assertEqual(len(sent), 1)
+            self.assertTrue(sent[0][1].get("ephemeral"))
+            self.assertFalse(modal._submitted)
+            await modal.on_timeout()
+            self.assertEqual(deleted, [777])
 
         asyncio.run(run())
 
