@@ -9337,7 +9337,7 @@ async def nimstats_refresh() -> bool:
 # 🎯 「Use default models」按鈕重跑原訊息時，標記該訊息 id：
 # 重跑時跳過 auto reaction/reply（第一次已套用）且 m. token 只剝除不攔截。
 _AI_DEFAULT_RERUN_IDS: set = set()
-# /67-ai 指令合成訊息 id（Wait 訊息 id）：on_message 只跑 67+AI 段，
+# /ai 指令合成訊息 id（Wait 訊息 id）：on_message 只跑 67+AI 段，
 # 不進 auto-ban/數數/plane/XP/streaks 等訊息流程。
 _AI_COMMAND_IDS: set = set()
 
@@ -11380,7 +11380,7 @@ def ai_conv_assistant_text(full_text, *, file_attached: bool = False,
 
 # 🧠 67+AI Phase 5：個人長期記憶（personal only，本機 SQLite，
 # 不上 Turso、不進官網同步；全服共享知識另表見知識層，
-# 開關指令 /67-ai memory switch）。
+# 開關指令 /ai-memory switch）。
 # - 只存「提問者本人」的記憶，key = user_id；工具不接受 user_id
 #   參數，owner 一律由 invoker 推導，跨使用者讀寫在 SQL 層就
 #   以 user_id 過濾，不存在查別人的路徑。
@@ -11418,7 +11418,7 @@ AI_MEMORY_PROMPT = (
     "and memory_delete for the CURRENT ASKER's own long-term memory only. "
     "You cannot read, write, or delete anyone else's memory, and there is "
     "no access to the separate server shared knowledge through these "
-    "tools. If the asker turned personal memory off (/67-ai memory "
+    "tools. If the asker turned personal memory off (/ai-memory "
     "switch:off), saving/searching refuses — tell them how to turn "
     "it back on instead of retrying. Save sparingly: only durable, low-risk facts "
     "about the asker that will still matter weeks later — stable "
@@ -11631,7 +11631,7 @@ def ai_memory_save(user_id, key, content, *, now=None, db_path=None) -> dict:
             if not ai_memory_switch_enabled(uid, db_path=db_path):
                 return {"ok": False, "error": (
                     "Personal memory is turned off for the asker "
-                    "(/67-ai memory switch:on re-enables it). "
+                    "(/ai-memory switch:on re-enables it). "
                     "Do not save anything.")}
             existed = conn.execute(
                 "SELECT 1 FROM ai_user_memories "
@@ -11712,7 +11712,7 @@ def ai_memory_search(user_id, query="", *, limit=None, db_path=None) -> dict:
             if not ai_memory_switch_enabled(uid, db_path=db_path):
                 return {"ok": False, "memories": [], "error": (
                     "Personal memory is turned off for the asker "
-                    "(/67-ai memory switch:on re-enables it).")}
+                    "(/ai-memory switch:on re-enables it).")}
             memories = _ai_memory_fetch(conn, uid)
         finally:
             conn.close()
@@ -11786,7 +11786,7 @@ def ai_memory_prompt_block(user_id, query="", *, db_path=None) -> str:
     if not uid.isdigit():
         return ""
     if not ai_memory_switch_enabled(uid, db_path=db_path):
-        return ""  # /67-ai memory switch:off：停止使用個人記憶
+        return ""  # /ai-memory switch:off：停止使用個人記憶
     try:
         conn = _ai_memory_conn(db_path)
         try:
@@ -12004,12 +12004,12 @@ def execute_memory_tool(tool_name: str, args: dict, invoker,
 # moderate_members 或 administrator（執行端硬檢查，比照 mute/warn
 # 的 _ai_invoker_can_moderate，不靠工具描述自律）。DM 無全服知識。
 # - 知識投稿＋審核：一般成員投稿進 ai_guild_knowledge_pending，
-# moderate/admin 用 /67-ai knowledge approve 才進全服知識、reject
+# moderate/admin 用 /ai-knowledge-approve 才進全服知識、reject
 # 刪除；per-user / per-guild 待審上限防洗版。
 # - search_bot_docs：查 67-bot 自己指令/設定說明；索引由指令註冊表
 # （bot.tree，含參數與 zh-TW 說明）即時彙整 + 主要設定項條目，
 # 不外抓、不手寫整份文件，指令增減自動同步；owner-only 不進索引。
-# - /67-ai memory switch 個人記憶開關核心也在這裡
+# - /ai-memory switch 個人記憶開關核心也在這裡
 #   （ai_memory_switch_enabled / ai_memory_switch_set）。
 # - 寫入過 PromptGuard.detect + 密鑰/指令式 guardrail（沿用個人
 # 記憶的 regex）；注入一律走 untrusted envelope（呼叫端組裝），
@@ -12642,10 +12642,12 @@ AI_BOT_DOCS_SETTINGS = (
     {
         "title": "settings: 67+AI shared knowledge and personal memory",
         "description": (
-            "Server shared knowledge is managed with /67-ai knowledge "
-            "(submit for review; moderators approve/reject/delete). "
+            "Server shared knowledge is managed with "
+            "/ai-knowledge-submit (submit for review; moderators "
+            "use /ai-knowledge-approve, /ai-knowledge-reject, "
+            "/ai-knowledge-delete). "
             "Your own personal long-term memory can be turned on/off "
-            "with /67-ai memory switch:on/off; turning it off stops "
+            "with /ai-memory switch:on/off; turning it off stops "
             "saving and using it but keeps existing memories."
         ),
         "keywords": "ai knowledge memory switch 全服知識 投稿 審核 "
@@ -12768,7 +12770,7 @@ def ai_bot_docs_search(query="", *, limit=8, commands=None) -> dict:
         "returned": min(len(ranked), lim), "matched": len(ranked)}
 
 
-# 🔘 個人記憶開關（/67-ai memory switch:on/off，OSLF 2026-12-21）：
+# 🔘 個人記憶開關（/ai-memory switch:on/off，OSLF 2026-12-21）：
 # 預設開啟（既有行為）；關閉 = 停止存/查/注入個人記憶，既有
 # 記憶保留不刪、重新開啟即恢復使用（開關不是刪除，最小驚訝）。
 # 刪除工具關閉期間仍可用（隱私：想忘記不用先打開）。
@@ -21415,7 +21417,7 @@ def set_ai_channel(guild_id, channel_id: str | None):
 
 
 # =================================================================
-# 🤖 /67-ai — 表單提問（OSLF 2026-12-21）
+# 🤖 /ai — 表單提問（OSLF 2026-12-21）
 # 打了先公開發 Wait container 再開 form（OSLF 2026-12-21 更正：
 # 編輯已經發出來的那個 container）；form 五分鐘內要填完，逾時
 # 刪掉 container、之後 submit 無效。送出後把 prompt/上傳檔案
@@ -21452,7 +21454,7 @@ class _AICommandSentMessage:
 
 
 class _AICommandMessage:
-    """把 /67-ai form 的 prompt/附件包成 on_message 吃得下的訊息形狀。
+    """把 /ai form 的 prompt/附件包成 on_message 吃得下的訊息形狀。
 
     reply() 編輯 Wait 訊息並回代理物件：進度狀態、錯誤回覆、最終
     答案都落在同一則公開訊息上。edit 不會 ping 提問者（reply 的
@@ -21561,10 +21563,10 @@ class FormModal(ui.Modal, title="67+AI"):
             # 先 ack submit（不發新訊息），答案編輯已發出的 container
             await interaction.response.defer()
         except Exception as e:
-            logger.error(f"[/67-ai] submit defer 失敗: {e!r}")
+            logger.error(f"[/ai] submit defer 失敗: {e!r}")
             return
         if wait_msg is None:
-            logger.error("[/67-ai] Wait 訊息不存在，無法編輯 container")
+            logger.error("[/ai] Wait 訊息不存在，無法編輯 container")
             return
         synthetic = _AICommandMessage(
             wait_msg,
@@ -21578,7 +21580,7 @@ class FormModal(ui.Modal, title="67+AI"):
         try:
             await on_message(synthetic)
         except Exception as e:
-            logger.exception(f"[/67-ai] on_message 例外: {e!r}")
+            logger.exception(f"[/ai] on_message 例外: {e!r}")
             try:
                 await synthetic.reply(AI_ERROR_TEXT, allowed_mentions=SAFE_MENTIONS)
             except Exception:
@@ -21587,23 +21589,11 @@ class FormModal(ui.Modal, title="67+AI"):
             _AI_COMMAND_IDS.discard(wait_msg.id)
 
 
-# /67-ai 群組（OSLF 2026-12-21）：原想叫 /67+AI，但 Discord
-# CHAT_INPUT 名稱 regex 不含 + 且字母必須小寫，67+AI 無法
-# 註冊；最接近合法名 67-ai（群組說明仍顯示 67+AI）。群組
-# 不能同時是指令，form 在 /67-ai ask，同群組加 memory
-# switch 與 knowledge。
-ai_group = app_commands.Group(
-    name="67-ai",
-    description=app_commands.locale_str(
-        "67+AI",
-        **{"zh-TW": "67+AI", "zh-CN": "67+AI"},
-    ),
-)
-bot.tree.add_command(ai_group)
-
-
-@ai_group.command(
-    name="ask",
+# /ai 扁平指令（OSLF 2026-12-21）：form 就是 /ai 本身，
+# 其餘功能扁平 /ai-memory、/ai-knowledge-*，不要群組
+# （/67+AI 與 /ai ask 都不要）。
+@bot.tree.command(
+    name="ai",
     description=app_commands.locale_str(
         "Ask 67+AI",
         **{"zh-TW": "問問67+AI", "zh-CN": "問問67+AI"},
@@ -21621,7 +21611,7 @@ async def ai_cmd(interaction: discord.Interaction):
             allowed_mentions=AI_NO_PING_MENTIONS,
         )
     except Exception as e:
-        logger.error(f"[/67-ai] Wait container 發送失敗: {e!r}")
+        logger.error(f"[/ai] Wait container 發送失敗: {e!r}")
         try:
             await interaction.response.send_message(
                 AI_ERROR_TEXT, ephemeral=True,
@@ -21633,7 +21623,7 @@ async def ai_cmd(interaction: discord.Interaction):
     try:
         await interaction.response.send_modal(modal)
     except Exception as e:
-        logger.error(f"[/67-ai] form 開啟失敗: {e!r}")
+        logger.error(f"[/ai] form 開啟失敗: {e!r}")
         try:
             await wait_msg.delete()
         except Exception:
@@ -21643,12 +21633,12 @@ async def ai_cmd(interaction: discord.Interaction):
 
 
 
-# 📚 /67-ai memory switch（OSLF 2026-12-21）：開啟不需確認；
+# 📚 /ai-memory switch（OSLF 2026-12-21）：開啟不需確認；
 # 關閉二次確認（既有 AIConfirmActionView：僅本人可按、60 秒
 # 逾時取消）。語意：關閉停止存/查/注入個人記憶，既有記憶
 # 保留不刪，重新開啟即恢復；確認文案明講此後果。
-@ai_group.command(
-    name="memory",
+@bot.tree.command(
+    name="ai-memory",
     description=app_commands.locale_str(
         "Turn on/off 67+AI personal memory",
         **{"zh-TW": "開關67+AI個人記憶", "zh-CN": "開關67+AI個人記憶"},
@@ -21694,14 +21684,14 @@ async def ai_memory_cmd(interaction: discord.Interaction,
         confirm_text = (
             "**確定要關閉67+AI個人記憶嗎？**\n"
             "關閉後，67+AI 不會再儲存、查詢或使用關於你的個人長期記憶。"
-            "既有的記憶會保留、不會刪除；之後用 `/67-ai memory switch:on` "
+            "既有的記憶會保留、不會刪除；之後用 `/ai-memory switch:on` "
             "重新開啟即可恢復使用。\n"
             "-# 只有你本人能按確認，60 秒未按自動取消。"
             if zh else
             "**Turn off 67+AI personal memory?**\n"
             "67+AI will stop saving, searching, and using your personal "
             "long-term memory. Existing memories are kept, not deleted; "
-            "turn it back on with `/67-ai memory switch:on` to use them "
+            "turn it back on with `/ai-memory switch:on` to use them "
             "again.\n"
             "-# Only you can confirm; auto-cancels after 60 seconds."
         )
@@ -21728,7 +21718,7 @@ async def ai_memory_cmd(interaction: discord.Interaction,
                 "are kept; turn it back on to use them again."),
             view=view, allowed_mentions=SAFE_MENTIONS)
     except Exception as e:
-        logger.warning(f"[/67-ai memory] 失敗: {e!r}")
+        logger.warning(f"[/ai-memory] 失敗: {e!r}")
         await _ai_knowledge_send_system_error(interaction, zh)
 
 
@@ -21757,20 +21747,10 @@ def _ai_knowledge_embed(title: str, lines: list) -> discord.Embed:
         title=title, description=body, color=discord.Color.gold())
 
 
-# 📚 /67-ai knowledge：投稿（全員）＋審核（moderate/admin）。
+# 📚 /ai-knowledge：投稿（全員）＋審核（moderate/admin）。
 # 介面用既有 embed 面板 + ephemeral 回覆，不發明 V2 版面；
 # 待 OSLF 畫版面後再換。權限在核心函式硬檢查，指令層先擋
 # 只是為了給清楚的驗證錯誤（ephemeral，比照既有慣例）。
-ai_knowledge_group = app_commands.Group(
-    name="knowledge",
-    description=app_commands.locale_str(
-        "Server shared knowledge for 67+AI",
-        **{"zh-TW": "67+AI全服知識", "zh-CN": "67+AI全服知識"},
-    ),
-)
-ai_group.add_command(ai_knowledge_group)
-
-
 async def _ai_knowledge_guild_or_reply(interaction, zh: bool):
     """全服知識只在伺服器內；DM 回驗證錯誤（ephemeral）。"""
     if interaction.guild is not None:
@@ -21782,8 +21762,8 @@ async def _ai_knowledge_guild_or_reply(interaction, zh: bool):
     return None
 
 
-@ai_knowledge_group.command(
-    name="submit",
+@bot.tree.command(
+    name="ai-knowledge-submit",
     description=app_commands.locale_str(
         "Submit an entry to the server shared knowledge for review",
         **{"zh-TW": "投稿全服知識，等待管理員審核",
@@ -21826,12 +21806,12 @@ async def ai_knowledge_submit_cmd(interaction: discord.Interaction,
                 "after a moderator approves it."),
             ephemeral=True, allowed_mentions=SAFE_MENTIONS)
     except Exception as e:
-        logger.warning(f"[/67-ai knowledge submit] 失敗: {e!r}")
+        logger.warning(f"[/ai-knowledge-submit] 失敗: {e!r}")
         await _ai_knowledge_send_system_error(interaction, zh)
 
 
-@ai_knowledge_group.command(
-    name="list",
+@bot.tree.command(
+    name="ai-knowledge-list",
     description=app_commands.locale_str(
         "List or search the server shared knowledge",
         **{"zh-TW": "查看或搜尋全服知識",
@@ -21868,12 +21848,12 @@ async def ai_knowledge_list_cmd(interaction: discord.Interaction,
             embed=_ai_knowledge_embed(title, lines),
             ephemeral=True, allowed_mentions=SAFE_MENTIONS)
     except Exception as e:
-        logger.warning(f"[/67-ai knowledge list] 失敗: {e!r}")
+        logger.warning(f"[/ai-knowledge-list] 失敗: {e!r}")
         await _ai_knowledge_send_system_error(interaction, zh)
 
 
-@ai_knowledge_group.command(
-    name="pending",
+@bot.tree.command(
+    name="ai-knowledge-pending",
     description=app_commands.locale_str(
         "List knowledge submissions waiting for review (moderators)",
         **{"zh-TW": "查看待審核的知識投稿（管理員）",
@@ -21911,7 +21891,7 @@ async def ai_knowledge_pending_cmd(interaction: discord.Interaction):
             embed=_ai_knowledge_embed(title, lines),
             ephemeral=True, allowed_mentions=SAFE_MENTIONS)
     except Exception as e:
-        logger.warning(f"[/67-ai knowledge pending] 失敗: {e!r}")
+        logger.warning(f"[/ai-knowledge-pending] 失敗: {e!r}")
         await _ai_knowledge_send_system_error(interaction, zh)
 
 
@@ -21944,12 +21924,12 @@ async def _ai_knowledge_review_cmd(interaction, pending_id: int,
         await interaction.response.send_message(
             text, ephemeral=True, allowed_mentions=SAFE_MENTIONS)
     except Exception as e:
-        logger.warning(f"[/67-ai knowledge review] 失敗: {e!r}")
+        logger.warning(f"[/ai-knowledge-review] 失敗: {e!r}")
         await _ai_knowledge_send_system_error(interaction, zh)
 
 
-@ai_knowledge_group.command(
-    name="approve",
+@bot.tree.command(
+    name="ai-knowledge-approve",
     description=app_commands.locale_str(
         "Approve a pending knowledge submission (moderators)",
         **{"zh-TW": "通過待審知識投稿（管理員）",
@@ -21958,9 +21938,9 @@ async def _ai_knowledge_review_cmd(interaction, pending_id: int,
 )
 @app_commands.describe(
     pending_id=app_commands.locale_str(
-        "Pending submission id from /67-ai knowledge pending",
-        **{"zh-TW": "待審投稿編號（見 /67-ai knowledge pending）",
-            "zh-CN": "待審投稿編號（見 /67-ai knowledge pending）"},
+        "Pending submission id from /ai-knowledge-pending",
+        **{"zh-TW": "待審投稿編號（見 /ai-knowledge-pending）",
+            "zh-CN": "待審投稿編號（見 /ai-knowledge-pending）"},
     ),
 )
 async def ai_knowledge_approve_cmd(interaction: discord.Interaction,
@@ -21968,8 +21948,8 @@ async def ai_knowledge_approve_cmd(interaction: discord.Interaction,
     await _ai_knowledge_review_cmd(interaction, pending_id, True)
 
 
-@ai_knowledge_group.command(
-    name="reject",
+@bot.tree.command(
+    name="ai-knowledge-reject",
     description=app_commands.locale_str(
         "Reject and delete a pending knowledge submission (moderators)",
         **{"zh-TW": "駁回並刪除待審知識投稿（管理員）",
@@ -21978,9 +21958,9 @@ async def ai_knowledge_approve_cmd(interaction: discord.Interaction,
 )
 @app_commands.describe(
     pending_id=app_commands.locale_str(
-        "Pending submission id from /67-ai knowledge pending",
-        **{"zh-TW": "待審投稿編號（見 /67-ai knowledge pending）",
-            "zh-CN": "待審投稿編號（見 /67-ai knowledge pending）"},
+        "Pending submission id from /ai-knowledge-pending",
+        **{"zh-TW": "待審投稿編號（見 /ai-knowledge-pending）",
+            "zh-CN": "待審投稿編號（見 /ai-knowledge-pending）"},
     ),
 )
 async def ai_knowledge_reject_cmd(interaction: discord.Interaction,
@@ -21988,8 +21968,8 @@ async def ai_knowledge_reject_cmd(interaction: discord.Interaction,
     await _ai_knowledge_review_cmd(interaction, pending_id, False)
 
 
-@ai_knowledge_group.command(
-    name="delete",
+@bot.tree.command(
+    name="ai-knowledge-delete",
     description=app_commands.locale_str(
         "Delete a server shared knowledge entry (moderators)",
         **{"zh-TW": "刪除全服知識條目（管理員）",
@@ -22023,7 +22003,7 @@ async def ai_knowledge_delete_cmd(interaction: discord.Interaction,
             f"🗑️ Deleted shared knowledge `[{result['key']}]`.",
             ephemeral=True, allowed_mentions=SAFE_MENTIONS)
     except Exception as e:
-        logger.warning(f"[/67-ai knowledge delete] 失敗: {e!r}")
+        logger.warning(f"[/ai-knowledge-delete] 失敗: {e!r}")
         await _ai_knowledge_send_system_error(interaction, zh)
 
 
@@ -22080,14 +22060,14 @@ async def help_cmd(interaction: discord.Interaction):
     embed.add_field(
         name="67+AI Commands",
         value=(
-            "`/67-ai ask` — Ask 67+AI\n"
-            "`/67-ai memory` — Turn on/off 67+AI personal memory\n"
-            "`/67-ai knowledge submit` — Submit an entry to the server shared knowledge for review\n"
-            "`/67-ai knowledge list` — List or search the server shared knowledge\n"
-            "`/67-ai knowledge pending` — List knowledge submissions waiting for review (moderators)\n"
-            "`/67-ai knowledge approve` — Approve a pending knowledge submission (moderators)\n"
-            "`/67-ai knowledge reject` — Reject and delete a pending knowledge submission (moderators)\n"
-            "`/67-ai knowledge delete` — Delete a server shared knowledge entry (moderators)"
+            "`/ai` — Ask 67+AI\n"
+            "`/ai-memory` — Turn on/off 67+AI personal memory\n"
+            "`/ai-knowledge-submit` — Submit an entry to the server shared knowledge for review\n"
+            "`/ai-knowledge-list` — List or search the server shared knowledge\n"
+            "`/ai-knowledge-pending` — List knowledge submissions waiting for review (moderators)\n"
+            "`/ai-knowledge-approve` — Approve a pending knowledge submission (moderators)\n"
+            "`/ai-knowledge-reject` — Reject and delete a pending knowledge submission (moderators)\n"
+            "`/ai-knowledge-delete` — Delete a server shared knowledge entry (moderators)"
         ),
     )
     embed.add_field(
@@ -30111,7 +30091,7 @@ async def on_error(event, *args, **kwargs):
 async def on_message(message: discord.Message):
     if message.author.bot:
         return
-    # /67-ai 合成訊息：只跑 67+AI 段，其餘訊息流程全部跳過
+    # /ai 合成訊息：只跑 67+AI 段，其餘訊息流程全部跳過
     _is_ai_cmd = message.id in _AI_COMMAND_IDS
     # 🚫 Auto-ban：唯一 trap 頻道內非 MOD 立刻 ban（數數 / AI 之前）
     if message.guild is not None and not _is_ai_cmd and isinstance(message.author, discord.Member):
@@ -30376,7 +30356,7 @@ async def on_message(message: discord.Message):
                     trigger_ai = False
 
     if _is_ai_cmd:
-        # /67-ai 明確呼叫：不需 @、不受 only_selected 頻道限制；
+        # /ai 明確呼叫：不需 @、不受 only_selected 頻道限制；
         # 總開關照舊（關閉時只有 manage_channels 者可用，同 @ 路徑）
         trigger_ai = True
         require_mention = False
@@ -31872,7 +31852,7 @@ async def on_message(message: discord.Message):
             if "active_ai_tasks" in globals() and message.id in globals()["active_ai_tasks"]:
                 globals()["active_ai_tasks"].pop(message.id, None)
 
-    # /67-ai 合成訊息到此為止：prompt 不進 67 計數/XP/streaks
+    # /ai 合成訊息到此為止：prompt 不進 67 計數/XP/streaks
     if _is_ai_cmd:
         return
     # 🎯 伺服器限定功能；私訊沒有 guild，到此為止
