@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Leaderboard · 67 Bot</title>
+  <meta name="theme-color" content="#f7b0b8" />
+  <link rel="icon" href="/67-logo.png" type="image/png" />
+  <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/shared-nav.css" />
+  <style>
+    :root {
+      --nav: #f7b0b8; --bg0: #1a0508;
+      --btn: #7a1f35; --btn-hover: #93294a;
+      --card: #1d080d; --line: #4a212b;
+      --text: #fff; --muted: rgba(255,255,255,.72);
+      --accent: #ff8fa3; --bad: #f23f43;
+      --r-card: 32px; --r-btn: 12px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      min-height: 100%; min-height: 100dvh;
+      font-family: Ubuntu, system-ui, sans-serif; color: var(--text);
+      background: radial-gradient(120% 90% at 50% 20%, #3a1018 0%, var(--bg0) 55%, #0a0204 100%);
+      background-attachment: fixed; background-color: #0a0204;
+    }
+    h1, h2 { font-family: Chillax, system-ui, sans-serif; }
+    a { color: inherit; text-decoration: none; }
+    .wrap { max-width: 800px; margin: 0 auto; padding: 24px 18px 64px; }
+    .page-head { margin-bottom: 18px; display: flex; align-items: center; gap: 14px; }
+    .guild-icon {
+      width: 56px; height: 56px; border-radius: 18px; flex-shrink: 0;
+      border: 1px solid var(--line); background: rgba(29,8,13,.92);
+      object-fit: cover; display: none;
+    }
+    .page-head h1 { font-size: 1.45rem; font-weight: 700; line-height: 1.15; letter-spacing: -.01em; margin-bottom: 4px; }
+    .page-head p { color: var(--muted); font-size: .95rem; }
+    .updated { color: var(--muted); font-size: .82rem; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .card {
+      background: rgba(29, 8, 13, .92); border: 1px solid var(--line);
+      border-radius: var(--r-card); overflow: hidden; margin-bottom: 14px;
+    }
+    .card-pad { padding: 16px; }
+    @media (min-width: 900px) { .card-pad { padding: 18px 20px; } }
+    .card-title { font-family: Chillax, system-ui, sans-serif; font-weight: 700; font-size: 1.05rem; margin-bottom: 8px; }
+    .empty { color: var(--muted); font-size: .9rem; }
+    .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+    .toggle { display: inline-flex; gap: 6px; padding: 5px; border: 1px solid var(--line); border-radius: 999px; background: rgba(18,4,7,.55); }
+    .toggle button {
+      border: none; border-radius: 999px; padding: 7px 16px; cursor: pointer;
+      font-family: Chillax, system-ui, sans-serif; font-weight: 700; font-size: .88rem;
+      background: transparent; color: var(--muted);
+    }
+    .toggle button[aria-pressed="true"] { background: var(--btn); color: #fff; }
+    .toggle button:hover { color: #fff; }
+    .total { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+    .rows { display: flex; flex-direction: column; }
+    .row {
+      display: grid; grid-template-columns: 3rem 40px 1fr auto auto;
+      align-items: center; gap: 12px; padding: 10px 16px;
+      border-top: 1px solid var(--line);
+    }
+    .row:first-child { border-top: none; }
+    .row:hover { background: rgba(255,143,163,.06); }
+    .rank {
+      font-family: Chillax, system-ui, sans-serif; font-weight: 700;
+      font-size: 1rem; color: var(--muted); text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .row.top .rank { color: var(--accent); font-size: 1.15rem; }
+    .avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; background: rgba(50,18,25,.9); }
+    .who { min-width: 0; }
+    .who .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .who .sub { color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+    .stat { text-align: right; min-width: 4.5rem; }
+    .stat .v { font-family: Chillax, system-ui, sans-serif; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .stat .k { color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; }
+    @media (max-width: 520px) {
+      :root { --r-card: 29px; }
+      .row { grid-template-columns: 2.2rem 36px 1fr auto; padding: 10px 12px; gap: 9px; }
+      .avatar { width: 36px; height: 36px; }
+      .stat.hide-sm { display: none; }
+      .stat { min-width: 3.6rem; }
+    }
+    .reward {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 0; border-top: 1px solid var(--line);
+    }
+    .reward:first-of-type { border-top: none; }
+    .reward .lvl { font-family: Chillax, system-ui, sans-serif; font-weight: 700; }
+    .role-chip {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 4px 12px; border-radius: 999px; font-size: .85rem; font-weight: 600;
+      border: 1px solid var(--line); background: rgba(18,4,7,.55);
+      max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .role-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; background: var(--muted); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; border: none;
+      border-radius: var(--r-btn); padding: 10px 16px; font-family: inherit;
+      font-weight: 600; font-size: .9rem; cursor: pointer; background: var(--btn); color: #fff;
+    }
+    .btn:hover { background: var(--btn-hover); }
+    .err { color: var(--bad); font-size: .9rem; margin-bottom: 12px; }
+    .loading { padding: 36px 16px; text-align: center; color: var(--muted); font-size: .92rem; transition: opacity .3s ease; }
+    .loading.out { opacity: 0; pointer-events: none; }
+    .loading .spin {
+      width: 26px; height: 26px; margin: 0 auto 10px;
+      border: 3px solid #3f1922; border-top-color: var(--nav);
+      border-radius: 50%; animation: spin .7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .enter { opacity: 0; visibility: hidden; transition: opacity .45s ease, visibility 0s linear .45s; }
+    .enter.in { opacity: 1; visibility: visible; transition: opacity .45s ease; }
+    @media (prefers-reduced-motion: reduce) {
+      .enter { transition: opacity .2s ease, visibility 0s linear .2s; }
+      .enter.in { transition: opacity .2s ease; }
+      .loading .spin { animation-duration: 1.6s; }
+    }
+  </style>
+</head>
+<body>
+  <div id="nav-root"></div>
+
+  <div class="wrap">
+    <header class="page-head">
+      <img class="guild-icon" id="guildIcon" alt="" width="56" height="56" />
+      <div>
+        <h1 id="pageTitle">Leaderboard</h1>
+        <p id="pageSub">Level rankings for this server.</p>
+        <div class="updated" id="updatedAt"></div>
+      </div>
+    </header>
+
+    <div class="loading" id="loading" role="status">
+      <div class="spin" aria-hidden="true"></div>
+      Loading leaderboard…
+    </div>
+
+    <div class="enter" id="content">
+      <div class="toolbar">
+        <div class="toggle" role="group" aria-label="Sort leaderboard">
+          <button type="button" id="sortLevel" aria-pressed="true">Level</button>
+          <button type="button" id="sort67" aria-pressed="false">67 Times</button>
+        </div>
+        <div class="total" id="total"></div>
+      </div>
+
+      <section class="card" aria-label="Leaderboard">
+        <div class="rows" id="rows"></div>
+        <div class="card-pad" id="emptyBox" style="display:none">
+          <div class="empty">No rankings yet. Chat in the server to earn XP and climb the board.</div>
+        </div>
+      </section>
+
+      <section class="card" id="rewardsCard" aria-label="Role rewards" style="display:none">
+        <div class="card-pad">
+          <h2 class="card-title">Role Rewards</h2>
+          <div id="rewards"></div>
+        </div>
+      </section>
+    </div>
+
+    <div id="errorBox" style="display:none">
+      <div class="err" id="errorText">Could not load the leaderboard.</div>
+      <button type="button" class="btn" id="retryBtn">Retry</button>
+    </div>
+  </div>
+
+  <script src="/shared-nav.js"></script>
+  <script>
+    var entries = [];
+    var sortMode = "level";
+
+    function escapeHtml(s) {
+      var d = document.createElement("div");
+      d.textContent = s == null ? "" : String(s);
+      return d.innerHTML;
+    }
+    function fmtNum(n) {
+      n = Number(n) || 0;
+      if (n >= 1000000) return (n / 1000000).toFixed(1).replace(/\.0$/, "") + "M";
+      if (n >= 10000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "K";
+      return n.toLocaleString("en-US");
+    }
+    function guildIdFromLocation() {
+      var m = location.pathname.match(/\/leaderboard\/(\d{17,20})\/?$/);
+      if (m) return m[1];
+      var q = new URLSearchParams(location.search);
+      var id = q.get("guild_id") || q.get("id") || "";
+      return /^\d{17,20}$/.test(id) ? id : "";
+    }
+    function fmtUpdated(sec) {
+      if (!sec) return "";
+      var d = new Date(sec * 1000);
+      function p(n) { return String(n).padStart(2, "0"); }
+      return "Data updated " + d.getFullYear() + "/" + (d.getMonth() + 1) + "/" + d.getDate() +
+        " " + p(d.getHours()) + ":" + p(d.getMinutes()) + " · may lag behind the bot";
+    }
+
+    function renderRows() {
+      var sorted = entries.slice();
+      if (sortMode === "67") {
+        sorted.sort(function (a, b) {
+          return b.count_67 - a.count_67 || b.level - a.level || b.xp - a.xp;
+        });
+      }
+      var rows = document.getElementById("rows");
+      document.getElementById("emptyBox").style.display = sorted.length ? "none" : "";
+      rows.innerHTML = sorted.map(function (e, i) {
+        var rank = i + 1;
+        return '<div class="row' + (rank <= 3 ? " top" : "") + '">' +
+          '<div class="rank">' + rank + "</div>" +
+          '<img class="avatar" src="' + escapeHtml(e.avatar_url) + '" alt="" width="40" height="40" loading="lazy" onerror="this.src=\'/67-logo.png\'" />' +
+          '<div class="who"><div class="name">' + escapeHtml(e.name) + "</div>" +
+          '<div class="sub">' + fmtNum(e.total_xp) + " XP</div></div>" +
+          '<div class="stat"><div class="v">' + e.level + '</div><div class="k">Level</div></div>' +
+          '<div class="stat hide-sm"><div class="v">' + fmtNum(e.count_67) + '</div><div class="k">67 Times</div></div>' +
+          "</div>";
+      }).join("");
+      document.getElementById("sortLevel").setAttribute("aria-pressed", sortMode === "level" ? "true" : "false");
+      document.getElementById("sort67").setAttribute("aria-pressed", sortMode === "67" ? "true" : "false");
+    }
+
+    function renderRewards(rewards) {
+      var card = document.getElementById("rewardsCard");
+      if (!rewards || !rewards.length) { card.style.display = "none"; return; }
+      card.style.display = "";
+      document.getElementById("rewards").innerHTML = rewards.map(function (r) {
+        var color = r.color ? "#" + Number(r.color).toString(16).padStart(6, "0") : "";
+        return '<div class="reward"><span class="lvl">Level ' + r.level + "</span>" +
+          '<span class="role-chip"><span class="role-dot"' +
+          (color ? ' style="background:' + color + '"' : "") + "></span>" +
+          escapeHtml(r.role_name || "Role reward") + "</span></div>";
+      }).join("");
+    }
+
+    function showError(msg) {
+      document.getElementById("loading").style.display = "none";
+      document.getElementById("content").classList.remove("in");
+      document.getElementById("errorText").textContent = msg;
+      document.getElementById("errorBox").style.display = "";
+    }
+
+    function load() {
+      var guildId = guildIdFromLocation();
+      document.getElementById("errorBox").style.display = "none";
+      if (!guildId) {
+        showError("This leaderboard link is missing a valid server id.");
+        return;
+      }
+      var loading = document.getElementById("loading");
+      loading.style.display = "";
+      loading.classList.remove("out");
+      var ctrl = new AbortController();
+      var timer = setTimeout(function () { ctrl.abort(); }, 15000);
+      fetch("/api/leaderboard?guild_id=" + encodeURIComponent(guildId), { signal: ctrl.signal })
+        .then(function (res) {
+          if (!res.ok) throw new Error("http_" + res.status);
+          return res.json();
+        })
+        .then(function (data) {
+          clearTimeout(timer);
+          entries = data.entries || [];
+          if (data.guild && data.guild.name) {
+            document.getElementById("pageTitle").textContent = data.guild.name;
+            document.title = data.guild.name + " Leaderboard · 67 Bot";
+          }
+          if (data.guild && data.guild.icon_url) {
+            var icon = document.getElementById("guildIcon");
+            icon.src = data.guild.icon_url;
+            icon.style.display = "block";
+            icon.onerror = function () { icon.style.display = "none"; };
+          }
+          document.getElementById("updatedAt").textContent = fmtUpdated(data.updated_at);
+          document.getElementById("total").textContent =
+            data.total ? data.total + (data.total === 1 ? " member ranked" : " members ranked") : "";
+          renderRows();
+          renderRewards(data.role_rewards);
+          loading.classList.add("out");
+          setTimeout(function () { loading.style.display = "none"; }, 320);
+          document.getElementById("content").classList.add("in");
+        })
+        .catch(function () {
+          clearTimeout(timer);
+          showError("Could not load the leaderboard. Please try again.");
+        });
+    }
+
+    document.getElementById("sortLevel").addEventListener("click", function () {
+      sortMode = "level"; renderRows();
+    });
+    document.getElementById("sort67").addEventListener("click", function () {
+      sortMode = "67"; renderRows();
+    });
+    document.getElementById("retryBtn").addEventListener("click", load);
+    load();
+  </script>
+</body>
+</html>
