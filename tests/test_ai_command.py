@@ -1,4 +1,5 @@
-"""/ai 表單指令（OSLF 2026-12-21；form 就是 /ai 本身，其餘 /ai-memory、/ai-knowledge-* 扁平）。
+"""/ai 表單指令（OSLF 2026-12-21；form 就是 /ai 本身，其餘 /ai-memory（view:personal/server 查看記憶，
+switch 選填開關）、/ai-knowledge-* 扁平）。
 
 打了先公開發 Wait container 再開 FormModal（提示詞 + 上傳檔案）；送出後編輯已發出的 container，以合成訊息進既有
 on_message 67+AI 流程。form 五分鐘內要填完，逾時刪 container、
@@ -43,7 +44,8 @@ class SourceTest(unittest.TestCase):
 
     def test_help_lists_ai(self):
         self.assertIn("`/ai` — Ask 67+AI", SRC)
-        self.assertIn("`/ai-memory` — Turn on/off 67+AI personal memory", SRC)
+        self.assertIn("`/ai-memory` — View 67+AI memory "
+            "(personal or server)", SRC)
 
     def test_modal_spec_verbatim(self):
         self.assertIn('class FormModal(ui.Modal, title="67+AI"):', SRC)
@@ -106,8 +108,20 @@ class RuntimeTest(unittest.TestCase):
 
     def test_command_registration(self):
         # 以真 discord.py 建構同形扁平指令並 to_dict（註冊 payload 合法）：
-        # /ai 本身開 form、/ai-memory 開關，不要群組、不要 /ai-ask
+        # /ai 本身開 form、/ai-memory view 查看（switch 選填
+        # 開關），不要群組、不要 /ai-ask
         async def _cb(interaction):
+            pass
+
+        @app_commands.choices(
+            view=[app_commands.Choice(name="personal", value="personal"),
+                  app_commands.Choice(name="server", value="server")],
+            switch=[app_commands.Choice(name="on", value="on"),
+                    app_commands.Choice(name="off", value="off")],
+        )
+        async def _mem_cb(interaction,
+                view: app_commands.Choice[str],
+                switch: app_commands.Choice[str] | None = None):
             pass
         client = discord.Client(intents=discord.Intents.none())
         tree = app_commands.CommandTree(client)
@@ -121,17 +135,31 @@ class RuntimeTest(unittest.TestCase):
         memory = app_commands.Command(
             name="ai-memory",
             description=app_commands.locale_str(
-                "Turn on/off 67+AI personal memory",
-                **{"zh-TW": "開關67+AI個人記憶",
-                   "zh-CN": "開關67+AI個人記憶"}),
-            callback=_cb,
+                "View 67+AI memory (personal or server)",
+                **{"zh-TW": "查看67+AI記憶（個人或全服）",
+                   "zh-CN": "查看67+AI記憶（個人或全服）"}),
+            callback=_mem_cb,
         )
         tree.add_command(ai)
         tree.add_command(memory)
         payload = ai.to_dict(tree)
         self.assertEqual(payload["name"], "ai")
         self.assertEqual(payload["description"], "Ask 67+AI")
-        self.assertEqual(memory.to_dict(tree)["name"], "ai-memory")
+        mem_payload = memory.to_dict(tree)
+        self.assertEqual(mem_payload["name"], "ai-memory")
+        self.assertEqual(mem_payload["description"],
+            "View 67+AI memory (personal or server)")
+        view_opt, switch_opt = mem_payload["options"]
+        self.assertEqual(view_opt["name"], "view")
+        self.assertTrue(view_opt["required"])
+        self.assertEqual(
+            [c["value"] for c in view_opt["choices"]],
+            ["personal", "server"])
+        self.assertEqual(switch_opt["name"], "switch")
+        self.assertFalse(switch_opt["required"])
+        self.assertEqual(
+            [c["value"] for c in switch_opt["choices"]],
+            ["on", "off"])
 
     def test_synthetic_reply_edits_wait(self):
         edits = []

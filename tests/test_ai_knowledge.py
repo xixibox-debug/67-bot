@@ -1,5 +1,6 @@
 """67+AI 知識層（OSLF 2026-12-21）：全服共享知識 guild_shared、
-投稿＋審核、search_bot_docs、/ai-memory switch 個人記憶開關。
+投稿＋審核、search_bot_docs、/ai-memory view:personal/server
+查看記憶（switch 選填個人記憶開關）。
 
 權限模型：全服知識讀取全員，寫入/刪除/審核需 invoker
 moderate/admin（執行端硬檢查）；投稿全員、待審上限防洗版；
@@ -350,6 +351,44 @@ class MemorySwitchTest(unittest.TestCase):
         self.assertTrue(found["ok"])
         self.assertEqual(found["matched"], 1)
 
+    def test_list_view_own_only_and_while_off(self):
+        # /ai-memory view:personal 核心：只看自己、關閉時仍可
+        # 查看既有記憶並回報 enabled=False、空清單 total=0
+        g = self.g
+        self.assertTrue(g["ai_memory_save"](
+            333, "likes", "The asker likes cats.",
+            db_path=self.db)["ok"])
+        self.assertTrue(g["ai_memory_save"](
+            444, "likes", "The asker likes birds.",
+            db_path=self.db)["ok"])
+        listed = g["ai_memory_list"](333, db_path=self.db)
+        self.assertTrue(listed["ok"])
+        self.assertEqual(listed["total"], 1)
+        self.assertTrue(listed["enabled"])
+        self.assertIn("cats", listed["memories"][0]["content"])
+        g["ai_memory_switch_set"](333, False, db_path=self.db)
+        listed_off = g["ai_memory_list"](333, db_path=self.db)
+        self.assertTrue(listed_off["ok"])
+        self.assertEqual(listed_off["total"], 1)
+        self.assertFalse(listed_off["enabled"])
+        empty = g["ai_memory_list"](555, db_path=self.db)
+        self.assertTrue(empty["ok"])
+        self.assertEqual(empty["total"], 0)
+        self.assertEqual(empty["memories"], [])
+
+    def test_view_lines_truncation_and_empty(self):
+        lines_fn = self.g["_ai_memory_view_lines"]
+        self.assertEqual(
+            lines_fn([], True, empty_text="尚無個人記憶條目。"),
+            ["尚無個人記憶條目。"])
+        entries = [{"key": f"k{i}", "content": "x" * 500}
+                   for i in range(50)]
+        lines = lines_fn(entries, True, empty_text="—", total=50)
+        body = "\n".join(lines)
+        self.assertLess(len(body), 3900)  # embed description 上限內
+        self.assertIn("未顯示", lines[-1])
+        self.assertTrue(all(len(line) < 320 for line in lines[:-1]))
+
 
 class SourceTest(unittest.TestCase):
     def test_tool_wiring(self):
@@ -363,14 +402,25 @@ class SourceTest(unittest.TestCase):
         self.assertIn("_fu_knowledge_block", SRC)
 
     def test_memory_command_spec(self):
-        self.assertIn('"Turn on/off 67+AI personal memory"', SRC)
+        # /ai-memory view 必填 personal/server 查看記憶；
+        # switch 選填 on/off 保留開關（僅限 personal）
+        self.assertIn('"View 67+AI memory (personal or server)"', SRC)
         self.assertIn(
-            '**{"zh-TW": "開關67+AI個人記憶", '
-            '"zh-CN": "開關67+AI個人記憶"}', SRC)
+            '**{"zh-TW": "查看67+AI記憶（個人或全服）",',
+            SRC)
+        self.assertIn(
+            'app_commands.Choice(name="personal", value="personal")',
+            SRC)
+        self.assertIn(
+            'app_commands.Choice(name="server", value="server")', SRC)
+        self.assertIn(
+            "switch: app_commands.Choice[str] | None = None", SRC)
+        self.assertIn("ai_memory_list(uid)", SRC)
         self.assertIn("AIConfirmActionView(uid, timeout=60)", SRC)
         self.assertIn("既有的記憶會保留、不會刪除", SRC)
-        self.assertIn("`/ai-memory` — Turn on/off 67+AI personal memory",
-            SRC)
+        self.assertIn("`/ai-memory` — View 67+AI memory "
+            "(personal or server)", SRC)
+        self.assertNotIn("Turn on/off 67+AI personal memory", SRC)
         self.assertIn("`/ai` — Ask 67+AI", SRC)
         self.assertIn("`/ai-knowledge-submit`", SRC)
         # 本批不做 clear/history 指令
@@ -406,6 +456,7 @@ class RuntimeRegistrationTest(unittest.TestCase):
             "_games_system_error_view": lambda text: None,
             "ai_memory_switch_enabled": lambda uid: True,
             "ai_memory_switch_set": _stub,
+            "ai_memory_list": _stub,
             "ai_guild_knowledge_submit": _stub,
             "ai_guild_knowledge_search": _stub,
             "ai_guild_knowledge_pending_list": _stub,
@@ -424,9 +475,15 @@ class RuntimeRegistrationTest(unittest.TestCase):
         self.assertEqual(payloads["ai"]["description"], "Ask 67+AI")
         self.assertEqual(
             payloads["ai-memory"]["description"],
-            "Turn on/off 67+AI personal memory")
-        switch_opt = payloads["ai-memory"]["options"][0]
+            "View 67+AI memory (personal or server)")
+        view_opt, switch_opt = payloads["ai-memory"]["options"]
+        self.assertEqual(view_opt["name"], "view")
+        self.assertTrue(view_opt["required"])
+        self.assertEqual(
+            [c["value"] for c in view_opt["choices"]],
+            ["personal", "server"])
         self.assertEqual(switch_opt["name"], "switch")
+        self.assertFalse(switch_opt["required"])
         self.assertEqual(
             [c["value"] for c in switch_opt["choices"]],
             ["on", "off"])
