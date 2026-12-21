@@ -15,6 +15,7 @@ TREE = ast.parse(SRC)
 WANT = {
     "_AI_MODEL_COOLDOWN", "AI_COOLDOWN_429_DEFAULT_SEC",
     "AI_COOLDOWN_429_MAX_SEC", "AI_COOLDOWN_503_SEC",
+    "AI_COOLDOWN_SAFETY_503_SEC",
     "AI_COOLDOWN_STALL_SEC", "_AI_RPD_MARKERS",
     "_ai_next_pacific_midnight", "_ai_retry_after_secs",
     "ai_cooldown_record", "ai_cooldown_clear", "ai_cooldown_ordered",
@@ -95,6 +96,17 @@ class CooldownTest(unittest.TestCase):
         self.assertIsNone(self.ns["ai_cooldown_record"](
             "gemini-4-hydrogen", FakeErr(400, "invalid argument"),
             now_epoch=self.now))
+
+    def test_safety_screening_503_short_cooldown(self):
+        # NIM content safety screening 暫時不可用（2026-12-21）：
+        # 審查服務問題不是模型壞，短冷卻 120s 不比照一般 503
+        until, reason = self.ns["ai_cooldown_record"](
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            FakeErr(503, "content safety screening is "
+                         "temporarily unavailable"),
+            now_epoch=self.now)
+        self.assertEqual((reason, until - self.now),
+                         ("503-safety", 120.0))
 
     def test_ordered_demotes_cooling_not_skip(self):
         rec = self.ns["ai_cooldown_record"]

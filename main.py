@@ -5755,6 +5755,181 @@ def ai_max_tokens_for_model(model: str, default: int = 4000) -> int:
     return default
 
 
+# 🎯 圖片回合 vision 路由（OSLF 2026-12-21 Nemotron 碰圖炸掉）：
+# roster 裡確定能看圖的只有 Nemotron 3.5 Super VL（官方 model card：
+# Text/Image/Video in，image 只收 jpeg/png）與 Gemini 全系。
+# Step 5 / MiniMax / Qwen / Groq Llama / GPT-OSS / Nemotron
+# Lightning 未確認 vision：圖片回合一律跳過，不把 image_url parts
+# 丟給它們炸 400 或默默忽略圖片（舊註解寫了要跳過 NVIDIA 防線，
+# 但條件漏了 not image_urls，圖片照樣進 NIM 輪巡、每台 Fail，
+# 最長拖滿 180s 預算才輪到 Gemini，看起來像卡在 Connecting）。
+AI_VISION_MODEL_IDS = frozenset({
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+})
+# NIM data URI 圖片上限：單張 raw 5MB、最多 3 張（比照 Gemini
+# native 的 3 張；base64 後約 +33%，body 不至於爆掉）。
+AI_VISION_IMAGE_MAX_BYTES = 5_000_000
+AI_VISION_IMAGE_MAX_COUNT = 3
+AI_VISION_IMAGE_MIME_TYPES = frozenset({"image/jpeg", "image/png"})
+
+
+def ai_model_supports_vision(provider: str, model: str) -> bool:
+    """這台模型確定能收圖片輸入嗎。Gemini 全系可以；NIM 只有
+    AI_VISION_MODEL_IDS 內的（目前 Nemotron Super VL）。未知
+    自訂模型（NVIDIA_MODEL 環境變數）保守當不能看圖。"""
+    m = (model or "").strip().lower()
+    if (provider or "").strip().lower() == "gemini" \
+            or m.startswith("gemini"):
+        return True
+    return m in AI_VISION_MODEL_IDS
+
+
+def ai_image_cascade_models(provider: str, models, has_image: bool):
+    """圖片回合把 cascade 清單過濾成確定能看圖的模型（保序）；
+    無圖回合原樣回傳。回傳 (kept, skipped)。"""
+    models = list(models or [])
+    if not has_image:
+        return models, []
+    kept = [m for m in models if ai_model_supports_vision(provider, m)]
+    skipped = [m for m in models if m not in kept]
+    return kept, skipped
+
+
+def ai_image_url_dedupe_key(url: str) -> str:
+    """同一張 Discord 附件的 proxy_url（media.discordapp.net）與
+    url（cdn.discordapp.com）path 相同、query 不同：用 path 當
+    去重鍵，避免同一張圖在 payload 裡出現兩次（舊版只比完整
+    URL，proxy＋url 兩份都進 _user_payload）。"""
+    try:
+        from urllib.parse import urlparse
+        path = urlparse(url or "").path or ""
+    except Exception:
+        path = ""
+    return path or (url or "")
+
+
+def ai_image_data_uri(raw: bytes, content_type: str):
+    """圖片 bytes → data URI；只收 jpeg/png（Nemotron VL 官方
+    輸入格式），webp/gif/過大/空檔回 None，呼叫端改走 Gemini
+    native（它收 webp/gif）或跳過這張。"""
+    ctype = (content_type or "").split(";")[0].strip().lower()
+    if ctype == "image/jpg":
+        ctype = "image/jpeg"
+    if ctype not in AI_VISION_IMAGE_MIME_TYPES:
+        return None
+    if not raw or len(raw) > AI_VISION_IMAGE_MAX_BYTES:
+        return None
+    import base64
+    return f"data:{ctype};base64," + base64.b64encode(raw).decode("ascii")
+
+
+def ai_messages_with_image_data_uris(messages, data_uris):
+    """把 messages 裡的 image_url parts 換成 data URI 版本（複製
+    一份，不動原清單——Gemini 路徑還要用 URL 版）。NIM 伺服器
+    自己去抓簽名 Discord CDN URL 常失敗（datacenter 抓取被擋／
+    簽名過期），bot 先下載轉 base64 data URI 是 NIM 官方文件
+    的 Passing Images 做法。data URI 不足時多餘的 image parts
+    直接拿掉；一張都沒有回 None，呼叫端跳過這台改走 Gemini。"""
+    uris = [u for u in (data_uris or []) if u]
+    if not uris:
+        return None
+    out = []
+    idx = 0
+    for msg in messages or []:
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(content, list):
+            out.append(msg)
+            continue
+        parts = []
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "image_url":
+                if idx < len(uris):
+                    parts.append({"type": "image_url",
+                                  "image_url": {"url": uris[idx]}})
+                    idx += 1
+                continue
+            parts.append(part)
+        out.append({**msg, "content": parts})
+    return out if idx else None
+
+
+async def ai_fetch_image_data_uris(image_urls):
+    """bot 端下載圖片轉 data URI 清單（最多 3 張、去重後）。
+    webp/gif 先試 Discord media proxy 的 format=png 轉檔再收；
+    抓不到／格式不合就跳過該張並寫 console log（不記 URL 全文，
+    簽名 query 不進 log）。"""
+    uris = []
+    seen = set()
+    for u in image_urls or []:
+        if len(uris) >= AI_VISION_IMAGE_MAX_COUNT:
+            break
+        key = ai_image_url_dedupe_key(u)
+        if not u or key in seen:
+            continue
+        seen.add(key)
+        candidates = [u]
+        try:
+            from urllib.parse import urlparse, parse_qsl, urlencode
+            parsed = urlparse(u)
+            if (parsed.hostname or "").lower() == "media.discordapp.net":
+                qs = dict(parse_qsl(parsed.query))
+                qs["format"] = "png"
+                candidates.append(parsed._replace(
+                    query=urlencode(qs)).geturl())
+        except Exception:
+            pass
+        got = None
+        for cand in candidates:
+            try:
+                async with aiohttp.ClientSession() as session:
+                    async with session.get(
+                        cand,
+                        timeout=aiohttp.ClientTimeout(total=12),
+                    ) as r:
+                        if r.status != 200:
+                            logger.warning(
+                                "[vision] 圖片下載失敗 status=%s "
+                                "host=%s", r.status,
+                                (urlparse(cand).hostname or "?"))
+                            continue
+                        raw = await r.read()
+                        ctype = r.headers.get("Content-Type") or ""
+                got = ai_image_data_uri(raw, ctype)
+                if got:
+                    break
+                logger.warning(
+                    "[vision] 圖片格式/大小不合 NIM data URI："
+                    "ctype=%s bytes=%d，跳過這張",
+                    ctype.split(";")[0], len(raw or b""))
+            except Exception as img_err:
+                logger.warning(
+                    "[vision] 圖片下載例外 %s: %s",
+                    type(img_err).__name__, img_err)
+        if got:
+            uris.append(got)
+    return uris
+
+
+def ai_provider_error_summary(err) -> str:
+    """provider 失敗的 console log 摘要：model 由呼叫端標，這裡給
+    status＋body 摘要。body 截 300 字並遮掉 data URI 與 URL
+    （簽名圖片連結／使用者內容不進 log），讓下次炸掉看得出是
+    400 格式、404 模型、429 限流還是逾時。"""
+    status = getattr(err, "status_code", None)
+    body = getattr(err, "body", None)
+    text = ""
+    if body is not None:
+        text = body if isinstance(body, str) else repr(body)
+    if not text:
+        text = str(err)
+    text = re.sub(r"data:image/[^\s\"']+", "data:image/<redacted>", text)
+    text = re.sub(r"https?://[^\s\"']+", "<url-redacted>", text)
+    text = " ".join(text.split())[:300]
+    if status is not None:
+        return f"status={status} body={text}"
+    return f"{type(err).__name__}: {text}"
+
+
 def split_ai_reply_chunks(text: str, limit: int) -> list[str]:
     """長文切成 ≤limit 的段：優先段落/換行/句號邊界，不切斷
     code fence（跨段自動閉合＋重開，保留語言標籤）、提及與 URL。
@@ -9424,6 +9599,12 @@ _AI_MODEL_COOLDOWN: dict = {}  # model -> (until_epoch, reason)
 AI_COOLDOWN_429_DEFAULT_SEC = 120.0
 AI_COOLDOWN_429_MAX_SEC = 900.0
 AI_COOLDOWN_503_SEC = 600.0
+# 🎯 NIM content safety screening 503（2026-12-21 console 實測：
+# Nemotron/Qwen 同時「content safety screening is temporarily
+# unavailable」）：是審查服務暫時掛、不是模型本身，短冷卻 120s
+# 降段尾即可，不比照一般 503 冷卻 10 分鐘；當下 cascade 照常
+# 換下一台，不卡 Connecting、不重打同台。
+AI_COOLDOWN_SAFETY_503_SEC = 120.0
 AI_COOLDOWN_STALL_SEC = 300.0
 _AI_RPD_MARKERS = ("perday", "per day", "per-day", "daily", "rpd",
                    "requests per day")
@@ -9492,6 +9673,8 @@ def ai_cooldown_record(model: str, exc=None, *, kind: str = "",
             secs = (min(max(ra, 5.0), AI_COOLDOWN_429_MAX_SEC)
                     if ra else AI_COOLDOWN_429_DEFAULT_SEC)
             until, reason = now + secs, "429"
+    elif "content safety" in text or "safety screening" in text:
+        until, reason = now + AI_COOLDOWN_SAFETY_503_SEC, "503-safety"
     elif status == 503 or "503" in text or "unavailable" in text \
             or "overloaded" in text:
         until, reason = now + AI_COOLDOWN_503_SEC, "503"
@@ -29578,6 +29761,20 @@ async def on_member_remove(member: discord.Member):
     await send_goodbye_message(member, member.guild)
 
 
+def ai_native_error_summary(status: int, err_text: str) -> str:
+    """Gemini native 錯誤一行摘要：只取 error.message 前 160 字
+    單行化，429 quota 全文（violations/links 一大包）不重複印
+    console（OSLF 2026-12-21）。"""
+    msg = ""
+    try:
+        data = json.loads(err_text or "")
+        msg = ((data.get("error") or {}).get("message") or "")
+    except Exception:
+        msg = err_text or ""
+    msg = " ".join(str(msg).split())[:160]
+    return f"status={status} {msg}".rstrip()
+
+
 async def gemini_native_search_reply(
     model: str,
     system: str,
@@ -29585,12 +29782,18 @@ async def gemini_native_search_reply(
     image_urls: list[str] | None = None,
     status_slot: dict | None = None,
 ) -> str | None:
-    """原生 streamGenerateContent + google_search；失敗回 None。
+    """原生 streamGenerateContent（無搜尋）；失敗回 None。
 
     🎯 Gemini 完整串流（OSLF 2026-12-19）：圖回合 native 路徑
     改 SSE 串流，includeThoughts 的 thought parts 當 Thinking
     進度、正文 parts 當 Generating（chars/first_token 同步
-    status_slot），跟 NIM 串流同級，不再整包等完才有反應。"""
+    status_slot），跟 NIM 串流同級，不再整包等完才有反應。
+    🎯 native search 全關（OSLF 2026-12-21 定案「那直接關」）：
+    Gemini 3+ 免費層 Search grounding Not available、開了
+    直接 429，2.5 Flash-Lite 也不留；搜尋全走 Tavily
+    search_web 工具。429/503 是模型層級問題，最終失敗在
+    status_slot["native_failed"] 記 (status, 摘要, 原文節錄)，
+    呼叫端記冷卻直接換下一台，不再用相容路徑重打同台。"""
     key = os.getenv("GEMINI_API_KEY")
     if not key:
         return None
@@ -29636,7 +29839,7 @@ async def gemini_native_search_reply(
     body = {
         "system_instruction": {"parts": [{"text": system or "You are 67+AI in Discord."}]},
         "contents": [{"role": "user", "parts": parts}],
-        "tools": [{"google_search": {}}],
+        # 不帶 google_search（native search 全關，見 docstring）
         # 🎯 Gemini 思考：4 系 Hydrogen/Helium 用模型預設（不送
         # thinkingLevel），其他開最高；includeThoughts 讓思考
         # 摘要以 thought parts 串流回來當進度。thinking token
@@ -29662,9 +29865,11 @@ async def gemini_native_search_reply(
             ) as resp:
                 if resp.status != 200:
                     err = await resp.text()
+                    # 一行摘要，不印 429 quota 全文
                     logger.warning(
-                        f"[Gemini native search] {resp.status}: {err[:300]}")
-                    return resp.status, None
+                        "[Gemini native] %s %s", model_id,
+                        ai_native_error_summary(resp.status, err))
+                    return resp.status, err
                 _ai_step_start(status_slot, "thinking")
                 async for raw_line in resp.content:
                     line = raw_line.decode("utf-8", "ignore").strip()
@@ -29698,18 +29903,29 @@ async def gemini_native_search_reply(
         text = "".join(out).strip()
         return 200, (text or None)
 
+    def _mark_failed(status, err_text):
+        if status_slot is not None:
+            # 第三欄是給冷卻分類用的原文節錄（RPD/Retry-After
+            # 判斷），只進 ai_cooldown_record、不印 console
+            status_slot["native_failed"] = (
+                status, ai_native_error_summary(status, err_text or ""),
+                (err_text or "")[:2000])
+
     try:
         status, text = await _native_stream_once(body)
-        if status != 200:
+        if status == 400:
             # 模型不接受 thinkingConfig（如舊款只吃 thinkingBudget）
-            # → 拿掉重試一次（串流格式不變）
+            # → 拿掉重試一次（串流格式不變）；429/503 不重打同台
             body["generationConfig"].pop("thinkingConfig", None)
             status, text = await _native_stream_once(body)
-            if status != 200:
-                return None
+        if status != 200:
+            _mark_failed(status, text)
+            return None
         return text
     except Exception as e:
-        logger.warning(f"[Gemini native search] {e}")
+        logger.warning(
+            "[Gemini native] %s %s", model_id,
+            ai_provider_error_summary(e))
         return None
 
 
@@ -30794,9 +31010,13 @@ async def on_message(message: discord.Message):
 
             def _add(raw: str | None):
                 u = normalize_discord_image_url(raw)
-                if not u or u in seen:
+                # 🎯 同一張附件的 proxy_url 與 url 只留一份
+                # （path 相同）：舊版兩份都進 payload，模型收到
+                # 重複圖片、body 也翻倍（2026-12-21 圖片回合修復）
+                key = ai_image_url_dedupe_key(u) if u else ""
+                if not u or key in seen:
                     return
-                seen.add(u)
+                seen.add(key)
                 urls.append(u)
 
             for att in getattr(msg, "attachments", []) or []:
@@ -30834,8 +31054,10 @@ async def on_message(message: discord.Message):
                 except Exception:
                     ref_msg = None
             if ref_msg:
+                _seen_keys = {ai_image_url_dedupe_key(u)
+                              for u in image_urls}
                 for u in _image_urls_from_msg(ref_msg):
-                    if u not in image_urls:
+                    if ai_image_url_dedupe_key(u) not in _seen_keys:
                         image_urls.append(u)
         # 相容後面舊變數：第一張圖
         image_url = image_urls[0] if image_urls else None
@@ -31442,7 +31664,35 @@ async def on_message(message: discord.Message):
                 # ===========================================================
                 is_agent = bool(use_tools)
 
+                # 🎯 圖片回合 vision payload（2026-12-21）：確定能看圖
+                # 的 OpenAI 相容路徑（Nemotron Super VL、m. 指定
+                # Gemini）改吃 bot 下載轉的 base64 data URI，不讓
+                # provider 自己抓簽名 Discord CDN URL（抓不到就
+                # 400/逾時，Connecting Fail 後還要輪巡其他台）。
+                # 轉不出來（webp/gif 轉檔失敗、過大、下載失敗）時
+                # _vision_messages=None：預設 cascade 跳過 NIM 直接
+                # Gemini native（它自己下載、收 webp/gif）；m. 指定
+                # vision 模型則退回 URL 版照打（使用者明選，不換台）。
+                _vision_messages = None
+                if image_urls and (
+                    ai_model_override is None
+                    or ai_model_supports_vision(*ai_model_override)
+                ):
+                    _data_uris = await ai_fetch_image_data_uris(image_urls)
+                    _vision_messages = ai_messages_with_image_data_uris(
+                        ai_messages, _data_uris)
+                    logger.info(
+                        "[vision] 圖片回合 data URI %d/%d 張，"
+                        "vision payload %s",
+                        len(_data_uris), len(image_urls),
+                        "就緒" if _vision_messages else "無（改走 Gemini native／URL 版）")
+
                 # ───【m.{model} 指定模型：只打這一台，失敗就一般錯誤，不換模型】───
+                # 🎯 m. 指定＋圖片行為定義（2026-12-21）：指定 vision
+                # 模型（Nemotron Super VL／Gemini）用 data URI payload
+                # 照打，失敗不 fallback、回一般錯誤（維持 m. 語意）；
+                # 指定非 vision 模型＋圖片不呼叫模型（丟 image parts
+                # 只會 400 或被默默忽略、假裝看過圖），直接一般錯誤。
                 if ai_model_override is not None:
                     _ov_provider, _ov_model = ai_model_override
                     _ov_client = {
@@ -31450,7 +31700,12 @@ async def on_message(message: discord.Message):
                         "gemini": gemini_client if os.getenv("GEMINI_API_KEY") else None,
                         "groq": groq_client,
                     }.get(_ov_provider)
-                    if _ov_client is not None:
+                    if image_urls and not ai_model_supports_vision(
+                            _ov_provider, _ov_model):
+                        logger.warning(
+                            "[vision] m. override (%s) 非 vision 模型＋"
+                            "圖片回合：不呼叫模型，回一般錯誤", _ov_model)
+                    elif _ov_client is not None:
                         _ov_first_timeout = ai_first_token_timeout(
                             _ov_provider, override=True)
                         _ov_t0 = time.monotonic()
@@ -31459,7 +31714,7 @@ async def on_message(message: discord.Message):
                             ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
                                 _ov_client,
                                 _ov_model,
-                                ai_messages,
+                                _vision_messages or ai_messages,
                                 message.guild,
                                 message.author,
                                 use_tools,
@@ -31508,7 +31763,8 @@ async def on_message(message: discord.Message):
                                 ai_reply = None
                         except Exception as ov_err:
                             logger.warning(
-                                f"⚠️ m. override ({_ov_model}) 失敗: {ov_err!r} "
+                                f"⚠️ m. override ({_ov_model}) 失敗: "
+                                f"{ai_provider_error_summary(ov_err)} "
                                 f"[provider={_ov_provider} "
                                 f"first_token_timeout={_ov_first_timeout:.0f}s "
                                 f"phase={ai_status.get('phase')} "
@@ -31516,10 +31772,16 @@ async def on_message(message: discord.Message):
                             ai_reply = None
 
                 # ───【防線 A：非 Agent → NVIDIA】───
-                # 原本：if (not is_agent) and (nvidia_client is not None) and not ai_reply:
-                # 🎯 NVIDIA 清單目前沒有任何一個模型確定支援視覺輸入，有圖片時這條防線整個跳過，
-                # 優先交給確定能看圖的 Gemini，避免模型「默默收下圖片但完全忽略」的隱性失敗
-                if ai_model_override is None and (nvidia_client is not None) and not ai_reply:
+                # 🎯 圖片回合（2026-12-21 修復）：NIM 清單只留確定
+                # 能看圖的 Nemotron Super VL 且必須有 data URI
+                # payload；非 vision 模型（Step/MiniMax/Qwen）跳過
+                # 不顯示 Fail。舊版註解寫跳過、條件卻漏了圖片判斷，
+                # image parts 丟給非 vision 模型逐台炸、拖滿 180s
+                # 才輪到 Gemini（Connecting Fail 卡住的真因）。
+                # Nemotron 失敗照 cascade 往下：step list 記 Fail、
+                # 下一台 Gemini native 重新 Connecting，不卡住。
+                if ai_model_override is None and (nvidia_client is not None) and not ai_reply \
+                        and not (image_urls and _vision_messages is None):
                     nvidia_models = []
                     env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
                     if env_m:
@@ -31550,6 +31812,15 @@ async def on_message(message: discord.Message):
                         logger.info(
                             f"[cooldown] NIM 冷卻中降尾: {_nim_cooling}，"
                             f"順序: {nvidia_models}")
+                    # 🎯 圖片回合過濾非 vision NIM（在 nimstats/冷卻
+                    # 排序後，保序；只剩 Nemotron Super VL 一台時
+                    # 不受「至少兩台 NIM」湊數規則影響）
+                    nvidia_models, _nv_non_vision = ai_image_cascade_models(
+                        "nvidia", nvidia_models, bool(image_urls))
+                    if _nv_non_vision:
+                        logger.info(
+                            f"[vision] 圖片回合跳過非 vision NIM: "
+                            f"{_nv_non_vision}，順序: {nvidia_models}")
 
                     # 大型推理模型較慢；輕量維持短逾時
                     # 🎯 總預算放到 180：讓每台模型都照順序輪到（不再被預算用完直接進下一防線）
@@ -31574,6 +31845,11 @@ async def on_message(message: discord.Message):
                             # （含 reasoning 片段）25s 在 NIM 排隊時太短，
                             # 放寬到 45s；總預算 180s 不變
                             per_model_timeout = min(45, remaining)
+                        elif image_urls and "nemotron" in model_name:
+                            # 🎯 Nemotron VL 看圖＋thinking high：vision
+                            # 編碼比純文字慢，首進度給 60s（純文字
+                            # 維持 25s）；失敗仍照 cascade 換 Gemini
+                            per_model_timeout = min(60, remaining)
                         else:
                             per_model_timeout = min(25, remaining)
                         think_secs = None  # 失敗嘗試不留 Thought，成功才寫入
@@ -31582,7 +31858,7 @@ async def on_message(message: discord.Message):
                             ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
                                 nvidia_client,
                                 model_name,
-                                ai_messages,
+                                _vision_messages or ai_messages,
                                 message.guild,
                                 message.author,
                                 use_tools,
@@ -31610,6 +31886,12 @@ async def on_message(message: discord.Message):
                                 break
                             ai_cooldown_record(model_name, kind="empty")
                             think_secs = None
+                            # 🎯 空回覆也是失敗嘗試：step list 記 Fail，
+                            # 下一台重新 Connecting（不假裝 Connected）
+                            _ai_step_fail(ai_status)
+                            logger.warning(
+                                f"⚠️ NVIDIA ({model_name}) 空回覆，"
+                                f"照順序換下一個")
                         except (TimeoutError, asyncio.TimeoutError) as nv_timeout:
                             ai_cooldown_record(model_name, nv_timeout,
                                                kind="stall")
@@ -31621,7 +31903,10 @@ async def on_message(message: discord.Message):
                         except Exception as nv_err:
                             ai_cooldown_record(model_name, nv_err)
                             think_secs = None
-                            logger.warning(f"⚠️ NVIDIA ({model_name}) 失敗: {nv_err!r}")
+                            logger.warning(
+                                f"⚠️ NVIDIA ({model_name}) 失敗: "
+                                f"{ai_provider_error_summary(nv_err)}，"
+                                f"照順序換下一個")
 
                 # ───【Gemini】───
                 if ai_model_override is None and os.getenv("GEMINI_API_KEY") and not ai_reply:
@@ -31684,6 +31969,23 @@ async def on_message(message: discord.Message):
                                 except Exception:
                                     _ai_step_fail(ai_status)
                                     raise
+                                _native_failed = ai_status.pop(
+                                    "native_failed", None)
+                                if _native_failed and _native_failed[0] in (429, 503):
+                                    # 🎯 native 429/503 是模型層級問題：
+                                    # 記冷卻、step 記 Fail、直接換下一台，
+                                    # 不用相容路徑重打同台（舊版每台
+                                    # native 429 後還打 compat 再炸一次）
+                                    ai_cooldown_record(
+                                        model_name,
+                                        RuntimeError(
+                                            f"{_native_failed[0]} "
+                                            f"{_native_failed[2]}"))
+                                    _ai_step_fail(ai_status)
+                                    logger.warning(
+                                        f"⚠️ Gemini native ({model_name}) "
+                                        f"{_native_failed[0]}，換下一台")
+                                    continue
                                 if not (native and native.strip()):
                                     # native 空回覆改走同模型 agent 路徑：
                                     # 沿用這次嘗試，不多一行 Connected
@@ -31714,7 +32016,7 @@ async def on_message(message: discord.Message):
                             ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
                                 gemini_client,
                                 model_name,
-                                ai_messages,
+                                _vision_messages or ai_messages,
                                 message.guild,
                                 message.author,
                                 use_tools,
@@ -31758,10 +32060,16 @@ async def on_message(message: discord.Message):
                                     used_provider = "gemini_lite"
                                 break
                             ai_cooldown_record(model_name, kind="empty")
+                            _ai_step_fail(ai_status)
+                            logger.warning(
+                                f"⚠️ Gemini ({model_name}) 空回覆，"
+                                f"照順序換下一個")
                         except Exception as gemini_err:
                             ai_cooldown_record(model_name, gemini_err)
                             logger.warning(
-                                f"⚠️ Gemini ({model_name}) 失敗: {gemini_err!r}"
+                                f"⚠️ Gemini ({model_name}) 失敗: "
+                                f"{ai_provider_error_summary(gemini_err)}，"
+                                f"照順序換下一個"
                             )
 
                 # ───【Agent 失敗 → NVIDIA 輕量】───
@@ -31832,12 +32140,18 @@ async def on_message(message: discord.Message):
                             logger.warning(f"⏱️ NVIDIA fallback ({model_name}) 逾時，換下一個")
                         except Exception as nv_err:
                             ai_cooldown_record(model_name, nv_err)
-                            logger.warning(f"⚠️ NVIDIA fallback 失敗: {nv_err!r}")
+                            logger.warning(
+                                f"⚠️ NVIDIA fallback ({model_name}) 失敗: "
+                                f"{ai_provider_error_summary(nv_err)}")
 
                 # ───【Groq：Llama → GPT-OSS】───
                 # 🎯 尾段順序（OSLF 2026-12-19）：Groq Llama 失敗叫
                 # GPT-OSS，GPT-OSS 失敗再倒回 NIM Lightning（下一段）。
-                if ai_model_override is None and not ai_reply:
+                # 🎯 圖片回合整段跳過（2026-12-21）：Llama/GPT-OSS
+                # 非 vision，丟 image parts 只會炸或假裝看過圖；
+                # vision 全失敗就回一般錯誤，不給沒看圖的答案。
+                if ai_model_override is None and not ai_reply \
+                        and not image_urls:
                     for _groq_model in (
                         "llama-3.3-70b-versatile",
                         "openai/gpt-oss-120b",
@@ -31883,7 +32197,8 @@ async def on_message(message: discord.Message):
                             ai_cooldown_record(_groq_model, groq_err)
                             think_secs = None
                             logger.error(
-                                f"❌ Groq ({_groq_model}) 失敗: {groq_err}")
+                                f"❌ Groq ({_groq_model}) 失敗: "
+                                f"{ai_provider_error_summary(groq_err)}")
 
                 # ───【尾段最後手段：NIM Nemotron 3.5 Lightning】───
                 # 🎯 GPT-OSS 也失敗就倒回 NIM 打 Lightning。都掉到這了
@@ -31892,8 +32207,10 @@ async def on_message(message: discord.Message):
                 # thinking 開（enable_thinking＋reasoning_budget，
                 # run_agent_completion 內 variants 降級），串流開啟，
                 # 首進度 45s。
+                # 🎯 圖片回合跳過 Lightning（非 vision，同 Groq 段）
                 if (ai_model_override is None and not ai_reply
-                        and nvidia_client is not None):
+                        and nvidia_client is not None
+                        and not image_urls):
                     think_secs = None
                     try:
                         logger.info(
@@ -31939,7 +32256,8 @@ async def on_message(message: discord.Message):
                             "nvidia/nemotron-3.5-lightning-30b-a3b", tail_err)
                         think_secs = None
                         logger.error(
-                            f"❌ NIM Lightning 尾段失敗: {tail_err!r}")
+                            f"❌ NIM Lightning 尾段失敗: "
+                            f"{ai_provider_error_summary(tail_err)}")
 
                 if not ai_reply:
                     await message.reply(

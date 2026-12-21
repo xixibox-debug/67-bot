@@ -151,7 +151,8 @@ class FlowAuditTest(unittest.TestCase):
             "if ai_model_override is None and (nvidia_client is not None)",
             'if ai_model_override is None and os.getenv("GEMINI_API_KEY")',
             "if ai_model_override is None and is_agent",
-            "if ai_model_override is None and not ai_reply:",
+            # Groq 尾段另加圖片回合跳過（2026-12-21 vision 修復）
+            "if ai_model_override is None and not ai_reply",
         ):
             self.assertIn(marker, SRC)
 
