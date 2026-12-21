@@ -10,6 +10,7 @@ import logging
 import pathlib
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 
@@ -26,7 +27,10 @@ FUNCS = (
     "sync_progress_to_turso",
     "push_counting_settings_to_turso",
     "pull_counting_settings_from_turso",
-    "_push_table_rowdiff",
+    "_progress_dirty_ensure",
+    "_progress_dirty_backfill",
+    "_progress_dirty_version",
+    "_progress_dirty_clear",
     "_settings_table_columns",
     "_sqlite_table_exists",
     "_settings_val_norm",
@@ -68,9 +72,12 @@ class FakeTurso:
                 PRIMARY KEY (scope, guild_id));
             CREATE TABLE streaks_data (
                 guild_id TEXT, user_id TEXT, current_streak INTEGER DEFAULT 0,
+                longest_streak INTEGER DEFAULT 0, messages_today INTEGER DEFAULT 0,
+                last_message_date TEXT DEFAULT '', last_streak_date TEXT DEFAULT '',
                 PRIMARY KEY (guild_id, user_id));
             CREATE TABLE streaks_weekly (
                 guild_id TEXT, user_id TEXT, week_start TEXT,
+                day_status TEXT DEFAULT '0000000',
                 PRIMARY KEY (guild_id, user_id, week_start));
             """
         )
@@ -108,10 +115,39 @@ def build_namespace(local_path, fake):
         "_turso_select_rows": fake.select,
         "turso_execute": fake.execute,
         "TURSO_PROGRESS_TABLES": ("levels", "streaks_data", "streaks_weekly"),
-        # 同步函式內部會讀這個旗標；測「同步邏輯正確性」時打開
-        # （main.py 的預設值是刻意暫停的 False，另有專屬 no-op 測試保護該行為）。
+        # 同步函式內部會讀這個旗標；main.py 預設 True（dirty+debounce 後
+        # 重新啟用），另有專屬 no-op 測試保護旗標 False 的行為。
         "PROGRESS_SYNC_TO_TURSO": True,
-        "_progress_sync_dirty": False,
+        "threading": threading,
+        "_PROGRESS_FLUSH_DEBOUNCE_SEC": 30.0,
+        "_PROGRESS_FLUSH_MAX_ROWS": 1000,
+        "_progress_flush_pending": False,
+        "_progress_flush_lock": threading.Lock(),
+        "_progress_flush_run_lock": threading.Lock(),
+        "_PROGRESS_DIRTY_TABLES": {
+            "levels": (
+                ("guild_id", "user_id", "xp", "level", "count_67", "updated_at"),
+                ("guild_id", "user_id"),
+                ("xp", "level", "count_67", "updated_at"),
+            ),
+            "streaks_data": (
+                ("guild_id", "user_id", "current_streak", "longest_streak",
+                 "messages_today", "last_message_date", "last_streak_date"),
+                ("guild_id", "user_id"),
+                ("current_streak", "longest_streak", "messages_today",
+                 "last_message_date", "last_streak_date"),
+            ),
+            "streaks_weekly": (
+                ("guild_id", "user_id", "week_start", "day_status"),
+                ("guild_id", "user_id", "week_start"),
+                ("day_status",),
+            ),
+            "counting_settings": (
+                ("guild_id", "current_count", "last_user_id"),
+                ("guild_id",),
+                ("current_count", "last_user_id"),
+            ),
+        },
         "_counting_push_last": {},
         "_counting_push_pending": set(),
         "_COUNTING_PUSH_INTERVAL": 5.0,
@@ -146,9 +182,12 @@ class DashfixBTest(unittest.TestCase):
                 PRIMARY KEY (guild_id, user_id));
             CREATE TABLE streaks_data (
                 guild_id TEXT, user_id TEXT, current_streak INTEGER DEFAULT 0,
+                longest_streak INTEGER DEFAULT 0, messages_today INTEGER DEFAULT 0,
+                last_message_date TEXT DEFAULT '', last_streak_date TEXT DEFAULT '',
                 PRIMARY KEY (guild_id, user_id));
             CREATE TABLE streaks_weekly (
                 guild_id TEXT, user_id TEXT, week_start TEXT,
+                day_status TEXT DEFAULT '0000000',
                 PRIMARY KEY (guild_id, user_id, week_start));
             INSERT INTO counting_settings VALUES ('123','55555',42,'99999','10m',1,1,'');
             """
@@ -285,15 +324,23 @@ class DashfixBTest(unittest.TestCase):
         self.assertEqual(self.ns["_convert_cumulative_xp"](0, 50), (1, 50))
 
     def test_progress_sync_never_deletes_pending_import(self):
+        # 本地 levels 列 → backfill 標 dirty，flush 前必須先消費匯入
+        conn = sqlite3.connect(self.local_path)
+        conn.execute("INSERT INTO levels VALUES ('123','11111',5,1,0,500)")
+        conn.commit(); conn.close()
         self._seed_import([("22222", 30, 1, 3)], marker=1000,
                           source="dashboard_import:merge")
         # Import consumption fails (levels SELECT down): push must skip
-        # levels entirely instead of row-diff deleting the imported row.
+        # levels entirely (dirty retained) instead of deleting the import.
         self.fake.fail_levels_select = True
         self.ns["sync_progress_to_turso"]()
         self.assertEqual(
             self.remote("SELECT user_id FROM levels WHERE guild_id='123'"),
             [("22222",)],
+        )
+        self.assertEqual(
+            self.local("SELECT COUNT(*) FROM progress_sync_dirty "
+                       "WHERE table_name='levels'")[0][0] >= 1, True,
         )
         # Once consumable, import applies and push proceeds.
         self.fake.fail_levels_select = False
@@ -303,9 +350,145 @@ class DashfixBTest(unittest.TestCase):
             (30, 1),
         )
 
+
+    # ---------------------------------------------------------- dirty sync
+    def _dirty(self):
+        return self.local(
+            "SELECT table_name, k1, k2, k3, deleted, version "
+            "FROM progress_sync_dirty ORDER BY table_name, k1, k2, k3")
+
+    def test_dirty_flush_pushes_only_changed_rows_no_remote_read(self):
+        conn = sqlite3.connect(self.local_path)
+        conn.execute("INSERT INTO levels VALUES ('123','11111',10,2,3,100)")
+        conn.execute("INSERT INTO levels VALUES ('123','22222',20,3,4,100)")
+        conn.commit(); conn.close()
+        # first flush: one-time backfill pushes existing rows
+        self.ns["sync_progress_to_turso"]()
+        self.assertEqual(
+            self.remote("SELECT user_id, xp FROM levels ORDER BY user_id"),
+            [("11111", 10), ("22222", 20)],
+        )
+        self.assertEqual(self._dirty(), [])
+        # change one row -> trigger marks only it; flush writes only it,
+        # and never SELECTs the progress tables from Turso
+        conn = sqlite3.connect(self.local_path)
+        conn.execute("UPDATE levels SET xp=99 WHERE user_id='11111'")
+        conn.commit(); conn.close()
+        self.assertEqual(
+            [(r[0], r[2]) for r in self._dirty()], [("levels", "11111")])
+        selects = []
+        orig_select = self.ns["_turso_select_rows"]
+        self.ns["_turso_select_rows"] = (
+            lambda sql, args=None: selects.append(sql) or orig_select(sql, args))
+        try:
+            self.ns["sync_progress_to_turso"]()
+        finally:
+            self.ns["_turso_select_rows"] = orig_select
+        self.assertFalse(any("FROM levels" in q or "FROM streaks" in q
+                             for q in selects), selects)
+        self.assertEqual(
+            self.remote("SELECT xp FROM levels WHERE user_id='11111'"), [(99,)])
+        self.assertEqual(self._dirty(), [])
+        # idle flush: zero remote calls
+        calls = []
+        self.ns["_turso_select_rows"] = lambda *a, **k: calls.append(a)
+        orig_exec = self.ns["turso_execute"]
+        self.ns["turso_execute"] = lambda *a, **k: calls.append(a)
+        try:
+            self.ns["sync_progress_to_turso"]()
+        finally:
+            self.ns["_turso_select_rows"] = orig_select
+            self.ns["turso_execute"] = orig_exec
+        self.assertEqual(calls, [])
+
+    def test_dirty_delete_and_failure_retention(self):
+        conn = sqlite3.connect(self.local_path)
+        conn.execute("INSERT INTO levels VALUES ('123','11111',10,2,3,100)")
+        conn.commit(); conn.close()
+        self.ns["sync_progress_to_turso"]()
+        self.assertEqual(len(self.remote("SELECT * FROM levels")), 1)
+        # delete locally -> dirty deleted=1 -> flush deletes remote row
+        conn = sqlite3.connect(self.local_path)
+        conn.execute("DELETE FROM levels WHERE user_id='11111'")
+        conn.commit(); conn.close()
+        self.assertEqual(self._dirty()[0][4], 1)
+        self.ns["sync_progress_to_turso"]()
+        self.assertEqual(self.remote("SELECT * FROM levels"), [])
+        self.assertEqual(self._dirty(), [])
+        # write failure (turso_execute -> None) keeps the dirty row for retry
+        conn = sqlite3.connect(self.local_path)
+        conn.execute("INSERT INTO levels VALUES ('123','33333',1,1,0,100)")
+        conn.commit(); conn.close()
+        orig_exec = self.ns["turso_execute"]
+        self.ns["turso_execute"] = lambda *a, **k: None
+        try:
+            self.ns["sync_progress_to_turso"]()
+        finally:
+            self.ns["turso_execute"] = orig_exec
+        self.assertEqual(len(self._dirty()), 1)
+        self.ns["sync_progress_to_turso"]()
+        self.assertEqual(self._dirty(), [])
+        self.assertEqual(
+            self.remote("SELECT user_id FROM levels"), [("33333",)])
+
+    def test_dirty_coalesce_and_redirty_during_flush(self):
+        conn = sqlite3.connect(self.local_path)
+        conn.execute("INSERT INTO streaks_data VALUES "
+                     "('123','11111',1,1,5,'2026-12-21','2026-12-21')")
+        conn.commit(); conn.close()
+        self.ns["sync_progress_to_turso"]()  # backfill + flush
+        # many updates coalesce into one dirty row with bumped version
+        conn = sqlite3.connect(self.local_path)
+        for i in range(5):
+            conn.execute("UPDATE streaks_data SET messages_today=? "
+                         "WHERE user_id='11111'", (10 + i,))
+        conn.commit(); conn.close()
+        dirty = self._dirty()
+        self.assertEqual(len(dirty), 1)
+        self.assertGreaterEqual(dirty[0][5], 5)
+        # row changes again DURING flush push -> version mismatch keeps dirty
+        orig_exec = self.ns["turso_execute"]
+        def exec_and_redirty(sql, args=None):
+            if "streaks_data" in sql:
+                c = sqlite3.connect(self.local_path)
+                c.execute("UPDATE streaks_data SET messages_today=999 "
+                          "WHERE user_id='11111'")
+                c.commit(); c.close()
+            return orig_exec(sql, args)
+        self.ns["turso_execute"] = exec_and_redirty
+        try:
+            self.ns["sync_progress_to_turso"]()
+        finally:
+            self.ns["turso_execute"] = orig_exec
+        self.assertEqual(len(self._dirty()), 1)
+        self.ns["sync_progress_to_turso"]()
+        self.assertEqual(self._dirty(), [])
+        self.assertEqual(
+            self.remote("SELECT messages_today FROM streaks_data"), [(999,)])
+
+    def test_counting_dirty_flush(self):
+        # counting row exists from setUp; backfill marks it, flush pushes it
+        self.ns["sync_progress_to_turso"]()
+        self.assertEqual(
+            self.remote("SELECT current_count FROM counting_settings "
+                        "WHERE guild_id='123'"), [(42,)])
+        conn = sqlite3.connect(self.local_path)
+        conn.execute("UPDATE counting_settings SET current_count=43, "
+                     "last_user_id='88888' WHERE guild_id='123'")
+        conn.commit(); conn.close()
+        self.assertEqual(
+            [(r[0], r[1]) for r in self._dirty()],
+            [("counting_settings", "123")])
+        self.ns["sync_progress_to_turso"]()
+        self.assertEqual(
+            self.remote("SELECT current_count, last_user_id "
+                        "FROM counting_settings WHERE guild_id='123'"),
+            [(43, "88888")])
+        self.assertEqual(self._dirty(), [])
+
     def test_progress_sync_paused_is_noop_when_flag_false(self):
-        # PROGRESS_SYNC_TO_TURSO=False 是刻意的暫停（main.py）。
-        # 旗標 False 時，進度同步相關函式必須是 no-op：不碰遠端、不碰本地。
+        # 旗標 False 時，進度同步相關函式必須是 no-op：不碰遠端、不碰本地
+        # （main.py 預設 True，False 是緊急煞車）。
         calls = []
 
         orig_select = self.ns["_turso_select_rows"]
@@ -329,7 +512,7 @@ class DashfixBTest(unittest.TestCase):
             # 設定 push（include_settings）與 reset 套用後回推歸零要用它。
             self.ns["schedule_progress_sync"]()
             self.ns["schedule_counting_progress_push"]("123")
-            # 沒有任何遠端呼叫（旗標 False = 刻意暫停的受保護行為）
+            # 沒有任何遠端呼叫
             self.assertEqual(calls, [])
             self.assertEqual(
                 self.local("SELECT COUNT(*) FROM levels")[0][0], before_local

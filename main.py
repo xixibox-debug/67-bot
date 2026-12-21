@@ -937,69 +937,6 @@ def sync_settings_to_turso() -> None:
         _sync_settings_to_turso_locked()
 
 
-def _push_table_rowdiff(table: str) -> None:
-    """整表 row-level diff push（進度表專用）：只 upsert 有變動的列、刪掉 Turso 多出來的列；不再 DELETE 全表重插。"""
-    if _get_turso() is None:
-        return
-    conn = sqlite3.connect(DB_PATH)
-    try:
-        cur = conn.cursor()
-        if not _sqlite_table_exists(cur, table):
-            return
-        cols, pk = _settings_table_columns(conn, table)
-        if not cols or not pk:
-            return
-        cols = _intersect_sync_cols(table, cols, pk)
-        if not cols:
-            return
-        col_list = ", ".join(cols)
-        cur.execute(f"SELECT {col_list} FROM {table}")
-        local_rows = [list(r) for r in cur.fetchall()]
-        remote_raw = _turso_select_rows(f"SELECT {col_list} FROM {table}")
-        if remote_raw is None:
-            return
-        remote_rows = [
-            rv
-            for rv in (_turso_row_get(r, cols) for r in remote_raw)
-            if len(rv) == len(cols)
-        ]
-        pk_idx = [cols.index(c) for c in pk]
-        local_map = {tuple(_settings_val_norm(r[i]) for i in pk_idx): r for r in local_rows}
-        remote_map = {tuple(_settings_val_norm(r[i]) for i in pk_idx): r for r in remote_rows}
-        placeholders = ", ".join("?" for _ in cols)
-        non_pk = [c for c in cols if c not in pk]
-        for key, r in local_map.items():
-            old = remote_map.get(key)
-            if old is not None and [_settings_val_norm(v) for v in old] == [_settings_val_norm(v) for v in r]:
-                continue
-            if non_pk:
-                sets = ", ".join(f"{c} = excluded.{c}" for c in non_pk)
-                turso_execute(
-                    f"INSERT INTO {table} ({col_list}) VALUES ({placeholders}) "
-                    f"ON CONFLICT({', '.join(pk)}) DO UPDATE SET {sets}",
-                    r,
-                )
-            else:
-                turso_execute(f"INSERT OR REPLACE INTO {table} ({col_list}) VALUES ({placeholders})", r)
-        # 同 settings push：只刪本地吸收過的列，unseen 遠端列（例：官網
-        # 匯入、bot 離線期間寫入）不刪，避免整表 diff 抹掉官網資料。
-        seen = _sync_seen_snapshot(table)
-        deleted = []
-        for key in remote_map:
-            if key not in local_map and key in seen:
-                turso_execute(
-                    f"DELETE FROM {table} WHERE " + " AND ".join(f"{c} = ?" for c in pk),
-                    list(key),
-                )
-                deleted.append(key)
-        _sync_forget_seen(table, deleted)
-        _sync_mark_seen(table, local_map.keys())
-    except Exception as e:
-        logger.warning(f"[Turso] sync {table} failed: {e}")
-    finally:
-        conn.close()
-
-
 
 # ---------- 官網同步標記（Counting Reset / Level board 匯入） ----------
 # 官網寫入 Turso 後以 sync_meta 標記通知；bot 套用後把「已套用的標記值」
@@ -1156,37 +1093,291 @@ def pull_levels_import_from_turso() -> bool:
         return False
 
 
-# OSLF 2026-12-17：progress（levels/streaks/counting 進度）暫不上 Turso。
-# 每則訊息觸發全表 row-diff 同步無 throttle，聊天量大會堆積 executor/RAM。
-# 本地進度照常寫入；官網排行/進度顯示暫停更新。恢復：改 True 即可
-# （屆時應先加 dirty flag + debounce，勿直接恢復每訊息全表同步）。
-PROGRESS_SYNC_TO_TURSO = False
-_progress_sync_dirty = False
+# OSLF 2026-12-17 曾暫停 progress 同步（每則訊息整表 row-diff、無 throttle，
+# 整表讀取燒 Turso rows-read 額度）。2026-12-21 OSLF「改掉」：改持久
+# dirty-row 佇列（SQLite triggers 標記變動列）+ debounce 批次單行 upsert，
+# 不再讀 Turso 整表比對；重新啟用。首次 flush 做一次性 backfill 把既有列
+# 全標 dirty 追上暫停期間的進度（只寫不讀，之後只推變動列）。
+PROGRESS_SYNC_TO_TURSO = True
+_PROGRESS_FLUSH_DEBOUNCE_SEC = 30.0
+_PROGRESS_FLUSH_MAX_ROWS = 1000  # 單次 flush 上限，避免 executor 長時間被占
+_progress_flush_pending = False
+_progress_flush_lock = threading.Lock()
+_progress_flush_run_lock = threading.Lock()  # flush 本體互斥，防 debounce 與定時 loop 重疊
+
+# table -> (同步欄位, 主鍵, trigger 監看的更新欄位)
+_PROGRESS_DIRTY_TABLES = {
+    "levels": (
+        ("guild_id", "user_id", "xp", "level", "count_67", "updated_at"),
+        ("guild_id", "user_id"),
+        ("xp", "level", "count_67", "updated_at"),
+    ),
+    "streaks_data": (
+        ("guild_id", "user_id", "current_streak", "longest_streak",
+         "messages_today", "last_message_date", "last_streak_date"),
+        ("guild_id", "user_id"),
+        ("current_streak", "longest_streak", "messages_today",
+         "last_message_date", "last_streak_date"),
+    ),
+    "streaks_weekly": (
+        ("guild_id", "user_id", "week_start", "day_status"),
+        ("guild_id", "user_id", "week_start"),
+        ("day_status",),
+    ),
+    # counting 只推進度（current_count/last_user_id），設定走專用 push/pull；
+    # flush 時委派 push_counting_settings_to_turso(gid)（含 reset 待套用檢查）。
+    "counting_settings": (
+        ("guild_id", "current_count", "last_user_id"),
+        ("guild_id",),
+        ("current_count", "last_user_id"),
+    ),
+}
+
+
+def _progress_dirty_ensure(conn) -> None:
+    """建 dirty 佇列表 + 各進度表 triggers（self-heal，可重複呼叫）。
+
+    trigger 在本地列 INSERT/UPDATE/DELETE 時把主鍵標進佇列（同列合併、
+    version+1），所有寫入路徑自動涵蓋，不靠各 call site 自覺標記；
+    佇列持久化在本地 DB，重啟不遺失待推列。
+    """
+    cur = conn.cursor()
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS progress_sync_dirty ("
+        "table_name TEXT NOT NULL, k1 TEXT NOT NULL, k2 TEXT NOT NULL DEFAULT '', "
+        "k3 TEXT NOT NULL DEFAULT '', deleted INTEGER DEFAULT 0, "
+        "marked_at INTEGER DEFAULT 0, version INTEGER DEFAULT 1, "
+        "PRIMARY KEY (table_name, k1, k2, k3))"
+    )
+    for table, (_cols, pk, update_cols) in _PROGRESS_DIRTY_TABLES.items():
+        cur.execute(f"PRAGMA table_info({table})")
+        existing = [c[1] for c in cur.fetchall()]
+        if not existing or any(c not in existing for c in pk):
+            continue  # 表還沒建好（init 順序）；flush 時會再 ensure 補上
+        keys_new = [f"NEW.{c}" for c in pk] + ["''"] * (3 - len(pk))
+        keys_old = [f"OLD.{c}" for c in pk] + ["''"] * (3 - len(pk))
+        mark = (
+            "INSERT INTO progress_sync_dirty "
+            "(table_name, k1, k2, k3, deleted, marked_at, version) VALUES "
+            "('{t}', {keys}, {deleted}, "
+            "CAST(strftime('%s', 'now') AS INTEGER) * 1000, 1) "
+            "ON CONFLICT(table_name, k1, k2, k3) DO UPDATE SET "
+            "deleted = excluded.deleted, marked_at = excluded.marked_at, "
+            "version = progress_sync_dirty.version + 1"
+        )
+        cur.execute(
+            f"CREATE TRIGGER IF NOT EXISTS trg_progress_dirty_{table}_ins "
+            f"AFTER INSERT ON {table} BEGIN "
+            + mark.format(t=table, keys=", ".join(keys_new), deleted=0)
+            + "; END"
+        )
+        watch = [c for c in update_cols if c in existing]
+        if watch:
+            cur.execute(
+                f"CREATE TRIGGER IF NOT EXISTS trg_progress_dirty_{table}_upd "
+                f"AFTER UPDATE OF {', '.join(watch)} ON {table} BEGIN "
+                + mark.format(t=table, keys=", ".join(keys_new), deleted=0)
+                + "; END"
+            )
+        cur.execute(
+            f"CREATE TRIGGER IF NOT EXISTS trg_progress_dirty_{table}_del "
+            f"AFTER DELETE ON {table} BEGIN "
+            + mark.format(t=table, keys=", ".join(keys_old), deleted=1)
+            + "; END"
+        )
+    conn.commit()
+
+
+def _progress_dirty_backfill(conn) -> None:
+    """一次性把既有進度列全標 dirty（追上暫停期間）；之後只靠 trigger。"""
+    _dashfix_ensure_local(conn)
+    if _dashfix_state_get(conn, "progress_dirty_backfill_v1"):
+        return
+    cur = conn.cursor()
+    now_ms = int(time.time() * 1000)
+    for table, (_cols, pk, _watch) in _PROGRESS_DIRTY_TABLES.items():
+        cur.execute(f"PRAGMA table_info({table})")
+        existing = [c[1] for c in cur.fetchall()]
+        if not existing or any(c not in existing for c in pk):
+            continue
+        keys = list(pk) + ["''"] * (3 - len(pk))
+        cur.execute(
+            "INSERT OR IGNORE INTO progress_sync_dirty "
+            "(table_name, k1, k2, k3, deleted, marked_at, version) "
+            f"SELECT '{table}', {', '.join(keys)}, 0, ?, 1 FROM {table} "
+            f"WHERE {' AND '.join(f'{c} IS NOT NULL' for c in pk)}",
+            (now_ms,),
+        )
+    _dashfix_state_set(conn, "progress_dirty_backfill_v1", now_ms)
+    conn.commit()
+    logger.info("[Turso] progress dirty backfill marked (one-time catch-up)")
+
+
+def _progress_dirty_version(conn, table, k1, k2="", k3=""):
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT version FROM progress_sync_dirty "
+        "WHERE table_name = ? AND k1 = ? AND k2 = ? AND k3 = ?",
+        (table, str(k1), str(k2), str(k3)),
+    )
+    row = cur.fetchone()
+    return int(row[0]) if row else None
+
+
+def _progress_dirty_clear(table, k1, k2, k3, version) -> None:
+    """push 成功後清掉 dirty 標記；version 對不上 = push 期間又被改過，保留待下輪。"""
+    if version is None:
+        return
+    conn = db_connect()
+    try:
+        _progress_dirty_ensure(conn)
+        conn.execute(
+            "DELETE FROM progress_sync_dirty WHERE table_name = ? AND k1 = ? "
+            "AND k2 = ? AND k3 = ? AND version = ?",
+            (table, str(k1), str(k2), str(k3), int(version)),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def sync_progress_to_turso() -> None:
-    """levels / streaks → Turso（定時、row-level diff）。失敗只打 log。
+    """dirty-row flush：只推變動列（單行 upsert/delete），不讀 Turso 整表。
 
-    levels push 前先套用官網匯入；匯入還沒套用成功就跳過 levels，
-    絕不讓 row-diff 刪掉/蓋掉尚未消費的匯入列。Counting 進度也順便推，
-    讓官網顯示真實進度（訊息觸發的節流 push 之外再兜底）。
+    無 dirty 時零 Turso 呼叫直接回。levels dirty 推之前先套用官網匯入；
+    匯入還沒套用成功就保留 levels dirty 跳過（絕不蓋掉未消費的匯入列），
+    streaks/counting 照推。push 失敗的列留在佇列下輪重試。
     """
     if not PROGRESS_SYNC_TO_TURSO:
         return
     if not turso_enabled():
         return
+    if not _progress_flush_run_lock.acquire(blocking=False):
+        return  # 已有 flush 在跑；新 dirty 由 60 秒 loop 下輪推
     try:
+        conn = db_connect()
+        try:
+            _progress_dirty_ensure(conn)
+            _progress_dirty_backfill(conn)
+            cur = conn.cursor()
+            cur.execute("SELECT COUNT(*) FROM progress_sync_dirty")
+            dirty_total = int(cur.fetchone()[0] or 0)
+            cur.execute(
+                "SELECT COUNT(*) FROM progress_sync_dirty WHERE table_name = 'levels'"
+            )
+            levels_dirty = int(cur.fetchone()[0] or 0)
+        finally:
+            conn.close()
+        if not dirty_total:
+            return
         turso_ensure_schema()
-        levels_ok = pull_levels_import_from_turso()
-        for t in TURSO_PROGRESS_TABLES:
-            if t == "levels" and not levels_ok:
+        levels_ok = True
+        if levels_dirty:
+            levels_ok = pull_levels_import_from_turso()
+            if not levels_ok:
                 logger.warning("[Turso] levels push skipped: dashboard import pending")
+        conn = db_connect()
+        try:
+            cur = conn.cursor()
+            if levels_ok:
+                cur.execute(
+                    "SELECT table_name, k1, k2, k3, deleted, version "
+                    "FROM progress_sync_dirty ORDER BY marked_at LIMIT ?",
+                    (_PROGRESS_FLUSH_MAX_ROWS,),
+                )
+            else:
+                cur.execute(
+                    "SELECT table_name, k1, k2, k3, deleted, version "
+                    "FROM progress_sync_dirty WHERE table_name != 'levels' "
+                    "ORDER BY marked_at LIMIT ?",
+                    (_PROGRESS_FLUSH_MAX_ROWS,),
+                )
+            batch = cur.fetchall()
+            # 先把本地列一次讀齊（本地讀取不燒額度），再逐列推遠端；
+            # 本地舊 DB 缺欄時只同步共有欄位，不讓整批 flush 失敗。
+            local_rows = {}
+            cols_use = {}
+            for table, k1, k2, k3, _deleted, _ver in batch:
+                spec = _PROGRESS_DIRTY_TABLES.get(table)
+                if spec is None or table == "counting_settings":
+                    continue
+                cols, pk, _watch = spec
+                if table not in cols_use:
+                    cur.execute(f"PRAGMA table_info({table})")
+                    existing = [c[1] for c in cur.fetchall()]
+                    cols_use[table] = [c for c in cols if c in existing]
+                use = cols_use[table]
+                if any(c not in use for c in pk):
+                    local_rows[(table, k1, k2, k3)] = None
+                    continue
+                keys = [k1, k2, k3][:len(pk)]
+                cur.execute(
+                    f"SELECT {', '.join(use)} FROM {table} WHERE "
+                    + " AND ".join(f"{c} = ?" for c in pk),
+                    keys,
+                )
+                row = cur.fetchone()
+                local_rows[(table, k1, k2, k3)] = (use, list(row)) if row else None
+        finally:
+            conn.close()
+        pushed = failed = 0
+        for table, k1, k2, k3, _deleted, version in batch:
+            spec = _PROGRESS_DIRTY_TABLES.get(table)
+            if spec is None:
                 continue
-            _push_table_rowdiff(t)
-        push_counting_settings_to_turso()
-        logger.info("[Turso] progress sync ok")
+            if failed >= 20:
+                logger.warning("[Turso] progress flush aborted after 20 failures")
+                break
+            try:
+                if table == "counting_settings":
+                    # 委派專用 push（含 reset 待套用檢查）；成功時它會清 dirty，
+                    # reset 待套用被擋下時 dirty 保留，pull 套用後再推歸零。
+                    push_counting_settings_to_turso(str(k1))
+                    conn = db_connect()
+                    try:
+                        still = _progress_dirty_version(conn, table, k1, k2, k3)
+                    finally:
+                        conn.close()
+                    if still is None or still != version:
+                        pushed += 1
+                    continue
+                _cols, pk, _watch = spec
+                got = local_rows.get((table, k1, k2, k3))
+                cols, row = got if got else (_cols, None)
+                if row is not None:
+                    non_pk = [c for c in cols if c not in pk]
+                    sets = ", ".join(f"{c} = excluded.{c}" for c in non_pk)
+                    result = turso_execute(
+                        f"INSERT INTO {table} ({', '.join(cols)}) "
+                        f"VALUES ({', '.join('?' for _ in cols)}) "
+                        f"ON CONFLICT({', '.join(pk)}) DO UPDATE SET {sets}",
+                        row,
+                    )
+                else:
+                    keys = [k1, k2, k3][:len(pk)]
+                    result = turso_execute(
+                        f"DELETE FROM {table} WHERE "
+                        + " AND ".join(f"{c} = ?" for c in pk),
+                        keys,
+                    )
+                if result is None:
+                    failed += 1
+                    continue
+                _progress_dirty_clear(table, k1, k2, k3, version)
+                pushed += 1
+            except Exception as e:
+                failed += 1
+                logger.warning(f"[Turso] progress flush {table} {k1}/{k2}: {e}")
+        if pushed or failed:
+            logger.info(
+                f"[Turso] progress flush pushed={pushed} failed={failed} "
+                f"dirty_before={dirty_total}"
+            )
     except Exception as e:
         logger.warning(f"[Turso] progress sync error: {e}")
+    finally:
+        _progress_flush_run_lock.release()
+
 
 def push_level_user_to_turso(guild_id: str, user_id: str) -> None:
     """只推單一使用者 levels 列，禁止整表 DELETE。"""
@@ -1211,10 +1402,12 @@ def push_level_user_to_turso(guild_id: str, user_id: str) -> None:
             (gid, uid),
         )
         row = cur.fetchone()
+        _progress_dirty_ensure(conn)
+        dirty_version = _progress_dirty_version(conn, "levels", gid, uid)
         conn.close()
         if not row:
             return
-        turso_execute(
+        result = turso_execute(
             """
             INSERT INTO levels (guild_id, user_id, xp, level, count_67, updated_at)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -1227,6 +1420,8 @@ def push_level_user_to_turso(guild_id: str, user_id: str) -> None:
             [str(row[0]), str(row[1]), int(row[2] or 0), max(1, int(row[3] or 1)),
              int(row[4] or 0), int(row[5] or 0)],
         )
+        if result is not None:
+            _progress_dirty_clear("levels", gid, uid, "", dirty_version)
     except Exception as e:
         logger.warning(f"[Turso] push_level_user {gid}/{uid}: {e}")
 
@@ -1251,21 +1446,44 @@ def schedule_settings_sync(guild_id=None) -> None:
             logger.warning(f"[Turso] schedule settings: {e}")
 
 def schedule_progress_sync() -> None:
-    """levels 等高頻表：背景推到 Turso（給官網 /level 排行用）。
-    暫停期間只標 dirty、不排任何同步工作（恢復時見 PROGRESS_SYNC_TO_TURSO）。"""
-    global _progress_sync_dirty
+    """進度變動後 debounce flush（30 秒內合併成一次，只推 dirty 列）。
+
+    trigger 已把變動列標進持久佇列，這裡只負責排 flush；排程遺失
+    （重啟）也沒關係，60 秒定時 loop 會把佇列推完。
+    """
+    global _progress_flush_pending
     if not PROGRESS_SYNC_TO_TURSO:
-        _progress_sync_dirty = True
         return
     if not turso_enabled():
         return
-    try:
-        asyncio.get_event_loop().create_task(asyncio.to_thread(sync_progress_to_turso))
-    except Exception:
+    with _progress_flush_lock:
+        if _progress_flush_pending:
+            return
+        _progress_flush_pending = True
+
+    def _flush_later():
+        global _progress_flush_pending
+        with _progress_flush_lock:
+            _progress_flush_pending = False
         try:
             sync_progress_to_turso()
         except Exception as e:
             logger.warning(f"[Turso] schedule progress: {e}")
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if loop is not None and loop.is_running():
+        async def _delayed():
+            await asyncio.sleep(_PROGRESS_FLUSH_DEBOUNCE_SEC)
+            await asyncio.to_thread(_flush_later)
+
+        loop.create_task(_delayed())
+    else:
+        timer = threading.Timer(_PROGRESS_FLUSH_DEBOUNCE_SEC, _flush_later)
+        timer.daemon = True
+        timer.start()
 
 
 def turso_ensure_sync_meta() -> None:
@@ -1993,6 +2211,11 @@ def push_counting_settings_to_turso(guild_id: str | None = None, include_setting
                 str(r[0]): _dashfix_state_get(conn, f"counting_reset:{r[0]}")
                 for r in rows
             }
+            _progress_dirty_ensure(conn)
+            dirty_versions = {
+                str(r[0]): _progress_dirty_version(conn, "counting_settings", str(r[0]))
+                for r in rows
+            }
         finally:
             conn.close()
         if not rows:
@@ -2018,7 +2241,7 @@ def push_counting_settings_to_turso(guild_id: str | None = None, include_setting
             if pending_reset.get(gid, 0) > applied.get(gid, 0):
                 continue  # reset 待套用，pull 套用後會再 push 歸零進度
             if include_settings:
-                turso_execute(
+                result = turso_execute(
                     """
                     INSERT INTO counting_settings
                         (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at,
@@ -2039,7 +2262,7 @@ def push_counting_settings_to_turso(guild_id: str | None = None, include_setting
                      shame_role_id or ""],
                 )
             else:
-                turso_execute(
+                result = turso_execute(
                     """
                     INSERT INTO counting_settings
                         (guild_id, channel_id, mute_duration, current_count, last_user_id, reset_requested_at,
@@ -2053,6 +2276,10 @@ def push_counting_settings_to_turso(guild_id: str | None = None, include_setting
                      int(current_count or 0), last_user_id,
                      0 if allow_pos == 0 else 1, 0 if allow_neg == 0 else 1,
                      shame_role_id or ""],
+                )
+            if result is not None:
+                _progress_dirty_clear(
+                    "counting_settings", gid, "", "", dirty_versions.get(gid)
                 )
     except Exception as e:
         logger.warning(f"[Turso] push_counting: {e}")
@@ -14058,6 +14285,9 @@ def init_db():
     )
 
     
+    # progress dirty 佇列 + triggers（進度同步只推變動列）
+    _progress_dirty_ensure(conn)
+
     conn.close()
 
 init_db()
@@ -18420,7 +18650,7 @@ class SixSevenBot(commands.Bot):
             except Exception as e:
                 logger.error(f"[Server Stats] guild={guild.id}: {e}")
 
-    @tasks.loop(seconds=600)  # levels/eco/streaks 定時同步；可用 env 再調
+    @tasks.loop(seconds=60)  # progress dirty flush（無 dirty 時零 Turso 呼叫）
     async def turso_progress_sync(self):
         await self.wait_until_ready()
         if not turso_enabled():

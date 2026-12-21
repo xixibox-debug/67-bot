@@ -31,6 +31,9 @@ FUNCS = (
     "_counting_shame_clear_holder",
     "_counting_shame_schedule_clear",
     "push_counting_settings_to_turso",
+    "_progress_dirty_ensure",
+    "_progress_dirty_version",
+    "_progress_dirty_clear",
     "pull_counting_settings_from_turso",
     "_dashfix_ensure_local",
     "_dashfix_state_get",
@@ -200,6 +203,19 @@ def build_namespace(local_path, fake):
         "parse_mute_duration": lambda s: (None, None),
         "_log_suppress_mark": lambda mid: None,
         "counting_locks": {},
+        "_PROGRESS_DIRTY_TABLES": {
+            "levels": (("guild_id", "user_id", "xp", "level", "count_67", "updated_at"),
+                       ("guild_id", "user_id"), ("xp", "level", "count_67", "updated_at")),
+            "streaks_data": (("guild_id", "user_id", "current_streak", "longest_streak",
+                              "messages_today", "last_message_date", "last_streak_date"),
+                             ("guild_id", "user_id"),
+                             ("current_streak", "longest_streak", "messages_today",
+                              "last_message_date", "last_streak_date")),
+            "streaks_weekly": (("guild_id", "user_id", "week_start", "day_status"),
+                               ("guild_id", "user_id", "week_start"), ("day_status",)),
+            "counting_settings": (("guild_id", "current_count", "last_user_id"),
+                                  ("guild_id",), ("current_count", "last_user_id")),
+        },
     }
     nodes = [
         n for n in TREE.body

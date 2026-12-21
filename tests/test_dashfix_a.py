@@ -87,8 +87,10 @@ class SeenGuard(unittest.TestCase):
         self.assertEqual(ns["_sync_seen_snapshot"]("nope"), set())
 
     def test_push_pull_delete_guards_in_source(self):
-        # push + progress push + pull all gate deletes on seen keys
-        self.assertGreaterEqual(SRC.count("key in seen"), 3)
+        # settings push + pull gate deletes on seen keys; progress deletes
+        # are dirty-row driven (local DELETE trigger), no seen guard needed
+        self.assertGreaterEqual(SRC.count("key in seen"), 2)
+        self.assertIn("progress_sync_dirty", SRC)
         self.assertIn("delete_unseen_local", SRC)
 
 

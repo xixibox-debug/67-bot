@@ -498,8 +498,22 @@ class SchemaBootstrapTest(unittest.TestCase):
             "sqlite3": sqlite3,
             "logger": logging.getLogger("t"),
             "DB_PATH": local_path,
+            "_PROGRESS_DIRTY_TABLES": {
+            "levels": (("guild_id", "user_id", "xp", "level", "count_67", "updated_at"),
+                       ("guild_id", "user_id"), ("xp", "level", "count_67", "updated_at")),
+            "streaks_data": (("guild_id", "user_id", "current_streak", "longest_streak",
+                              "messages_today", "last_message_date", "last_streak_date"),
+                             ("guild_id", "user_id"),
+                             ("current_streak", "longest_streak", "messages_today",
+                              "last_message_date", "last_streak_date")),
+            "streaks_weekly": (("guild_id", "user_id", "week_start", "day_status"),
+                               ("guild_id", "user_id", "week_start"), ("day_status",)),
+            "counting_settings": (("guild_id", "current_count", "last_user_id"),
+                                  ("guild_id",), ("current_count", "last_user_id")),
+        },
         }
-        g = extract(["ensure_column", "init_db", "_WAL_READY", "_ensure_wal"], g)
+        g = extract(["ensure_column", "init_db", "_WAL_READY", "_ensure_wal",
+                     "_progress_dirty_ensure"], g)
         g["init_db"]()
         conn = sqlite3.connect(local_path)
         cols = [r[1] for r in conn.execute("PRAGMA table_info(welcome)")]
