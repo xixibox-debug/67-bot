@@ -32647,12 +32647,17 @@ class LevelLeaderboardView(ui.LayoutView):
         self.commander = commander
         btn = ui.Button(style=discord.ButtonStyle.primary, label="Level ⇄ 67 Rank", custom_id="lb_level_toggle")
         btn.callback = self.on_toggle
+        link = ui.Button(
+            style=discord.ButtonStyle.link,
+            label="Leaderboard",
+            url=f"https://67.bot.cd/leaderboard/{guild.id}",
+        )
         self.add_item(
             ui.MediaGallery(
                 discord.MediaGalleryItem(media="attachment://streaksboard.png", description="Level leaderboard")
             )
         )
-        self.add_item(ui.ActionRow(btn))
+        self.add_item(ui.ActionRow(btn, link))
 
     async def on_toggle(self, interaction: discord.Interaction):
         # 先 defer：渲染 PNG 需要一點時間
