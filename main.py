@@ -9337,6 +9337,9 @@ async def nimstats_refresh() -> bool:
 # 🎯 「Use default models」按鈕重跑原訊息時，標記該訊息 id：
 # 重跑時跳過 auto reaction/reply（第一次已套用）且 m. token 只剝除不攔截。
 _AI_DEFAULT_RERUN_IDS: set = set()
+# /ai 指令合成訊息 id（Wait 訊息 id）：on_message 只跑 67+AI 段，
+# 不進 auto-ban/數數/plane/XP/streaks 等訊息流程。
+_AI_COMMAND_IDS: set = set()
 
 def _has_visible_text(raw: str) -> bool:
     """去掉已閉合與尚未閉合的思考區塊後，還有沒有實際正文。
@@ -13830,7 +13833,14 @@ class _AIModelDefaultButton(ui.Button):
         asyncio.create_task(_edit_ai_followup_clicked_message(interaction, view))
         # 以預設模型流程重跑原訊息；標記讓重跑剝除 m. token 且不重複套 auto reaction/reply
         _AI_DEFAULT_RERUN_IDS.add(view.source_message.id)
-        await on_message(view.source_message)
+        if isinstance(view.source_message, _AICommandMessage):
+            _AI_COMMAND_IDS.add(view.source_message.id)
+            try:
+                await on_message(view.source_message)
+            finally:
+                _AI_COMMAND_IDS.discard(view.source_message.id)
+        else:
+            await on_message(view.source_message)
 
 
 class AIFollowupLayoutView(ui.LayoutView):
@@ -20265,6 +20275,139 @@ def set_ai_channel(guild_id, channel_id: str | None):
 # 🚀 6. SLASH COMMANDS
 # =================================================================
 
+
+# =================================================================
+# 🤖 /ai — 表單提問（OSLF 2026-12-21）
+# 打了開 form；送出後先公開發 Wait container（modal 的 initial
+# response 只能是 form 本身，Wait 必須在 submit 後發），再把
+# prompt/上傳檔案包成合成訊息餵進既有 on_message 67+AI 流程：
+# 合成訊息的 reply() 一律編輯那則 Wait 訊息（進度→最終答案同則），
+# 超長分段的後續段照舊 channel.send。ephemeral 不能編輯成公開，
+# 故全程公開訊息編輯，不走 ephemeral。
+# =================================================================
+
+class _AICommandSentMessage:
+    """Wait 訊息的代理：進度清理的 delete() 必須 no-op，
+    否則 _stop_ai_progress 會把承載最終答案的 Wait 刪掉。"""
+
+    def __init__(self, wait_msg):
+        self._wait = wait_msg
+        self.id = wait_msg.id
+        self.channel = wait_msg.channel
+        self.author = wait_msg.author
+        self.guild = getattr(wait_msg, "guild", None)
+        self.content = ""
+        self.created_at = getattr(wait_msg, "created_at", None)
+
+    async def edit(self, **kwargs):
+        if "files" in kwargs:
+            kwargs["attachments"] = kwargs.pop("files")
+        kwargs.pop("mention_author", None)
+        return await self._wait.edit(**kwargs)
+
+    async def delete(self, *args, **kwargs):
+        return None
+
+    async def reply(self, *args, **kwargs):
+        return await self._wait.reply(*args, **kwargs)
+
+
+class _AICommandMessage:
+    """把 /ai form 的 prompt/附件包成 on_message 吃得下的訊息形狀。
+
+    reply() 編輯 Wait 訊息並回代理物件：進度狀態、錯誤回覆、最終
+    答案都落在同一則公開訊息上。edit 不會 ping 提問者（reply 的
+    replied_user 提及在這條路不存在），其餘流程與 @ 提問一致。"""
+
+    def __init__(self, wait_msg, author, guild, channel, content, attachments):
+        self._wait = wait_msg
+        self.id = wait_msg.id
+        self.author = author
+        self.guild = guild
+        self.channel = channel
+        self.content = content or ""
+        self.attachments = list(attachments or [])
+        self.embeds = []
+        self.reference = None
+        self.mention_everyone = False
+        self.mentions = []
+        self.created_at = getattr(wait_msg, "created_at", None)
+
+    async def reply(self, content=None, **kwargs):
+        kwargs.pop("mention_author", None)
+        if "files" in kwargs:
+            kwargs["attachments"] = kwargs.pop("files")
+        if "view" in kwargs:
+            # Components V2 不能帶 content
+            await self._wait.edit(content=None, **kwargs)
+        else:
+            # 純文字/embeds 回覆（冷卻、錯誤等）：清掉 Wait container
+            await self._wait.edit(content=content, view=None, **kwargs)
+        return _AICommandSentMessage(self._wait)
+
+
+class FormModal(ui.Modal, title="67+AI"):
+    prompt = ui.Label(
+        text="Prompt",
+        component=ui.TextInput(custom_id="LkHik2Jv", style=discord.TextStyle.paragraph),
+    )
+
+    upload_file = ui.Label(
+        text="Upload file",
+        component=ui.FileUpload(custom_id="MxDk3rth", max_values=5, required=False),
+    )
+
+    def __init__(self):
+        super().__init__(custom_id="67_ai")
+
+    async def on_submit(self, interaction: discord.Interaction):
+        prompt_text = self.prompt.component.value or ""
+        uploaded = list(self.upload_file.component.values or [])
+        view = ui.LayoutView()
+        view.add_item(ui.Container(ui.TextDisplay("**<:67_plus_AI:1553035960961466368> Wait for response**")))
+        try:
+            await interaction.response.send_message(
+                view=view,
+                allowed_mentions=AI_NO_PING_MENTIONS,
+            )
+            wait_msg = await interaction.original_response()
+        except Exception as e:
+            logger.error(f"[/ai] Wait 訊息發送失敗: {e!r}")
+            return
+        synthetic = _AICommandMessage(
+            wait_msg,
+            interaction.user,
+            interaction.guild,
+            interaction.channel,
+            prompt_text,
+            uploaded,
+        )
+        _AI_COMMAND_IDS.add(wait_msg.id)
+        try:
+            await on_message(synthetic)
+        except Exception as e:
+            logger.exception(f"[/ai] on_message 例外: {e!r}")
+            try:
+                await synthetic.reply(AI_ERROR_TEXT, allowed_mentions=SAFE_MENTIONS)
+            except Exception:
+                pass
+        finally:
+            _AI_COMMAND_IDS.discard(wait_msg.id)
+
+
+@bot.tree.command(
+    name="ai",
+    description=app_commands.locale_str(
+        "Ask 67+AI",
+        **{"zh-TW": "問問67+AI", "zh-CN": "問問67+AI"},
+    ),
+)
+@app_commands.allowed_installs(guilds=True, users=True)
+@app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+async def ai_cmd(interaction: discord.Interaction):
+    await interaction.response.send_modal(FormModal())
+
+
 @bot.tree.command(name="help", description="Show help menu")
 async def help_cmd(interaction: discord.Interaction):
     embed = discord.Embed(title="Bot Help Menu", color=discord.Color.gold())
@@ -20293,6 +20436,7 @@ async def help_cmd(interaction: discord.Interaction):
         name="User Commands",
         value=(
             "`/help` — Show help menu\n"
+            "`/ai` — Ask 67+AI\n"
             "`/level` — Check current activity stats and 67 counts\n"
             "`/random67` — Get a 67 message / 獲取67迷因訊息\n"
             "`/eco daily` — Claim your daily reward\n"
@@ -28336,8 +28480,10 @@ async def on_error(event, *args, **kwargs):
 async def on_message(message: discord.Message):
     if message.author.bot:
         return
+    # /ai 合成訊息：只跑 67+AI 段，其餘訊息流程全部跳過
+    _is_ai_cmd = message.id in _AI_COMMAND_IDS
     # 🚫 Auto-ban：唯一 trap 頻道內非 MOD 立刻 ban（數數 / AI 之前）
-    if message.guild is not None and isinstance(message.author, discord.Member):
+    if message.guild is not None and not _is_ai_cmd and isinstance(message.author, discord.Member):
         try:
             if auto_ban_is_channel(str(message.guild.id), str(message.channel.id)):
                 if not _auto_ban_is_mod(message.author):
@@ -28387,7 +28533,8 @@ async def on_message(message: discord.Message):
 
     # 🎯 _._ Counting：只在 DOTDOTDOT_CHANNELS 裡的頻道
     if (
-        message.guild is not None
+        not _is_ai_cmd
+        and message.guild is not None
         and (str(message.guild.id), str(message.channel.id)) in DOTDOTDOT_CHANNELS
         and isinstance(message.author, discord.Member)
     ):
@@ -28460,7 +28607,8 @@ async def on_message(message: discord.Message):
     # ._. 頻道近失診斷：名稱像 ._. 頻道但 ID 不在 DOTDOTDOT_CHANNELS
     # （頻道重建換 ID 時會整段靜默失效，log 出來才知道要更新硬編碼）
     if (
-        message.guild is not None
+        not _is_ai_cmd
+        and message.guild is not None
         and "._." in (getattr(message.channel, "name", "") or "")
         and (str(message.guild.id), str(message.channel.id)) not in DOTDOTDOT_CHANNELS
     ):
@@ -28470,7 +28618,7 @@ async def on_message(message: discord.Message):
         )
 
     # 🔢 數數優先（在 AI / level 之前）
-    if message.guild is not None:
+    if message.guild is not None and not _is_ai_cmd:
         try:
             if await handle_counting_message(message):
                 return
@@ -28478,7 +28626,7 @@ async def on_message(message: discord.Message):
             logger.exception(f"[Counting] handle_counting_message 例外: {e!r}")
 
     # 私訊：回覆 warn DM → ...
-    if message.guild is None:
+    if message.guild is None and not _is_ai_cmd:
         ref_id = None
         if message.reference is not None:
             ref_id = message.reference.message_id
@@ -28541,7 +28689,8 @@ async def on_message(message: discord.Message):
 
     # ----- Plane：論壇串尚無訂單則補跑（create 漏掉 / tags 晚到）-----
     if (
-        message.guild
+        not _is_ai_cmd
+        and message.guild
         and message.guild.id == PLANE_GUILD_ID
         and isinstance(message.channel, discord.Thread)
         and message.channel.parent_id == PLANE_FORUM_ID
@@ -28555,7 +28704,7 @@ async def on_message(message: discord.Message):
 
     # ----- Plane order prefix commands (m.) -----
     raw = (message.content or "").strip()
-    if raw.lower().startswith("m."):
+    if raw.lower().startswith("m.") and not _is_ai_cmd:
         if (
             message.guild
             and message.guild.id == PLANE_GUILD_ID
@@ -28595,11 +28744,26 @@ async def on_message(message: discord.Message):
                 if not perms.manage_channels:
                     trigger_ai = False
 
-    if message.guild and message.id not in _AI_DEFAULT_RERUN_IDS:
+    if _is_ai_cmd:
+        # /ai 明確呼叫：不需 @、不受 only_selected 頻道限制；
+        # 總開關照舊（關閉時只有 manage_channels 者可用，同 @ 路徑）
+        trigger_ai = True
+        require_mention = False
+        if message.guild is not None and not is_ai_enabled(message.guild.id):
+            if not isinstance(message.author, discord.Member):
+                trigger_ai = False
+            elif not message.channel.permissions_for(
+                    message.author).manage_channels:
+                trigger_ai = False
+
+    if message.guild and not _is_ai_cmd and message.id not in _AI_DEFAULT_RERUN_IDS:
         await apply_auto_reactions_to_message(message)
         await apply_auto_replies_to_message(message)
     
-    if trigger_ai and ai_ban_is_banned(message.author.id):
+    if _is_ai_cmd and not trigger_ai and not ai_ban_is_banned(message.author.id):
+        # 67+AI 已關閉且無 manage_channels：Wait 編輯成一般錯誤
+        await message.reply(AI_ERROR_TEXT, allowed_mentions=SAFE_MENTIONS)
+    elif trigger_ai and ai_ban_is_banned(message.author.id):
         # 🚫 被 ban：只回一般 AI 錯誤訊息（帶提及，同既有錯誤回覆），不進冷卻／狀態／模型
         await message.reply(AI_ERROR_TEXT, allowed_mentions=SAFE_MENTIONS)
     elif trigger_ai:
@@ -30056,6 +30220,9 @@ async def on_message(message: discord.Message):
             if "active_ai_tasks" in globals() and message.id in globals()["active_ai_tasks"]:
                 globals()["active_ai_tasks"].pop(message.id, None)
 
+    # /ai 合成訊息到此為止：prompt 不進 67 計數/XP/streaks
+    if _is_ai_cmd:
+        return
     # 🎯 伺服器限定功能；私訊沒有 guild，到此為止
     if not message.guild:
         return
