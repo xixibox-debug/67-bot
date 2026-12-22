@@ -294,6 +294,9 @@ export async function onRequestPost(context) {
   let body;
   try {
     body = await request.json();
+    // JSON null / array / scalar is not a valid request object: body.xxx
+    // would throw (500) instead of the bad_json 400 below.
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("bad_json");
   } catch {
     return json({ error: "bad_json" }, 400);
   }
@@ -363,7 +366,43 @@ export async function onRequestPost(context) {
       // on one connection), replacing the MAX(id) round-trip.
       const stmts = [featureToggleStatement(gid, LOG_FEATURE, en)];
       let payment_status = "ok";
-      let rank = 0;
+
+      // Payment decision from the *resulting total* and existing
+      // paid_until coverage, never from a new rule's position in
+      // the incoming array. The old rank-based check could be
+      // gamed by ordering: with 4 rules (1 paid), deleting the
+      // paid rule and placing a replacement first gave it rank 1
+      // (free) while the 3 kept free rules were mere updates at
+      // ranks 2-4 — total stayed 4 with the new rule never
+      // charged, repeatable forever. Now: slots covered = free
+      // limit +
+      // kept rules whose paid_until is still in the future
+      // (paid_until is epoch seconds, written by the bot); every
+      // new rule that pushes the total past the covered slots is
+      // charged. A deleted paid rule's slot does not transfer to
+      // a replacement, and an expired paid_until covers nothing.
+      const nowSec = Math.floor(now / 1000);
+      const seenExistingIds = new Set();
+      let keptCount = 0;
+      let paidCovered = 0;
+      for (const raw of incoming) {
+        if (!normalizeKinds(raw.kinds).length) continue;
+        const rid = parseInt(raw.id, 10);
+        if (
+          Number.isFinite(rid) &&
+          rid > 0 &&
+          byId.has(rid) &&
+          !seenExistingIds.has(rid)
+        ) {
+          seenExistingIds.add(rid);
+          keptCount += 1;
+          if (Number(byId.get(rid).paid_until || 0) > nowSec) {
+            paidCovered += 1;
+          }
+        }
+      }
+      const coveredSlots = LOG_RULES_FREE_LIMIT + paidCovered;
+      let totalAfter = keptCount;
 
       for (const raw of incoming) {
         const kinds = normalizeKinds(raw.kinds);
@@ -371,20 +410,34 @@ export async function onRequestPost(context) {
         const channel_id = String(raw.channel_id || "").trim();
         const ruleEnabled = raw.enabled === false || raw.enabled === 0 || raw.enabled === "0" ? 0 : 1;
         const rid = parseInt(raw.id, 10);
-        rank += 1;
 
-        if (Number.isFinite(rid) && rid > 0 && byId.has(rid)) {
+        if (
+          Number.isFinite(rid) &&
+          rid > 0 &&
+          byId.has(rid) &&
+          !keepIds.has(rid)
+        ) {
           keepIds.add(rid);
           stmts.push({
             sql: "UPDATE log_rules SET channel_id = ?, kinds = ?, enabled = ?, updated_at = ? WHERE id = ? AND guild_id = ?",
             args: [channel_id, kinds.join(","), ruleEnabled, now, rid, gid],
           });
+        } else if (
+          Number.isFinite(rid) &&
+          rid > 0 &&
+          byId.has(rid) &&
+          keepIds.has(rid)
+        ) {
+          // Duplicate of an existing rule in the same payload:
+          // ignore it instead of counting/creating a second copy.
+          continue;
         } else {
+          totalAfter += 1;
           stmts.push({
             sql: "INSERT INTO log_rules (guild_id, channel_id, kinds, enabled, paid_until, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)",
             args: [gid, channel_id, kinds.join(","), ruleEnabled, now, now],
           });
-          if (rank > LOG_RULES_FREE_LIMIT) {
+          if (totalAfter > coveredSlots) {
             stmts.push({
               sql:
                 "INSERT INTO coin_payments (guild_id, kind, amount, status, note, created_at, updated_at) " +

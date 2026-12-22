@@ -230,6 +230,14 @@ export async function ensureLevelSchema(env) {
         PRIMARY KEY (scope, guild_id)
       )`,
     },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS feature_toggles (
+        guild_id TEXT NOT NULL,
+        feature TEXT NOT NULL,
+        enabled INTEGER DEFAULT 0,
+        PRIMARY KEY (guild_id, feature)
+      )`,
+    },
   ], [
     "ALTER TABLE levelup ADD COLUMN enabled INTEGER DEFAULT 0",
     "ALTER TABLE levelup ADD COLUMN message_components TEXT",
@@ -268,6 +276,14 @@ export async function ensureStreaksSchema(env) {
         PRIMARY KEY (scope, guild_id)
       )`,
     },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS feature_toggles (
+        guild_id TEXT NOT NULL,
+        feature TEXT NOT NULL,
+        enabled INTEGER DEFAULT 0,
+        PRIMARY KEY (guild_id, feature)
+      )`,
+    },
   ], [
     "ALTER TABLE streaks_settings ADD COLUMN notify_message TEXT",
     "ALTER TABLE streaks_settings ADD COLUMN notify_components TEXT",
@@ -303,6 +319,14 @@ export async function ensureWelcomeSchema(env) {
         updated_at INTEGER NOT NULL,
         source TEXT,
         PRIMARY KEY (scope, guild_id)
+      )`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS feature_toggles (
+        guild_id TEXT NOT NULL,
+        feature TEXT NOT NULL,
+        enabled INTEGER DEFAULT 0,
+        PRIMARY KEY (guild_id, feature)
       )`,
     },
   ], [

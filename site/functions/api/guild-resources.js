@@ -14,6 +14,23 @@ function json(data, status = 200) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const MAX_RESOLVE_USERS = 10;
+const MEMBER_NAME_TTL_MS = 5 * 60_000;
+const MEMBER_NAME_CACHE_MAX = 500;
+const _memberNameCache = new Map(); // "guildId:userId" -> { at, name }
+
+function memberNameCacheSet(key, name) {
+  const now = Date.now();
+  for (const [k, entry] of _memberNameCache) {
+    if (now - entry.at >= MEMBER_NAME_TTL_MS) _memberNameCache.delete(k);
+  }
+  _memberNameCache.delete(key);
+  _memberNameCache.set(key, { at: now, name });
+  while (_memberNameCache.size > MEMBER_NAME_CACHE_MAX) {
+    _memberNameCache.delete(_memberNameCache.keys().next().value);
+  }
+}
+
 async function fetchJSON(url, headers, retries = 1) {
   let res;
   for (let i = 0; ; i++) {
@@ -139,22 +156,47 @@ export async function onRequestGet(context) {
     }
   }
 
-  // Optional: resolve user mention IDs (?users=123,456) via GET /users/{id}
+  // Optional: resolve user mention IDs (?users=123,456) to display
+  // names. Enumeration guard: resolve through the *guild member*
+  // endpoint, never the global /users/{id} endpoint, so this can
+  // only name people who are members of a guild the caller manages
+  // (previously any guild manager could probe arbitrary Discord
+  // user ids with the bot token, 25 parallel lookups per request).
+  // Capped at 10 ids, and resolved names are cached per
+  // (guild, user) for 5 minutes in-isolate — authorization for this
+  // guild was already verified above, and the cache key includes
+  // the guild, so a name resolved in one guild is never served to
+  // a manager of a different guild the user is not a member of.
   const usersParam = (new URL(request.url).searchParams.get("users") || "").trim();
   let users = [];
   if (usersParam) {
-    const ids = [...new Set(usersParam.split(",").map((s) => s.trim()).filter((s) => /^\d{5,25}$/.test(s)))].slice(0, 25);
+    const ids = [...new Set(usersParam.split(",").map((s) => s.trim()).filter((s) => /^\d{17,20}$/.test(s)))].slice(0, MAX_RESOLVE_USERS);
     const authHeader = debug.source === "bot" && botToken ? `Bot ${botToken}` : `Bearer ${session.access_token}`;
     users = await Promise.all(
       ids.map(async (id) => {
-        try {
-          const uRes = await fetch(`https://discord.com/api/v10/users/${id}`, { headers: { Authorization: authHeader } });
-          if (!uRes.ok) return { id, name: null };
-          const u = await uRes.json();
-          return { id: String(u.id), name: u.global_name || u.username || null };
-        } catch (_) {
-          return { id, name: null };
+        const cacheKey = guildId + ":" + id;
+        const hit = _memberNameCache.get(cacheKey);
+        if (hit && Date.now() - hit.at < MEMBER_NAME_TTL_MS) {
+          return { id, name: hit.name };
         }
+        let name = null;
+        try {
+          const mRes = await fetch(
+            `https://discord.com/api/v10/guilds/${encodeURIComponent(guildId)}/members/${id}`,
+            { headers: { Authorization: authHeader } }
+          );
+          if (mRes.ok) {
+            const m = await mRes.json().catch(() => null);
+            const u = (m && m.user) || {};
+            name = (m && m.nick) || u.global_name || u.username || null;
+          }
+        } catch (_) {
+          name = null;
+        }
+        // Cache misses too (non-member / lookup failed) so repeated
+        // probing of the same id does not re-hit Discord.
+        memberNameCacheSet(cacheKey, name);
+        return { id, name };
       })
     );
   }

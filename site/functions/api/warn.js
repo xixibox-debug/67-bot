@@ -1,5 +1,6 @@
 import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
+import { validateGuildChannelRoleIds } from "../_lib/guild-membership.js";
 import {
   tursoConfigured,
   tursoExecute,
@@ -181,6 +182,9 @@ export async function onRequestPost(context) {
   let body;
   try {
     body = await request.json();
+    // JSON null / array / scalar is not a valid request object: body.xxx
+    // would throw (500) instead of the bad_json 400 below.
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("bad_json");
   } catch {
     return json({ error: "bad_json" }, 400);
   }
@@ -196,6 +200,26 @@ export async function onRequestPost(context) {
     return json(
       { error: "no_turso", message: "TURSO_DATABASE_URL / TURSO_AUTH_TOKEN missing" },
       500
+    );
+  }
+
+  // Cross-guild guard: the reply channel must belong to this guild
+  // (fail-closed; see _lib/guild-membership.js).
+  const normalized = normalizeSettings(body.settings || body);
+  const membershipError = await validateGuildChannelRoleIds(
+    env,
+    guildId,
+    session.access_token,
+    {
+      channelIds: normalized.reply_channel_id
+        ? [normalized.reply_channel_id]
+        : [],
+    }
+  );
+  if (membershipError) {
+    return json(
+      { error: membershipError.error, message: membershipError.message },
+      membershipError.status
     );
   }
 

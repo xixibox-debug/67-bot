@@ -51,6 +51,47 @@ async function fetchGuildStats(token) {
   return { servers, members, error: null };
 }
 
+/**
+ * Isolate cache for fetchGuildStats. /api/status is public and
+ * unauthenticated; without this, every hit paged Discord's
+ * /users/@me/guilds (up to 15 subrequests) with the bot token — a
+ * trivial way to burn the bot's rate limit. Only the shared,
+ * public servers/members totals are cached (60s; failures 15s so a
+ * Discord outage is not hammered either); online/last_seen/uptime
+ * are still computed fresh from KV on every request, so the online
+ * flag never goes stale. Single-flight: concurrent hits share one
+ * in-flight fetch.
+ */
+const GUILD_STATS_TTL_MS = 60_000;
+const GUILD_STATS_ERROR_TTL_MS = 15_000;
+let _guildStatsCache = null; // { at, ttl, value } | { promise }
+
+export function clearStatusGuildStatsCache() {
+  _guildStatsCache = null;
+}
+
+async function fetchGuildStatsCached(token) {
+  const hit = _guildStatsCache;
+  if (hit && hit.value && Date.now() - hit.at < hit.ttl) return hit.value;
+  if (hit && hit.promise) return hit.promise;
+  const promise = (async () => {
+    let value;
+    try {
+      value = await fetchGuildStats(token);
+    } catch (_) {
+      value = { servers: null, members: null, error: "discord_fetch_failed" };
+    }
+    _guildStatsCache = {
+      at: Date.now(),
+      ttl: value.error ? GUILD_STATS_ERROR_TTL_MS : GUILD_STATS_TTL_MS,
+      value,
+    };
+    return value;
+  })();
+  _guildStatsCache = { promise };
+  return promise;
+}
+
 function computeUptime(events, now, lastSeen, online) {
   const list = Array.isArray(events) ? events : [];
   const windows = [
@@ -168,7 +209,7 @@ export async function onRequestGet(context) {
 
   if (token) {
     try {
-      const guilds = await fetchGuildStats(token);
+      const guilds = await fetchGuildStatsCached(token);
       if (guilds.servers != null) servers = guilds.servers;
       if (guilds.members != null) members = guilds.members;
       if (guilds.error) discord_error = guilds.error;

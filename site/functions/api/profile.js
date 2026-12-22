@@ -53,13 +53,35 @@ function isDiscordCdnUrl(url) {
   }
 }
 
-function isHttpUrl(url) {
+/**
+ * Level-card / leaderboard background URLs are fetched server-side by
+ * the bot (aiohttp GET in main.py), so an arbitrary http(s) URL here
+ * is an SSRF primitive against whatever the bot host can reach
+ * (cloud metadata, localhost panels, ...). Restrict them to the same
+ * Discord CDN hosts as avatar/banner, https only, exact hostname
+ * (no subdomains, no credentials, no non-default port). Empty =
+ * no custom background. data: URLs are not accepted: the bot
+ * fetches the value as a URL, so a data: value never worked.
+ */
+export function validateLevelBgUrl(value) {
+  const v = String(value || "").trim();
+  if (!v) return null;
+  let u;
   try {
-    const u = new URL(url);
-    return u.protocol === "https:" || u.protocol === "http:";
-  } catch {
-    return false;
+    u = new URL(v);
+  } catch (_) {
+    return "bg_must_be_discord_cdn";
   }
+  if (
+    u.protocol !== "https:" ||
+    !DISCORD_CDN.includes(u.hostname) ||
+    u.username ||
+    u.password ||
+    u.port
+  ) {
+    return "bg_must_be_discord_cdn";
+  }
+  return null;
 }
 
 function sanitizeBio(s) {
@@ -667,6 +689,9 @@ export async function onRequestPost(context) {
     let body;
     try {
       body = await request.json();
+      // JSON null / array / scalar is not a valid request object: body.xxx
+      // would throw (500) instead of the bad_json 400 below.
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("bad_json");
     } catch {
       return new Response(JSON.stringify({ error: "bad_json" }), { status: 400 });
     }
@@ -801,31 +826,42 @@ export async function onRequestPost(context) {
 
     const ai_persona =
       body.ai_persona != null ? String(body.ai_persona).trim().slice(0, 500) : prev?.ai_persona ?? "";
-    const level_bg_url =
+    // Backgrounds: Discord CDN https only (SSRF guard, see
+    // validateLevelBgUrl). A value supplied in this request that
+    // fails validation is a 400; a legacy stored non-CDN value that
+    // was merely carried over (field absent) is dropped to "" so an
+    // unrelated save both succeeds and removes the stored SSRF URL.
+    let level_bg_url =
       body.level_bg_url != null ? String(body.level_bg_url).trim().slice(0, 500) : prev?.level_bg_url ?? "";
-    if (level_bg_url && !level_bg_url.startsWith("data:") && !isHttpUrl(level_bg_url)) {
-      return new Response(
-        JSON.stringify({
-          error: "level_bg_must_be_url",
-          message: "Level card background must be an image URL.",
-        }),
-        { status: 400, headers: { "content-type": "application/json" } }
-      );
+    if (validateLevelBgUrl(level_bg_url)) {
+      if (body.level_bg_url != null) {
+        return new Response(
+          JSON.stringify({
+            error: "level_bg_must_be_discord_cdn",
+            message: "Level card background must be a Discord CDN image link (https://cdn.discordapp.com/...).",
+          }),
+          { status: 400, headers: { "content-type": "application/json" } }
+        );
+      }
+      level_bg_url = "";
     }
-    const level_board_bg_url =
+    let level_board_bg_url =
       body.level_board_bg_url != null
         ? String(body.level_board_bg_url).trim().slice(0, 500)
         : body.board_bg_url != null
           ? String(body.board_bg_url).trim().slice(0, 500)
           : prev?.level_board_bg_url ?? "";
-    if (level_board_bg_url && !level_board_bg_url.startsWith("data:") && !isHttpUrl(level_board_bg_url)) {
-      return new Response(
-        JSON.stringify({
-          error: "board_bg_must_be_url",
-          message: "Leaderboard background must be an image URL.",
-        }),
-        { status: 400, headers: { "content-type": "application/json" } }
-      );
+    if (validateLevelBgUrl(level_board_bg_url)) {
+      if (body.level_board_bg_url != null || body.board_bg_url != null) {
+        return new Response(
+          JSON.stringify({
+            error: "board_bg_must_be_discord_cdn",
+            message: "Leaderboard background must be a Discord CDN image link (https://cdn.discordapp.com/...).",
+          }),
+          { status: 400, headers: { "content-type": "application/json" } }
+        );
+      }
+      level_board_bg_url = "";
     }
     const level_watermark =
       body.level_watermark === 0 || body.level_watermark === false

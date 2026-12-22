@@ -188,8 +188,8 @@ let res = await call(profile, "POST", "/api/profile", {
   avatar_url: "https://cdn.discordapp.com/avatars/999/newav.png?size=256",
   banner_url: "https://cdn.discordapp.com/banners/999/newbn.png?size=600",
   ai_persona: "persona",
-  level_bg_url: "https://example.com/bg.png",
-  level_board_bg_url: "https://example.com/board.png",
+  level_bg_url: "https://cdn.discordapp.com/attachments/1/2/bg.png",
+  level_board_bg_url: "https://cdn.discordapp.com/attachments/1/2/board.png",
   level_watermark: 1,
   level_accent: "#ff9f9f",
 });

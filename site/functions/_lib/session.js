@@ -77,6 +77,7 @@ export async function openSession(secret, token) {
       unb64url(parts[2])
     );
     const data = JSON.parse(new TextDecoder().decode(pt));
+    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
     if (typeof data.exp !== "number" || Date.now() >= data.exp) return null;
     return data;
   } catch {
@@ -113,7 +114,34 @@ export function getCookie(request, name) {
     const p = part.trim();
     const i = p.indexOf("=");
     if (i === -1) continue;
-    if (p.slice(0, i) === name) return decodeURIComponent(p.slice(i + 1));
+    if (p.slice(0, i) === name) {
+      const value = p.slice(i + 1);
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        // Malformed %-encoding in a client-supplied cookie must not 500
+        // every endpoint that reads it; return the raw value and let the
+        // caller's own validation (session open / state compare) reject it.
+        return value;
+      }
+    }
   }
   return null;
+}
+
+/** CSRF guard for state-changing POSTs authenticated by cookie (logout):
+ *  reject when Origin is present and cross-origin, or Sec-Fetch-Site says
+ *  cross-site. Same-origin form/fetch sends a matching Origin; non-browser
+ *  clients send neither header and are unaffected. */
+export function isSameOriginRequest(request) {
+  const origin = request.headers.get("Origin");
+  if (origin) {
+    try {
+      return new URL(origin).origin === new URL(request.url).origin;
+    } catch {
+      return false;
+    }
+  }
+  const site = request.headers.get("Sec-Fetch-Site");
+  return !site || site === "same-origin" || site === "none";
 }

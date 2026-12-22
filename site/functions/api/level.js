@@ -1,5 +1,6 @@
 import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
+import { validateGuildChannelRoleIds } from "../_lib/guild-membership.js";
 import {
   validateComponentsV2,
   resolveEffectiveComponentsV2,
@@ -254,6 +255,9 @@ export async function onRequestPost(context) {
   let body;
   try {
     body = await request.json();
+    // JSON null / array / scalar is not a valid request object: body.xxx
+    // would throw (500) instead of the bad_json 400 below.
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("bad_json");
   } catch {
     return json({ error: "bad_json" }, 400);
   }
@@ -294,6 +298,25 @@ export async function onRequestPost(context) {
         message: "Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN on Pages",
       },
       500
+    );
+  }
+
+  // Cross-guild guard: the level-up channel and every reward role
+  // must belong to this guild (fail-closed; 502 when Discord cannot
+  // answer, 400 when an id belongs to another guild).
+  const membershipError = await validateGuildChannelRoleIds(
+    env,
+    guildId,
+    session.access_token,
+    {
+      channelIds: levelup.channel_id ? [levelup.channel_id] : [],
+      roleIds: roles.map((r) => r.role_id),
+    }
+  );
+  if (membershipError) {
+    return json(
+      { error: membershipError.error, message: membershipError.message },
+      membershipError.status
     );
   }
 

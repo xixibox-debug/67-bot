@@ -1,0 +1,28 @@
+# Security headers for the static site (Cloudflare Pages).
+# API responses are produced by Pages Functions and are not covered
+# by _headers; site/functions/_middleware.js adds the equivalent
+# headers there.
+#
+# CSP notes (must not break the existing site):
+# - Every page uses inline <script> and inline event handlers, and
+#   inline style attributes, so script-src/style-src need
+#   'unsafe-inline'. There is no eval()/new Function() anywhere, so
+#   'unsafe-eval' is deliberately absent.
+# - Fonts: Google Fonts (fonts.googleapis.com css, fonts.gstatic.com
+#   files) and Fontshare/Chillax (api.fontshare.com css,
+#   cdn.fontshare.com files).
+# - Images: Discord CDN (guild icons, avatars, emojis), data:/blob:
+#   (uploaded avatar/banner previews, canvas), and arbitrary https:
+#   images embedded in docs and Components V2 media-gallery
+#   previews. http: images stay blocked.
+# - connect-src 'self': all fetches go to same-origin /api/* (plus
+#   same-origin .js payloads). worker-src 'self' for /sw.js.
+# - frame-ancestors 'none': nothing embeds this site in a frame.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://*.fontshare.com; font-src 'self' data: https://fonts.gstatic.com https://*.fontshare.com; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Cross-Origin-Opener-Policy: same-origin

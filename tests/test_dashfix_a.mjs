@@ -60,7 +60,7 @@ globalThis.fetch = async (url, opts) => {
     return Response.json([{ id: "123", owner: true, permissions: "32" }]);
   }
   if (/^https:\/\/discord\.com\/api\/v10\/guilds\/123\/channels/.test(u)) {
-    return Response.json([{ id: "111111", type: 0 }]);
+    return Response.json([{ id: "111111", type: 0 }, { id: "222222", type: 0 }, { id: "333333", type: 0 }]);
   }
   if (u.startsWith("https://fake.turso.io")) {
     const body = JSON.parse(opts.body);

@@ -65,7 +65,7 @@
             </div>
             <a class="menu-item" href="/dashboard" role="menuitem"><span class="material-symbols-outlined">dashboard</span> Dashboard</a>
             <a class="menu-item" href="https://discord.gg/tUACC3a3yy" target="_blank" rel="noopener" role="menuitem"><span class="material-symbols-outlined">help</span> Support Server</a>
-            <a class="menu-logout" href="/api/me?go=logout" role="menuitem">Log Out <span class="material-symbols-outlined">logout</span></a>
+            <form class="logout-form" method="POST" action="/api/me?go=logout"><button type="submit" class="menu-logout" role="menuitem">Log Out <span class="material-symbols-outlined">logout</span></button></form>
           </div>
         </div>
       </div>

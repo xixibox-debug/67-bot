@@ -4,6 +4,7 @@
  * Run: node tests/test_leaderboard.mjs
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import * as leaderboard from "../site/functions/api/leaderboard.js";
 import { clearEnsureSchemaCache } from "../site/functions/_lib/turso.js";
 
@@ -133,5 +134,12 @@ fetchCount = 0;
 res = await leaderboard.onRequestGet(req(`guild_id=${GUILD}`));
 assert.equal(res.status, 200);
 assert.equal(fetchCount, 0);
+
+// _redirects regression: rewrite destination must stay extensionless.
+// Cloudflare Pages pretty-URL handling 308-redirects /leaderboard.html to
+// /leaderboard, dropping the :guild_id path segment the page reads.
+const redirects = readFileSync(new URL("../site/_redirects", import.meta.url), "utf8");
+assert.match(redirects, /^\/leaderboard\/:guild_id \/leaderboard 200$/m);
+assert.doesNotMatch(redirects, /\/leaderboard\.html/);
 
 console.log("test_leaderboard.mjs: all passed");

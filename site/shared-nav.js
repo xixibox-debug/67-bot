@@ -114,9 +114,10 @@
       SUPPORT +
       '" target="_blank" rel="noopener" role="menuitem">' +
       '<span class="material-symbols-outlined">help</span> Support Server</a>' +
-      '<a class="menu-logout" href="/api/me?go=logout" role="menuitem">' +
+      '<form class="logout-form" method="POST" action="/api/me?go=logout">' +
+      '<button type="submit" class="menu-logout" role="menuitem">' +
       "Log Out " +
-      '<span class="material-symbols-outlined">logout</span></a>' +
+      '<span class="material-symbols-outlined">logout</span></button></form>' +
       "</div></div></div></nav>" +
       '<nav class="nav nav-mobile" aria-label="Mobile">' +
       '<div class="mob-slot mob-slot-left">' +
@@ -160,8 +161,9 @@
       '<img class="mob-foot-avatar" id="mobFootAvatar" alt="" width="40" height="40" />' +
       '<span class="mob-foot-name" id="mobFootName">User</span>' +
       "</div>" +
-      '<a class="mob-foot-logout" href="/api/me?go=logout">Log Out ' +
-      '<span class="material-symbols-outlined">logout</span></a>' +
+      '<form class="logout-form" method="POST" action="/api/me?go=logout">' +
+      '<button type="submit" class="mob-foot-logout">Log Out ' +
+      '<span class="material-symbols-outlined">logout</span></button></form>' +
       "</div>" +
       '<div class="mob-foot-out" id="mobFootOut">' +
       '<a class="mob-foot-login" href="/api/me?go=login">Log In ' +

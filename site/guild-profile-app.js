@@ -114,14 +114,54 @@ function applyNameStyle(el) {
     if (eid === 4) el.style.webkitTextStroke = "1px rgba(0,0,0,.45)";
   }
 }
+function escapeHtml(raw) {
+  return String(raw == null ? "" : raw).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[c]));
+}
 function formatBioHtml(raw) {
-  let t = String(raw || "");
-  t = t.replace(/&/g, "&").replace(/</g, "<").replace(/>/g, ">");
+  // Escape first, then apply the tiny markdown subset on the escaped
+  // text: user markup can never become live HTML (the old replaces
+  // were no-ops — "&" -> "&" — so a bio could inject arbitrary tags
+  // into the preview via innerHTML).
+  let t = escapeHtml(raw || "");
   t = t.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
   t = t.replace(/\*(.+?)\*/g, "<em>$1</em>");
   t = t.replace(/(https?:\/\/[^\s<]+)/g, '<span class="bio-link">$1</span>');
   t = t.replace(/\n/g, "<br>");
   return t;
+}
+/**
+ * Only Discord CDN https URLs and uploaded data:image URLs may be
+ * used as avatar/banner sources (mirrors the API-side validation in
+ * profile.js). Anything else — javascript:, data:text/html, a
+ * CSS-breaking url(...) payload with quotes/parens — is rejected
+ * instead of being interpolated into style.backgroundImage.
+ */
+function safeImageUrl(raw) {
+  const v = String(raw || "").trim();
+  if (!v) return "";
+  if (/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=\s]+$/.test(v)) {
+    return v.replace(/\s/g, "");
+  }
+  if (/[\s"'()\\<>]/.test(v)) return "";
+  try {
+    const u = new URL(v);
+    if (u.protocol !== "https:") return "";
+    if (!CDN.includes(u.hostname)) return "";
+    return u.href;
+  } catch (_) {
+    return "";
+  }
+}
+function cssImageUrl(raw) {
+  const v = safeImageUrl(raw);
+  // Quoted url("...") with JSON string escaping as a second layer.
+  return v ? `url(${JSON.stringify(v)})` : "";
 }
 function renderPreview() {
   const nameEl = $("pvName");
@@ -139,14 +179,18 @@ function renderPreview() {
     bioEl.classList.toggle("is-empty", !b);
     bioEl.innerHTML = b ? formatBioHtml(b) : "Click to set bio";
   }
-  if (av) av.src = state.avatar_url || defaults.avatar_url || "/67-logo.png";
+  if (av) {
+    av.src =
+      safeImageUrl(state.avatar_url) ||
+      safeImageUrl(defaults.avatar_url) ||
+      "/67-logo.png";
+  }
   if (ban) {
-    if (state.banner_url) {
+    const bannerCss =
+      cssImageUrl(state.banner_url) || cssImageUrl(defaults.banner_url);
+    if (bannerCss) {
       ban.classList.remove("empty");
-      ban.style.backgroundImage = `url(${state.banner_url})`;
-    } else if (defaults.banner_url) {
-      ban.classList.remove("empty");
-      ban.style.backgroundImage = `url(${defaults.banner_url})`;
+      ban.style.backgroundImage = bannerCss;
     } else {
       ban.classList.add("empty");
       ban.style.backgroundImage = "";

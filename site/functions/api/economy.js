@@ -256,6 +256,16 @@ function coerceBool(value) {
   return null;
 }
 
+/** Hard ceiling for every configurable coin amount (min_bet, daily_amount,
+ *  work pay, rob fixed ranges / penalty). Defaults are <= 500; the cap only
+ *  stops absurd / unsafe-integer values from being stored and later fed to
+ *  bot balance math. Values above it are clamped, not rejected. */
+export const ECONOMY_AMOUNT_MAX = 1_000_000_000;
+
+function clampAmount(n) {
+  return Math.min(n, ECONOMY_AMOUNT_MAX);
+}
+
 function coerceInt(value) {
   if (typeof value === "number") {
     return Number.isInteger(value) ? value : null;
@@ -273,7 +283,8 @@ function coerceInt(value) {
  * { ok: false, message }. Jobs are fixed built-ins: only the numbers per
  * job id are configurable. Rules: array of 1..4 entries; each entry is an
  * object with a known job id (unique), success_prob integer 0..100,
- * pay_min / pay_max integers >= 0, pay_max >= pay_min. Any `name` /
+ * pay_min / pay_max integers >= 0 (clamped to ECONOMY_AMOUNT_MAX),
+ * pay_max >= pay_min. Any `name` /
  * `description` field or unknown id is rejected (400) — job content is
  * not customizable. Partial lists are allowed; missing jobs keep their
  * stored values (merged by the caller).
@@ -326,7 +337,7 @@ export function validateWorkJobs(value) {
     if (pmax < pmin) {
       return { ok: false, message: "work_jobs[" + i + "].pay_max must be at least pay_min" };
     }
-    jobs.push({ id: j.id, success_prob: sp, pay_min: pmin, pay_max: pmax });
+    jobs.push({ id: j.id, success_prob: sp, pay_min: clampAmount(pmin), pay_max: clampAmount(pmax) });
   }
   return { ok: true, value: jobs };
 }
@@ -359,8 +370,8 @@ export function parseWorkJobsLenient(value) {
     overrides.push({
       id,
       success_prob: Math.max(0, Math.min(100, sp)),
-      pay_min: Math.max(0, pmin),
-      pay_max: Math.max(Math.max(0, pmin), Math.max(0, pmax)),
+      pay_min: clampAmount(Math.max(0, pmin)),
+      pay_max: clampAmount(Math.max(Math.max(0, pmin), Math.max(0, pmax))),
     });
   }
   return mergeWorkJobs(freshWorkJobs(), overrides);
@@ -384,10 +395,10 @@ function normalize(raw) {
   const cooldown = coerceInt(o.cooldown_seconds);
   const dailyAmount = coerceInt(o.daily_amount);
   const robChance = coerceInt(o.rob_success_chance);
-  out.min_bet = minBet === null || minBet < 1 ? d.min_bet : minBet;
+  out.min_bet = minBet === null || minBet < 1 ? d.min_bet : clampAmount(minBet);
   out.cooldown_seconds =
     cooldown === null || cooldown < 0 || cooldown > 3600 ? d.cooldown_seconds : cooldown;
-  out.daily_amount = dailyAmount === null || dailyAmount < 0 ? d.daily_amount : dailyAmount;
+  out.daily_amount = dailyAmount === null || dailyAmount < 0 ? d.daily_amount : clampAmount(dailyAmount);
   out.work_jobs = parseWorkJobsLenient(o.work_jobs) || freshWorkJobs();
   out.rob_success_chance =
     robChance === null || robChance < 0 || robChance > 100
@@ -412,8 +423,8 @@ function normalize(raw) {
       lo = Math.max(0, Math.min(100, lo));
       hi = Math.max(0, Math.min(100, hi));
     } else {
-      lo = Math.max(0, lo);
-      hi = Math.max(0, hi);
+      lo = clampAmount(Math.max(0, lo));
+      hi = clampAmount(Math.max(0, hi));
     }
     out[minKey] = Math.min(lo, hi);
     out[maxKey] = Math.max(lo, hi);
@@ -423,7 +434,7 @@ function normalize(raw) {
   robRange("rob_steal_robber_percent_min", "rob_steal_robber_percent_max", true);
   robRange("rob_steal_fixed_min", "rob_steal_fixed_max", false);
   const robPenalty = coerceInt(o.rob_fail_penalty);
-  const penalty = robPenalty === null || robPenalty < 0 ? d.rob_fail_penalty : robPenalty;
+  const penalty = robPenalty === null || robPenalty < 0 ? d.rob_fail_penalty : clampAmount(robPenalty);
   const failModeStored =
     typeof o.rob_fail_mode === "string" && o.rob_fail_mode.trim() !== "";
   if (!failModeStored && penalty !== 100) {
@@ -487,6 +498,7 @@ function validatePresent(incoming) {
       value[key] = n;
     }
   }
+  if (value.min_bet !== undefined) value.min_bet = clampAmount(value.min_bet);
   if (value.min_bet !== undefined && value.min_bet < 1) {
     return { ok: false, error: "invalid_economy_games", message: "min_bet must be at least 1" };
   }
@@ -508,7 +520,7 @@ function validatePresent(incoming) {
     if (n < 0) {
       return { ok: false, error: "invalid_economy_games", message: "daily_amount must be at least 0" };
     }
-    value.daily_amount = n;
+    value.daily_amount = clampAmount(n);
   }
   if (o.work_jobs !== undefined) {
     const checked = validateWorkJobs(o.work_jobs);
@@ -566,7 +578,7 @@ function validatePresent(incoming) {
       if (n < 0) {
         return { ok: false, error: "invalid_economy_games", message: key + " must be at least 0" };
       }
-      value[key] = n;
+      value[key] = clampAmount(n);
     }
   }
   // Legacy-only penalty update (old client, no fail fields): convert to
@@ -663,6 +675,9 @@ export async function onRequestPost(context) {
   let body;
   try {
     body = await request.json();
+    // JSON null / array / scalar is not a valid request object: body.xxx
+    // would throw (500) instead of the bad_json 400 below.
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("bad_json");
   } catch {
     return json({ error: "bad_json" }, 400);
   }

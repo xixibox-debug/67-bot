@@ -1,5 +1,6 @@
 import { getCookie, openSession } from "../_lib/session.js";
 import { checkCanManageGuild } from "../_lib/guild-auth.js";
+import { validateGuildChannelRoleIds } from "../_lib/guild-membership.js";
 import {
   tursoConfigured,
   tursoExecute,
@@ -193,6 +194,9 @@ export async function onRequestPost(context) {
   let body;
   try {
     body = await request.json();
+    // JSON null / array / scalar is not a valid request object: body.xxx
+    // would throw (500) instead of the bad_json 400 below.
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("bad_json");
   } catch {
     return json({ error: "bad_json" }, 400);
   }
@@ -231,6 +235,26 @@ export async function onRequestPost(context) {
           message: "Select a notification channel or turn notify off",
         },
         400
+      );
+    }
+    // Cross-guild guard: ban + notify channels must belong to this
+    // guild (fail-closed; see _lib/guild-membership.js). Validated
+    // even while disabled so a dormant cross-guild id cannot be
+    // stored and later switched on.
+    const membershipError = await validateGuildChannelRoleIds(
+      env,
+      guildId,
+      session.access_token,
+      {
+        channelIds: [next.ban_channel_id, next.notify_channel_id].filter(
+          Boolean
+        ),
+      }
+    );
+    if (membershipError) {
+      return json(
+        { error: membershipError.error, message: membershipError.message },
+        membershipError.status
       );
     }
     const saved = await writeToTurso(env, guildId, next, session.id);

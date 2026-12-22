@@ -248,8 +248,19 @@ body.is-logged-in .nav-account .user-avatar {
   line-height: 1;
 }
 
+.logout-form {
+  display: contents;
+}
+
 .menu-logout {
   display: flex;
+  width: 100%;
+  box-sizing: border-box;
+  background: none;
+  border: 0;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
   align-items: center;
   justify-content: space-between;
   padding: 12px 4px 6px;
@@ -558,6 +569,11 @@ body.mob-menu-open .nav-mobile .mob-icon-btn {
 
 .mob-foot-logout {
   display: inline-flex;
+  background: none;
+  border: 0;
+  padding: 0;
+  font-family: inherit;
+  cursor: pointer;
   align-items: center;
   gap: 6px;
   color: #e53935 !important;

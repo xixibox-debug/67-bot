@@ -528,10 +528,17 @@ class SchemaBootstrapTest(unittest.TestCase):
 class DashboardSourceTest(unittest.TestCase):
     def test_time_messages_tz_canonical(self):
         js = (ROOT / "site/functions/api/time-messages.js").read_text()
+        # New rows omit id: AUTOINCREMENT assigns it atomically (the old
+        # MAX(id)+1 allocation let concurrent saves overwrite each
+        # other's announcement via ON CONFLICT(id) DO UPDATE).
         self.assertIn(
-            "INSERT INTO announcements (id, time, message, channel_id, tz)", js
+            "INSERT INTO announcements (time, message, channel_id, tz)", js
         )
-        self.assertIn("tz = excluded.tz", js)
+        self.assertNotIn('"INSERT INTO announcements (id,', js)
+        self.assertIn(
+            "UPDATE announcements SET time = ?, message = ?, channel_id = ?, tz = ? WHERE id = ?",
+            js,
+        )
         self.assertIn(
             "SELECT id, time, message, channel_id, tz FROM announcements", js
         )

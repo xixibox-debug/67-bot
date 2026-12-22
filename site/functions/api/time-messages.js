@@ -242,6 +242,9 @@ export async function onRequestPost(context) {
   let body;
   try {
     body = await request.json();
+    // JSON null / array / scalar is not a valid request object: body.xxx
+    // would throw (500) instead of the bad_json 400 below.
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("bad_json");
   } catch {
     return json({ error: "bad_json" }, 400);
   }
@@ -305,33 +308,40 @@ export async function onRequestPost(context) {
       }
     }
 
-    const maxRes = await tursoExecute(env, "SELECT COALESCE(MAX(id), 0) FROM announcements");
-    let nextId = Number((maxRes.rows && maxRes.rows[0] && maxRes.rows[0][0]) || 0);
-
     const stmts = [];
-    // tz 與 time/message/channel 一起寫 canonical announcements 列（time 存 UTC 不變）
-    const annUpsert =
-      "INSERT INTO announcements (id, time, message, channel_id, tz) VALUES (?, ?, ?, ?, ?) " +
-      "ON CONFLICT(id) DO UPDATE SET time = excluded.time, message = excluded.message, channel_id = excluded.channel_id, tz = excluded.tz";
+    // New rows omit id entirely: announcements.id is INTEGER PRIMARY
+    // KEY AUTOINCREMENT, so SQLite/Turso assigns the id atomically
+    // inside the INSERT. The old code read MAX(id) and allocated
+    // ++nextId in JS (TOCTOU): two concurrent saves — even for
+    // different guilds — could pick the same id, and the
+    // ON CONFLICT(id) DO UPDATE then overwrote the other save's
+    // announcement (cross-guild hijack). Existing rows are updated
+    // by id only, and only when the id was read back as belonging
+    // to this guild (exAnn); an unknown/foreign/duplicate id is
+    // treated as a brand-new row instead of an upsert target.
     const usedIds = new Set();
     for (const r of items) {
+      const tzVal = r.tz === "" || r.tz == null ? 0 : Number(r.tz);
       let id = Number(r.id) || 0;
       if (!id || usedIds.has(id) || !exAnn.has(id)) {
-        do {
-          id = ++nextId;
-        } while (usedIds.has(id) || exAnn.has(id));
+        stmts.push({
+          sql: "INSERT INTO announcements (time, message, channel_id, tz) VALUES (?, ?, ?, ?)",
+          args: [r.time, r.message, r.channel_id, tzVal],
+        });
+        continue;
       }
       usedIds.add(id);
       const ex = exAnn.get(id);
-      const tzVal = r.tz === "" || r.tz == null ? 0 : Number(r.tz);
       if (
-        !ex ||
         ex.time !== r.time ||
         ex.message !== r.message ||
         ex.channel_id !== r.channel_id ||
         Number(ex.tz) !== tzVal
       ) {
-        stmts.push({ sql: annUpsert, args: [id, r.time, r.message, r.channel_id, tzVal] });
+        stmts.push({
+          sql: "UPDATE announcements SET time = ?, message = ?, channel_id = ?, tz = ? WHERE id = ?",
+          args: [r.time, r.message, r.channel_id, tzVal, id],
+        });
       }
       // 清掉該列可能殘留的舊 meta，避免遷移邏輯日後誤判
       stmts.push({
@@ -358,11 +368,32 @@ export async function onRequestPost(context) {
 
     await tursoBatch(env, stmts);
 
+    // Return the persisted rows with their real AUTOINCREMENT ids:
+    // the dashboard adopts data.items as its state, so echoing the
+    // input (new rows have no id) would make the next save treat
+    // them as new again and churn delete+insert.
+    let savedItems = items;
+    try {
+      const after = await tursoExecute(
+        env,
+        "SELECT id, time, message, channel_id, tz FROM announcements ORDER BY id"
+      );
+      savedItems = (after.rows || [])
+        .filter((row) => channelSet.has(String(row[3])))
+        .map((row) => ({
+          id: Number(row[0]),
+          time: String(row[1] || ""),
+          message: String(row[2] || ""),
+          channel_id: String(row[3]),
+          tz: row[4] == null ? "0" : String(row[4]),
+        }));
+    } catch (_) {}
+
     return json({
       ok: true,
       guild_id: guildId,
       enabled,
-      items,
+      items: savedItems,
       source: "turso",
       updated_by: String(session.id),
     });

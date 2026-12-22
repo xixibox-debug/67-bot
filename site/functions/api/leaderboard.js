@@ -26,10 +26,43 @@ import { totalXpOf } from "./level-board.js";
 
 const TOP = 100;
 const CACHE_MS = 60_000;
+// Hard cap: guild_id is attacker-chosen on this public endpoint, so
+// an unbounded Map is a memory-growth vector for the isolate.
+// Evict expired entries first, then least-recently-used.
+const CACHE_MAX_ENTRIES = 100;
 const _cache = new Map(); // guild_id -> { at, body }
 
 export function clearLeaderboardCache() {
   _cache.clear();
+}
+
+export function leaderboardCacheSize() {
+  return _cache.size;
+}
+
+function cacheGet(guildId) {
+  const hit = _cache.get(guildId);
+  if (!hit) return null;
+  if (Date.now() - hit.at >= CACHE_MS) {
+    _cache.delete(guildId);
+    return null;
+  }
+  // Refresh LRU order.
+  _cache.delete(guildId);
+  _cache.set(guildId, hit);
+  return hit;
+}
+
+function cacheSet(guildId, body) {
+  const now = Date.now();
+  for (const [key, entry] of _cache) {
+    if (now - entry.at >= CACHE_MS) _cache.delete(key);
+  }
+  _cache.delete(guildId);
+  _cache.set(guildId, { at: now, body });
+  while (_cache.size > CACHE_MAX_ENTRIES) {
+    _cache.delete(_cache.keys().next().value);
+  }
 }
 
 function json(data, status = 200) {
@@ -136,8 +169,8 @@ export async function onRequestGet(context) {
   const guildId = (new URL(request.url).searchParams.get("guild_id") || "").trim();
   if (!/^\d{17,20}$/.test(guildId)) return json({ error: "bad_guild_id" }, 400);
 
-  const hit = _cache.get(guildId);
-  if (hit && Date.now() - hit.at < CACHE_MS) return json(hit.body);
+  const hit = cacheGet(guildId);
+  if (hit) return json(hit.body);
 
   if (!tursoConfigured(env)) {
     return json({
@@ -227,7 +260,7 @@ export async function onRequestGet(context) {
         .filter((r) => r.level >= 1),
       updated_at: updatedAt || null,
     };
-    _cache.set(guildId, { at: Date.now(), body });
+    cacheSet(guildId, body);
     return json(body);
   } catch (e) {
     return json({ error: "leaderboard_read_failed" }, 500);

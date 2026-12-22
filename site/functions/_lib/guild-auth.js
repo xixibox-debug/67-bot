@@ -15,6 +15,24 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  */
 const _guildListCache = new Map(); // tokenHash -> { at, guilds } | { promise }
 const CACHE_TTL_MS = 30000;
+// Bound the isolate cache: entries are keyed by token hash and only
+// ever served back to the same token, but an unbounded Map still
+// grows with every distinct user who hits the dashboard.
+const CACHE_MAX_ENTRIES = 200;
+
+function cacheSetBounded(key, value) {
+  const now = Date.now();
+  for (const [k, entry] of _guildListCache) {
+    if (entry.guilds && now - entry.at >= CACHE_TTL_MS) {
+      _guildListCache.delete(k);
+    }
+  }
+  _guildListCache.delete(key);
+  _guildListCache.set(key, value);
+  while (_guildListCache.size > CACHE_MAX_ENTRIES) {
+    _guildListCache.delete(_guildListCache.keys().next().value);
+  }
+}
 
 async function tokenHash(accessToken) {
   const data = new TextEncoder().encode(String(accessToken || ""));
@@ -78,13 +96,13 @@ async function guildList(accessToken) {
   const promise = (async () => {
     const out = await fetchGuildList(accessToken);
     if (out.guilds) {
-      _guildListCache.set(key, { at: Date.now(), guilds: out.guilds });
+      cacheSetBounded(key, { at: Date.now(), guilds: out.guilds });
     } else if (_guildListCache.get(key)?.promise === promise) {
       _guildListCache.delete(key); // never cache failures
     }
     return out;
   })();
-  _guildListCache.set(key, { promise });
+  cacheSetBounded(key, { promise });
   return promise;
 }
 

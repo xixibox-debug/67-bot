@@ -3,6 +3,46 @@ import { getValidAccessToken } from "../_lib/discord-token.js";
 
 const MANAGE_GUILD = 0x20; // permission bit
 
+/**
+ * Isolate cache for the bot's guild-id set. This set is identical
+ * for every user (it only drives the botActive flag), so sharing it
+ * across requests leaks nothing per-user — unlike the caller's own
+ * guild list below, which is fetched fresh with their token and
+ * never cached. Without this, every dashboard load re-paged
+ * Discord (up to 25 subrequests) with the bot token. 60s TTL,
+ * single-flight; an empty result (token missing/failed) is cached
+ * only 15s so recovery is picked up quickly.
+ */
+const BOT_GUILD_IDS_TTL_MS = 60_000;
+const BOT_GUILD_IDS_EMPTY_TTL_MS = 15_000;
+let _botGuildIdsCache = null; // { at, ttl, ids } | { promise }
+
+export function clearBotGuildIdsCache() {
+  _botGuildIdsCache = null;
+}
+
+async function fetchBotGuildIdsCached(env) {
+  const hit = _botGuildIdsCache;
+  if (hit && hit.ids && Date.now() - hit.at < hit.ttl) return hit.ids;
+  if (hit && hit.promise) return hit.promise;
+  const promise = (async () => {
+    let ids;
+    try {
+      ids = await fetchBotGuildIds(env);
+    } catch (_) {
+      ids = new Set();
+    }
+    _botGuildIdsCache = {
+      at: Date.now(),
+      ttl: ids.size ? BOT_GUILD_IDS_TTL_MS : BOT_GUILD_IDS_EMPTY_TTL_MS,
+      ids,
+    };
+    return ids;
+  })();
+  _botGuildIdsCache = { promise };
+  return promise;
+}
+
 /** Guild IDs the bot is currently in (Bot token). Empty set if token missing / failed. */
 async function fetchBotGuildIds(env) {
   const botToken = (env.DISCORD_BOT_TOKEN || env.BOT_TOKEN || "").trim();
@@ -84,7 +124,7 @@ export async function onRequestGet(context) {
   }
 
   const guilds = await res.json();
-  const botIds = await fetchBotGuildIds(env);
+  const botIds = await fetchBotGuildIdsCached(env);
 
   const managed = (Array.isArray(guilds) ? guilds : [])
     .filter((g) => {

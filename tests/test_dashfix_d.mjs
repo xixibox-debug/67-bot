@@ -69,10 +69,14 @@ assert.deepStrictEqual(scenario(null, "0"), { tz: 0, metaCount: 0 });
 assert.deepStrictEqual(scenario(8, null), { tz: 8, metaCount: 0 });
 
 // POST/GET 只讀寫 canonical，不再寫 meta
+// New rows omit id (AUTOINCREMENT assigns it atomically; the old
+// MAX(id)+1 allocation was a TOCTOU cross-guild overwrite), and
+// existing rows update by id. tz still written canonical.
 assert.ok(
-  js.includes("INSERT INTO announcements (id, time, message, channel_id, tz)")
+  js.includes("INSERT INTO announcements (time, message, channel_id, tz)")
 );
-assert.ok(js.includes("tz = excluded.tz"));
+assert.ok(js.includes("UPDATE announcements SET time = ?, message = ?, channel_id = ?, tz = ? WHERE id = ?"));
+assert.ok(!js.includes("COALESCE(MAX(id)"));
 assert.ok(
   js.includes("SELECT id, time, message, channel_id, tz FROM announcements")
 );
