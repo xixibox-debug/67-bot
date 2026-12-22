@@ -63,6 +63,10 @@ def _extract_core(db_path):
         "re": re, "json": json, "time": time, "sqlite3": sqlite3,
         "logger": logging.getLogger("test-knowledge"),
         "DB_PATH": db_path,
+        # _ai_memory_view 的 ui.LayoutView annotation 需要 ui；
+        # 無 discord.py 時給 stub（只驗 source/核心，不建 view）
+        "ui": ui if discord is not None else
+            types.SimpleNamespace(LayoutView=object),
     }
     exec(compile(ast.Module(body=nodes, type_ignores=[]),
         str(MAIN), "exec"), g)
@@ -401,9 +405,287 @@ class MemorySwitchTest(unittest.TestCase):
                    for i in range(50)]
         lines = lines_fn(entries, True, empty_text="—", total=50)
         body = "\n".join(lines)
-        self.assertLess(len(body), 3900)  # embed description 上限內
+        # 引用區塊後仍在 TextDisplay 4000 上限內
+        self.assertLess(len(body), 3900)
         self.assertIn("未顯示", lines[-1])
         self.assertTrue(all(len(line) < 320 for line in lines[:-1]))
+
+
+@unittest.skipIf(discord is None, "discord.py not installed")
+class MemoryViewContainerTest(unittest.TestCase):
+    """OSLF 2026-12-22 verbatim Container + switch 選項包在
+    view 內：personal 帶 mention（不 ping）、server 帶反引號
+    伺服器名（暫緩內容不變）、引用區塊、底部 Select on/off
+    （default 反映狀態、僅本人、關閉二次確認照舊）、
+    ephemeral、V2 不帶 content。"""
+
+    def _exec_segment(self, *, memories=None, total=0,
+            enabled=True, confirm_result=True):
+        start = SRC.index("# /ai 扁平指令")
+        end = SRC.index('@bot.tree.command(name="help"')
+        client = discord.Client(intents=discord.Intents.none())
+        tree = app_commands.CommandTree(client)
+        state = {"enabled": enabled, "set_calls": []}
+        self._switch_state = state
+
+        def _switch_set(uid, on):
+            state["enabled"] = on
+            state["set_calls"].append((uid, on))
+            return {"ok": True}
+
+        class _FakeConfirm:
+            def __init__(self, uid, timeout=60):
+                self.uid = uid
+                self.timeout = timeout
+
+            async def wait_result(self):
+                return confirm_result
+
+        g = {
+            "discord": discord, "app_commands": app_commands,
+            "ui": ui, "asyncio": asyncio,
+            "bot": types.SimpleNamespace(tree=tree),
+            "FormModal": object,
+            "AIConfirmActionView": _FakeConfirm,
+            "SAFE_MENTIONS": discord.AllowedMentions(
+                users=False, roles=False, everyone=False),
+            "AI_NO_PING_MENTIONS": discord.AllowedMentions.none(),
+            "logger": logging.getLogger("test-memory-view"),
+            "_is_zh_locale": lambda interaction: True,
+            "_ai_invoker_can_moderate": lambda user: False,
+            "_games_system_error_view": lambda text: None,
+            "ai_memory_switch_enabled":
+                lambda uid: state["enabled"],
+            "ai_memory_switch_set": _switch_set,
+            "ai_memory_list": lambda uid: {
+                "ok": True, "memories": memories or [],
+                "total": total, "enabled": state["enabled"]},
+        }
+        exec(compile(SRC[start:end], str(MAIN), "exec"), g)
+        cmd = [c for c in tree.get_commands()
+               if c.name == "ai-memory"][0]
+        return cmd.callback
+
+    def _run_view(self, callback, view_value, *, guild=None,
+            switch_value=None):
+        sent = {}
+
+        async def send_message(*args, **kwargs):
+            sent["args"] = args
+            sent["kwargs"] = kwargs
+
+        interaction = types.SimpleNamespace(
+            user=types.SimpleNamespace(id=333),
+            guild=guild,
+            response=types.SimpleNamespace(
+                send_message=send_message,
+                is_done=lambda: False),
+        )
+        asyncio.run(callback(
+            interaction,
+            view=app_commands.Choice(
+                name=view_value, value=view_value),
+            switch=(app_commands.Choice(
+                name=switch_value, value=switch_value)
+                if switch_value else None)))
+        return sent
+
+    def _container(self, sent):
+        # V2 不帶 content/embed；ephemeral；mention 不 ping
+        self.assertEqual(sent["args"], ())
+        self.assertNotIn("content", sent["kwargs"])
+        self.assertNotIn("embed", sent["kwargs"])
+        self.assertTrue(sent["kwargs"]["ephemeral"])
+        mentions = sent["kwargs"]["allowed_mentions"]
+        self.assertFalse(mentions.users)
+        self.assertFalse(mentions.roles)
+        self.assertFalse(mentions.everyone)
+        return self._payload(sent["kwargs"]["view"])
+
+    def _payload(self, view):
+        payload = view.to_components()
+        self.assertEqual(len(payload), 1)
+        container = payload[0]
+        self.assertEqual(container["type"], 17)  # Container
+        self.assertEqual(container["accent_color"], 0x16249E)
+        children = container["components"]
+        # 標題/Separator/主體/引用內容/底部 ActionRow(Select)
+        self.assertEqual(
+            [c["type"] for c in children], [10, 14, 10, 10, 1])
+        self.assertEqual(children[0]["content"],
+            "**<:brain_blue:1584724126411657276> 67+AI memory**")
+        select = children[4]["components"][0]
+        self.assertEqual(select["type"], 3)  # StringSelect
+        self.assertEqual(
+            [o["value"] for o in select["options"]],
+            ["on", "off"])
+        return (children[2]["content"], children[3]["content"],
+                select["options"])
+
+    def _select_interaction(self, uid=333):
+        calls = {}
+
+        async def send_message(*args, **kwargs):
+            calls["send"] = (args, kwargs)
+
+        async def edit_message(*args, **kwargs):
+            calls["edit_message"] = (args, kwargs)
+
+        async def edit_original(*args, **kwargs):
+            calls["edit_original"] = (args, kwargs)
+
+        async def message_edit(*args, **kwargs):
+            calls["message_edit"] = (args, kwargs)
+
+        interaction = types.SimpleNamespace(
+            user=types.SimpleNamespace(id=uid),
+            message=types.SimpleNamespace(edit=message_edit),
+            response=types.SimpleNamespace(
+                send_message=send_message,
+                edit_message=edit_message,
+                is_done=lambda: False),
+            edit_original_response=edit_original,
+        )
+        return interaction, calls
+
+    def test_personal_mention_quote_status_and_select(self):
+        callback = self._exec_segment(
+            memories=[{"key": "likes",
+                       "content": "The asker likes cats."}],
+            total=1)
+        sent = self._run_view(callback, "personal")
+        subject, body, options = self._container(sent)
+        self.assertEqual(subject, "**Memory of <@333>**")
+        lines = body.splitlines()
+        self.assertTrue(all(
+            line.startswith("> ") for line in lines))
+        self.assertIn("個人記憶目前：開啟（共 1 條）", lines[0])
+        self.assertIn("`[likes]` The asker likes cats.", body)
+        # Select default 反映目前狀態：開啟
+        self.assertEqual(
+            [o.get("default", False) for o in options],
+            [True, False])
+        self.assertEqual(options[0]["label"], "個人記憶：開啟")
+
+    def test_personal_empty_and_long_truncation(self):
+        callback = self._exec_segment(memories=[], total=0)
+        subject, body, options = self._container(
+            self._run_view(callback, "personal"))
+        self.assertIn("尚無個人記憶條目。", body)
+        entries = [{"key": f"k{i}", "content": "x" * 500}
+                   for i in range(50)]
+        callback = self._exec_segment(
+            memories=entries, total=50, enabled=False)
+        subject, body, options = self._container(
+            self._run_view(callback, "personal"))
+        self.assertLess(len(body), 4000)
+        self.assertIn("個人記憶目前：關閉", body)
+        self.assertIn("條未顯示", body.splitlines()[-1])
+        self.assertEqual(
+            [o.get("default", False) for o in options],
+            [False, True])
+
+    def test_server_suspended_escaped_name_dm_and_select(self):
+        callback = self._exec_segment(enabled=False)
+        guild = types.SimpleNamespace(
+            id=999, name="My `Cool`\nServer")
+        subject, body, options = self._container(
+            self._run_view(callback, "server", guild=guild))
+        self.assertEqual(
+            subject, "**Memory of `My 'Cool' Server`**")
+        self.assertTrue(body.startswith("> ℹ️ 全服知識目前暫緩中"))
+        self.assertIn("`/ai-memory view:personal`", body)
+        # server 版面 Select 一致反映/操作個人記憶開關
+        self.assertEqual(
+            [o.get("default", False) for o in options],
+            [False, True])
+        # DM 無伺服器：不炸、佔位 `server`、暫緩提示照常
+        subject, body, options = self._container(
+            self._run_view(callback, "server", guild=None))
+        self.assertEqual(subject, "**Memory of `server`**")
+        self.assertIn("全服知識目前暫緩中", body)
+
+    def test_switch_select_on_from_off_edits_view(self):
+        callback = self._exec_segment(
+            memories=[], total=0, enabled=False)
+        sent = self._run_view(callback, "personal")
+        view = sent["kwargs"]["view"]
+        view.switch_select._values = ["on"]  # 模擬選取
+        interaction, calls = self._select_interaction()
+        self.assertTrue(asyncio.run(
+            view.interaction_check(interaction)))
+        asyncio.run(view.switch_select.callback(interaction))
+        self.assertTrue(self._switch_state["enabled"])
+        self.assertEqual(
+            self._switch_state["set_calls"], [(333, True)])
+        new_view = calls["edit_message"][1]["view"]
+        subject, body, options = self._payload(new_view)
+        self.assertIn("個人記憶目前：開啟", body)
+        self.assertEqual(
+            [o.get("default", False) for o in options],
+            [True, False])
+
+    def test_switch_select_off_second_confirm(self):
+        callback = self._exec_segment(
+            memories=[], total=0, enabled=True,
+            confirm_result=True)
+        sent = self._run_view(callback, "personal")
+        view = sent["kwargs"]["view"]
+        view.switch_select._values = ["off"]  # 模擬選取
+        interaction, calls = self._select_interaction()
+        asyncio.run(view.switch_select.callback(interaction))
+        # 二次確認照舊：確認文案 + 僅本人確認 view
+        confirm_text = calls["send"][0][0]
+        self.assertIn("確定要關閉67+AI個人記憶嗎", confirm_text)
+        self.assertTrue(calls["send"][1]["ephemeral"])
+        self.assertEqual(calls["send"][1]["view"].uid, 333)
+        self.assertFalse(self._switch_state["enabled"])
+        self.assertIn("個人記憶已關閉",
+                      calls["edit_original"][1]["content"])
+        # 原 Container 同步最終狀態
+        new_view = calls["message_edit"][1]["view"]
+        subject, body, options = self._payload(new_view)
+        self.assertIn("個人記憶目前：關閉", body)
+        self.assertEqual(
+            [o.get("default", False) for o in options],
+            [False, True])
+
+    def test_switch_select_off_cancel_keeps_on(self):
+        callback = self._exec_segment(
+            memories=[], total=0, enabled=True,
+            confirm_result=False)
+        sent = self._run_view(callback, "server")
+        view = sent["kwargs"]["view"]
+        view.switch_select._values = ["off"]  # 模擬選取
+        interaction, calls = self._select_interaction()
+        asyncio.run(view.switch_select.callback(interaction))
+        self.assertTrue(self._switch_state["enabled"])
+        self.assertEqual(self._switch_state["set_calls"], [])
+        self.assertIn("維持開啟",
+                      calls["edit_original"][1]["content"])
+        new_view = calls["message_edit"][1]["view"]
+        subject, body, options = self._payload(new_view)
+        self.assertEqual(
+            [o.get("default", False) for o in options],
+            [True, False])
+
+    def test_switch_select_only_owner(self):
+        callback = self._exec_segment(memories=[], total=0)
+        sent = self._run_view(callback, "personal")
+        view = sent["kwargs"]["view"]
+        interaction, calls = self._select_interaction(uid=999)
+        self.assertFalse(asyncio.run(
+            view.interaction_check(interaction)))
+        self.assertIn("只有本人", calls["send"][0][0])
+        self.assertTrue(calls["send"][1]["ephemeral"])
+
+    def test_switch_slash_param_unchanged_plain_text(self):
+        callback = self._exec_segment()
+        sent = self._run_view(
+            callback, "personal", switch_value="on")
+        self.assertIn("個人記憶已開啟", sent["args"][0])
+        self.assertNotIn("view", sent["kwargs"])
+        self.assertTrue(sent["kwargs"]["ephemeral"])
 
 
 class SourceTest(unittest.TestCase):
@@ -473,6 +755,14 @@ class SourceTest(unittest.TestCase):
             '\n            "`/ai-knowledge-submit`', SRC)
         self.assertIn("全服知識目前暫緩中", SRC)
         self.assertIn("全服知識（暫緩中）", SRC)
+        # OSLF 2026-12-22 verbatim Container 版面
+        self.assertIn(
+            "**<:brain_blue:1584724126411657276> 67+AI memory**",
+            SRC)
+        self.assertIn("accent_colour=0x16249E", SRC)
+        self.assertIn('f"**Memory of {subject}**"', SRC)
+        self.assertIn("_ai_memory_server_subject(interaction.guild)",
+            SRC)
         # 本批不做 clear/history 指令
         self.assertNotIn('name="ai-clear"', SRC)
         self.assertNotIn('name="ai-history"', SRC)
