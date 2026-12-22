@@ -53,6 +53,30 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;li
 @keyframes profile-fade-in{from{opacity:0}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){#mainContent{animation:none}}
 .locked-banner{margin:16px 0 0;padding:12px 14px;border-radius:16px;background:var(--surface-low);border:1px solid var(--outline);color:#ffb4ab;font-size:13px;line-height:1.45}
+
+/* Server Coin 扣款視窗：版面比照 guild-auto-reply.html 關閉 67 的 offModal */
+.locked-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.locked-unlock{display:inline-flex;align-items:center;gap:6px;border:none;background:#248046;color:#fff;font:inherit;font-size:13px;font-weight:600;padding:8px 14px;border-radius:10px;cursor:pointer;flex-shrink:0}
+.locked-unlock:hover{background:#1a6334}
+.locked-unlock .material-symbols-outlined{font-size:18px}
+.page-loading{position:fixed;inset:0;z-index:400;background:rgba(10,2,4,.72);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:var(--muted);font-size:.95rem;text-align:center;padding:0 24px}
+.page-loading[hidden]{display:none!important}
+.page-loading .spinner{width:34px;height:34px}
+.confirm-price{display:flex;align-items:center;gap:8px;background:var(--surface-lowest);border:1px solid var(--outline);border-radius:10px;padding:12px 14px;margin-bottom:10px;color:var(--on-surface-variant);font-size:14px}
+.confirm-price .material-symbols-outlined{color:#e8c268;font-size:22px}
+.confirm-price b{color:#fff;font-size:1.05rem}
+.confirm-balance{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--surface-lowest);border:1px solid var(--outline);border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:.9rem;color:var(--muted)}
+.confirm-balance b{color:#fff;font-size:1rem}
+.confirm-balance.low b{color:#ff9aaa}
+.confirm-body{color:var(--on-surface-variant);font-size:.9rem;line-height:1.5;margin-bottom:14px}
+.tx-list{display:flex;flex-direction:column;gap:6px;margin-bottom:14px;border:1px solid var(--outline);border-radius:10px;padding:10px 12px;background:var(--surface-lowest)}
+.tx-row{display:grid;grid-template-columns:1fr 78px 92px;gap:8px;align-items:center;font-size:.8rem;color:var(--muted)}
+.tx-row span:nth-child(2){text-align:right}
+.tx-row span:nth-child(3){text-align:right}
+.tx-row .tx-paid{color:#7ddb9a}.tx-row .tx-insufficient{color:#ff9aaa}.tx-row .tx-pending{color:#e8c268}
+.tx-empty{font-size:.8rem;color:var(--muted)}
+.btn-pay{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:9px 15px;border:1px solid transparent;border-radius:10px;font:inherit;font-weight:600;cursor:pointer;background:#248046;color:#fff}
+.btn-pay:hover{background:#1a6334}
 .tabs-bar{position:relative;display:inline-flex;align-self:flex-start;padding:4px;border-radius:16px;background:var(--surface-low);border:1px solid var(--outline);gap:4px;margin:16px 0 24px}
 .tab-indicator{position:absolute;top:4px;bottom:4px;left:0;border-radius:12px;background:var(--btn);pointer-events:none;opacity:0;transition:transform .49s cubic-bezier(.22,1,.36,1),width .49s cubic-bezier(.22,1,.36,1),opacity .12s ease}
 /* First-paint fallback: until JS has measured and positioned the sliding
@@ -316,7 +340,7 @@ body.modal-open{overflow:hidden}
   <div id="loadingBox" class="loading-box"><div class="spinner"></div><span>Loading profile…</span></div>
   <div id="mainContent" hidden>
     <div class="head-inner">
-    <div id="lockedBanner" class="locked-banner" hidden>This server is not on the pay list. Customize profile is locked.</div>
+    <div id="lockedBanner" class="locked-banner" hidden><span id="lockedText">Customize profile is locked for this server.</span><button type="button" class="locked-unlock" id="btnUnlock"><span class="material-symbols-outlined" aria-hidden="true">paid</span>Unlock · 30 Server Coins / month</button></div>
     <div class="tabs-bar" role="tablist" aria-label="Customization sections">
       <span class="tab-indicator" id="tabIndicator" aria-hidden="true"></span>
       <button type="button" class="tab-btn" role="tab" id="tabProfile" aria-selected="true" aria-controls="panelProfile" data-tab="profile">Bot Profile</button>
@@ -443,6 +467,25 @@ body.modal-open{overflow:hidden}
     <button type="button" class="unsaved-save" id="btnSave">Save Changes</button>
   </div>
 </div>
+
+<div class="modal-root" id="payModal" aria-hidden="true">
+  <div class="modal-backdrop" id="payBackdrop"></div>
+  <div class="modal-sheet" role="alertdialog" aria-modal="true" aria-labelledby="payTitle">
+    <div class="modal-title" id="payTitle">Unlock Customize profile?</div>
+    <div class="confirm-price"><span class="material-symbols-outlined" aria-hidden="true">paid</span><span><b id="payPrice">30</b> server coins this month</span></div>
+    <div class="confirm-balance" id="payBalance"><span>Server wallet</span><b>–</b></div>
+    <p class="confirm-body" id="payBody"></p>
+    <div class="tx-list" id="payHistory"></div>
+    <div class="modal-actions">
+      <span></span>
+      <div class="modal-actions-right">
+        <button type="button" class="btn-secondary" id="payCancel">Cancel</button>
+        <button type="button" class="btn-pay" id="payConfirm">Pay &amp; unlock</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="page-loading" id="pageLoading" hidden><div class="spinner" aria-hidden="true"></div><span id="pageLoadingText">Processing…</span></div>
 <div class="toast" id="toast"></div>
 <script src="/shared-nav.js"></script>
 <script src="/guild-profile-app.js"></script>

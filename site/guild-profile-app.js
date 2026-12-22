@@ -47,6 +47,7 @@ let defaults = { name: "67", bio: "", avatar_url: "", banner_url: "", font_id: 1
 let fonts = FALLBACK_FONTS.slice();
 let effects = FALLBACK_EFFECTS.slice();
 let paid = false;
+let coin = { price: 30, balance: 0, paid_until: 0, payment: null, payments: [] };
 let botUsername = "67";
 let botDiscriminator = "0";
 let modalFeature = null;
@@ -335,6 +336,81 @@ function setupImageTabs(feature) {
     reader.readAsDataURL(f);
   });
 }
+
+/* ---- Server Coin 開通：介面/流程比照關閉 67 Auto Reply 扣款視窗 ---- */
+function fmtPayDate(ts) { try { return new Date(Number(ts) * 1000).toLocaleDateString(); } catch (e) { return ""; } }
+function renderPayHistory() {
+  const box = $("payHistory"); if (!box) return;
+  const payments = Array.isArray(coin.payments) ? coin.payments : [];
+  if (!payments.length) { box.innerHTML = '<div class="tx-empty">No transactions yet</div>'; return; }
+  box.innerHTML = payments.slice(0, 5).map((pay) => {
+    const st = pay.status === "paid" ? "Paid" : (pay.status === "insufficient" ? "Insufficient" : "Pending");
+    const when = pay.updated_at > 1e12 ? Math.floor(pay.updated_at / 1000) : pay.updated_at;
+    return '<div class="tx-row"><span>' + fmtPayDate(when) + '</span><span>' + (pay.amount > 0 ? pay.amount + " coins" : "free") + '</span><span class="tx-' + pay.status + '">' + st + "</span></div>";
+  }).join("");
+}
+function openPayModal() {
+  const price = Number(coin.price) || 30;
+  const balance = Number(coin.balance) || 0;
+  $("payPrice").textContent = price;
+  const bal = $("payBalance");
+  bal.innerHTML = "<span>Server wallet</span><b>" + (balance < 0 ? "Unlimited" : balance + " coins") + "</b>";
+  bal.classList.toggle("low", balance >= 0 && balance < price);
+  $("payBody").textContent =
+    "Cost: " + price + " server coins for 30 days. Server Coins belong to the server, not to any member; " +
+    "the amount is deducted from the server's coin wallet. After 30 days it auto-renews from the server wallet " +
+    "while the balance is enough; otherwise Customize profile locks again (your settings are kept).";
+  renderPayHistory();
+  const root = $("payModal");
+  root.classList.add("open"); root.setAttribute("aria-hidden", "false");
+  document.body.classList.add("modal-open");
+}
+function closePayModal() {
+  const root = $("payModal");
+  root.classList.remove("open"); root.setAttribute("aria-hidden", "true");
+  document.body.classList.remove("modal-open");
+}
+function showPageLoading(txt) { $("pageLoadingText").textContent = txt || "Processing…"; $("pageLoading").hidden = false; }
+function hidePageLoading() { $("pageLoading").hidden = true; }
+async function pollUnlockPayment() {
+  for (let k = 0; k < 14; k++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    try {
+      const res = await fetch("/api/profile?guild_id=" + encodeURIComponent(guildId), { cache: "no-store", credentials: "include" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.coin) {
+        coin = data.coin;
+        if (data.paid) return { status: "paid", amount: coin.payment ? coin.payment.amount : 0 };
+        if (coin.payment && coin.payment.status === "insufficient") return coin.payment;
+      }
+    } catch (e) {}
+  }
+  return null;
+}
+async function confirmUnlock() {
+  closePayModal();
+  showPageLoading("Processing payment…");
+  try {
+    const res = await fetch("/api/profile", {
+      method: "POST", credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ guild_id: guildId, unlock_request: 1 }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { hidePageLoading(); toast(data.message || data.error || "Failed", true); return; }
+    if (data.already_paid) { hidePageLoading(); location.reload(); return; }
+  } catch (e) { hidePageLoading(); toast("Network error", true); return; }
+  const result = await pollUnlockPayment();
+  hidePageLoading();
+  if (result && result.status === "paid") {
+    toast(result.amount > 0 ? ("Paid " + result.amount + " server coins — Customize profile unlocked for 30 days") : "Customize profile unlocked");
+    setTimeout(() => location.reload(), 900);
+  } else if (result && result.status === "insufficient") {
+    toast("Not enough server coins: need " + result.amount, true);
+  } else {
+    toast("Still processing — check back in a moment", true);
+  }
+}
 async function saveProfile() {
   if (!guildId) { toast("Missing guild id", true); return; }
   const body = {
@@ -401,6 +477,7 @@ async function refreshStatus() {
       return;
     }
     paid = !!data.paid;
+    if (data.coin) coin = data.coin;
     const lock = $("lockedBanner");
     const swWrap = $("sysSwitchWrap");
     if (lock) lock.hidden = paid;
@@ -473,7 +550,7 @@ async function refreshStatus() {
         // mobile-only (<560px) affordance.
         const inCard = el.closest && el.closest(".profile-card");
         if (inCard && window.matchMedia("(min-width: 560px)").matches) return;
-        if (!paid) { toast("Not unlocked for this server", true); return; }
+        if (!paid) { openPayModal(); return; }
         openModal(el.getAttribute("data-feature"));
       });
     });
@@ -533,6 +610,10 @@ async function refreshStatus() {
       closeModal();
       renderPreview();
     });
+    $("btnUnlock")?.addEventListener("click", openPayModal);
+    $("payCancel")?.addEventListener("click", closePayModal);
+    $("payBackdrop")?.addEventListener("click", closePayModal);
+    $("payConfirm")?.addEventListener("click", confirmUnlock);
     $("btnSave")?.addEventListener("click", saveProfile);
     $("btnReset")?.addEventListener("click", () => {
       state = { ...saved };

@@ -2,7 +2,9 @@ import { getCookie, openSession } from "../_lib/session.js";
 import { userCanManageGuild } from "../_lib/guild-auth.js";
 import {
   tursoConfigured,
+  tursoBatch,
   tursoExecute,
+  ensureSchema,
   ensureGuildBotProfileSchema,
   touchSyncMeta,
 } from "../_lib/turso.js";
@@ -151,6 +153,80 @@ export async function isProfilePaid(env, guildId) {
   } catch (_) {
     return false;
   }
+}
+
+
+/**
+ * Customize Profile Server Coin 開通（OSLF 2026-12-22）：固定 30 / 30 天，
+ * 扣款流程比照「關閉 67 Auto Reply」：官網寫 coin_payments(kind='profile67',
+ * status='pending') + sync_meta(scope='coin_payments')，bot fastpull 扣款後
+ * 回寫 status 並寫 paid_features(feature='67profile', expires_at=+30d)；
+ * 到期 bot 自動續扣，餘額不足回到 locked。價格伺服器端固定，不信前端。
+ */
+export const PROFILE67_PRICE = 30;
+
+async function ensureProfileCoinSchema(env) {
+  return ensureSchema(env, "profile-coin", [
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS coin_payments (" +
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, " +
+        "kind TEXT DEFAULT 'autoreply67_off', amount INTEGER DEFAULT 0, " +
+        "status TEXT DEFAULT 'pending', note TEXT DEFAULT '', " +
+        "created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0)",
+    },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS coin_prices (" +
+        "guild_id TEXT PRIMARY KEY, price INTEGER DEFAULT 0, " +
+        "claimers INTEGER DEFAULT 0, balance INTEGER DEFAULT 0, " +
+        "updated_at INTEGER DEFAULT 0)",
+    },
+    {
+      sql:
+        "CREATE TABLE IF NOT EXISTS sync_meta (" +
+        "scope TEXT NOT NULL, guild_id TEXT NOT NULL, " +
+        "updated_at INTEGER NOT NULL, source TEXT, " +
+        "PRIMARY KEY (scope, guild_id))",
+    },
+  ], ["ALTER TABLE coin_prices ADD COLUMN balance INTEGER DEFAULT 0"]);
+}
+
+async function readProfileCoin(env, gid) {
+  const out = { price: PROFILE67_PRICE, balance: 0, paid_until: 0, payment: null, payments: [] };
+  if (!tursoConfigured(env)) return out;
+  try {
+    await ensureProfileCoinSchema(env);
+    const [bal, paid, pays] = await Promise.all([
+      tursoExecute(env, "SELECT balance FROM coin_prices WHERE guild_id = ?", [gid]),
+      tursoExecute(
+        env,
+        "SELECT COALESCE(expires_at, 0) FROM paid_features WHERE guild_id = ? AND feature = '67profile' LIMIT 1",
+        [gid]
+      ),
+      tursoExecute(
+        env,
+        "SELECT id, status, amount, note, updated_at FROM coin_payments " +
+          "WHERE guild_id = ? AND kind = 'profile67' ORDER BY id DESC LIMIT 8",
+        [gid]
+      ),
+    ]);
+    const brow = (bal.rows || [])[0];
+    if (brow) out.balance = Number(brow[0] ?? 0) || 0;
+    const prow = (paid.rows || [])[0];
+    if (prow) out.paid_until = Number(prow[0] ?? 0) || 0;
+    const cols = pays.columns || [];
+    const idx = (n) => cols.indexOf(n);
+    out.payments = (pays.rows || []).map((row) => ({
+      id: row[idx("id")],
+      status: String(row[idx("status")] ?? "pending"),
+      amount: Number(row[idx("amount")] ?? 0) || 0,
+      note: String(row[idx("note")] ?? ""),
+      updated_at: Number(row[idx("updated_at")] ?? 0) || 0,
+    }));
+    out.payment = out.payments[0] || null;
+  } catch (_) {}
+  return out;
 }
 
 const PROFILE_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
@@ -368,6 +444,7 @@ export async function onRequestGet(context) {
       ok: true,
       guild_id: guildId || null,
       paid: false,
+      coin: { price: PROFILE67_PRICE, balance: 0, paid_until: 0, payment: null, payments: [] },
       enabled: 0,
       name: "",
       bio: "",
@@ -508,6 +585,9 @@ export async function onRequestGet(context) {
     // 付費判定 fail closed；enabled 只看 stored 值（不再 soft-on，
     // 否則關閉後一存檔就被寫回開啟，toggle 語意壞掉）。
     const paid = guildId ? await isProfilePaid(env, guildId) : false;
+    const coin = guildId
+      ? await readProfileCoin(env, String(guildId))
+      : { price: PROFILE67_PRICE, balance: 0, paid_until: 0, payment: null, payments: [] };
     if (!paid) {
       // Level Card / AI Persona 跟 Customize Profile 同付費牆同開關
       // （OSLF 2026-12-21）：未付費不回傳已存值（stored 保留，付費後恢復）。
@@ -523,6 +603,7 @@ export async function onRequestGet(context) {
         ok: true,
         guild_id: guildId || null,
         paid,
+        coin,
         enabled,
         source,
         bot_username: botUsername,
@@ -603,6 +684,54 @@ export async function onRequestPost(context) {
         status: 403,
         headers: { "content-type": "application/json" },
       });
+    }
+
+    // Server Coin 開通請求（比照關閉 67 Auto Reply 扣款佇列）：
+    // manage 權限已在上方 fail-closed 驗證；已付費不重複扣；pending 去重。
+    if (body.unlock_request) {
+      if (!tursoConfigured(env)) {
+        return new Response(
+          JSON.stringify({ error: "turso_not_configured", message: "Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN on Pages" }),
+          { status: 500, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (await isProfilePaid(env, guildId)) {
+        return new Response(
+          JSON.stringify({ ok: true, guild_id: guildId, paid: true, payment_pending: false, already_paid: true, price: PROFILE67_PRICE }),
+          { headers: { "content-type": "application/json" } }
+        );
+      }
+      await ensureProfileCoinSchema(env);
+      const existingPending = await tursoExecute(
+        env,
+        "SELECT id FROM coin_payments WHERE guild_id = ? AND kind = 'profile67' AND status = 'pending' ORDER BY id ASC LIMIT 1",
+        [guildId]
+      );
+      if ((existingPending.rows || []).length) {
+        return new Response(
+          JSON.stringify({ ok: true, guild_id: guildId, paid: false, payment_pending: true, price: PROFILE67_PRICE }),
+          { headers: { "content-type": "application/json" } }
+        );
+      }
+      const now = Date.now();
+      await tursoBatch(env, [
+        {
+          sql:
+            "INSERT INTO coin_payments (guild_id, kind, amount, status, note, created_at, updated_at) " +
+            "VALUES (?, 'profile67', ?, 'pending', '', ?, ?)",
+          args: [guildId, PROFILE67_PRICE, now, now],
+        },
+        {
+          sql:
+            "INSERT INTO sync_meta (scope, guild_id, updated_at, source) VALUES ('coin_payments', ?, ?, 'dashboard') " +
+            "ON CONFLICT(scope, guild_id) DO UPDATE SET updated_at = excluded.updated_at, source = excluded.source",
+          args: [guildId, now],
+        },
+      ]);
+      return new Response(
+        JSON.stringify({ ok: true, guild_id: guildId, paid: false, payment_pending: true, price: PROFILE67_PRICE }),
+        { headers: { "content-type": "application/json" } }
+      );
     }
 
     if (!(await isProfilePaid(env, guildId))) {

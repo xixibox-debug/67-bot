@@ -3312,6 +3312,10 @@ def check_dashboard_fast_changes() -> None:
         _renew_log_rules()
     except Exception:
         pass
+    try:
+        _renew_expired_profile67()
+    except Exception:
+        pass
     _scope_list = ", ".join(f"'{s}'" for s in _FASTPULL_SCOPES)
     rows = _turso_select_rows(
         "SELECT scope, guild_id, updated_at FROM sync_meta "
@@ -3445,6 +3449,10 @@ def check_dashboard_fast_changes() -> None:
 #       → fastpull 呼叫 _process_coin_payments() → 全服集資扣款 → 回寫狀態給官網。
 AUTOREPLY67_OFF_KIND = "autoreply67_off"
 AUTOREPLY67_OFF_FEATURE = "autoreply67_off"
+# Customize Profile（67profile）：固定 30 Server Coin / 30 天，扣款介面/流程比照關閉 67 Auto Reply
+PROFILE67_KIND = "profile67"
+PROFILE67_FEATURE = "67profile"
+PROFILE67_PRICE = 30
 
 def _autoreply67_month_price(claimers: int) -> int:
     try:
@@ -3594,6 +3602,149 @@ def _reenable_expired_autoreply67() -> None:
     except Exception as e:
         logger.warning(f"[Paid] reenable_expired_autoreply67: {e}")
 
+
+def _renew_expired_profile67() -> None:
+    """Customize Profile 付費期到期 → 餘額足夠（或 unlimited）自動續扣 30 延 30 天；
+    不足才刪除到期列回到 locked（stored 設定保留，之後付費恢復）。
+    expires_at=0 為 owner 永久白名單，永不續扣。"""
+    try:
+        now_ts = int(time.time())
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT guild_id, expires_at FROM paid_features WHERE feature = ? AND expires_at > 0 AND expires_at < ?",
+            (PROFILE67_FEATURE, now_ts),
+        )
+        rows = cur.fetchall()
+        if not rows:
+            conn.close()
+            return
+        for (gid, old_exp) in rows:
+            gid = str(gid)
+            unlimited = servercoin_is_unlimited(gid)
+            total = servercoin_total(gid)
+            if unlimited or total >= PROFILE67_PRICE:
+                if not unlimited and not servercoin_deduct(gid, PROFILE67_PRICE):
+                    continue  # race：餘額剛被扣走，下一輪再處理
+                new_exp = max(now_ts, int(old_exp or 0)) + 30 * 86400
+                cur.execute(
+                    "UPDATE paid_features SET expires_at = ? WHERE guild_id = ? AND feature = ?",
+                    (new_exp, gid, PROFILE67_FEATURE),
+                )
+                conn.commit()
+                try:
+                    turso_execute(
+                        "INSERT INTO paid_features (guild_id, feature, expires_at) VALUES (?, ?, ?) "
+                        "ON CONFLICT(guild_id, feature) DO UPDATE SET expires_at = excluded.expires_at",
+                        [gid, PROFILE67_FEATURE, new_exp],
+                    )
+                    turso_execute(
+                        "INSERT INTO coin_payments (guild_id, kind, amount, status, note, created_at, updated_at) "
+                        "VALUES (?, ?, ?, 'paid', ?, ?, ?)",
+                        [gid, PROFILE67_KIND, 0 if unlimited else PROFILE67_PRICE,
+                         "auto-renewed (unlimited)" if unlimited else "auto-renewed", now_ts, now_ts],
+                    )
+                except Exception as e:
+                    logger.warning(f"[Turso] profile67 auto-renew sync {gid}: {e}")
+                logger.info(f"[Paid] profile67 auto-renewed for guild {gid} until {new_exp}")
+            else:
+                cur.execute(
+                    "DELETE FROM paid_features WHERE guild_id = ? AND feature = ?",
+                    (gid, PROFILE67_FEATURE),
+                )
+                conn.commit()
+                try:
+                    turso_execute(
+                        "DELETE FROM paid_features WHERE guild_id = ? AND feature = ?",
+                        [gid, PROFILE67_FEATURE],
+                    )
+                    turso_execute(
+                        "INSERT INTO coin_payments (guild_id, kind, amount, status, note, created_at, updated_at) "
+                        "VALUES (?, ?, ?, 'insufficient', ?, ?, ?)",
+                        [gid, PROFILE67_KIND, PROFILE67_PRICE,
+                         "auto-renew failed: need %d, have %d" % (PROFILE67_PRICE, total), now_ts, now_ts],
+                    )
+                except Exception as e:
+                    logger.warning(f"[Turso] profile67 expiry sync {gid}: {e}")
+                logger.info(f"[Paid] profile67 expired, insufficient ({total}/{PROFILE67_PRICE}) → locked for guild {gid}")
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.warning(f"[Paid] renew_expired_profile67: {e}")
+
+
+def _process_profile67_payment(pid, gid: str) -> None:
+    """官網 Customize Profile 頁扣 Server Coin 開通：固定 30 / 30 天。
+    已付費（含 owner 永久 expires_at=0）免重複扣；unlimited 免扣開通 30 天；
+    餘額不足回 insufficient。"""
+    now_ts = int(time.time())
+    paid_exp = None
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        cur.execute("SELECT expires_at FROM paid_features WHERE guild_id = ? AND feature = ?", (gid, PROFILE67_FEATURE))
+        row = cur.fetchone()
+        conn.close()
+        paid_exp = int(row[0] or 0) if row else None
+    except Exception:
+        paid_exp = None
+    if paid_exp is not None and (paid_exp == 0 or paid_exp > now_ts):
+        try:
+            turso_execute(
+                "UPDATE coin_payments SET status = 'paid', amount = 0, note = 'already active', updated_at = ? WHERE id = ?",
+                (now_ts, pid),
+            )
+        except Exception as e:
+            logger.warning(f"[Paid] profile67 already-active writeback {pid}: {e}")
+        logger.info(f"[Paid] guild {gid} profile67 already active (expires={paid_exp}) → no charge")
+        return
+    unlimited = servercoin_is_unlimited(gid)
+    total = servercoin_total(gid)
+    if not unlimited and total < PROFILE67_PRICE:
+        try:
+            turso_execute(
+                "UPDATE coin_payments SET status = 'insufficient', amount = ?, note = ?, updated_at = ? WHERE id = ?",
+                (PROFILE67_PRICE, "need %d, have %d" % (PROFILE67_PRICE, total), now_ts, pid),
+            )
+        except Exception as e:
+            logger.warning(f"[Paid] profile67 insufficient writeback {pid}: {e}")
+        return
+    if not unlimited and not servercoin_deduct(gid, PROFILE67_PRICE):
+        try:
+            turso_execute(
+                "UPDATE coin_payments SET status = 'insufficient', amount = ?, note = 'race: balance changed', updated_at = ? WHERE id = ?",
+                (PROFILE67_PRICE, now_ts, pid),
+            )
+        except Exception as e:
+            logger.warning(f"[Paid] profile67 race writeback {pid}: {e}")
+        return
+    expires = now_ts + 30 * 86400
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "INSERT INTO paid_features (guild_id, feature, expires_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(guild_id, feature) DO UPDATE SET expires_at = excluded.expires_at",
+            (gid, PROFILE67_FEATURE, expires),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    try:
+        turso_execute(
+            "UPDATE coin_payments SET status = 'paid', amount = ?, note = ?, updated_at = ? WHERE id = ?",
+            (PROFILE67_PRICE, "unlimited" if unlimited else "valid 30 days", now_ts, pid),
+        )
+        turso_execute(
+            "INSERT INTO paid_features (guild_id, feature, expires_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(guild_id, feature) DO UPDATE SET expires_at = excluded.expires_at",
+            [gid, PROFILE67_FEATURE, expires],
+        )
+    except Exception as e:
+        logger.warning(f"[Turso] profile67 paid writeback {pid}: {e}")
+    logger.info(f"[Paid] guild {gid} paid {PROFILE67_PRICE} server coins → Customize profile unlocked for 30 days")
+
+
 def _process_coin_payments() -> None:
     """官網請求關閉內建 67 回覆：讀 coin_payments(pending) → 全服集資扣款 → 回寫結果。"""
     if not turso_enabled():
@@ -3614,6 +3765,12 @@ def _process_coin_payments() -> None:
                 _process_log_rule_payment(pid, gid, note)
             except Exception as e:
                 logger.warning(f"[Paid] log_rule payment {pid}: {e}")
+            continue
+        if str(kind) == PROFILE67_KIND:
+            try:
+                _process_profile67_payment(pid, gid)
+            except Exception as e:
+                logger.warning(f"[Paid] profile67 payment {pid}: {e}")
             continue
         if str(kind) != AUTOREPLY67_OFF_KIND:
             continue
@@ -26647,14 +26804,16 @@ def servercoin_deduct(guild_id: str, amount: int) -> bool:
     servercoin_ensure(guild_id)
     conn = db_connect()
     cur = conn.cursor()
-    cur.execute("SELECT COALESCE(coins, 0) FROM servercoin_pool WHERE guild_id = ?", (str(guild_id),))
-    row = cur.fetchone()
-    coins = int(row[0] or 0) if row else 0
-    if coins < int(amount):
+    # 原子扣款：餘額足夠才扣，避免併發重複扣成負數
+    cur.execute(
+        "UPDATE servercoin_pool SET coins = coins - ? WHERE guild_id = ? AND COALESCE(coins, 0) >= ?",
+        (int(amount), str(guild_id), int(amount)),
+    )
+    ok = cur.rowcount > 0
+    conn.commit()
+    if not ok:
         conn.close()
         return False
-    cur.execute("UPDATE servercoin_pool SET coins = coins - ? WHERE guild_id = ?", (int(amount), str(guild_id)))
-    conn.commit()
     conn.close()
     return True
 
