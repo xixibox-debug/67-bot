@@ -1,16 +1,17 @@
-"""/ai 表單指令（OSLF 2026-12-21；form 就是 /ai 本身，其餘 /ai-memory（view:personal/server 查看記憶，
-switch 選填開關）、/ai-knowledge-* 扁平）。
-
-打了先公開發 Wait container 再開 FormModal（提示詞 + 上傳檔案）；送出後編輯已發出的 container，以合成訊息進既有
-on_message 67+AI 流程。form 五分鐘內要填完，逾時刪 container、
-submit 無效。指令說明 EN「Ask 67+AI」、
-中文「問問67+AI」（zh-TW/zh-CN 皆繁體）。
+"""/ai 參數式指令（OSLF 2026-12-22 更正，取代表單）：
+/ai prompt:必填 image:選填（只能傳圖片，非圖片回公開紅
+Container）；Wait container verbatim 沿用、改由 interaction
+公開回應送出（有「使用了 /ai」提示），之後編輯同一則訊息
+進既有 on_message 67+AI 流程。/ai-memory 為 Group，子指令
+view 參數 switch:personal|server（OSLF 2026-12-22 更正）。
+指令說明 EN「Ask 67+AI」、中文「問問67+AI」（zh-TW/zh-CN
+皆繁體）。runtime 以真 discord.py 建構並 to_dict。
 """
 import ast
 import asyncio
 import logging
-import time
 import pathlib
+import types
 import unittest
 
 MAIN = pathlib.Path(__file__).resolve().parent.parent / "main.py"
@@ -41,26 +42,35 @@ class SourceTest(unittest.TestCase):
         self.assertNotIn('name="ai-ask"', SRC)
         self.assertIn('"Ask 67+AI"', SRC)
         self.assertIn('**{"zh-TW": "問問67+AI", "zh-CN": "問問67+AI"}', SRC)
+        # prompt/image describe locale_str，zh-CN 鏡射繁體
+        self.assertIn('"選填圖片（只能上傳圖片）"', SRC)
+        self.assertIn('"提示詞（m.{model} 指定模型、m.search 搜尋開關照舊可用）"', SRC)
 
     def test_help_lists_ai(self):
-        self.assertIn("`/ai` — Ask 67+AI", SRC)
-        self.assertIn("`/ai-memory` — View 67+AI memory "
+        self.assertIn("`/ai prompt: [image:]` — Ask 67+AI", SRC)
+        self.assertIn("`/ai-memory view switch:` — View 67+AI memory "
             "(personal or server)", SRC)
 
-    def test_modal_spec_verbatim(self):
-        self.assertIn('class FormModal(ui.Modal, title="67+AI"):', SRC)
-        self.assertIn('text="提示詞"', SRC)
-        self.assertIn('text="上傳檔案"', SRC)
-        self.assertIn('custom_id="LkHik2Jv"', SRC)
-        self.assertIn('custom_id="MxDk3rth", max_values=5, required=False', SRC)
-        self.assertIn('super().__init__(custom_id="67_ai", timeout=AI_FORM_TIMEOUT_SEC)', SRC)
-        self.assertIn("AI_FORM_TIMEOUT_SEC = 300", SRC)
-        # 先發 container 再開 form
-        _ai_cmd = SRC[SRC.index("async def ai_cmd"):]
-        self.assertLess(_ai_cmd.index("interaction.channel.send("),
-                        _ai_cmd.index("send_modal(modal)"))
+    def test_params_spec_and_form_removed(self):
+        # 表單與五分鐘逾時語意已移除
+        self.assertNotIn("FormModal", SRC)
+        self.assertNotIn("AI_FORM_TIMEOUT_SEC", SRC)
+        # prompt 必填、image 選填 attachment
+        self.assertIn(
+            "async def ai_cmd(interaction: discord.Interaction, prompt: str,\n"
+            "        image: discord.Attachment | None = None):", SRC)
+        # Wait verbatim、interaction 公開回應（非 channel.send）
         self.assertIn(
             '"**<:67_plus_AI:1553035960961466368> Wait for response**"', SRC)
+        seg = SRC[SRC.index("async def ai_cmd"):]
+        seg = seg[:seg.index("# 📚 /ai-memory")]
+        self.assertIn("interaction.response.send_message(", seg)
+        self.assertIn("interaction.original_response()", seg)
+        self.assertNotIn("channel.send", seg)
+        self.assertNotIn("send_modal", seg)
+        # 非圖片公開紅 Container 標準模板
+        self.assertIn("image 只能上傳圖片", SRC)
+        self.assertIn("accent_colour=0xF44F4F", SRC)
 
     def test_synthetic_skips_message_flows(self):
         # 合成訊息只跑 AI 段：auto-ban/數數/XP 等都要跳過
@@ -72,96 +82,144 @@ class SourceTest(unittest.TestCase):
 
 @unittest.skipIf(discord is None, "discord.py not installed")
 class RuntimeTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.calls = []
-        async def fake_on_message(msg):
-            cls.calls.append(msg)
-        cls.g = _extract_classes(
-            {"_AICommandSentMessage", "_AICommandMessage", "FormModal"},
-            {
-                "discord": discord,
-                "ui": ui,
-                "asyncio": asyncio,
-                "time": time,
-                "AI_FORM_TIMEOUT_SEC": 300,
-                "logger": logging.getLogger("test"),
-                "AI_NO_PING_MENTIONS": discord.AllowedMentions.none(),
-                "SAFE_MENTIONS": discord.AllowedMentions.none(),
-                "AI_ERROR_TEXT": "err",
-                "_AI_COMMAND_IDS": set(),
-                "on_message": fake_on_message,
-            },
-        )
-
-    def test_modal_payload(self):
-        modal = self.g["FormModal"]()
-        payload = modal.to_dict()
-        self.assertEqual(payload["custom_id"], "67_ai")
-        self.assertEqual(payload["title"], "67+AI")
-        comps = [c["component"] for c in payload["components"]]
-        self.assertEqual(comps[0]["custom_id"], "LkHik2Jv")
-        self.assertEqual(comps[0]["style"], 2)  # paragraph
-        self.assertEqual(comps[1]["custom_id"], "MxDk3rth")
-        self.assertEqual(comps[1]["max_values"], 5)
-        self.assertFalse(comps[1]["required"])
-
-    def test_command_registration(self):
-        # 以真 discord.py 建構同形扁平指令並 to_dict（註冊 payload 合法）：
-        # /ai 本身開 form、/ai-memory view 查看（switch 選填
-        # 開關），不要群組、不要 /ai-ask
-        async def _cb(interaction):
-            pass
-
-        @app_commands.choices(
-            view=[app_commands.Choice(name="personal", value="personal"),
-                  app_commands.Choice(name="server", value="server")],
-            switch=[app_commands.Choice(name="on", value="on"),
-                    app_commands.Choice(name="off", value="off")],
-        )
-        async def _mem_cb(interaction,
-                view: app_commands.Choice[str],
-                switch: app_commands.Choice[str] | None = None):
-            pass
+    def _exec_segment(self):
+        start = SRC.index("# 🤖 /ai — 參數式提問")
+        end = SRC.index('@bot.tree.command(name="help"')
         client = discord.Client(intents=discord.Intents.none())
         tree = app_commands.CommandTree(client)
-        ai = app_commands.Command(
-            name="ai",
-            description=app_commands.locale_str(
-                "Ask 67+AI",
-                **{"zh-TW": "問問67+AI", "zh-CN": "問問67+AI"}),
-            callback=_cb,
-        )
-        memory = app_commands.Command(
-            name="ai-memory",
-            description=app_commands.locale_str(
-                "View 67+AI memory (personal or server)",
-                **{"zh-TW": "查看67+AI記憶（個人或全服）",
-                   "zh-CN": "查看67+AI記憶（個人或全服）"}),
-            callback=_mem_cb,
-        )
-        tree.add_command(ai)
-        tree.add_command(memory)
-        payload = ai.to_dict(tree)
-        self.assertEqual(payload["name"], "ai")
-        self.assertEqual(payload["description"], "Ask 67+AI")
-        mem_payload = memory.to_dict(tree)
-        self.assertEqual(mem_payload["name"], "ai-memory")
-        self.assertEqual(mem_payload["description"],
-            "View 67+AI memory (personal or server)")
-        view_opt, switch_opt = mem_payload["options"]
+        self.on_message_calls = []
+
+        async def fake_on_message(msg):
+            self.on_message_calls.append(msg)
+
+        g = {
+            "discord": discord, "app_commands": app_commands,
+            "ui": ui, "asyncio": asyncio,
+            "bot": types.SimpleNamespace(tree=tree),
+            "AIConfirmActionView": object,
+            "SAFE_MENTIONS": discord.AllowedMentions.none(),
+            "AI_NO_PING_MENTIONS": discord.AllowedMentions.none(),
+            "AI_ERROR_TEXT": "err",
+            "_AI_COMMAND_IDS": set(),
+            "on_message": fake_on_message,
+            "logger": logging.getLogger("test-ai-cmd"),
+            "_is_zh_locale": lambda interaction: True,
+            "_ai_invoker_can_moderate": lambda user: False,
+            "_games_system_error_view": lambda text: None,
+            "ai_memory_switch_enabled": lambda uid: True,
+            "ai_memory_switch_set": lambda uid, on: {"ok": True},
+            "ai_memory_list": lambda uid: {
+                "ok": True, "memories": [], "total": 0, "enabled": True},
+            "ai_guild_knowledge_submit": lambda *a, **k: {"ok": True},
+            "ai_guild_knowledge_search": lambda *a, **k: {"ok": True},
+            "ai_guild_knowledge_pending_list": lambda *a, **k: {"ok": True},
+            "ai_guild_knowledge_review": lambda *a, **k: {"ok": True},
+            "ai_guild_knowledge_delete": lambda *a, **k: {"ok": True},
+        }
+        exec(compile(SRC[start:end], str(MAIN), "exec"), g)
+        return tree, g
+
+    def test_command_registration(self):
+        # 真 discord.py 註冊 payload：/ai prompt 必填/image 選填
+        # attachment；/ai-memory Group + view 子指令 +
+        # switch:personal|server choice 必填
+        tree, _g = self._exec_segment()
+        payloads = {c.name: c.to_dict(tree) for c in tree.get_commands()}
+        self.assertEqual(set(payloads), {"ai", "ai-memory"})
+        prompt_opt, image_opt = payloads["ai"]["options"]
+        self.assertEqual(prompt_opt["name"], "prompt")
+        self.assertEqual(prompt_opt["type"], 3)  # string
+        self.assertTrue(prompt_opt["required"])
+        self.assertEqual(image_opt["name"], "image")
+        self.assertEqual(image_opt["type"], 11)  # attachment
+        self.assertFalse(image_opt["required"])
+        group_opts = payloads["ai-memory"]["options"]
+        self.assertEqual(len(group_opts), 1)
+        view_opt = group_opts[0]
         self.assertEqual(view_opt["name"], "view")
-        self.assertTrue(view_opt["required"])
-        self.assertEqual(
-            [c["value"] for c in view_opt["choices"]],
-            ["personal", "server"])
+        self.assertEqual(view_opt["type"], 1)  # subcommand
+        switch_opt = view_opt["options"][0]
         self.assertEqual(switch_opt["name"], "switch")
-        self.assertFalse(switch_opt["required"])
+        self.assertTrue(switch_opt["required"])
         self.assertEqual(
             [c["value"] for c in switch_opt["choices"]],
-            ["on", "off"])
+            ["personal", "server"])
+
+    def _ai_interaction(self):
+        sent = {}
+        wait = types.SimpleNamespace(
+            id=4242, channel=object(), author=object(),
+            guild=None, created_at=None)
+
+        async def send_message(*args, **kwargs):
+            sent["args"] = args
+            sent["kwargs"] = kwargs
+
+        async def original_response():
+            return wait
+
+        interaction = types.SimpleNamespace(
+            user=types.SimpleNamespace(id=123),
+            guild=None,
+            channel=types.SimpleNamespace(id=555),
+            response=types.SimpleNamespace(
+                send_message=send_message,
+                is_done=lambda: "kwargs" in sent),
+            original_response=original_response,
+        )
+        return interaction, sent, wait
+
+    def test_ai_cmd_wait_is_interaction_response(self):
+        tree, _g = self._exec_segment()
+        callback = tree.get_command("ai").callback
+        interaction, sent, wait = self._ai_interaction()
+        image = types.SimpleNamespace(
+            content_type="image/png", filename="x.png")
+        asyncio.run(callback(interaction, prompt="hi m.search_on",
+                             image=image))
+        # Wait 為 interaction 公開回應：V2 不帶 content、不 ephemeral
+        self.assertEqual(sent["args"], ())
+        self.assertNotIn("content", sent["kwargs"])
+        self.assertNotIn("ephemeral", sent["kwargs"])
+        payload = sent["kwargs"]["view"].to_components()
+        self.assertEqual(payload[0]["type"], 17)  # Container
+        self.assertEqual(
+            payload[0]["components"][0]["content"],
+            "**<:67_plus_AI:1553035960961466368> Wait for response**")
+        # 合成訊息進 on_message：prompt 原樣、image 附件帶入
+        self.assertEqual(len(self.on_message_calls), 1)
+        msg = self.on_message_calls[0]
+        self.assertEqual(msg.content, "hi m.search_on")
+        self.assertEqual(msg.attachments, [image])
+        self.assertEqual(msg.id, wait.id)
+
+    def test_ai_cmd_non_image_public_red_container(self):
+        tree, _g = self._exec_segment()
+        callback = tree.get_command("ai").callback
+        interaction, sent, _wait = self._ai_interaction()
+        bad = types.SimpleNamespace(
+            content_type="application/pdf", filename="x.pdf")
+        asyncio.run(callback(interaction, prompt="hi", image=bad))
+        # 公開紅 Container：單 TextDisplay、no_red、0xF44F4F、
+        # 不 ephemeral、V2 不帶 content；不進 on_message
+        self.assertEqual(sent["args"], ())
+        self.assertNotIn("content", sent["kwargs"])
+        self.assertNotIn("ephemeral", sent["kwargs"])
+        payload = sent["kwargs"]["view"].to_components()
+        self.assertEqual(len(payload), 1)
+        self.assertEqual(payload[0]["type"], 17)
+        self.assertEqual(payload[0]["accent_color"], 0xF44F4F)
+        children = payload[0]["components"]
+        self.assertEqual(len(children), 1)
+        self.assertEqual(children[0]["type"], 10)  # TextDisplay
+        self.assertIn("<:no_red:1573271076811841667>", children[0]["content"])
+        self.assertIn("image 只能上傳圖片", children[0]["content"])
+        self.assertEqual(self.on_message_calls, [])
 
     def test_synthetic_reply_edits_wait(self):
+        g = _extract_classes(
+            {"_AICommandSentMessage", "_AICommandMessage"},
+            {"discord": discord, "ui": ui})
         edits = []
 
         class FakeWait:
@@ -179,7 +237,7 @@ class RuntimeTest(unittest.TestCase):
                 return self
 
         wait = FakeWait()
-        msg = self.g["_AICommandMessage"](
+        msg = g["_AICommandMessage"](
             wait, author=object(), guild=None, channel=wait.channel,
             content="hi 67", attachments=[])
         self.assertEqual(msg.id, 4242)
@@ -190,61 +248,13 @@ class RuntimeTest(unittest.TestCase):
             view.add_item(ui.TextDisplay("answer"))
             sent = await msg.reply(view=view, mention_author=True,
                                    files=["f"])
-            # V2 編輯：content 清空、files 轉 attachments、mention_author 拿掉
             self.assertIsNone(edits[-1]["content"])
             self.assertEqual(edits[-1]["attachments"], ["f"])
             self.assertNotIn("mention_author", edits[-1])
-            # 進度清理 delete 必須 no-op，不能刪 Wait
             await sent.delete()
-            # 純文字錯誤回覆清掉 Wait container
             await msg.reply("❌ Wait for 3 seconds.")
             self.assertEqual(edits[-1]["content"], "❌ Wait for 3 seconds.")
             self.assertIsNone(edits[-1]["view"])
-
-        asyncio.run(run())
-
-
-    def test_expired_submit_blocked_and_timeout_deletes(self):
-        deleted = []
-        sent = []
-
-        class FakeWait:
-            id = 777
-            channel = object()
-            author = object()
-            guild = None
-            created_at = None
-
-            async def delete(self):
-                deleted.append(self.id)
-
-            async def edit(self, **k):
-                return self
-
-        class FakeResponse:
-            async def send_message(self, *a, **k):
-                sent.append((a, k))
-
-            async def defer(self):
-                sent.append(("defer", {}))
-
-        class FakeInteraction:
-            class user:
-                id = 123
-            guild = None
-            channel = object()
-            response = FakeResponse()
-
-        async def run():
-            modal = self.g["FormModal"](wait_msg=FakeWait(), owner_id=123)
-            modal._deadline = time.monotonic() - 1  # 已逾五分鐘
-            await modal.on_submit(FakeInteraction())
-            # 逾時 submit 不能用：只回 ephemeral 錯誤，不進 on_message
-            self.assertEqual(len(sent), 1)
-            self.assertTrue(sent[0][1].get("ephemeral"))
-            self.assertFalse(modal._submitted)
-            await modal.on_timeout()
-            self.assertEqual(deleted, [777])
 
         asyncio.run(run())
 

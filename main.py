@@ -12187,8 +12187,8 @@ def ai_conv_assistant_text(full_text, *, file_attached: bool = False,
 
 # 🧠 67+AI Phase 5：個人長期記憶（personal only，本機 SQLite，
 # 不上 Turso、不進官網同步；全服共享知識另表見知識層，
-# 查看/開關指令 /ai-memory view:personal|server
-# [switch:on|off]）。
+# 查看指令 /ai-memory view switch:personal|server，開關在
+# Container 內 Select）。
 # - 只存「提問者本人」的記憶，key = user_id；工具不接受 user_id
 #   參數，owner 一律由 invoker 推導，跨使用者讀寫在 SQL 層就
 #   以 user_id 過濾，不存在查別人的路徑。
@@ -12230,7 +12230,8 @@ AI_MEMORY_PROMPT = (
     "and memory_delete for the CURRENT ASKER's own long-term memory only. "
     "You cannot read, write, or delete anyone else's memory. "
     "If the asker turned personal memory off (/ai-memory "
-    "view:personal switch:off), saving/searching refuses — tell "
+    "view switch:personal, switch below off), saving/searching "
+    "refuses — tell "
     "them how to turn "
     "it back on instead of retrying. Save sparingly: only durable, low-risk facts "
     "about the asker that will still matter weeks later — stable "
@@ -12253,7 +12254,7 @@ AI_MEMORY_PROMPT = (
     "it passes the rules above; if they ask you to forget something, "
     "memory_delete it; if they ask what you remember about them, "
     "memory_search and summarize it for them (they can also view it "
-    "themselves with /ai-memory view:personal). If a memory "
+    "themselves with /ai-memory view switch:personal). If a memory "
     "turns out "
     "wrong or outdated, update it with the same key or delete it. "
     "When unsure whether something is durable and safe to store, do not "
@@ -12445,7 +12446,8 @@ def ai_memory_save(user_id, key, content, *, now=None, db_path=None) -> dict:
             if not ai_memory_switch_enabled(uid, db_path=db_path):
                 return {"ok": False, "error": (
                     "Personal memory is turned off for the asker "
-                    "(/ai-memory view:personal switch:on re-enables "
+                    "(/ai-memory view switch:personal, switch below "
+                    "on, re-enables "
                     "it). Do not save anything.")}
             existed = conn.execute(
                 "SELECT 1 FROM ai_user_memories "
@@ -12526,7 +12528,8 @@ def ai_memory_search(user_id, query="", *, limit=None, db_path=None) -> dict:
             if not ai_memory_switch_enabled(uid, db_path=db_path):
                 return {"ok": False, "memories": [], "error": (
                     "Personal memory is turned off for the asker "
-                    "(/ai-memory view:personal switch:on re-enables "
+                    "(/ai-memory view switch:personal, switch below "
+                    "on, re-enables "
                     "it).")}
             memories = _ai_memory_fetch(conn, uid)
         finally:
@@ -12547,7 +12550,7 @@ def ai_memory_search(user_id, query="", *, limit=None, db_path=None) -> dict:
 
 
 def ai_memory_list(user_id, *, db_path=None) -> dict:
-    """列出本人全部個人記憶（/ai-memory view:personal 用）。
+    """列出本人全部個人記憶（/ai-memory view switch:personal 用）。
 
     只回本人（SQL 以 user_id 過濾）；開關關閉時仍可查看——
     既有記憶保留不刪，查看比照刪除、關閉期間仍可用（隱私）。
@@ -12629,7 +12632,7 @@ def ai_memory_prompt_block(user_id, query="", *, db_path=None) -> str:
     if not uid.isdigit():
         return ""
     if not ai_memory_switch_enabled(uid, db_path=db_path):
-        return ""  # /ai-memory view:personal switch:off：停止使用個人記憶
+        return ""  # 個人記憶開關關閉：停止使用個人記憶
     try:
         conn = _ai_memory_conn(db_path)
         try:
@@ -13517,11 +13520,11 @@ AI_BOT_DOCS_SETTINGS = (
         "title": "settings: 67+AI personal memory",
         "description": (
             "Server shared knowledge is currently suspended; "
-            "/ai-memory view:server only shows a suspension notice. "
-            "View memory with /ai-memory view:personal (your own "
-            "personal long-term memory). Personal memory can "
-            "be turned on/off with /ai-memory view:personal "
-            "switch:on/off; turning it off stops saving and using "
+            "/ai-memory view switch:server only shows a suspension "
+            "notice. View memory with /ai-memory view "
+            "switch:personal (your own personal long-term memory). "
+            "Personal memory can be turned on/off with the switch "
+            "inside that view; turning it off stops saving and using "
             "it but keeps existing memories, which stay viewable."
         ),
         "keywords": "ai knowledge memory switch view personal "
@@ -13644,7 +13647,7 @@ def ai_bot_docs_search(query="", *, limit=8, commands=None) -> dict:
         "returned": min(len(ranked), lim), "matched": len(ranked)}
 
 
-# 🔘 個人記憶開關（/ai-memory view:personal switch:on/off，
+# 🔘 個人記憶開關（/ai-memory view Container 內 Select，
 # OSLF 2026-12-21）：
 # 預設開啟（既有行為）；關閉 = 停止存/查/注入個人記憶，既有
 # 記憶保留不刪、重新開啟即恢復使用（開關不是刪除，最小驚訝）。
@@ -22306,14 +22309,16 @@ def set_ai_channel(guild_id, channel_id: str | None):
 
 
 # =================================================================
-# 🤖 /ai — 表單提問（OSLF 2026-12-21）
-# 打了先公開發 Wait container 再開 form（OSLF 2026-12-21 更正：
-# 編輯已經發出來的那個 container）；form 五分鐘內要填完，逾時
-# 刪掉 container、之後 submit 無效。送出後把 prompt/上傳檔案
-# 包成合成訊息餵進既有 on_message 67+AI 流程：
-# 合成訊息的 reply() 一律編輯那則 Wait 訊息（進度→最終答案同則），
-# 超長分段的後續段照舊 channel.send。ephemeral 不能編輯成公開，
-# 故全程公開訊息編輯，不走 ephemeral。
+# 🤖 /ai — 參數式提問（OSLF 2026-12-22 更正，取代表單）：
+# /ai prompt:必填 image:選填（只能傳圖片，非圖片回公開紅
+# Container 錯誤）。Wait container verbatim 沿用，改由
+# interaction 公開回應送出（故有「×××使用了 /ai」提示），
+# 之後把 prompt/image 包成合成訊息餵進既有 on_message
+# 67+AI 流程：合成訊息的 reply() 一律編輯那則 Wait 訊息
+# （進度→最終答案同則），超長分段的後續段照舊
+# channel.send。ephemeral 不能編輯成公開，故全程公開訊息
+# 編輯，不走 ephemeral。prompt 內 m.{model} override、
+# m.search 開關語法照舊。
 # =================================================================
 
 class _AICommandSentMessage:
@@ -22343,7 +22348,7 @@ class _AICommandSentMessage:
 
 
 class _AICommandMessage:
-    """把 /ai form 的 prompt/附件包成 on_message 吃得下的訊息形狀。
+    """把 /ai 參數 prompt/image 包成 on_message 吃得下的訊息形狀。
 
     reply() 編輯 Wait 訊息並回代理物件：進度狀態、錯誤回覆、最終
     答案都落在同一則公開訊息上。edit 不會 ping 提問者（reply 的
@@ -22376,111 +22381,32 @@ class _AICommandMessage:
         return _AICommandSentMessage(self._wait)
 
 
-AI_FORM_TIMEOUT_SEC = 300  # form 五分鐘內要填完（OSLF 2026-12-21）
+def _ai_attachment_is_image(attachment) -> bool:
+    """image 參數只接受圖片：判定與 on_message 圖片回合一致
+    （content_type image/* 或常見圖片副檔名）。"""
+    ct = str(getattr(attachment, "content_type", "") or "")
+    name = str(getattr(attachment, "filename", "") or "").lower()
+    return (ct.startswith("image/")
+        or name.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp")))
 
 
-class FormModal(ui.Modal, title="67+AI"):
-    prompt = ui.Label(
-        text="提示詞",
-        component=ui.TextInput(custom_id="LkHik2Jv", style=discord.TextStyle.paragraph),
+def _ai_image_error_view(zh: bool) -> ui.LayoutView:
+    """非圖片附件錯誤：公開紅 Container 標準模板（單
+    TextDisplay、no_red、accent 0xF44F4F，V2 不帶 content）。"""
+    body = (
+        "**<:no_red:1573271076811841667> image 只能上傳圖片**"
+        if zh else
+        "**<:no_red:1573271076811841667> image must be an image file**"
     )
-
-    upload_file = ui.Label(
-        text="上傳檔案",
-        component=ui.FileUpload(custom_id="MxDk3rth", max_values=5, required=False),
-    )
-
-    def __init__(self, wait_msg=None, owner_id=None):
-        # timeout=300：五分鐘後 modal 本身失效，submit 不再 dispatch
-        super().__init__(custom_id="67_ai", timeout=AI_FORM_TIMEOUT_SEC)
-        self.wait_msg = wait_msg
-        self.owner_id = owner_id
-        self._deadline = time.monotonic() + AI_FORM_TIMEOUT_SEC
-        self._submitted = False
-        self._expired = False
-        self._timeout_task = None
-
-    def start_timeout(self):
-        """五分鐘未送出：刪掉已發出的 Wait container，form 作廢。"""
-        async def _expire():
-            try:
-                await asyncio.sleep(AI_FORM_TIMEOUT_SEC)
-            except asyncio.CancelledError:
-                return
-            if self._submitted:
-                return
-            self._expired = True
-            self.stop()
-            if self.wait_msg is not None:
-                try:
-                    await self.wait_msg.delete()
-                except Exception:
-                    pass
-        self._timeout_task = asyncio.create_task(_expire())
-
-    async def on_timeout(self):
-        # modal timeout 與計時任務雙保險（任一先到都刪 container）
-        if self._submitted or self._expired:
-            return
-        self._expired = True
-        if self.wait_msg is not None:
-            try:
-                await self.wait_msg.delete()
-            except Exception:
-                pass
-
-    async def on_submit(self, interaction: discord.Interaction):
-        if (self._expired or self._submitted
-                or time.monotonic() > self._deadline
-                or (self.owner_id is not None
-                    and interaction.user.id != self.owner_id)):
-            # 逾時/重複送出：不能用（container 已刪或即將刪）
-            try:
-                await interaction.response.send_message(
-                    AI_ERROR_TEXT, ephemeral=True,
-                    allowed_mentions=SAFE_MENTIONS)
-            except Exception:
-                pass
-            return
-        self._submitted = True
-        if self._timeout_task is not None:
-            self._timeout_task.cancel()
-        prompt_text = self.prompt.component.value or ""
-        uploaded = list(self.upload_file.component.values or [])
-        wait_msg = self.wait_msg
-        try:
-            # 先 ack submit（不發新訊息），答案編輯已發出的 container
-            await interaction.response.defer()
-        except Exception as e:
-            logger.error(f"[/ai] submit defer 失敗: {e!r}")
-            return
-        if wait_msg is None:
-            logger.error("[/ai] Wait 訊息不存在，無法編輯 container")
-            return
-        synthetic = _AICommandMessage(
-            wait_msg,
-            interaction.user,
-            interaction.guild,
-            interaction.channel,
-            prompt_text,
-            uploaded,
-        )
-        _AI_COMMAND_IDS.add(wait_msg.id)
-        try:
-            await on_message(synthetic)
-        except Exception as e:
-            logger.exception(f"[/ai] on_message 例外: {e!r}")
-            try:
-                await synthetic.reply(AI_ERROR_TEXT, allowed_mentions=SAFE_MENTIONS)
-            except Exception:
-                pass
-        finally:
-            _AI_COMMAND_IDS.discard(wait_msg.id)
+    view = ui.LayoutView()
+    view.add_item(ui.Container(ui.TextDisplay(body), accent_colour=0xF44F4F))
+    return view
 
 
-# /ai 扁平指令（OSLF 2026-12-21）：form 就是 /ai 本身，
-# 其餘功能扁平 /ai-memory，不要群組（/67+AI 與 /ai ask
-# 都不要）。⏸️ KNOWLEDGE-SUSPENDED (OSLF 2026-12-21 暫緩)：
+# /ai 扁平指令（OSLF 2026-12-21）參數式（OSLF 2026-12-22）：
+# prompt 必填、image 選填只收圖片；其餘功能 /ai-memory view
+# 子指令，不要群組包 /ai（/67+AI 與 /ai ask 都不要）。
+# ⏸️ KNOWLEDGE-SUSPENDED (OSLF 2026-12-21 暫緩)：
 # /ai-knowledge-* 註冊已註解停用（函式保留，恢復時取消
 # decorator 註解）。
 @bot.tree.command(
@@ -22490,56 +22416,121 @@ class FormModal(ui.Modal, title="67+AI"):
         **{"zh-TW": "問問67+AI", "zh-CN": "問問67+AI"},
     ),
 )
+@app_commands.describe(
+    prompt=app_commands.locale_str(
+        "Your prompt (m.{model} and m.search switches still work)",
+        **{"zh-TW": "提示詞（m.{model} 指定模型、m.search 搜尋開關照舊可用）",
+            "zh-CN": "提示詞（m.{model} 指定模型、m.search 搜尋開關照舊可用）"},
+    ),
+    image=app_commands.locale_str(
+        "Optional image (image files only)",
+        **{"zh-TW": "選填圖片（只能上傳圖片）",
+            "zh-CN": "選填圖片（只能上傳圖片）"},
+    ),
+)
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-async def ai_cmd(interaction: discord.Interaction):
-    # 先公開發 Wait container，再開 form；submit 後編輯這個 container
+async def ai_cmd(interaction: discord.Interaction, prompt: str,
+        image: discord.Attachment | None = None):
+    zh = _is_zh_locale(interaction)
+    if image is not None and not _ai_attachment_is_image(image):
+        # 非圖片：公開紅 Container（不 ephemeral、V2 不帶 content）
+        try:
+            await interaction.response.send_message(
+                view=_ai_image_error_view(zh),
+                allowed_mentions=SAFE_MENTIONS)
+        except Exception:
+            logger.exception(
+                "[/ai] 非圖片錯誤回覆失敗 guild=%s channel=%s user=%s",
+                getattr(interaction.guild, "id", None),
+                getattr(interaction.channel, "id", None),
+                interaction.user.id)
+        return
+    # Wait container verbatim 沿用，改由 interaction 公開回應
+    # 送出（有「使用了 /ai」提示）；之後編輯同一則訊息
     view = ui.LayoutView(timeout=None)
     view.add_item(ui.Container(ui.TextDisplay("**<:67_plus_AI:1553035960961466368> Wait for response**")))
     try:
-        wait_msg = await interaction.channel.send(
+        await interaction.response.send_message(
             view=view,
             allowed_mentions=AI_NO_PING_MENTIONS,
         )
-    except Exception as e:
-        logger.error(f"[/ai] Wait container 發送失敗: {e!r}")
+        wait_msg = await interaction.original_response()
+    except Exception:
+        logger.exception(
+            "[/ai] Wait container 回應失敗 guild=%s channel=%s user=%s",
+            getattr(interaction.guild, "id", None),
+            getattr(interaction.channel, "id", None),
+            interaction.user.id)
         try:
-            await interaction.response.send_message(
-                AI_ERROR_TEXT, ephemeral=True,
-                allowed_mentions=SAFE_MENTIONS)
+            if interaction.response.is_done():
+                await interaction.edit_original_response(
+                    content=AI_ERROR_TEXT, view=None,
+                    allowed_mentions=SAFE_MENTIONS)
+            else:
+                await interaction.response.send_message(
+                    AI_ERROR_TEXT, ephemeral=True,
+                    allowed_mentions=SAFE_MENTIONS)
         except Exception:
-            pass
+            logger.exception(
+                "[/ai] Wait 失敗後錯誤回覆也失敗 guild=%s "
+                "channel=%s user=%s",
+                getattr(interaction.guild, "id", None),
+                getattr(interaction.channel, "id", None),
+                interaction.user.id)
         return
-    modal = FormModal(wait_msg=wait_msg, owner_id=interaction.user.id)
+    synthetic = _AICommandMessage(
+        wait_msg,
+        interaction.user,
+        interaction.guild,
+        interaction.channel,
+        prompt,
+        [image] if image is not None else [],
+    )
+    _AI_COMMAND_IDS.add(wait_msg.id)
     try:
-        await interaction.response.send_modal(modal)
-    except Exception as e:
-        logger.error(f"[/ai] form 開啟失敗: {e!r}")
+        await on_message(synthetic)
+    except Exception:
+        logger.exception(
+            "[/ai] on_message 例外 guild=%s channel=%s user=%s",
+            getattr(interaction.guild, "id", None),
+            getattr(interaction.channel, "id", None),
+            interaction.user.id)
         try:
-            await wait_msg.delete()
+            await synthetic.reply(AI_ERROR_TEXT, allowed_mentions=SAFE_MENTIONS)
         except Exception:
-            pass
-        return
-    modal.start_timeout()
+            logger.exception(
+                "[/ai] 錯誤回覆編輯失敗 guild=%s channel=%s user=%s",
+                getattr(interaction.guild, "id", None),
+                getattr(interaction.channel, "id", None),
+                interaction.user.id)
+    finally:
+        _AI_COMMAND_IDS.discard(wait_msg.id)
 
 
 
-# 📚 /ai-memory 查看記憶（OSLF 2026-12-21 更正）：view 必填
-# personal＝查看自己的個人記憶清單；server 原為查看全服知識
-# 清單，⏸️ KNOWLEDGE-SUSPENDED (OSLF 2026-12-21 暫緩) 期間
-# 只回友善暫緩提示（原分支註解保留在函式內）。
-# 開關能力保留共存：switch 選項包在 view Container 內
-# （OSLF 2026-12-22 更正，底部 Select on/off、default 反映
-# 目前狀態、僅本人可操作；personal/server 一致操作個人
-# 記憶開關），slash switch 選填 on/off 保留（僅限
-# view:personal）；開啟不需確認，關閉二次確認（既有
-# AIConfirmActionView：僅本人可按、60 秒逾時取消），關閉
-# 停止存/查/注入、既有記憶保留不刪且仍可查看，重新開啟
-# 即恢復。清單用 OSLF 2026-12-22 verbatim Container
-# （brain_blue 標題、Memory of 主體、引用區塊內容、accent
-# 0x16249E）+ ephemeral 回覆，V2 不帶 content；條目寫入
-# 時已過 PromptGuard，顯示再截斷/限長避免爆 TextDisplay
-# 4000 上限。
+# 📚 /ai-memory view 查看記憶（OSLF 2026-12-22 更正結構）：
+# 指令 = Group ai-memory 的子指令 view，參數
+# switch:personal|server 選擇看個人還是伺服器記憶；
+# personal＝自己的個人記憶清單；server 原為全服知識清單，
+# ⏸️ KNOWLEDGE-SUSPENDED (OSLF 2026-12-21 暫緩) 期間只回
+# 友善暫緩提示（原分支註解保留在函式內）。個人記憶開關
+# 包在 Container 內（底部 Select on/off、default 反映目前
+# 狀態、僅本人可操作；personal/server 一致操作個人記憶
+# 開關），slash 不再有 switch:on|off 參數；開啟不需確認，
+# 關閉二次確認（既有 AIConfirmActionView：僅本人可按、
+# 60 秒逾時取消），關閉停止存/查/注入、既有記憶保留不刪
+# 且仍可查看，重新開啟即恢復。清單用 OSLF 2026-12-22
+# verbatim Container（brain_blue 標題、Memory of 主體、
+# 引用區塊內容、accent 0x16249E）+ ephemeral 回覆，V2
+# 不帶 content；條目寫入時已過 PromptGuard，顯示再截斷/
+# 限長避免爆 TextDisplay 4000 上限。
+# 回應時序（2026-12-22 卡「命令發送中」修復）：先
+# ephemeral defer ack 再查同步 sqlite（busy_timeout 5s
+# 可能超過 Discord 3s ack 窗口，未 ack 先查 DB 會讓
+# interaction 過期、之後回覆全失敗）；所有路徑都
+# edit/followup 回應，例外 logger.exception 帶
+# guild/channel/user，不吞。
 def _ai_memory_view_lines(entries: list, zh: bool, *,
         empty_text: str, total=None) -> list:
     """清單行：`[key]` content（單則截斷、總長有界、未顯示
@@ -22579,24 +22570,21 @@ def _ai_memory_server_subject(guild) -> str:
 
 
 def _ai_memory_off_confirm_text(zh: bool) -> str:
-    """關閉個人記憶二次確認文案（slash switch:off 與 view
-    內 switch 選項共用同一份，照舊）。"""
+    """關閉個人記憶二次確認文案（Container 內 switch 選項用）。"""
     return (
         "**確定要關閉67+AI個人記憶嗎？**\n"
         "關閉後，67+AI 不會再儲存、查詢或使用關於你的個人長期記憶。"
         "既有的記憶會保留、不會刪除，仍可用 "
-        "`/ai-memory view:personal` 查看；之後用 "
-        "`/ai-memory view:personal switch:on` "
-        "重新開啟即可恢復使用。\n"
+        "`/ai-memory view switch:personal` 查看；之後用下方"
+        "開關重新開啟即可恢復使用。\n"
         "-# 只有你本人能按確認，60 秒未按自動取消。"
         if zh else
         "**Turn off 67+AI personal memory?**\n"
         "67+AI will stop saving, searching, and using your "
         "personal long-term memory. Existing memories are "
         "kept, not deleted, and stay viewable with "
-        "`/ai-memory view:personal`; turn it back on with "
-        "`/ai-memory view:personal switch:on` to use them "
-        "again.\n"
+        "`/ai-memory view switch:personal`; turn it back on "
+        "with the switch below to use them again.\n"
         "-# Only you can confirm; auto-cancels after 60 seconds."
     )
 
@@ -22610,7 +22598,7 @@ class AIMemoryLayoutView(ui.LayoutView):
     accent 0x16249E。subject：personal 帶使用者 mention
     （送出端 allowed_mentions=SAFE_MENTIONS 明確關 ping）、
     server 帶 _ai_memory_server_subject 的反引號伺服器名；
-    view:server 時 Select 一致操作個人記憶開關（內容維持
+    switch:server 時 Select 一致操作個人記憶開關（內容維持
     暫緩說明）。content 多行每行加引用前綴；引用後總長守
     3700 內（標題+主體約 200 內，整體在 TextDisplay/V2
     4000 上限內；清單行本身已由 _ai_memory_view_lines 守
@@ -22685,6 +22673,37 @@ class AIMemoryLayoutView(ui.LayoutView):
 
     async def _on_switch_select(
             self, interaction: discord.Interaction):
+        try:
+            await self._on_switch_select_inner(interaction)
+        except Exception:
+            logger.exception(
+                "[/ai-memory view] switch Select 例外 "
+                "guild=%s channel=%s user=%s",
+                getattr(interaction.guild, "id", None),
+                getattr(interaction.channel, "id", None),
+                interaction.user.id)
+            try:
+                text = ("❌ 個人記憶開關操作失敗，請稍後再試。"
+                    if self.zh else
+                    "❌ Personal memory switch failed, try again later.")
+                if interaction.response.is_done():
+                    await interaction.followup.send(
+                        text, ephemeral=True,
+                        allowed_mentions=SAFE_MENTIONS)
+                else:
+                    await interaction.response.send_message(
+                        text, ephemeral=True,
+                        allowed_mentions=SAFE_MENTIONS)
+            except Exception:
+                logger.exception(
+                    "[/ai-memory view] switch Select 錯誤回覆也失敗 "
+                    "guild=%s channel=%s user=%s",
+                    getattr(interaction.guild, "id", None),
+                    getattr(interaction.channel, "id", None),
+                    interaction.user.id)
+
+    async def _on_switch_select_inner(
+            self, interaction: discord.Interaction):
         choice = self.switch_select.values[0]
         if choice == "on":
             if not self.enabled:
@@ -22754,8 +22773,22 @@ def _ai_memory_view(user_id: int, subject: str, content: str,
         content_for_enabled=content_for_enabled)
 
 
-@bot.tree.command(
+ai_memory_group = app_commands.Group(
     name="ai-memory",
+    description=app_commands.locale_str(
+        "67+AI memory",
+        **{"zh-TW": "67+AI記憶", "zh-CN": "67+AI記憶"},
+    ),
+    allowed_installs=app_commands.AppInstallationType(
+        guild=True, user=True),
+    allowed_contexts=app_commands.AppCommandContext(
+        guild=True, dm_channel=True, private_channel=True),
+)
+bot.tree.add_command(ai_memory_group)
+
+
+@ai_memory_group.command(
+    name="view",
     description=app_commands.locale_str(
         "View 67+AI memory (personal or server)",
         **{"zh-TW": "查看67+AI記憶（個人或全服）",
@@ -22763,96 +22796,35 @@ def _ai_memory_view(user_id: int, subject: str, content: str,
     ),
 )
 @app_commands.describe(
-    view=app_commands.locale_str(
+    switch=app_commands.locale_str(
         "personal = your own memory, server = server shared knowledge (suspended)",
         **{"zh-TW": "personal＝查看自己的個人記憶，server＝全服知識（暫緩中）",
             "zh-CN": "personal＝查看自己的個人記憶，server＝全服知識（暫緩中）"},
     ),
-    switch=app_commands.locale_str(
-        "Optional: turn personal memory on/off (only with view:personal)",
-        **{"zh-TW": "選填：開啟/關閉個人記憶（僅限 view:personal）",
-            "zh-CN": "選填：開啟/關閉個人記憶（僅限 view:personal）"},
-    ),
 )
 @app_commands.choices(
-    view=[
+    switch=[
         app_commands.Choice(name="personal", value="personal"),
         app_commands.Choice(name="server", value="server"),
-    ],
-    switch=[
-        app_commands.Choice(name="on", value="on"),
-        app_commands.Choice(name="off", value="off"),
     ],
 )
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-async def ai_memory_cmd(interaction: discord.Interaction,
-        view: app_commands.Choice[str],
-        switch: app_commands.Choice[str] | None = None):
+async def ai_memory_view_cmd(interaction: discord.Interaction,
+        switch: app_commands.Choice[str]):
     zh = _is_zh_locale(interaction)
     uid = interaction.user.id
     try:
-        if switch is not None:
-            if view.value != "personal":
-                await interaction.response.send_message(
-                    "❌ 開關只適用於個人記憶，請用 "
-                    "`/ai-memory view:personal switch:on/off`。"
-                    if zh else
-                    "❌ The switch only applies to personal memory; "
-                    "use `/ai-memory view:personal switch:on/off`.",
-                    ephemeral=True, allowed_mentions=SAFE_MENTIONS)
-                return
-            if switch.value == "on":
-                result = ai_memory_switch_set(uid, True)
-                if not result.get("ok"):
-                    raise RuntimeError(
-                        result.get("error") or "switch failed")
-                await interaction.response.send_message(
-                    "✅ 67+AI個人記憶已開啟，之後會記住關於你的長期事實。"
-                    if zh else
-                    "✅ 67+AI personal memory is on. It will remember "
-                    "durable facts about you.",
-                    ephemeral=True, allowed_mentions=SAFE_MENTIONS)
-                return
-            # switch off
-            if not ai_memory_switch_enabled(uid):
-                await interaction.response.send_message(
-                    "ℹ️ 67+AI個人記憶本來就是關閉的。"
-                    if zh else
-                    "ℹ️ 67+AI personal memory is already off.",
-                    ephemeral=True, allowed_mentions=SAFE_MENTIONS)
-                return
-            confirm_text = _ai_memory_off_confirm_text(zh)
-            confirm_view = AIConfirmActionView(uid, timeout=60)
-            await interaction.response.send_message(
-                confirm_text, view=confirm_view, ephemeral=True,
-                allowed_mentions=SAFE_MENTIONS)
-            confirmed = await confirm_view.wait_result()
-            if not confirmed:
-                await interaction.edit_original_response(
-                    content=("已取消，67+AI個人記憶維持開啟。"
-                        if zh else
-                        "Cancelled. 67+AI personal memory stays on."),
-                    view=confirm_view, allowed_mentions=SAFE_MENTIONS)
-                return
-            result = ai_memory_switch_set(uid, False)
-            if not result.get("ok"):
-                raise RuntimeError(result.get("error") or "switch failed")
-            await interaction.edit_original_response(
-                content=("✅ 67+AI個人記憶已關閉。既有記憶保留未刪，"
-                    "重新開啟即可恢復使用。"
-                    if zh else
-                    "✅ 67+AI personal memory is off. Existing memories "
-                    "are kept; turn it back on to use them again."),
-                view=confirm_view, allowed_mentions=SAFE_MENTIONS)
-            return
-        if view.value == "personal":
+        # 先 ack 再查同步 sqlite，避免 DB 競爭超過 3s ack
+        # 窗口讓 interaction 過期、client 卡「命令發送中」
+        await interaction.response.defer(ephemeral=True)
+        if switch.value == "personal":
             result = ai_memory_list(uid)
             if not result.get("ok"):
-                await interaction.response.send_message(
-                    "❌ 個人記憶目前無法使用。" if zh else
-                    "❌ Personal memory is unavailable.",
-                    ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+                await interaction.edit_original_response(
+                    content=("❌ 個人記憶目前無法使用。" if zh else
+                        "❌ Personal memory is unavailable."),
+                    allowed_mentions=SAFE_MENTIONS)
                 return
             entry_lines = _ai_memory_view_lines(
                 result["memories"], zh,
@@ -22869,40 +22841,38 @@ async def ai_memory_cmd(interaction: discord.Interaction,
                 else:
                     status = (
                         f"個人記憶目前：關閉（共 {result['total']} 條；"
-                        "既有記憶保留未刪，"
-                        "用下方開關或 `/ai-memory view:personal switch:on` "
-                        "重新開啟）"
+                        "既有記憶保留未刪，用下方開關重新開啟）"
                         if zh else
                         f"Personal memory: off (total: {result['total']}; "
                         "existing memories are kept; turn it back on "
-                        "with the switch below or "
-                        "`/ai-memory view:personal switch:on`)")
+                        "with the switch below)")
                 return "\n".join([status] + entry_lines)
 
-            await interaction.response.send_message(
+            await interaction.edit_original_response(
                 view=_ai_memory_view(
                     uid, f"<@{uid}>",
                     _personal_content(bool(result.get("enabled"))),
                     zh=zh, enabled=bool(result.get("enabled")),
                     content_for_enabled=_personal_content),
-                ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+                allowed_mentions=SAFE_MENTIONS)
             return
         # ⏸️ KNOWLEDGE-SUSPENDED (OSLF 2026-12-21 暫緩)：
-        # view:server 版面套 OSLF Container、內容維持暫緩
+        # switch:server 版面套 OSLF Container、內容維持暫緩
         # 說明；原全服知識清單分支註解保留於下，恢復時移除
         # 提示、取消原分支註解。
-        await interaction.response.send_message(
+        await interaction.edit_original_response(
             view=_ai_memory_view(
                 uid,
                 _ai_memory_server_subject(interaction.guild),
                 "ℹ️ 全服知識目前暫緩中，暫時無法查看。你的個人記憶不受影響，"
-                "可用 `/ai-memory view:personal` 查看。"
+                "可用 `/ai-memory view switch:personal` 查看。"
                 if zh else
                 "ℹ️ Server shared knowledge is currently suspended and "
                 "can't be viewed for now. Your personal memory is "
-                "unaffected; view it with `/ai-memory view:personal`.",
+                "unaffected; view it with "
+                "`/ai-memory view switch:personal`.",
                 zh=zh, enabled=ai_memory_switch_enabled(uid)),
-            ephemeral=True, allowed_mentions=SAFE_MENTIONS)
+            allowed_mentions=SAFE_MENTIONS)
         return
         # guild = await _ai_knowledge_guild_or_reply(interaction, zh)
         # if guild is None:
@@ -22915,30 +22885,45 @@ async def ai_memory_cmd(interaction: discord.Interaction,
         #     empty_text=("尚無全服知識條目。" if zh else
         #         "No shared knowledge entries yet."),
         #     total=result["total"])
-        # await interaction.response.send_message(
+        # await interaction.edit_original_response(
         #     view=_ai_memory_view(
         #         uid, _ai_memory_server_subject(guild),
         #         "\n".join(lines), zh=zh,
         #         enabled=ai_memory_switch_enabled(uid)),
-        #     ephemeral=True, allowed_mentions=SAFE_MENTIONS)
-    except Exception as e:
-        logger.warning(f"[/ai-memory] 失敗: {e!r}")
+        #     allowed_mentions=SAFE_MENTIONS)
+    except Exception:
+        logger.exception(
+            "[/ai-memory view] 失敗 guild=%s channel=%s user=%s",
+            getattr(interaction.guild, "id", None),
+            getattr(interaction.channel, "id", None),
+            uid)
         await _ai_knowledge_send_system_error(interaction, zh)
+
 
 async def _ai_knowledge_send_system_error(interaction, zh: bool):
     """系統/通用錯誤：既有 public 紅 Container 模板（不 ephemeral）；
-    已回應過就 followup 公開送。"""
+    已 defer/回應過就 followup 公開送並清掉 defer 佔位，未回應
+    就 response 公開送。失敗 log 帶 guild/channel/user，不吞。"""
     text = "發生錯誤，請稍後再試" if zh else "Something went wrong, try again later"
     view = _games_system_error_view(text)
     try:
         if interaction.response.is_done():
             await interaction.followup.send(
                 view=view, allowed_mentions=SAFE_MENTIONS)
+            try:
+                await interaction.delete_original_response()
+            except Exception:
+                pass  # 佔位已是正式回覆時刪不掉不影響錯誤卡
         else:
             await interaction.response.send_message(
                 view=view, allowed_mentions=SAFE_MENTIONS)
-    except Exception as e:
-        logger.warning(f"[ai-knowledge] system error reply failed: {e}")
+    except Exception:
+        logger.exception(
+            "[ai-knowledge] system error reply failed "
+            "guild=%s channel=%s user=%s",
+            getattr(interaction.guild, "id", None),
+            getattr(interaction.channel, "id", None),
+            getattr(interaction.user, "id", None))
 
 
 def _ai_knowledge_embed(title: str, lines: list) -> discord.Embed:
@@ -23272,8 +23257,8 @@ async def help_cmd(interaction: discord.Interaction):
     embed.add_field(
         name="67+AI Commands",
         value=(
-            "`/ai` — Ask 67+AI\n"
-            "`/ai-memory` — View 67+AI memory (personal or server)"
+            "`/ai prompt: [image:]` — Ask 67+AI\n"
+            "`/ai-memory view switch:` — View 67+AI memory (personal or server)"
             # ⏸️ KNOWLEDGE-SUSPENDED (OSLF 2026-12-21 暫緩)：help
             # 同步移除 knowledge 指令列（原列註解保留，恢復時
             # 取消註解並在上一行補 \n）：

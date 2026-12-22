@@ -127,11 +127,17 @@ class HelpEmbedTests(unittest.TestCase):
                 match = re.fullmatch(r"`([^`]+)` — (.+)", line)
                 self.assertIsNotNone(match, line)
                 key = match.group(1)
-                # /tts 的 help 行帶參數提示（`/tts content: [language:] [file_name:]`），
-                # 正規化成註冊名 /tts；保留 main.py 的說明文字（參數提示對使用者有用）。
+                # help 行帶參數提示（`/tts content: …`、`/ai prompt: [image:]`、
+                # `/ai-memory view switch:`），正規化成註冊名（/tts、/ai、
+                # /ai-memory view）；保留 main.py 說明文字（參數提示有用）。
                 # 其他兩段式指令（afk voice、owner …）不受影響。
-                if key.startswith("/tts ") and ":" in key:
-                    key = "/tts"
+                if ":" in key:
+                    kept = []
+                    for token in key.split(" "):
+                        if ":" in token:
+                            break
+                        kept.append(token)
+                    key = " ".join(kept)
                 entries[key] = (field_name, match.group(2))
         return entries
 

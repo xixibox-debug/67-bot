@@ -89,6 +89,8 @@ class ContainerTest(unittest.TestCase):
             {"AIModelNotFoundView", "_AIModelDefaultButton", "_AI_DEFAULT_RERUN_IDS"},
             {"discord": discord, "ui": ui, "asyncio": asyncio,
              "_edit_ai_followup_clicked_message": AsyncMock(),
+             "_AICommandMessage": type("_AICommandMessage", (), {}),
+             "_AI_COMMAND_IDS": set(),
              "on_message": fake_on_message},
         )
         src_msg = MagicMock()

@@ -1,8 +1,9 @@
 """67+AI 知識層暫緩（OSLF 2026-12-21）：全服共享知識
 guild_shared 停用（/ai-knowledge-* 不註冊、guild_knowledge_*
-工具不提供且執行端硬擋、prompt/注入移除、view:server 只回
-暫緩提示），程式/表/資料保留不刪；保留 /ai form、
-/ai-memory view:personal + switch:on/off、search_bot_docs。
+工具不提供且執行端硬擋、prompt/注入移除、switch:server
+只回暫緩提示），程式/表/資料保留不刪；保留 /ai 參數式、
+/ai-memory view switch:personal|server（開關在 Container
+內 Select）、search_bot_docs。
 
 CoreTest 驗證保留的核心函式（恢復時可用、資料不刪）；
 executor/source/runtime 驗證停用狀態。runtime 以真
@@ -317,7 +318,7 @@ class DocsTest(unittest.TestCase):
             e["title"] + " " + e["description"] for e in index)
         self.assertNotIn("/ai-knowledge-", blob)
         self.assertIn("currently suspended", blob)
-        self.assertIn("/ai-memory view:personal", blob)
+        self.assertIn("/ai-memory view switch:personal", blob)
 
     def test_docs_excludes_owner_only(self):
         index = self.g["ai_bot_docs_index"](self.commands)
@@ -372,7 +373,7 @@ class MemorySwitchTest(unittest.TestCase):
         self.assertEqual(found["matched"], 1)
 
     def test_list_view_own_only_and_while_off(self):
-        # /ai-memory view:personal 核心：只看自己、關閉時仍可
+        # /ai-memory view switch:personal 核心：只看自己、關閉時仍可
         # 查看既有記憶並回報 enabled=False、空清單 total=0
         g = self.g
         self.assertTrue(g["ai_memory_save"](
@@ -420,7 +421,9 @@ class MemoryViewContainerTest(unittest.TestCase):
     ephemeral、V2 不帶 content。"""
 
     def _exec_segment(self, *, memories=None, total=0,
-            enabled=True, confirm_result=True):
+            enabled=True, confirm_result=True,
+            list_result=None, list_raises=False,
+            switch_set_raises=False):
         start = SRC.index("# /ai 扁平指令")
         end = SRC.index('@bot.tree.command(name="help"')
         client = discord.Client(intents=discord.Intents.none())
@@ -429,6 +432,8 @@ class MemoryViewContainerTest(unittest.TestCase):
         self._switch_state = state
 
         def _switch_set(uid, on):
+            if switch_set_raises:
+                raise RuntimeError("db down")
             state["enabled"] = on
             state["set_calls"].append((uid, on))
             return {"ok": True}
@@ -445,7 +450,6 @@ class MemoryViewContainerTest(unittest.TestCase):
             "discord": discord, "app_commands": app_commands,
             "ui": ui, "asyncio": asyncio,
             "bot": types.SimpleNamespace(tree=tree),
-            "FormModal": object,
             "AIConfirmActionView": _FakeConfirm,
             "SAFE_MENTIONS": discord.AllowedMentions(
                 users=False, roles=False, everyone=False),
@@ -457,45 +461,72 @@ class MemoryViewContainerTest(unittest.TestCase):
             "ai_memory_switch_enabled":
                 lambda uid: state["enabled"],
             "ai_memory_switch_set": _switch_set,
-            "ai_memory_list": lambda uid: {
-                "ok": True, "memories": memories or [],
-                "total": total, "enabled": state["enabled"]},
+            "ai_memory_list": self._list_stub(
+                memories, total, state, list_result, list_raises),
         }
         exec(compile(SRC[start:end], str(MAIN), "exec"), g)
-        cmd = [c for c in tree.get_commands()
-               if c.name == "ai-memory"][0]
-        return cmd.callback
+        group = [c for c in tree.get_commands()
+                 if c.name == "ai-memory"][0]
+        return group.get_command("view").callback
 
-    def _run_view(self, callback, view_value, *, guild=None,
-            switch_value=None):
-        sent = {}
+    @staticmethod
+    def _list_stub(memories, total, state, list_result, list_raises):
+        def _list(uid):
+            if list_raises:
+                raise RuntimeError("db down")
+            if list_result is not None:
+                return list_result
+            return {"ok": True, "memories": memories or [],
+                    "total": total, "enabled": state["enabled"]}
+        return _list
+
+    def _run_view(self, callback, switch_value, *, guild=None):
+        sent = {"defer": None, "followup": [], "deleted": False}
+
+        async def defer(**kwargs):
+            sent["defer"] = kwargs
 
         async def send_message(*args, **kwargs):
             sent["args"] = args
             sent["kwargs"] = kwargs
 
+        async def edit_original(*args, **kwargs):
+            sent["args"] = args
+            sent["kwargs"] = kwargs
+
+        async def followup_send(*args, **kwargs):
+            sent["followup"].append((args, kwargs))
+
+        async def delete_original():
+            sent["deleted"] = True
+
         interaction = types.SimpleNamespace(
             user=types.SimpleNamespace(id=333),
             guild=guild,
+            channel=types.SimpleNamespace(id=555),
             response=types.SimpleNamespace(
+                defer=defer,
                 send_message=send_message,
-                is_done=lambda: False),
+                is_done=lambda: sent["defer"] is not None),
+            edit_original_response=edit_original,
+            followup=types.SimpleNamespace(send=followup_send),
+            delete_original_response=delete_original,
         )
         asyncio.run(callback(
             interaction,
-            view=app_commands.Choice(
-                name=view_value, value=view_value),
-            switch=(app_commands.Choice(
-                name=switch_value, value=switch_value)
-                if switch_value else None)))
+            switch=app_commands.Choice(
+                name=switch_value, value=switch_value)))
+        # 每路徑都先 ephemeral defer ack（不卡命令發送中）
+        self.assertEqual(sent["defer"], {"ephemeral": True})
         return sent
 
     def _container(self, sent):
-        # V2 不帶 content/embed；ephemeral；mention 不 ping
+        # V2 不帶 content/embed；defer ephemeral 後 edit 原回覆；
+        # mention 不 ping
         self.assertEqual(sent["args"], ())
         self.assertNotIn("content", sent["kwargs"])
         self.assertNotIn("embed", sent["kwargs"])
-        self.assertTrue(sent["kwargs"]["ephemeral"])
+        self.assertEqual(sent["defer"], {"ephemeral": True})
         mentions = sent["kwargs"]["allowed_mentions"]
         self.assertFalse(mentions.users)
         self.assertFalse(mentions.roles)
@@ -537,8 +568,14 @@ class MemoryViewContainerTest(unittest.TestCase):
         async def message_edit(*args, **kwargs):
             calls["message_edit"] = (args, kwargs)
 
+        async def followup_send(*args, **kwargs):
+            calls["followup"] = (args, kwargs)
+
         interaction = types.SimpleNamespace(
             user=types.SimpleNamespace(id=uid),
+            guild=None,
+            channel=types.SimpleNamespace(id=555),
+            followup=types.SimpleNamespace(send=followup_send),
             message=types.SimpleNamespace(edit=message_edit),
             response=types.SimpleNamespace(
                 send_message=send_message,
@@ -594,7 +631,7 @@ class MemoryViewContainerTest(unittest.TestCase):
         self.assertEqual(
             subject, "**Memory of `My 'Cool' Server`**")
         self.assertTrue(body.startswith("> ℹ️ 全服知識目前暫緩中"))
-        self.assertIn("`/ai-memory view:personal`", body)
+        self.assertIn("`/ai-memory view switch:personal`", body)
         # server 版面 Select 一致反映/操作個人記憶開關
         self.assertEqual(
             [o.get("default", False) for o in options],
@@ -679,13 +716,34 @@ class MemoryViewContainerTest(unittest.TestCase):
         self.assertIn("只有本人", calls["send"][0][0])
         self.assertTrue(calls["send"][1]["ephemeral"])
 
-    def test_switch_slash_param_unchanged_plain_text(self):
-        callback = self._exec_segment()
-        sent = self._run_view(
-            callback, "personal", switch_value="on")
-        self.assertIn("個人記憶已開啟", sent["args"][0])
-        self.assertNotIn("view", sent["kwargs"])
-        self.assertTrue(sent["kwargs"]["ephemeral"])
+    def test_every_path_responds(self):
+        # personal 清單失敗：defer 後 edit ephemeral 錯誤文字
+        callback = self._exec_segment(
+            list_result={"ok": False, "memories": [], "total": 0})
+        sent = self._run_view(callback, "personal")
+        self.assertIn("個人記憶目前無法使用", sent["kwargs"]["content"])
+        # 例外（DB 掛）：公開紅 Container followup + 清 defer 佔位，
+        # 不吞、不卡命令發送中
+        callback = self._exec_segment(list_raises=True)
+        sent = self._run_view(callback, "personal")
+        self.assertEqual(len(sent["followup"]), 1)
+        self.assertIn("view", sent["followup"][0][1])
+        self.assertNotIn("ephemeral", sent["followup"][0][1])
+        self.assertTrue(sent["deleted"])
+        # server DM：暫緩 Container 照常回應（見 server 測試）
+
+    def test_switch_select_exception_responds(self):
+        callback = self._exec_segment(
+            memories=[], total=0, enabled=False,
+            switch_set_raises=True)
+        sent = self._run_view(callback, "personal")
+        view = sent["kwargs"]["view"]
+        view.switch_select._values = ["on"]
+        interaction, calls = self._select_interaction()
+        asyncio.run(view.switch_select.callback(interaction))
+        # 例外不吞：ephemeral 錯誤回覆有送出
+        self.assertIn("開關操作失敗", calls["send"][0][0])
+        self.assertTrue(calls["send"][1]["ephemeral"])
 
 
 class SourceTest(unittest.TestCase):
@@ -728,8 +786,8 @@ class SourceTest(unittest.TestCase):
         self.assertIn("def ai_guild_knowledge_submit(", SRC)
 
     def test_memory_command_spec(self):
-        # /ai-memory view 必填 personal/server 查看記憶；
-        # switch 選填 on/off 保留開關（僅限 personal）
+        # /ai-memory view 子指令、switch:personal|server 必填；
+        # slash 無 switch:on|off，開關在 Container 內 Select
         self.assertIn('"View 67+AI memory (personal or server)"', SRC)
         self.assertIn(
             '**{"zh-TW": "查看67+AI記憶（個人或全服）",',
@@ -739,17 +797,24 @@ class SourceTest(unittest.TestCase):
             SRC)
         self.assertIn(
             'app_commands.Choice(name="server", value="server")', SRC)
+        self.assertIn("ai_memory_group = app_commands.Group(", SRC)
+        self.assertIn('@ai_memory_group.command(\n    name="view",', SRC)
         self.assertIn(
-            "switch: app_commands.Choice[str] | None = None", SRC)
+            "switch: app_commands.Choice[str]):", SRC)
+        self.assertNotIn(
+            'app_commands.Choice(name="on", value="on")', SRC)
+        # 先 defer ack 再查 DB（卡命令發送中修復）
+        self.assertIn(
+            "await interaction.response.defer(ephemeral=True)", SRC)
         self.assertIn("ai_memory_list(uid)", SRC)
-        self.assertIn("AIConfirmActionView(uid, timeout=60)", SRC)
+        self.assertIn("AIConfirmActionView(self.user_id, timeout=60)", SRC)
         self.assertIn("既有的記憶會保留、不會刪除", SRC)
-        self.assertIn("`/ai-memory` — View 67+AI memory "
-            "(personal or server)", SRC)
+        self.assertIn("`/ai-memory view switch:` — View 67+AI "
+            "memory (personal or server)", SRC)
         self.assertNotIn("Turn on/off 67+AI personal memory", SRC)
-        self.assertIn("`/ai` — Ask 67+AI", SRC)
+        self.assertIn("`/ai prompt: [image:]` — Ask 67+AI", SRC)
         # help 同步移除 knowledge 列（原列註解保留）；
-        # view:server 暫緩提示（繁體）存在
+        # switch:server 暫緩提示（繁體）存在
         self.assertIn('# "`/ai-knowledge-submit`', SRC)
         self.assertNotIn(
             '\n            "`/ai-knowledge-submit`', SRC)
@@ -786,7 +851,6 @@ class RuntimeRegistrationTest(unittest.TestCase):
             "discord": discord, "app_commands": app_commands,
             "ui": ui, "asyncio": asyncio,
             "bot": types.SimpleNamespace(tree=tree),
-            "FormModal": object,
             "AIConfirmActionView": object,
             "SAFE_MENTIONS": discord.AllowedMentions.none(),
             "AI_NO_PING_MENTIONS": discord.AllowedMentions.none(),
@@ -806,24 +870,31 @@ class RuntimeRegistrationTest(unittest.TestCase):
         exec(compile(segment, str(MAIN), "exec"), g)
         payloads = {c.to_dict(tree)["name"]: c.to_dict(tree)
                     for c in tree.get_commands()}
-        # 暫緩：只註冊 /ai 與 /ai-memory，/ai-knowledge-*
+        # 暫緩：只註冊 /ai 與 /ai-memory Group，/ai-knowledge-*
         # decorator 註解停用、不進註冊表
         self.assertEqual(set(payloads), {"ai", "ai-memory"})
         self.assertEqual(payloads["ai"]["description"], "Ask 67+AI")
+        prompt_opt, image_opt = payloads["ai"]["options"]
         self.assertEqual(
-            payloads["ai-memory"]["description"],
-            "View 67+AI memory (personal or server)")
-        view_opt, switch_opt = payloads["ai-memory"]["options"]
+            (prompt_opt["name"], prompt_opt["required"]),
+            ("prompt", True))
+        self.assertEqual(
+            (image_opt["name"], image_opt["type"],
+             image_opt["required"]), ("image", 11, False))
+        group_opts = payloads["ai-memory"]["options"]
+        self.assertEqual(len(group_opts), 1)
+        view_opt = group_opts[0]
         self.assertEqual(view_opt["name"], "view")
-        self.assertTrue(view_opt["required"])
+        self.assertEqual(view_opt["type"], 1)  # subcommand
         self.assertEqual(
-            [c["value"] for c in view_opt["choices"]],
-            ["personal", "server"])
+            view_opt["description"],
+            "View 67+AI memory (personal or server)")
+        switch_opt = view_opt["options"][0]
         self.assertEqual(switch_opt["name"], "switch")
-        self.assertFalse(switch_opt["required"])
+        self.assertTrue(switch_opt["required"])
         self.assertEqual(
             [c["value"] for c in switch_opt["choices"]],
-            ["on", "off"])
+            ["personal", "server"])
 
 if __name__ == "__main__":
     unittest.main()
