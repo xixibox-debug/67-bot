@@ -9,8 +9,9 @@
 - Edge cases preserved: empty title/description fall back to "_ _" (empty
   TextDisplay("") is rejected by Discord with HTTP 400), accent colour 0 maps
   to None, empty leading/trailing text adds no component at all.
-- Call sites: welcome passes leading_text=member.mention and sends with no
-  allowed_mentions restriction (the mention still pings); goodbye passes
+- Call sites: welcome passes leading_text=member.mention and sends with
+  allowed_mentions=ANNOUNCE_MENTIONS (users=True keeps the member ping,
+  everyone/roles blocked so templates cannot @everyone); goodbye passes
   neither leading nor trailing text; modal trailing text has no footer.
 
 The builder is extracted verbatim from main.py and constructed with real
@@ -158,8 +159,9 @@ class CallSiteTest(unittest.TestCase):
         self.assertNotIn("｜67", trail.value)
 
     def test_welcome_send_keeps_ping(self):
-        # The welcome/goodbye channel.send(view=view) must not restrict
-        # mentions, otherwise the leading @mention would not ping the member.
+        # The welcome/goodbye channel.send must use ANNOUNCE_MENTIONS:
+        # users=True keeps the leading @mention pinging the member, while
+        # everyone/roles=False stops templates pinging @everyone/@here/roles.
         funcs = {
             node.name: node
             for node in TREE.body
@@ -177,9 +179,10 @@ class CallSiteTest(unittest.TestCase):
                 and any(kw.arg == "view" for kw in node.keywords)
             ]
             self.assertEqual(len(sends), 1, name)
-            self.assertNotIn(
-                "allowed_mentions", {kw.arg for kw in sends[0].keywords}, name
-            )
+            kw = {k.arg: k.value for k in sends[0].keywords}
+            self.assertIn("allowed_mentions", kw, name)
+            self.assertIsInstance(kw["allowed_mentions"], ast.Name, name)
+            self.assertEqual(kw["allowed_mentions"].id, "ANNOUNCE_MENTIONS", name)
 
 
 if __name__ == "__main__":

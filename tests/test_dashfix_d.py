@@ -136,6 +136,7 @@ class PanelRuntimeTest(unittest.TestCase):
         }
         self.g = extract(
             [
+                "_channel_in_guild",
                 "_settings_can_manage",
                 "_settings_guard_reply",
                 "_SettingsGuardMixin",

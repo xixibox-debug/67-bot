@@ -4285,15 +4285,8 @@ async def _dispatch_log(guild: discord.Guild, kind: str, build_view, log_tag: st
         logger.debug(f"[log] {log_tag} rate-limited guild={guild.id} kind={kind}")
         return
     for _rid, ch_id in rules:
-        ch = None
-        if str(ch_id).isdigit():
-            ch = guild.get_channel(int(ch_id))
-            if ch is None:
-                # 快取沒有 → fetch fallback（比照 welcome / auto_ban 的寫法），不要靜默跳過
-                try:
-                    ch = await guild.fetch_channel(int(ch_id))
-                except Exception:
-                    ch = None
+        # 只在本服解析（log rule 的 channel_id 可由 dashboard 寫入，防跨服注入）
+        ch = await _resolve_guild_channel(guild, ch_id) if str(ch_id).isdigit() else None
         if ch is None or not isinstance(ch, (discord.TextChannel, discord.Thread)):
             logger.warning(f"[log] {log_tag} channel not found guild={guild.id} channel={ch_id}")
             continue
@@ -4790,6 +4783,53 @@ SAFE_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False
 # 兩者都明確設定 replied_user，不靠 mention_author 與 allowed_mentions 的版本相依互動；users=False 避免回答內文的 @ 提及第三方。
 AI_NO_PING_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=False)
 AI_PING_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=True)
+# 公告類（定時/歡迎/離群/warn 轉發）：@everyone/@here 與身分組 mention 不給 ping
+# （模板與 warn 回覆內容可被塞入）；使用者 mention 保留（歡迎新成員、
+# {user.mention}、warn 的 warner/receiver 本來就要 ping）。與 send_announce 同規則。
+ANNOUNCE_MENTIONS = discord.AllowedMentions(users=True, roles=False, everyone=False)
+
+def _channel_in_guild(channel, guild_id) -> bool:
+    """頻道物件是否真的屬於 guild_id（DM/跨服/None 一律 False）。"""
+    if channel is None or guild_id is None:
+        return False
+    guild = getattr(channel, "guild", None)
+    return guild is not None and str(getattr(guild, "id", "")) == str(guild_id)
+
+async def _resolve_guild_channel(guild_or_id, channel_id):
+    """設定裡的 channel_id → 只在本服解析；跨服/DM/壞 id 回 None。
+
+    統一走 guild.get_channel/get_thread（快取）→ bot.fetch_channel，
+    解析後一律比對 guild id，不靠各呼叫端記得檢查（guild.fetch_channel
+    雖會驗 guild，但丟 InvalidData 而非 HTTPException，呼叫端接法不一致，
+    跨服 id 有機會直接炸穿 handler）。
+    """
+    guild_id = getattr(guild_or_id, "id", guild_or_id)
+    if guild_id is None:
+        return None
+    try:
+        cid = int(channel_id)
+    except (TypeError, ValueError):
+        return None
+    guild = guild_or_id if hasattr(guild_or_id, "get_channel") else None
+    if guild is None:
+        try:
+            guild = bot.get_guild(int(guild_id))
+        except Exception:
+            guild = None
+    channel = None
+    if guild is not None:
+        try:
+            channel = guild.get_channel(cid)
+            if channel is None and hasattr(guild, "get_thread"):
+                channel = guild.get_thread(cid)
+        except Exception:
+            channel = None
+    if channel is None:
+        try:
+            channel = await bot.fetch_channel(cid)
+        except Exception:
+            return None
+    return channel if _channel_in_guild(channel, guild_id) else None
 
 class MentionResolver:
     """進模型前：把 Discord 提及轉成可讀文字，避免模型瞎猜。
@@ -7224,13 +7264,15 @@ async def _ai_read_resolve_channel(raw_id, guild, current_channel):
     except Exception:
         channel = None
     if channel is None:
-        # 快取沒有（如已封存 thread）：向本服 fetch，之後仍驗 guild 與權限
-        fetch = getattr(guild, "fetch_channel", None)
-        if callable(fetch):
-            try:
-                channel = await fetch(cid)
-            except Exception:
-                channel = None
+        # 快取沒有（如已封存 thread）：全域 fetch 後明確驗 guild，
+        # 跨服/DM 一律回 None（不靠 guild.fetch_channel 的 InvalidData）。
+        try:
+            channel = await bot.fetch_channel(cid)
+        except Exception:
+            channel = None
+        ch_guild = getattr(channel, "guild", None)
+        if ch_guild is None or getattr(ch_guild, "id", None) != guild.id:
+            return None
     return channel
 
 
@@ -16037,23 +16079,84 @@ def _open_bg_rgb(path: str, size: tuple | None = None):
         return None
 
 
+# 與 _PROFILE_CDN_HOSTS 同一組 Discord CDN host
+_LEVEL_BG_ALLOWED_HOSTS = frozenset(
+    {"cdn.discordapp.com", "media.discordapp.net", "cdn.discord.com"}
+)
+_LEVEL_BG_MAX_BYTES = 15 * 1024 * 1024
+_LEVEL_BG_MAX_REDIRECTS = 3
+
+def _level_bg_url_allowed(url) -> bool:
+    """自訂背景只准 Discord CDN 的 HTTPS 連結（防 SSRF 打內網/主機面板）。"""
+    if not url or not isinstance(url, str):
+        return False
+    url = url.strip()
+    if any(c.isspace() or ord(c) < 32 or c == "\\" for c in url):
+        return False  # 避免 urlsplit 與 aiohttp/yarl 解析不一致的繞過寫法
+    try:
+        from urllib.parse import urlsplit
+        parts = urlsplit(url)
+        port = parts.port
+    except Exception:
+        return False
+    return (
+        parts.scheme == "https"
+        and (parts.hostname or "").lower() in _LEVEL_BG_ALLOWED_HOSTS
+        and not parts.username
+        and not parts.password
+        and port in (None, 443)
+    )
+
 async def _fetch_level_bg_bytes(url: str, gid: str):
-    """下載自訂等級卡背景（CDN 連結），帶記憶體快取；失敗回 None。"""
+    """下載自訂等級卡背景（只准 Discord CDN HTTPS），帶記憶體快取；失敗回 None。
+
+    redirect 逐跳重驗白名單（不自動跟隨）；串流讀取、超過上限立刻中斷，
+    不先把整包讀進 RAM 才檢查大小（防 OOM）。
+    """
     if not url:
         return None
+    if not _level_bg_url_allowed(url):
+        logger.warning(f"[等級卡] 自訂背景 URL 不在 Discord CDN 白名單，略過 guild={gid}")
+        return None
+    url = url.strip()
     hit = _LEVEL_BG_CACHE.get(str(gid))
     if hit and hit[0] == url:
         return hit[1]
     try:
+        from urllib.parse import urljoin
+        current = url
+        data = bytearray()
         async with aiohttp.ClientSession() as session:
-            async with session.get(
-                url, timeout=aiohttp.ClientTimeout(total=20)
-            ) as resp:
-                if resp.status != 200:
-                    return None
-                data = await resp.read()
-        if not data or len(data) > 15 * 1024 * 1024:
+            for _hop in range(_LEVEL_BG_MAX_REDIRECTS + 1):
+                async with session.get(
+                    current,
+                    timeout=aiohttp.ClientTimeout(total=20),
+                    allow_redirects=False,
+                ) as resp:
+                    if resp.status in (301, 302, 303, 307, 308):
+                        nxt = urljoin(current, resp.headers.get("Location") or "")
+                        if not _level_bg_url_allowed(nxt):
+                            logger.warning(
+                                f"[等級卡] 自訂背景 redirect 離開 Discord CDN 白名單，略過 guild={gid}"
+                            )
+                            return None
+                        current = nxt
+                        continue
+                    if resp.status != 200:
+                        return None
+                    if resp.content_length is not None and resp.content_length > _LEVEL_BG_MAX_BYTES:
+                        return None
+                    async for chunk in resp.content.iter_chunked(64 * 1024):
+                        data.extend(chunk)
+                        if len(data) > _LEVEL_BG_MAX_BYTES:
+                            logger.warning(f"[等級卡] 自訂背景超過大小上限，中斷下載 guild={gid}")
+                            return None
+                    break
+            else:
+                return None  # redirect 次數超過上限
+        if not data:
             return None
+        data = bytes(data)
         _LEVEL_BG_CACHE[str(gid)] = (url, data)
         if len(_LEVEL_BG_CACHE) > 50:
             try:
@@ -16229,14 +16332,11 @@ class PlaneRCApproveView(ui.View):
 
     async def approve(self, interaction: discord.Interaction):
         await interaction.response.defer()
-        thread = interaction.guild.get_thread(self.thread_id)
-        if thread is None:
-            try:
-                thread = await interaction.guild.fetch_channel(self.thread_id)
-            except discord.HTTPException:
-                return await interaction.followup.send(
-                    "❌ Thread not found.", ephemeral=True
-                )
+        thread = await _resolve_guild_channel(interaction.guild, self.thread_id)
+        if not isinstance(thread, discord.Thread):
+            return await interaction.followup.send(
+                "❌ Thread not found.", ephemeral=True
+            )
 
         prefix = "[Weekly] " if self.period == "weekly" else "[Monthly] "
         title = thread.name or ""
@@ -16291,12 +16391,9 @@ class PlaneRCApproveView(ui.View):
 
     async def deny(self, interaction: discord.Interaction):
         await interaction.response.defer()
-        thread = interaction.guild.get_thread(self.thread_id)
-        if thread is None:
-            try:
-                thread = await interaction.guild.fetch_channel(self.thread_id)
-            except discord.HTTPException:
-                thread = None
+        thread = await _resolve_guild_channel(interaction.guild, self.thread_id)
+        if not isinstance(thread, discord.Thread):
+            thread = None
 
         if thread:
             try:
@@ -16685,13 +16782,13 @@ class PlaneOrderView(ui.View):
 # XP_67_OCCURRENCE_CAP 次，防一則塞滿「67」灌爆 XP 與統計。
 # XP_COOLDOWN_SEC=0 可回到無冷卻舊行為（緊急回滾用）。
 try:
-    XP_COOLDOWN_SEC = max(0.0, float(os.getenv("XP_COOLDOWN_SEC", "60")))
+    XP_COOLDOWN_SEC = max(0.0, float(os.getenv("XP_COOLDOWN_SEC", "20")))
 except ValueError:
-    XP_COOLDOWN_SEC = 60.0
+    XP_COOLDOWN_SEC = 20.0
 try:
-    XP_67_OCCURRENCE_CAP = max(0, int(os.getenv("XP_67_OCCURRENCE_CAP", "5")))
+    XP_67_OCCURRENCE_CAP = max(0, int(os.getenv("XP_67_OCCURRENCE_CAP", "15")))
 except ValueError:
-    XP_67_OCCURRENCE_CAP = 5
+    XP_67_OCCURRENCE_CAP = 15
 _xp_last_gain: dict[str, float] = {}  # "guild:uid" -> monotonic 時間
 
 
@@ -16714,9 +16811,9 @@ def _xp_cooldown_ok(gid: str, uid: str) -> bool:
 # 🎯 67 自動回覆冷卻（P0-2）：每頻道 AUTOREPLY67_COOLDOWN_SEC 秒最多回
 # 一次，防被當洗版工具（也燒 bot 自己的 Discord rate limit）。
 try:
-    AUTOREPLY67_COOLDOWN_SEC = max(0.0, float(os.getenv("AUTOREPLY67_COOLDOWN_SEC", "10")))
+    AUTOREPLY67_COOLDOWN_SEC = max(0.0, float(os.getenv("AUTOREPLY67_COOLDOWN_SEC", "5")))
 except ValueError:
-    AUTOREPLY67_COOLDOWN_SEC = 10.0
+    AUTOREPLY67_COOLDOWN_SEC = 5.0
 _autoreply67_last: dict[str, float] = {}  # "guild:channel" -> monotonic
 
 
@@ -17227,7 +17324,10 @@ def apply_dashboard_sync(sync: dict):
             if not isinstance(items, list):
                 continue
             guild = bot.get_guild(int(guild_id)) if str(guild_id).isdigit() else None
-            channel_ids = {str(c.id) for c in guild.channels} if guild else set()
+            channel_ids = (
+                {str(c.id) for c in guild.channels}
+                | {str(t.id) for t in getattr(guild, "threads", []) or []}
+            ) if guild else set()
             if channel_ids:
                 cur.execute("SELECT id, channel_id FROM announcements")
                 for rid, cid in cur.fetchall():
@@ -17241,7 +17341,9 @@ def apply_dashboard_sync(sync: dict):
                     tz = int(float(it.get("tz") or 0))
                 except Exception:
                     tz = 0
-                if t and cid and msg:
+                # announcements 無 guild_id：寫入當下就驗頻道屬於該服，
+                # 不讓 dashboard 寫入把定時訊息注入別服頻道
+                if t and cid and msg and cid in channel_ids:
                     # time 官網已轉 UTC；tz 一併存，Turso 來回不被丟
                     cur.execute(
                         "INSERT INTO announcements (time, message, channel_id, tz) VALUES (?, ?, ?, ?)",
@@ -18460,7 +18562,7 @@ async def send_announce(
     （最後手段，模板只替換一次 placeholder）。
     """
     # 公告文字裡的 @everyone/@here 與身分組 mention 不給 ping；使用者 mention 保留
-    mentions = discord.AllowedMentions(everyone=False, users=True, roles=False)
+    mentions = ANNOUNCE_MENTIONS
     fallback_template = _announce_fallback_template(legacy_text, default_template)
     default_definition = announce_default_definition(fallback_template)
     effective_definition = resolve_announce_definition(
@@ -19142,7 +19244,7 @@ class SixSevenBot(commands.Bot):
                 continue
             try:
                 if is_feature_enabled(guild.id, "timemsg"):
-                    sent = await channel.send(msg)
+                    sent = await channel.send(msg, allowed_mentions=ANNOUNCE_MENTIONS)
                     self._tm_mark_sent(ann_id, today, sent.id)
                     _cache_bot_message(sent, msg, source="time_message")
                     logger.info(f"[TimeMsg] 補發 ann {ann_id} → <#{cid}>")
@@ -19254,8 +19356,10 @@ class SixSevenBot(commands.Bot):
             for ann_id, cid, msg in rows:
                 try:
                     channel = self.get_channel(int(cid)) or await self.fetch_channel(int(cid))
-                    if channel and is_feature_enabled(channel.guild.id, "timemsg"):
-                        sent = await channel.send(msg)
+                    # announcements 無 guild_id，無法比對歸屬服；至少擋 DM 頻道，
+                    # 並以目標服的 timemsg 開關 + allowed_mentions 限制注入影響
+                    if channel and getattr(channel, "guild", None) is not None and is_feature_enabled(channel.guild.id, "timemsg"):
+                        sent = await channel.send(msg, allowed_mentions=ANNOUNCE_MENTIONS)
                         _cache_bot_message(sent, msg, source="time_message")
                         self._tm_mark_sent(ann_id, today, sent.id)
                 except Exception as e:
@@ -19319,12 +19423,7 @@ class SixSevenBot(commands.Bot):
                 guild = self.get_guild(int(gid))
                 if guild is None:
                     continue
-                ch = guild.get_channel(int(ch_id))
-                if ch is None:
-                    try:
-                        ch = await guild.fetch_channel(int(ch_id))
-                    except Exception:
-                        continue
+                ch = await _resolve_guild_channel(guild, ch_id)
                 if not isinstance(ch, (discord.TextChannel, discord.Thread)):
                     continue
                 await auto_ban_announce(ch, set_by=None)
@@ -20581,7 +20680,7 @@ class TimeMessageConfigView(_SettingsGuardMixin, ui.View):
         valid_options = []
         for rid, t_time, msg, cid in all_rows:
             channel = bot.get_channel(int(cid))
-            if channel and channel.guild.id == self.guild_id:
+            if _channel_in_guild(channel, self.guild_id):
                 short_msg = msg[:20] + "..." if len(msg) > 20 else msg
                 valid_options.append(
                     discord.SelectOption(
@@ -20615,7 +20714,7 @@ class TimeMessageConfigView(_SettingsGuardMixin, ui.View):
             lines = []
             for t_time, msg, cid, tz in all_rows:
                 channel = bot.get_channel(int(cid))
-                if channel and channel.guild.id == self.guild_id:
+                if _channel_in_guild(channel, self.guild_id):
                     short_msg = msg[:30] + "..." if len(msg) > 30 else msg
                     _tz = int(tz or 0)
                     _local = _utc_hhmm_to_local(t_time or "", _tz) or t_time
@@ -29445,12 +29544,7 @@ async def set_streaks_cmd(
         conn.close()
         if nrow and nrow[0]:
             cid, tpl, n_components = nrow[0], nrow[1], nrow[2]
-            channel = interaction.guild.get_channel(int(cid))
-            if channel is None:
-                try:
-                    channel = await interaction.guild.fetch_channel(int(cid))
-                except Exception:
-                    channel = None
+            channel = await _resolve_guild_channel(interaction.guild, cid)
             if channel:
                 await send_announce(
                     channel,
@@ -29539,7 +29633,7 @@ async def set_level_cmd(
 
     if lrow and lrow[0]:
         try:
-            chan = bot.get_channel(int(lrow[0])) or await bot.fetch_channel(int(lrow[0]))
+            chan = await _resolve_guild_channel(interaction.guild, lrow[0])
             if chan:
                 await send_announce(
                     chan,
@@ -29939,20 +30033,12 @@ async def check_kuanlee_daily():
     guild = bot.get_guild(KUANLEE_CHANNEL_IDS[0])
     if guild is None:
         return
-    channel = guild.get_channel(KUANLEE_CHANNEL_IDS[1])
-    if channel is None:
-        try:
-            channel = await guild.fetch_channel(KUANLEE_CHANNEL_IDS[1])
-        except Exception:
-            return
+    channel = await _resolve_guild_channel(guild, KUANLEE_CHANNEL_IDS[1])
     if not isinstance(channel, discord.TextChannel):
         return
     thread = channel.get_thread(KUANLEE_CHANNEL_IDS[2])
     if thread is None:
-        try:
-            thread = await channel.fetch_channel(KUANLEE_CHANNEL_IDS[2])
-        except Exception:
-            return
+        thread = await _resolve_guild_channel(guild, KUANLEE_CHANNEL_IDS[2])
     if not isinstance(thread, discord.Thread):
         return
 
@@ -30021,12 +30107,9 @@ async def plane_rc_delivery_reminders():
         guild = bot.get_guild(int(guild_id))
         if not guild:
             continue
-        thread = guild.get_thread(int(thread_id))
-        if thread is None:
-            try:
-                thread = await guild.fetch_channel(int(thread_id))
-            except discord.HTTPException:
-                continue
+        thread = await _resolve_guild_channel(guild, thread_id)
+        if not isinstance(thread, discord.Thread):
+            continue
         try:
             await thread.send(
                 f"<@{USER_RC_REVIEW_1}> Reminder: **{period}** recurring delivery is due."
@@ -30321,10 +30404,7 @@ async def on_member_join(member: discord.Member):
         row = cursor.fetchone(); conn.close()
         
         if row and row[0]:
-            try:
-                channel_id = int(row[0])
-                channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
-            except: return
+            channel = await _resolve_guild_channel(guild, row[0])
             if channel:
                 # 🎯 修正點：將 inviter_found 傳入工具函式，不再盲目吐出 Someone
                 title = parse_placeholders(row[1] or "Welcome!", member, guild, inviter=inviter_found)
@@ -30348,7 +30428,7 @@ async def on_member_join(member: discord.Member):
                     thumbnail_url=member.display_avatar.url,
                     leading_text=member.mention,
                 )
-                await channel.send(view=view)
+                await channel.send(view=view, allowed_mentions=ANNOUNCE_MENTIONS)
 
         # 🎯 Give role when join：不管有沒有設定歡迎頻道，只要有設定身分組就發放
         conn = sqlite3.connect(DB_PATH); cursor = conn.cursor()
@@ -30373,10 +30453,7 @@ async def send_goodbye_message(member: discord.Member, guild: discord.Guild):
         cursor.execute("SELECT channel_id, g_title, g_desc FROM welcome WHERE guild_id = ?", (str(guild.id),))
         row = cursor.fetchone(); conn.close()
         if row and row[0]:
-            try:
-                channel_id = int(row[0])
-                channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
-            except: return
+            channel = await _resolve_guild_channel(guild, row[0])
             if channel:
                 title = parse_placeholders(row[1] or "Goodbye!", member, guild)
                 desc = parse_placeholders(row[2], member, guild)
@@ -30387,7 +30464,7 @@ async def send_goodbye_message(member: discord.Member, guild: discord.Guild):
                     embed_color,
                     thumbnail_url=member.display_avatar.url,
                 )
-                await channel.send(view=view)
+                await channel.send(view=view, allowed_mentions=ANNOUNCE_MENTIONS)
     except Exception as e: logger.error(f"[send_goodbye_message 崩潰]: {e}")
 
 
@@ -30587,10 +30664,14 @@ async def handle_plane_forum_post(thread: discord.Thread):
     for attempt in range(10):  # 拉長：約 1.5 + 9*1 ≈ 10.5s
         await asyncio.sleep(1.5 if attempt == 0 else 1.0)
         try:
-            thread = await thread.guild.fetch_channel(thread.id)
+            fetched = await bot.fetch_channel(thread.id)
         except discord.HTTPException as e:
             logger.warning(f"[plane] fetch {thread.id} try={attempt}: {e}")
             continue
+        if not _channel_in_guild(fetched, thread.guild.id):
+            logger.warning(f"[plane] fetch guild mismatch thread={thread.id}")
+            return
+        thread = fetched
         tag_ids = {t.id for t in (getattr(thread, "applied_tags", None) or [])}
         purpose = tag_ids & purpose_ids
         locations = tag_ids & PLANE_LOCATION_TAGS
@@ -30936,12 +31017,7 @@ async def _announce_auto_ban_jobs(jobs) -> None:
             guild = bot.get_guild(int(gid))
             if guild is None:
                 continue
-            ch = guild.get_channel(int(ch_id))
-            if ch is None:
-                try:
-                    ch = await guild.fetch_channel(int(ch_id))
-                except Exception:
-                    continue
+            ch = await _resolve_guild_channel(guild, ch_id)
             if not isinstance(ch, (discord.TextChannel, discord.Thread)):
                 continue
             await auto_ban_announce(ch, set_by=None)
@@ -31361,9 +31437,7 @@ async def on_message(message: discord.Message):
                         _en, _ban_ch, notify_id = auto_ban_get(str(message.guild.id))
                         if notify_id:
                             try:
-                                nch = message.guild.get_channel(int(notify_id))
-                                if nch is None:
-                                    nch = await message.guild.fetch_channel(int(notify_id))
+                                nch = await _resolve_guild_channel(message.guild, notify_id)
                                 if nch is not None:
                                     await nch.send(
                                         f"🔨 **Auto-ban** {message.author} (`{message.author.id}`)\n"
@@ -31511,12 +31585,7 @@ async def on_message(message: discord.Message):
                     conn.close()
                     schedule_settings_sync(gid)
 
-                    channel = bot.get_channel(int(srow[1]))
-                    if channel is None:
-                        try:
-                            channel = await bot.fetch_channel(int(srow[1]))
-                        except Exception:
-                            channel = None
+                    channel = await _resolve_guild_channel(gid, srow[1])
                     if channel:
                         try:
                             await channel.send(
@@ -31524,7 +31593,8 @@ async def on_message(message: discord.Message):
                                     int(warner_id),
                                     message.author,
                                     message.content or "",
-                                )
+                                ),
+                                allowed_mentions=ANNOUNCE_MENTIONS,
                             )
                         except Exception as e:
                             logger.error(f"[Warn reply forward]: {e}")
@@ -33311,9 +33381,7 @@ async def on_message(message: discord.Message):
                             extra={"level": new_lvl},
                         )
                     elif cid:
-                        channel = message.guild.get_channel(int(cid)) or await message.guild.fetch_channel(
-                            int(cid)
-                        )
+                        channel = await _resolve_guild_channel(message.guild, cid)
                         if channel:
                             await send_announce(
                                 channel,
@@ -33379,7 +33447,7 @@ async def on_message(message: discord.Message):
 
             if s_channel_id:
                 try:
-                    notify_channel = message.guild.get_channel(int(s_channel_id)) or await message.guild.fetch_channel(int(s_channel_id))
+                    notify_channel = await _resolve_guild_channel(message.guild, s_channel_id)
                     if notify_channel:
                         await send_announce(
                             notify_channel,
