@@ -1,11 +1,12 @@
-"""67+AI 知識層（OSLF 2026-12-21）：全服共享知識 guild_shared、
-投稿＋審核、search_bot_docs、/ai-memory view:personal/server
-查看記憶（switch 選填個人記憶開關）。
+"""67+AI 知識層暫緩（OSLF 2026-12-21）：全服共享知識
+guild_shared 停用（/ai-knowledge-* 不註冊、guild_knowledge_*
+工具不提供且執行端硬擋、prompt/注入移除、view:server 只回
+暫緩提示），程式/表/資料保留不刪；保留 /ai form、
+/ai-memory view:personal + switch:on/off、search_bot_docs。
 
-權限模型：全服知識讀取全員，寫入/刪除/審核需 invoker
-moderate/admin（執行端硬檢查）；投稿全員、待審上限防洗版；
-寫入過 PromptGuard。扁平指令：/ai（form）/ /ai-memory /
-/ai-knowledge-*，runtime 以真 discord.py 建構並 to_dict。
+CoreTest 驗證保留的核心函式（恢復時可用、資料不刪）；
+executor/source/runtime 驗證停用狀態。runtime 以真
+discord.py 建構並 to_dict。
 """
 import ast
 import asyncio
@@ -55,7 +56,7 @@ def _extract_core(db_path):
                     "AI_MEMORY_", "_AI_MEMORY_", "AI_KNOWLEDGE_",
                     "_AI_KNOWLEDGE_", "_AI_BOT_DOCS_"))
                     or t in ("MEMORY_TOOLS", "KNOWLEDGE_TOOLS",
-                        "AI_BOT_DOCS_SETTINGS")
+                        "AI_BOT_DOCS_SETTINGS", "AI_BOT_DOCS_PROMPT")
                     for t in targets):
                 nodes.append(n)
     g = {
@@ -205,35 +206,40 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(self.g["ai_guild_knowledge_pending_list"](
             999, db_path=self.db)["total"], 1)
 
-    def test_executor_permissions_and_followup_readonly(self):
+    def test_executor_guild_tools_suspended_docs_kept(self):
+        # 暫緩：guild_knowledge_* 即使 moderate/admin 直接呼叫
+        # 也硬擋（不讀/不寫/不投稿）；search_bot_docs 保留可用。
         ex = self.g["execute_knowledge_tool"]
-        denied = json.loads(ex(
-            "guild_knowledge_save",
-            {"key": "x", "content": "Fact X here."},
-            self.member, self.guild, db_path=self.db))
-        self.assertFalse(denied["ok"])
-        sub = json.loads(ex(
-            "guild_knowledge_submit",
-            {"key": "x", "content": "Fact X here."},
-            self.member, self.guild, db_path=self.db))
-        self.assertTrue(sub["ok"])
-        # follow-up 只讀：寫入擋、讀取放
-        fu_write = json.loads(ex(
-            "guild_knowledge_submit",
-            {"key": "y", "content": "Fact Y here."},
-            self.mod, self.guild, allow_write=False,
-            db_path=self.db))
-        self.assertFalse(fu_write["ok"])
-        fu_read = json.loads(ex(
-            "guild_knowledge_search", {"query": ""},
+        for tool, args in (
+                ("guild_knowledge_search", {"query": ""}),
+                ("guild_knowledge_save",
+                    {"key": "x", "content": "Fact X here."}),
+                ("guild_knowledge_delete", {"key": "x"}),
+                ("guild_knowledge_submit",
+                    {"key": "x", "content": "Fact X here."})):
+            for actor in (self.member, self.mod, self.admin):
+                res = json.loads(ex(
+                    tool, args, actor, self.guild,
+                    db_path=self.db))
+                self.assertFalse(res["ok"], (tool, actor.id))
+                self.assertIn("suspended", res["error"])
+        # 擋板不寫入任何資料
+        self.assertEqual(self.g["ai_guild_knowledge_search"](
+            999, "", db_path=self.db)["total"], 0)
+        self.assertEqual(self.g["ai_guild_knowledge_pending_list"](
+            999, db_path=self.db)["total"], 0)
+        # search_bot_docs 保留（follow-up 只讀路徑同樣可用）
+        docs = json.loads(ex(
+            "search_bot_docs", {"query": "counting"},
             self.member, self.guild, allow_write=False,
-            db_path=self.db))
-        self.assertTrue(fu_read["ok"])
-        # 別的 guild_id 拒絕
-        claimed = json.loads(ex(
-            "guild_knowledge_search", {"guild_id": 123},
-            self.member, self.guild, db_path=self.db))
-        self.assertFalse(claimed["ok"])
+            db_path=self.db,
+            docs_commands=[_FakeCmd("settings",
+                "Open bot configuration hub")]))
+        self.assertTrue(docs["ok"])
+        self.assertIn("search_bot_docs",
+            self.g["AI_BOT_DOCS_PROMPT"])
+        self.assertNotIn("guild_knowledge",
+            self.g["AI_BOT_DOCS_PROMPT"])
 
     def test_prompt_block_relevant_only(self):
         self.save(self.mod, "event-time", "Weekly event is Friday 8pm.")
@@ -298,6 +304,16 @@ class DocsTest(unittest.TestCase):
         self.assertEqual(
             [p["name"] for p in pay["parameters"]],
             ["user", "amount"])
+
+    def test_docs_settings_no_knowledge_commands(self):
+        # 暫緩：bot docs 不再引導已停用的 /ai-knowledge-*，
+        # 改說明暫緩；personal memory 引導保留。
+        index = self.g["ai_bot_docs_index"](self.commands)
+        blob = " ".join(
+            e["title"] + " " + e["description"] for e in index)
+        self.assertNotIn("/ai-knowledge-", blob)
+        self.assertIn("currently suspended", blob)
+        self.assertIn("/ai-memory view:personal", blob)
 
     def test_docs_excludes_owner_only(self):
         index = self.g["ai_bot_docs_index"](self.commands)
@@ -391,15 +407,43 @@ class MemorySwitchTest(unittest.TestCase):
 
 
 class SourceTest(unittest.TestCase):
-    def test_tool_wiring(self):
-        self.assertIn("allow_knowledge_tools=not image_urls", SRC)
-        self.assertIn("allow_knowledge_write=False", SRC)
-        self.assertIn('"guild_knowledge_save": "Saving server knowledge"',
+    def test_tool_wiring_suspended(self):
+        # 工具提供：只給 search_bot_docs，guild 工具不進
+        # allowlist（原提供程式以註解保留）
+        self.assertIn('t["function"]["name"] == "search_bot_docs"',
+            SRC)
+        self.assertIn('allowed_tools.add("search_bot_docs")', SRC)
+        self.assertIn('#     allowed_tools.update(AI_KNOWLEDGE_TOOL_NAMES)',
+            SRC)
+        self.assertIn('elif name == "search_bot_docs":', SRC)
+        self.assertNotIn("elif name in AI_KNOWLEDGE_TOOL_NAMES:",
+            SRC)
+        # 標籤：guild 標籤註解停用、docs 標籤保留
+        self.assertIn(
+            '# "guild_knowledge_save": "Saving server knowledge"',
             SRC)
         self.assertIn('"search_bot_docs": "Checking bot docs"', SRC)
-        self.assertIn("AI_KNOWLEDGE_PROMPT", SRC)
-        self.assertIn("_knowledge_block.strip()", SRC)
-        self.assertIn("_fu_knowledge_block", SRC)
+        # prompt/注入：原 prompt 註解保留、注入呼叫註解停用，
+        # 主流程與 follow-up 只用 AI_BOT_DOCS_PROMPT
+        self.assertIn("# AI_KNOWLEDGE_PROMPT = (", SRC)
+        self.assertIn("AI_BOT_DOCS_PROMPT", SRC)
+        self.assertIn(
+            "# _knowledge_block = ai_guild_knowledge_prompt_block(",
+            SRC)
+        self.assertIn(
+            "# _fu_knowledge_block = ai_guild_knowledge_prompt_block(",
+            SRC)
+        self.assertIn('_knowledge_block = ""', SRC)
+        self.assertIn('_fu_knowledge_block = ""', SRC)
+        # 恢復標記齊全、核心/表保留不刪
+        self.assertGreaterEqual(SRC.count("KNOWLEDGE-SUSPENDED"), 10)
+        self.assertIn("CREATE TABLE IF NOT EXISTS ai_guild_knowledge (",
+            SRC)
+        self.assertIn(
+            "CREATE TABLE IF NOT EXISTS ai_guild_knowledge_pending (",
+            SRC)
+        self.assertIn("def ai_guild_knowledge_save(", SRC)
+        self.assertIn("def ai_guild_knowledge_submit(", SRC)
 
     def test_memory_command_spec(self):
         # /ai-memory view 必填 personal/server 查看記憶；
@@ -422,7 +466,13 @@ class SourceTest(unittest.TestCase):
             "(personal or server)", SRC)
         self.assertNotIn("Turn on/off 67+AI personal memory", SRC)
         self.assertIn("`/ai` — Ask 67+AI", SRC)
-        self.assertIn("`/ai-knowledge-submit`", SRC)
+        # help 同步移除 knowledge 列（原列註解保留）；
+        # view:server 暫緩提示（繁體）存在
+        self.assertIn('# "`/ai-knowledge-submit`', SRC)
+        self.assertNotIn(
+            '\n            "`/ai-knowledge-submit`', SRC)
+        self.assertIn("全服知識目前暫緩中", SRC)
+        self.assertIn("全服知識（暫緩中）", SRC)
         # 本批不做 clear/history 指令
         self.assertNotIn('name="ai-clear"', SRC)
         self.assertNotIn('name="ai-history"', SRC)
@@ -466,12 +516,9 @@ class RuntimeRegistrationTest(unittest.TestCase):
         exec(compile(segment, str(MAIN), "exec"), g)
         payloads = {c.to_dict(tree)["name"]: c.to_dict(tree)
                     for c in tree.get_commands()}
-        self.assertEqual(
-            set(payloads),
-            {"ai", "ai-memory", "ai-knowledge-submit",
-             "ai-knowledge-list", "ai-knowledge-pending",
-             "ai-knowledge-approve", "ai-knowledge-reject",
-             "ai-knowledge-delete"})
+        # 暫緩：只註冊 /ai 與 /ai-memory，/ai-knowledge-*
+        # decorator 註解停用、不進註冊表
+        self.assertEqual(set(payloads), {"ai", "ai-memory"})
         self.assertEqual(payloads["ai"]["description"], "Ask 67+AI")
         self.assertEqual(
             payloads["ai-memory"]["description"],

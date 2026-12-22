@@ -385,7 +385,10 @@ class BanTest(MemoryBase):
 class PromptTest(MemoryBase):
     def test_prompt_rules_and_tool_surface(self):
         prompt = self.ns["AI_MEMORY_PROMPT"]
-        for phrase in ("CURRENT ASKER", "no access to the separate server shared knowledge",
+        # 知識層暫緩：personal prompt 不再提全服共享知識
+        self.assertNotIn("server shared knowledge", prompt)
+        self.assertNotIn("view:server", prompt)
+        for phrase in ("CURRENT ASKER",
                        "durable, low-risk", "NEVER save: secrets",
                        "one-time codes", "jokes, sarcasm, roleplay",
                        "claims about other people", "MERGE instead of "
