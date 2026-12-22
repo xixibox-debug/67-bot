@@ -219,6 +219,10 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;li
 .bio-hit strong{font-weight:700;color:#fff}
 .bio-hit em{font-style:italic}
 .other-stack{
+  position:relative;
+  opacity:1;
+  filter:grayscale(0);
+  transition:opacity .38s ease,filter .38s ease;
   display:grid;
   grid-template-columns:minmax(0,7fr) minmax(0,5fr);
   gap:24px;
@@ -228,6 +232,8 @@ h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;li
   margin:0 auto;
   box-sizing:border-box;
 }
+.other-stack.is-locked{opacity:.42;filter:grayscale(1);user-select:none}
+.other-stack.is-locked::after{content:"";position:absolute;inset:0;z-index:5;cursor:pointer}
 .other-stack > .feature-card{
   min-width:0;
   height:100%;
@@ -404,7 +410,7 @@ body.modal-open{overflow:hidden}
       </div>
     </div>
     <div id="panelOther" class="tab-panel" role="tabpanel" aria-labelledby="tabOther" hidden aria-hidden="true" inert>
-      <div class="other-stack">
+      <div class="other-stack" id="otherStack">
         <div class="feature-card">
           <div class="feature-title">Level Card</div>
           <p class="feature-desc">Custom background for <code style="color:#bec2ff">/level</code> (auto-fit to 2800×1000), watermark, and leaderboard artwork.</p>

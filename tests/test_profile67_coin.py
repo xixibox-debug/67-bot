@@ -193,6 +193,10 @@ class SiteWiring(unittest.TestCase):
         self.assertIn("Unlock · 30 Server Coins / month", html)
         self.assertIn("unlock_request: 1", app)
         self.assertIn("openPayModal", app)
+        # unpaid Other settings greyed like Bot Profile card, click opens pay modal
+        self.assertIn('id="otherStack"', html)
+        self.assertIn(".other-stack.is-locked{opacity:.42;filter:grayscale(1)", html)
+        self.assertIn('otherStack.classList.toggle("is-locked", !paid)', app)
 
 
 if __name__ == "__main__":

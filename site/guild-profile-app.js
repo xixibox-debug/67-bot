@@ -485,6 +485,12 @@ async function refreshStatus() {
     // Level Card / AI Persona 同付費牆：未付費 Other settings 全部鎖定不可編輯
     ["levelBgInput", "boardBgInput", "wmToggle", "levelAccentInput", "personaInput"]
       .forEach((id) => { const el = $(id); if (el) el.disabled = !paid; });
+    // 未付費 Other settings 整區灰階（同 Bot Profile 卡片），overlay 擋操作、點了開扣款 modal
+    const otherStack = $("otherStack");
+    if (otherStack) {
+      otherStack.classList.toggle("is-locked", !paid);
+      if (!paid) otherStack.addEventListener("click", () => { if (!paid) openPayModal(); });
+    }
     fonts = Array.isArray(data.fonts) && data.fonts.length ? data.fonts : FALLBACK_FONTS;
     effects = Array.isArray(data.effects) && data.effects.length ? data.effects : FALLBACK_EFFECTS;
     botUsername = data.bot_username || data.defaults?.username || "67";
