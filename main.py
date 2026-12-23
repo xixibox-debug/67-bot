@@ -9191,14 +9191,13 @@ AI_MODEL_ROSTER = (
     ("nvidia", "stepfun-ai/step-5-preview"),
     ("nvidia", "minimaxai/minimax-m3.1-flash"),
     ("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
-    # 🎯 Patch 7 新成員依智力排（OSLF 2026-12-23「越智障越後面」）：
-    # Inkling 2 Small AA ~28-31（Step/MiniMax ~29 同級、排其後）、
-    # Qwen 25、Laguna XS 2.1 無 AA 分（coding 低於 Qwen 級）、
-    # Inkling 2 Mini 19 最後。nimstats 動態分流照舊。
-    ("nvidia", "thinkingmachines/inkling-2-small"),
+    # 🎯 整坨順序照 OSLF 2026-12-23 重排：Step 5 → M3.1 →
+    # 3.5 Super → Qwen4 → Inkling 2 Small → Inkling 2 Mini →
+    # Laguna XS → Hydrogen → Helium。nimstats 動態分流照舊。
     ("nvidia", "qwen/qwen4-35b-a3b"),
-    ("nvidia", "poolside/laguna-xs-2.1"),
+    ("nvidia", "thinkingmachines/inkling-2-small"),
     ("nvidia", "thinkingmachines/inkling-2-mini"),
+    ("nvidia", "poolside/laguna-xs-2.1"),
     # 🎯 Gemini 段預設路徑（OSLF 2026-12-19）：
     # Hydrogen → Helium → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL。
     # 靜態順序，無動態分流（nimstats 只涵蓋 NIM）。
@@ -15868,10 +15867,10 @@ class AIFollowupButton(ui.Button):
                     "stepfun-ai/step-5-preview",
                     "minimaxai/minimax-m3.1-flash",
                     "nvidia/nemotron-3.5-super-vl-120b-a12b",
-                    "thinkingmachines/inkling-2-small",
                     "qwen/qwen4-35b-a3b",
-                    "poolside/laguna-xs-2.1",
+                    "thinkingmachines/inkling-2-small",
                     "thinkingmachines/inkling-2-mini",
+                    "poolside/laguna-xs-2.1",
                 ])
                 _fu_seen = set()
                 _fu_nv = [m for m in _fu_nv
@@ -32741,10 +32740,10 @@ async def on_message(message: discord.Message):
                             "stepfun-ai/step-5-preview",
                             "minimaxai/minimax-m3.1-flash",
                             "nvidia/nemotron-3.5-super-vl-120b-a12b",
-                            "thinkingmachines/inkling-2-small",
                             "qwen/qwen4-35b-a3b",
-                            "poolside/laguna-xs-2.1",
+                            "thinkingmachines/inkling-2-small",
                             "thinkingmachines/inkling-2-mini",
+                            "poolside/laguna-xs-2.1",
                         ]
                     )
                     # 去重保序

@@ -1,6 +1,6 @@
 """Patch 7 新模型（Inkling 2 Small / Laguna XS 2.1 / Inkling 2 Mini）測試。
 
-OSLF 2026-12-23：依智力排（越智障越後面）、nimstats 動態分流照舊。
+OSLF 2026-12-23 整坨重排、nimstats 動態分流照舊。
 """
 import ast
 import os
@@ -51,17 +51,17 @@ class Patch7ModelsTest(unittest.TestCase):
 
     def test_intelligence_order(self):
         ids = self.ids
-        # Step/MiniMax/Nemotron 在前，Inkling Small 次之，
-        # Qwen、Laguna、Inkling Mini 依序墊後，之後才是 Gemini
+        # OSLF 2026-12-23 整坨重排
         order = [
             "stepfun-ai/step-5-preview",
             "minimaxai/minimax-m3.1-flash",
             "nvidia/nemotron-3.5-super-vl-120b-a12b",
-            "thinkingmachines/inkling-2-small",
             "qwen/qwen4-35b-a3b",
-            "poolside/laguna-xs-2.1",
+            "thinkingmachines/inkling-2-small",
             "thinkingmachines/inkling-2-mini",
+            "poolside/laguna-xs-2.1",
             "gemini-4-hydrogen",
+            "gemini-helium",
         ]
         idx = [ids.index(m) for m in order]
         self.assertEqual(idx, sorted(idx))
