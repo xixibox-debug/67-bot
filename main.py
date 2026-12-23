@@ -5947,6 +5947,7 @@ def ai_max_tokens_for_model(model: str, default: int = 4000) -> int:
     m = (model or "").lower()
     if ("stepfun" in m or "minimax" in m or "qwen" in m
             or "nemotron" in m or "gpt-oss" in m
+            or "inkling" in m or "laguna" in m
             or m.startswith("gemini")):
         return 8000
     return default
@@ -9180,7 +9181,7 @@ async def execute_agent_tool(tool_name: str, args: dict, invoker: discord.Member
 
 _NV_FAMILY_KEYS = (
     "deepseek", "nemotron", "nvidia", "kimi", "glm",
-    "mistral", "minimax", "stepfun", "qwen",
+    "mistral", "minimax", "stepfun", "qwen", "inkling", "laguna",
 )
 
 # 🎯 67+AI 模型 roster（預設 fallback 順序的來源清單；m.{model} override 也對照這份）
@@ -9190,7 +9191,14 @@ AI_MODEL_ROSTER = (
     ("nvidia", "stepfun-ai/step-5-preview"),
     ("nvidia", "minimaxai/minimax-m3.1-flash"),
     ("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+    # 🎯 Patch 7 新成員依智力排（OSLF 2026-12-23「越智障越後面」）：
+    # Inkling 2 Small AA ~28-31（Step/MiniMax ~29 同級、排其後）、
+    # Qwen 25、Laguna XS 2.1 無 AA 分（coding 低於 Qwen 級）、
+    # Inkling 2 Mini 19 最後。nimstats 動態分流照舊。
+    ("nvidia", "thinkingmachines/inkling-2-small"),
     ("nvidia", "qwen/qwen4-35b-a3b"),
+    ("nvidia", "poolside/laguna-xs-2.1"),
+    ("nvidia", "thinkingmachines/inkling-2-mini"),
     # 🎯 Gemini 段預設路徑（OSLF 2026-12-19）：
     # Hydrogen → Helium → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL。
     # 靜態順序，無動態分流（nimstats 只涵蓋 NIM）。
@@ -9229,6 +9237,7 @@ AI_GEMINI_DEFAULT_THINKING_MODELS = frozenset({
 # 但使用者自然會打 m.gemini-4-helium）。
 AI_MODEL_ALIASES = {
     "gemini-4-helium": "gemini-helium",
+    "leguna-xs-2.1": "laguna-xs-2.1",
 }
 
 
@@ -9265,7 +9274,10 @@ AI_MODEL_DISPLAY_NAMES = {
     "stepfun-ai/step-5-preview": "Step 5",
     "minimaxai/minimax-m3.1-flash": "MiniMax M3.1 Flash",
     "nvidia/nemotron-3.5-super-vl-120b-a12b": "Nemotron 3.5 Super VL",
+    "thinkingmachines/inkling-2-small": "Inkling 2 Small",
     "qwen/qwen4-35b-a3b": "Qwen 4 35B",
+    "poolside/laguna-xs-2.1": "Laguna XS 2.1",
+    "thinkingmachines/inkling-2-mini": "Inkling 2 Mini",
     "gemini-2.5-flash": "Gemini 2.5 Flash",
     "gemini-3.8-flash": "Gemini 3.8 Flash",
     "gemini-3.6-flash": "Gemini 3.6 Flash",
@@ -11286,8 +11298,9 @@ async def run_agent_completion(
         ]
     elif is_nv_family:
         # m 已是 (model or "").lower()
-        if "stepfun" in m:
-            # Step 5 思考自動：不送 reasoning_effort，強度交給模型預設決定
+        if "stepfun" in m or "inkling" in m or "laguna" in m:
+            # Step 5 / Inkling / Laguna 思考自動：不送
+            # reasoning_effort，強度交給模型預設決定
             variants = [{}]
         elif "minimax" in m:
             # MiniMax 維持最低 low，不要 none；拒絕就退回無 extra
@@ -15855,7 +15868,10 @@ class AIFollowupButton(ui.Button):
                     "stepfun-ai/step-5-preview",
                     "minimaxai/minimax-m3.1-flash",
                     "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                    "thinkingmachines/inkling-2-small",
                     "qwen/qwen4-35b-a3b",
+                    "poolside/laguna-xs-2.1",
+                    "thinkingmachines/inkling-2-mini",
                 ])
                 _fu_seen = set()
                 _fu_nv = [m for m in _fu_nv
@@ -32725,7 +32741,10 @@ async def on_message(message: discord.Message):
                             "stepfun-ai/step-5-preview",
                             "minimaxai/minimax-m3.1-flash",
                             "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                            "thinkingmachines/inkling-2-small",
                             "qwen/qwen4-35b-a3b",
+                            "poolside/laguna-xs-2.1",
+                            "thinkingmachines/inkling-2-mini",
                         ]
                     )
                     # 去重保序
@@ -32774,7 +32793,9 @@ async def on_message(message: discord.Message):
                             break
                         if "deepseek" in model_name or "glm" in model_name or "stepfun" in model_name:
                             per_model_timeout = min(90, remaining)
-                        elif "minimax" in model_name or "qwen" in model_name:
+                        elif ("minimax" in model_name or "qwen" in model_name
+                                or "inkling" in model_name
+                                or "laguna" in model_name):
                             # MiniMax thinking low／Qwen 開思考，首進度
                             # （含 reasoning 片段）25s 在 NIM 排隊時太短，
                             # 放寬到 45s；總預算 180s 不變

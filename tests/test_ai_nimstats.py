@@ -95,9 +95,10 @@ class NimstatsTest(unittest.TestCase):
 
     def test_qwen_in_roster_after_nemotron(self):
         roster = [m for _, m in self.ns["AI_MODEL_ROSTER"]]
+        # 2026-12-23 Inkling 2 Small 依智力插在 Nemotron 與 Qwen 之間
         self.assertEqual(
             roster.index("qwen/qwen4-35b-a3b"),
-            roster.index("nvidia/nemotron-3.5-super-vl-120b-a12b") + 1)
+            roster.index("thinkingmachines/inkling-2-small") + 1)
         self.assertLess(roster.index("qwen/qwen4-35b-a3b"),
                         roster.index("gemini-2.5-flash"))
         self.assertEqual(

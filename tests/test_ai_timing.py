@@ -222,7 +222,7 @@ class ThoughtToolRoundsTest(unittest.IsolatedAsyncioTestCase):
 
 class SourceAuditTest(unittest.TestCase):
     def test_stepfun_branch_automatic(self):
-        self.assertIn('if "stepfun" in m:', SRC)
+        self.assertIn('if "stepfun" in m or "inkling" in m', SRC)
         self.assertIn('elif "minimax" in m:', SRC)
         self.assertNotIn('if "stepfun" in m or "minimax" in m:', SRC)
 
