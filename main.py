@@ -10885,6 +10885,205 @@ async def _stream_once(
     return content, calls, assistant_msg, think_secs
 
 
+# 🎯 Groq 上下文壓縮（OSLF 2026-12-23）：Groq on_demand TPM 只有
+# 8000，input＋max_tokens 超限就 413（實測 requested 11537：
+# GPT-OSS max_tokens 8000＋input ~3500）。三路徑（m. override／
+# cascade 尾段／follow-up 若落 Groq）共用 run_agent_completion，
+# 在 _request 出門前統一壓：估 token、裁舊歷史/工具結果/工具
+# schema 描述、動態下修 max_tokens，總量壓進 7800（留安全邊際）。
+# 413 仍發生（估算誤差）就再縮一級重試一次，不直接炸掉換台。
+AI_GROQ_TPM_BUDGET = 7800
+AI_GROQ_MODEL_KEYS = ("llama-3.3-70b", "gpt-oss")
+
+
+def ai_is_groq_model(model: str) -> bool:
+    m = (model or "").lower()
+    return any(k in m for k in AI_GROQ_MODEL_KEYS)
+
+
+def ai_estimate_tokens_text(text) -> int:
+    """保守估 token：ASCII ~3.5 字/token，非 ASCII（中文等）
+    ~1 字/token。估高一點比 413 好。"""
+    if not text:
+        return 0
+    t = str(text)
+    ascii_n = sum(1 for ch in t if ord(ch) < 128)
+    return int(ascii_n / 3.5) + (len(t) - ascii_n) + 1
+
+
+def _ai_msg_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, dict):
+                if part.get("type") == "text":
+                    parts.append(str(part.get("text") or ""))
+                elif part.get("type") in ("image_url", "input_image"):
+                    parts.append("x" * 3500)  # 圖片約 1000 token 估
+            else:
+                parts.append(str(part))
+        return "\n".join(parts)
+    return "" if content is None else str(content)
+
+
+def _ai_normalize_msg(msg) -> dict:
+    if isinstance(msg, dict):
+        return json.loads(json.dumps(msg, ensure_ascii=False,
+                                     default=str))
+    dump = getattr(msg, "model_dump", None)
+    if callable(dump):
+        try:
+            d = dump(exclude_none=True)
+            if isinstance(d, dict):
+                return d
+        except Exception:
+            pass
+    d = {"role": getattr(msg, "role", "assistant") or "assistant",
+         "content": getattr(msg, "content", None)}
+    calls = getattr(msg, "tool_calls", None)
+    if calls:
+        d["tool_calls"] = [
+            {"id": getattr(c, "id", ""),
+             "type": "function",
+             "function": {
+                 "name": getattr(getattr(c, "function", None),
+                                 "name", ""),
+                 "arguments": getattr(
+                     getattr(c, "function", None),
+                     "arguments", "")}}
+            for c in calls]
+    return d
+
+
+def ai_estimate_request_tokens(messages, tools=None) -> int:
+    total = 0
+    for msg in messages or []:
+        d = msg if isinstance(msg, dict) else _ai_normalize_msg(msg)
+        total += 6 + ai_estimate_tokens_text(_ai_msg_text(
+            d.get("content")))
+        for c in d.get("tool_calls") or []:
+            total += ai_estimate_tokens_text(
+                json.dumps(c, ensure_ascii=False, default=str))
+    if tools:
+        total += ai_estimate_tokens_text(
+            json.dumps(tools, ensure_ascii=False, default=str))
+    return total
+
+
+def _ai_truncate_middle(text: str, cap: int) -> str:
+    if len(text) <= cap:
+        return text
+    marker = "\n…[compressed]…\n"
+    keep = max(0, cap - len(marker))
+    head = keep * 2 // 3
+    return text[:head] + marker + text[len(text) - (keep - head):]
+
+
+def _ai_shorten_tool_descriptions(tools, cap: int):
+    out = json.loads(json.dumps(tools, ensure_ascii=False,
+                                  default=str))
+
+    def walk(obj):
+        if isinstance(obj, dict):
+            for k, v in list(obj.items()):
+                if k == "description" and isinstance(v, str) \
+                        and len(v) > cap:
+                    obj[k] = v[:cap]
+                else:
+                    walk(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                walk(v)
+    walk(out)
+    return out
+
+
+def ai_groq_compact_kwargs(kw: dict, shrink: float = 1.0) -> dict:
+    """把 Groq 請求壓進 TPM 預算；非 Groq 原樣回傳。
+    shrink<1 是 413 後的第二級壓縮。"""
+    model = kw.get("model") or ""
+    if not ai_is_groq_model(model):
+        return kw
+    budget = int(AI_GROQ_TPM_BUDGET * shrink)
+    # 先留至少 1200 給輸出（GPT-OSS 思考也要吃），input 目標
+    input_target = max(1800, budget - 1600)
+    messages = [_ai_normalize_msg(m) for m in kw.get("messages") or []]
+    tools = kw.get("tools")
+    if tools:
+        tools = _ai_shorten_tool_descriptions(tools, 240)
+    omitted = 0
+
+    def est():
+        return ai_estimate_request_tokens(messages, tools)
+
+    # 1) 裁舊歷史：system 與最後一則 user 之後（本回合工具鏈）不動
+    while est() > input_target:
+        last_user = max(
+            (i for i, m in enumerate(messages)
+             if m.get("role") == "user"), default=len(messages) - 1)
+        drop_at = next(
+            (i for i in range(last_user)
+             if messages[i].get("role") != "system"), None)
+        if drop_at is None:
+            break
+        dropped = messages.pop(drop_at)
+        omitted += 1
+        # assistant tool_calls 跟著的 tool 結果一起丟，避免孤兒配對
+        if dropped.get("tool_calls"):
+            while drop_at < len(messages) and \
+                    messages[drop_at].get("role") == "tool":
+                messages.pop(drop_at)
+                omitted += 1
+    # 2) 長內容中段截斷：工具結果→歷史→system→最後 user，逐級收緊
+    for cap in (4000, 2000, 1000, 500):
+        if est() <= input_target:
+            break
+        last_user = max(
+            (i for i, m in enumerate(messages)
+             if m.get("role") == "user"), default=-1)
+        for i, m in enumerate(messages):
+            if i == last_user:
+                continue
+            c = m.get("content")
+            if isinstance(c, str) and len(c) > cap:
+                m["content"] = _ai_truncate_middle(c, cap)
+    if est() > input_target and tools:
+        tools = _ai_shorten_tool_descriptions(tools, 80)
+    if est() > input_target:
+        # 最後手段：連 system／最後 user 也中段截斷，不讓 413 炸掉
+        for m in messages:
+            c = m.get("content")
+            if isinstance(c, str) and len(c) > 1500:
+                m["content"] = _ai_truncate_middle(c, 1500)
+    if omitted:
+        note = (f"[Context compressed for provider limits: "
+                f"{omitted} earlier message(s) omitted; rely on "
+                f"the remaining conversation.]")
+        if messages and messages[0].get("role") == "system" \
+                and isinstance(messages[0].get("content"), str):
+            messages[0]["content"] += "\n" + note
+        else:
+            messages.insert(0, {"role": "user", "content": note})
+    input_est = est()
+    # 3) max_tokens 動態下修：input＋output ≤ budget，至少留 700
+    want = int(kw.get("max_tokens") or 2000)
+    cap_out = 2800 if "gpt-oss" in model.lower() else 1800
+    max_tokens = max(700, min(want, cap_out, budget - input_est))
+    out = dict(kw)
+    out["messages"] = messages
+    out["max_tokens"] = max_tokens
+    if tools is not None:
+        out["tools"] = tools
+    if omitted or input_est + want > budget or max_tokens != want:
+        logger.info(
+            "[groq-compact] model=%s input~%d max_tokens %d->%d "
+            "omitted=%d shrink=%.2f",
+            model, input_est, want, max_tokens, omitted, shrink)
+    return out
+
+
 async def run_agent_completion(
     client,
     model: str,
@@ -11143,6 +11342,9 @@ async def run_agent_completion(
         # m.search_on：首輪 tool_choice 強制 search_web（query
         # 模型自選）；provider 拒絕（400/422）就退回無 tool_choice
         # 的 variant，靠 prompt 指示強制。後續回合不再強制。
+        # 🎯 Groq TPM 8000：出門前壓上下文（工具回合 messages 會長，
+        # 每輪 _request 都重壓）；413 再縮一級重試一次。
+        kw = ai_groq_compact_kwargs(kw)
         _variants = variants
         if force_search:
             _tc = {"tool_choice": {
@@ -11150,7 +11352,8 @@ async def run_agent_completion(
                 "function": {"name": AI_SEARCH_WEB_TOOL_NAME}}}
             _variants = [dict(v, **_tc) for v in variants] + list(variants)
         for extra in _variants:
-            kw2 = dict(kw)  # ← 每輪從原始 kw 複製
+            kw2 = {k: v for k, v in kw.items()
+                   if k != "_groq_shrunk"}  # ← 每輪從原始 kw 複製
             if extra:
                 extra = dict(extra)
                 _tc = extra.pop("tool_choice", None)
@@ -11201,6 +11404,16 @@ async def run_agent_completion(
                 return msg.content, calls, msg, _think
             except Exception as e:
                 status = getattr(e, "status_code", None)
+                if status == 413 and ai_is_groq_model(model) \
+                        and not kw.get("_groq_shrunk"):
+                    logger.warning(
+                        "[groq-compact] 413，縮小重試一次 model=%s",
+                        model)
+                    kw2retry = ai_groq_compact_kwargs(
+                        {k: v for k, v in kw.items()
+                         if k != "_groq_shrunk"}, shrink=0.55)
+                    kw2retry["_groq_shrunk"] = True
+                    return await _request(kw2retry)
                 if extra and status in (400, 422):
                     last_err = e
                     continue
