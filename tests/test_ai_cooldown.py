@@ -142,11 +142,14 @@ class CooldownTest(unittest.TestCase):
         self.assertEqual(cooling, [])
 
     def test_wiring_sites(self):
-        # Gemini/NIM/agent/follow-up 都排序；override 不查冷卻
-        self.assertGreaterEqual(SRC.count("ai_cooldown_ordered("), 5)
+        # NIM/agent/follow-up 用 ai_cooldown_ordered、Gemini 段
+        # 用雙 Key 版 ai_gemini_cooldown_ordered；override 不查冷卻
+        self.assertGreaterEqual(SRC.count("ai_cooldown_ordered("), 4)
+        self.assertGreaterEqual(
+            SRC.count("ai_gemini_cooldown_ordered("), 1)
         self.assertIn("[cooldown] Gemini 冷卻中降尾", SRC)
         self.assertIn("[cooldown] NIM 冷卻中降尾", SRC)
-        ov = SRC.split("m.{model} 指定模型")[1].split("防線 A")[0]
+        ov = SRC.split("m.{model} 指定模型")[1].split("Gemini 段抽成 closure")[0]
         self.assertNotIn("ai_cooldown", ov)
 
 

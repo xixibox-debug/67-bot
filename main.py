@@ -4761,6 +4761,17 @@ gemini_client = AsyncOpenAI(
     base_url="https://generativelanguage.googleapis.com/v1beta/openai/"
 )
 
+# 🎯 Gemini 雙 Key（OSLF 2026-12-23）：GEMINI_API_KEY 是 Bot 專用
+# （與 Kortix 分開用、額度不互吃）；GEMINI_API_KEY_2 選填、也是
+# Bot 專用第二組，429 時換這組重試同一請求，兩組都掛才往下
+# cascade。只填一組行為同舊版。冷卻以 (model, key) 為單位。
+gemini_client_2 = None
+if os.getenv("GEMINI_API_KEY_2"):
+    gemini_client_2 = AsyncOpenAI(
+        api_key=os.getenv("GEMINI_API_KEY_2"),
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai/"
+    )
+
 # 2. Groq 客戶端 (作為最終防線)
 groq_client = AsyncOpenAI(
     api_key=os.getenv("GROQ_API_KEY"),
@@ -9188,15 +9199,20 @@ _NV_FAMILY_KEYS = (
 # NVIDIA_MODEL 環境變數若有設定，預設流程會把它排在 NVIDIA 清單最前面，
 # override 對照時也一併認得（見 _ai_model_roster）。
 AI_MODEL_ROSTER = (
-    # 🎯 整坨照智力重排（OSLF 2026-12-23 更正：清單是成員，
-    # 照 AA Intelligence Index 高→低、越智障越後面）。
-    # NIM 段（免費先行，nimstats 動態分流照舊）分數：
+    # 🎯 Gemini 提前整坨最前（OSLF 2026-12-23）：Helium 55 →
+    # Hydrogen 50（AA v5.1 xhigh）智力遠高 NIM 段，Bot 專用
+    # Key 與 Kortix 分開、額度不互吃，所以排第一燒 Bot 額度。
+    # Helium 官方 model id 是 gemini-helium（無代數；
+    # gemini-4-helium 是未文件化 alias，m. 打法另有對照）。
+    ("gemini", "gemini-helium"),
+    ("gemini", "gemini-4-hydrogen"),
+    # NIM 段照智力（AA v5.0.x 同表讀值，nimstats 動態分流照舊）：
     # MiniMax M3.1 Flash 29.1 → Step 5 Preview 28.5 →
     # Inkling 2 Small 27.8 → Qwen4 35B 23.9 →
     # Inkling 2 Mini 19 → Nemotron 3.5 Super VL 13 →
     # Laguna XS 2.1 無 AA 分（coding 小模型，段尾）。
-    # （AA v5.0.x 同表讀值；Step 5 非 Preview 的 36 是另一台，
-    # bot 用的是 Preview。Nemotron 13 為 v5.1。）
+    # （Step 5 非 Preview 的 36 是另一台，bot 用 Preview；
+    # Nemotron 13 為 v5.1。）
     ("nvidia", "minimaxai/minimax-m3.1-flash"),
     ("nvidia", "stepfun-ai/step-5-preview"),
     ("nvidia", "thinkingmachines/inkling-2-small"),
@@ -9204,15 +9220,8 @@ AI_MODEL_ROSTER = (
     ("nvidia", "thinkingmachines/inkling-2-mini"),
     ("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
     ("nvidia", "poolside/laguna-xs-2.1"),
-    # 🎯 Gemini 段照智力（AA v5.1 xhigh）：Helium 55 →
-    # Hydrogen 50 → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL。
-    # 整體智力 Helium/Hydrogen 高於 NIM 段，但 cascade 既有
-    # 設計是免費 NIM 先行、Gemini 後段，不因智力提前燒額度。
+    # 其餘 Gemini（NIM 之後）：3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL。
     # 靜態順序，無動態分流（nimstats 只涵蓋 NIM）。
-    # Helium 官方 model id 是 gemini-helium（無代數；
-    # gemini-4-helium 是未文件化 alias，m. 打法另有對照）。
-    ("gemini", "gemini-helium"),
-    ("gemini", "gemini-4-hydrogen"),
     ("gemini", "gemini-3.8-flash"),
     ("gemini", "gemini-3.6-flash"),
     ("gemini", "gemini-2.5-flash"),
@@ -9653,7 +9662,8 @@ def decision_shadow_agreement(search_prob, actual_searched: bool) -> bool:
 async def fetch_decision_shadow(question: str, api_key=None,
                                 session_factory=None):
     """打一次 Decisions API；任何失敗回 None，永不 raise。"""
-    key = api_key if api_key is not None else os.getenv("GEMINI_API_KEY")
+    key = api_key if api_key is not None else (
+        os.getenv("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY_2"))
     if not key or not (question or "").strip():
         return None
     try:
@@ -10154,6 +10164,108 @@ def ai_cooldown_ordered(models, now_epoch=None):
     ready = [m for m in models if m not in cooling]
     cooling.sort(key=lambda m: _AI_MODEL_COOLDOWN[m][0])
     return ready + cooling, cooling
+
+
+
+# 🎯 Gemini 雙 Key 輪替（OSLF 2026-12-23）：GEMINI_API_KEY 為
+# Bot 專用（與 Kortix 分開、額度不互吃），GEMINI_API_KEY_2
+# 選填第二組 Bot 專用。429 換另一組重試同一請求；冷卻以
+# (model, key) 為單位，一組冷卻不拖累另一組，兩組都冷卻才
+# 算模型冷卻（降段尾）。只填一組時行為同舊版。
+def ai_gemini_available() -> bool:
+    return bool(os.getenv("GEMINI_API_KEY")
+                or os.getenv("GEMINI_API_KEY_2"))
+
+
+def ai_gemini_key_values() -> list:
+    """[(key序號, key值)]，未設定的略過、兩組同值只留第一組。"""
+    out = []
+    seen = set()
+    for idx, name in ((1, "GEMINI_API_KEY"), (2, "GEMINI_API_KEY_2")):
+        val = (os.getenv(name) or "").strip()
+        if val and val not in seen:
+            seen.add(val)
+            out.append((idx, val))
+    return out
+
+
+def ai_is_429_error(exc) -> bool:
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None),
+                         "status_code", None)
+    if status == 429:
+        return True
+    text = f"{exc!r} {exc}".lower()
+    return ("429" in text or "resource_exhausted" in text
+            or "rate limit" in text or "rate_limit" in text)
+
+
+def _ai_gemini_cooldown_key(model: str, key_idx: int) -> str:
+    return f"{model}#key{key_idx}"
+
+
+def ai_gemini_key_cooling_until(model: str, key_idx: int,
+                                now_epoch=None) -> float:
+    """該 (model, key) 冷卻到期 epoch；模型層級（無 #key）冷卻
+    視為兩組都適用。0 = 可用。"""
+    plain = _AI_MODEL_COOLDOWN.get(model, (0, ""))[0]
+    per_key = _AI_MODEL_COOLDOWN.get(
+        _ai_gemini_cooldown_key(model, key_idx), (0, ""))[0]
+    return max(plain, per_key)
+
+
+def ai_gemini_model_cooling_until(model: str, now_epoch=None) -> float:
+    """模型整體冷卻到期：任一組 Key 可用回 0，兩組都冷卻回
+    最早到期者。"""
+    now = time.time() if now_epoch is None else now_epoch
+    idxs = [i for i, _ in ai_gemini_key_values()] or [1]
+    untils = [ai_gemini_key_cooling_until(model, i, now) for i in idxs]
+    if any(u <= now for u in untils):
+        return 0.0
+    return min(untils)
+
+
+def ai_gemini_cooldown_ordered(models, now_epoch=None):
+    """Gemini 段冷卻排序：兩組 Key 都冷卻的模型降段尾（依到期
+    先後），其餘保序。回傳 (ordered, cooling)，同
+    ai_cooldown_ordered 語意。"""
+    models = list(models or [])
+    now = time.time() if now_epoch is None else now_epoch
+    cooling = [m for m in models
+               if ai_gemini_model_cooling_until(m, now) > now]
+    if not cooling or len(cooling) == len(models) and len(models) <= 1:
+        return models, cooling
+    ready = [m for m in models if m not in cooling]
+    cooling.sort(key=lambda m: ai_gemini_model_cooling_until(m, now))
+    return ready + cooling, cooling
+
+
+def ai_gemini_key_order(model: str, now_epoch=None) -> list:
+    """Key 序號排序：可用組在前（序號小優先），冷卻組依到期
+    先後在後。"""
+    now = time.time() if now_epoch is None else now_epoch
+    idxs = [i for i, _ in ai_gemini_key_values()]
+    return sorted(
+        idxs,
+        key=lambda i: (
+            ai_gemini_key_cooling_until(model, i, now) > now,
+            ai_gemini_key_cooling_until(model, i, now),
+            i,
+        ))
+
+
+def ai_gemini_clients(model: str = "") -> list:
+    """[(key序號, client)]，依 ai_gemini_key_order 排序（可用組
+    在前）；env 有值但 client 未建立（啟動後才加）的不列。"""
+    by_idx = {1: gemini_client, 2: gemini_client_2}
+    order = ai_gemini_key_order(model) if model else [
+        i for i, _ in ai_gemini_key_values()]
+    return [(i, by_idx[i]) for i in order if by_idx.get(i) is not None]
+
+
+def ai_gemini_record_key_429(model: str, key_idx: int, exc) -> None:
+    ai_cooldown_record(_ai_gemini_cooldown_key(model, key_idx), exc)
 
 
 async def nimstats_refresh() -> bool:
@@ -11255,6 +11367,18 @@ async def run_agent_completion(
         file_slot["files"] = pending_files
 
     m = (model or "").lower()
+    # 🎯 Gemini 雙 Key：起手用可用組（Key1 冷卻中就先用 Key2），
+    # _request 內 429 再換另一組重試同一請求（不重跑工具回合）。
+    _gemini_key_idx = None
+    _gemini_tried_keys = set()
+    if m.startswith("gemini") and (
+            client is gemini_client
+            or (gemini_client_2 is not None
+                and client is gemini_client_2)):
+        _gem_clients = ai_gemini_clients(model)
+        if _gem_clients:
+            _gemini_key_idx, client = _gem_clients[0]
+            _gemini_tried_keys = {_gemini_key_idx}
     is_nv_family = any(k in m for k in _NV_FAMILY_KEYS)
     # 🎯 Gemini 走 Google OpenAI 相容端點，官方支援 stream=True（底層 streamGenerateContent）
     use_stream = is_nv_family or m.startswith("gemini")
@@ -11358,6 +11482,7 @@ async def run_agent_completion(
 
     async def _request(kw: dict, force_search: bool = False):
         """回傳 (content, calls, assistant_msg_for_history)"""
+        nonlocal client, _gemini_key_idx
         last_err = None
         # m.search_on：首輪 tool_choice 強制 search_web（query
         # 模型自選）；provider 拒絕（400/422）就退回無 tool_choice
@@ -11386,61 +11511,79 @@ async def run_agent_completion(
                     merged = dict(kw2.get("extra_body") or {})
                     merged.update(extra)
                     kw2["extra_body"] = merged
-            try:
-                if use_stream:
-                    return await _stream_once(client, kw2, first_token_timeout,
-                                              total_timeout=total_timeout,
-                                              status_slot=status_slot,
-                                              stall_timeout=stall_timeout)
-                _t0 = time.monotonic()
-                # 🎯 開始呼叫模型 → Thinking。t0 不重設（同串流路徑：
-                # First token 從本次嘗試開始起算，含 Connecting 等待）
-                _ai_step_start(status_slot, "thinking")
+            while True:
                 try:
-                    resp = await asyncio.wait_for(
-                        client.chat.completions.create(**kw2), timeout=45
-                    )
-                except (TimeoutError, asyncio.TimeoutError):
-                    raise TimeoutError("非串流請求逾時（45s 沒回應）")
-                _think = time.monotonic() - _t0
-                # 🎯 回覆抵達（first token）→ Writing；_think 即此請求的 First token 耗時
-                if status_slot is not None:
-                    _ai_step_start(status_slot, "writing")
-                    status_slot["first_token"] = _think
-                msg = resp.choices[0].message
-                calls = []
-                for tc in (getattr(msg, "tool_calls", None) or []):
-                    _call = {
-                        "id": tc.id,
-                        "name": tc.function.name,
-                        "arguments": tc.function.arguments,
-                    }
-                    _extra = getattr(tc, "extra_content", None) or (
-                        getattr(tc, "model_extra", None) or {}).get(
-                            "extra_content")
-                    if _extra:
-                        _call["extra_content"] = _extra
-                    calls.append(_call)
-                return msg.content, calls, msg, _think
-            except Exception as e:
-                status = getattr(e, "status_code", None)
-                if status == 413 and ai_is_groq_model(model) \
-                        and not kw.get("_groq_shrunk"):
-                    logger.warning(
-                        "[groq-compact] 413，縮小重試一次 model=%s",
-                        model)
-                    kw2retry = ai_groq_compact_kwargs(
-                        {k: v for k, v in kw.items()
-                         if k != "_groq_shrunk"}, shrink=0.55)
-                    kw2retry["_groq_shrunk"] = True
-                    return await _request(kw2retry)
-                if extra and status in (400, 422):
-                    last_err = e
-                    continue
-                # 🎯 逾時就是逾時：不再耗一個 variant 的重試，直接拋出去換下一台模型
-                #    （NIM 系列照原本順序 step5→minimax→nemotron 往下掉，不跳陣營）
-                _ai_step_fail(status_slot)
-                raise
+                    if use_stream:
+                        return await _stream_once(client, kw2, first_token_timeout,
+                                                  total_timeout=total_timeout,
+                                                  status_slot=status_slot,
+                                                  stall_timeout=stall_timeout)
+                    _t0 = time.monotonic()
+                    # 🎯 開始呼叫模型 → Thinking。t0 不重設（同串流路徑：
+                    # First token 從本次嘗試開始起算，含 Connecting 等待）
+                    _ai_step_start(status_slot, "thinking")
+                    try:
+                        resp = await asyncio.wait_for(
+                            client.chat.completions.create(**kw2), timeout=45
+                        )
+                    except (TimeoutError, asyncio.TimeoutError):
+                        raise TimeoutError("非串流請求逾時（45s 沒回應）")
+                    _think = time.monotonic() - _t0
+                    # 🎯 回覆抵達（first token）→ Writing；_think 即此請求的 First token 耗時
+                    if status_slot is not None:
+                        _ai_step_start(status_slot, "writing")
+                        status_slot["first_token"] = _think
+                    msg = resp.choices[0].message
+                    calls = []
+                    for tc in (getattr(msg, "tool_calls", None) or []):
+                        _call = {
+                            "id": tc.id,
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments,
+                        }
+                        _extra = getattr(tc, "extra_content", None) or (
+                            getattr(tc, "model_extra", None) or {}).get(
+                                "extra_content")
+                        if _extra:
+                            _call["extra_content"] = _extra
+                        calls.append(_call)
+                    return msg.content, calls, msg, _think
+                except Exception as e:
+                    status = getattr(e, "status_code", None)
+                    # 🎯 Gemini 429 換另一組 Key 重試同一請求
+                    # （同 variant、不重跑已執行工具）；兩組都
+                    # 429 才往外拋、cascade 換下一台。
+                    if _gemini_key_idx is not None \
+                            and ai_is_429_error(e):
+                        ai_gemini_record_key_429(
+                            model, _gemini_key_idx, e)
+                        _next_key = [
+                            (i, c) for i, c in ai_gemini_clients(model)
+                            if i not in _gemini_tried_keys]
+                        if _next_key:
+                            _gemini_key_idx, client = _next_key[0]
+                            _gemini_tried_keys.add(_gemini_key_idx)
+                            logger.warning(
+                                "[gemini-key] %s 429，換 Key %d "
+                                "重試同一請求", model, _gemini_key_idx)
+                            continue
+                    if status == 413 and ai_is_groq_model(model) \
+                            and not kw.get("_groq_shrunk"):
+                        logger.warning(
+                            "[groq-compact] 413，縮小重試一次 model=%s",
+                            model)
+                        kw2retry = ai_groq_compact_kwargs(
+                            {k: v for k, v in kw.items()
+                             if k != "_groq_shrunk"}, shrink=0.55)
+                        kw2retry["_groq_shrunk"] = True
+                        return await _request(kw2retry)
+                    if extra and status in (400, 422):
+                        last_err = e
+                        break
+                    # 🎯 逾時就是逾時：不再耗一個 variant 的重試，直接拋出去換下一台模型
+                    #    （NIM 系列照原本順序往下掉，不跳陣營）
+                    _ai_step_fail(status_slot)
+                    raise
         raise last_err
 
     def _strip_think(s: str | None) -> str | None:
@@ -11775,6 +11918,9 @@ async def run_agent_completion(
     # 但模型整回合沒呼叫也寫一行，方便看他主不主動。
     if allow_search_tool and not search_calls:
         logger.info("[67+AI] search=not_used model=%s", model)
+    if ai_reply_text and _gemini_key_idx is not None:
+        ai_cooldown_clear(
+            _ai_gemini_cooldown_key(model, _gemini_key_idx))
     return ai_reply_text, embeds, views, think_secs
 ai_cooldowns = {}
 ai_cooldowns = {}
@@ -15862,10 +16008,15 @@ class AIFollowupButton(ui.Button):
                 {"role": "user", "content": MentionResolver.resolve(label, guild)},
             ]
             ai_reply, tool_embeds, tool_views = None, [], []
-            # 🎯 follow-up 自動選模型同樣至少兩次 NIM（OSLF 2026-12-19）：
-            # nimstats 調節後依序試前兩台 NIM，失敗才換第二台；
-            # 沒有 NIM 才退 Gemini 單台。
+            # 🎯 follow-up 同主 cascade（OSLF 2026-12-23 Gemini
+            # 提前）：Helium → Hydrogen 先行，失敗再試 nimstats
+            # 調節後前兩台 NIM（至少兩次 NIM 語意保留在備援段）。
             _fu_candidates = []
+            if ai_gemini_available():
+                _fu_candidates.extend([
+                    (gemini_client, "gemini-helium"),
+                    (gemini_client, "gemini-4-hydrogen"),
+                ])
             if nvidia_client is not None:
                 _fu_nv = []
                 _fu_env = (os.getenv("NVIDIA_MODEL") or "").strip()
@@ -15894,10 +16045,8 @@ class AIFollowupButton(ui.Button):
                     logger.info(
                         f"[cooldown] follow-up 冷卻中降尾: {_fu_cooling}，"
                         f"順序: {_fu_ordered}")
-                _fu_candidates = [(nvidia_client, m)
-                                  for m in _fu_ordered[:2]]
-            elif os.getenv("GEMINI_API_KEY"):
-                _fu_candidates = [(gemini_client, "gemini-helium")]  # Gemini 段第一台（照智力 Helium 55）
+                _fu_candidates.extend(
+                    (nvidia_client, m) for m in _fu_ordered[:2])
             if not _fu_candidates:
                 await interaction.followup.send("❌ AI unavailable.", ephemeral=True)
                 return
@@ -30750,14 +30899,10 @@ async def gemini_native_search_reply(
     （失敗 fallback DuckDuckGo）search_web 工具。429/503 是模型層級問題，最終失敗在
     status_slot["native_failed"] 記 (status, 摘要, 原文節錄)，
     呼叫端記冷卻直接換下一台，不再用相容路徑重打同台。"""
-    key = os.getenv("GEMINI_API_KEY")
-    if not key:
+    _key_values = dict(ai_gemini_key_values())
+    if not _key_values:
         return None
     model_id = model[len("models/"):] if model.startswith("models/") else model
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{model_id}:streamGenerateContent?alt=sse&key={key}"
-    )
     parts = []
     if user_text:
         parts.append({"text": user_text})
@@ -30810,9 +30955,13 @@ async def gemini_native_search_reply(
             ),
         },
     }
-    async def _native_stream_once(req_body):
+    async def _native_stream_once(req_body, key):
         """SSE 串流一輪：回 (status, text)。thought parts 只進
         進度不進正文；正文逐 chunk 累積並同步 chars/first_token。"""
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model_id}:streamGenerateContent?alt=sse&key={key}"
+        )
         out = []
         _t0 = time.monotonic()
         async with aiohttp.ClientSession() as session:
@@ -30867,22 +31016,38 @@ async def gemini_native_search_reply(
                 status, ai_native_error_summary(status, err_text or ""),
                 (err_text or "")[:2000])
 
-    try:
-        status, text = await _native_stream_once(body)
-        if status == 400:
-            # 模型不接受 thinkingConfig（如舊款只吃 thinkingBudget）
-            # → 拿掉重試一次（串流格式不變）；429/503 不重打同台
-            body["generationConfig"].pop("thinkingConfig", None)
-            status, text = await _native_stream_once(body)
+    # 🎯 雙 Key：可用組先打，429 記 (model, key) 冷卻後換另一組
+    # 重試同台；兩組都 429 才 _mark_failed 交呼叫端換下一台。
+    _ordered_keys = [(i, _key_values[i])
+                     for i in ai_gemini_key_order(model_id)
+                     if i in _key_values]
+    for _kpos, (_kidx, _kval) in enumerate(_ordered_keys):
+        try:
+            status, text = await _native_stream_once(body, _kval)
+            if status == 400:
+                # 模型不接受 thinkingConfig（如舊款只吃 thinkingBudget）
+                # → 拿掉重試一次（串流格式不變）；503 不重打同台
+                body["generationConfig"].pop("thinkingConfig", None)
+                status, text = await _native_stream_once(body, _kval)
+        except Exception as e:
+            logger.warning(
+                "[Gemini native] %s %s", model_id,
+                ai_provider_error_summary(e))
+            return None
+        if status == 429:
+            ai_gemini_record_key_429(
+                model_id, _kidx, RuntimeError(f"429 {text or ''}"))
+            if _kpos + 1 < len(_ordered_keys):
+                logger.warning(
+                    "[gemini-key] native %s 429，換 Key %d 重試",
+                    model_id, _ordered_keys[_kpos + 1][0])
+                continue
         if status != 200:
             _mark_failed(status, text)
             return None
+        ai_cooldown_clear(_ai_gemini_cooldown_key(model_id, _kidx))
         return text
-    except Exception as e:
-        logger.warning(
-            "[Gemini native] %s %s", model_id,
-            ai_provider_error_summary(e))
-        return None
+    return None
 
 
 async def handle_plane_forum_post(thread: discord.Thread):
@@ -32618,7 +32783,7 @@ async def on_message(message: discord.Message):
                 think_secs = None  # 🎯 思考時長（秒），由成功回覆的 provider 寫入
 
                 # ===========================================================
-                # 🛡️ 三陣營：聊天 NVIDIA→Gemini→Groq；Agent Gemini-lite 優先
+                # 🛡️ cascade：Gemini Helium/Hydrogen→NVIDIA→其餘 Gemini→Groq
                 # ===========================================================
                 is_agent = bool(use_tools)
 
@@ -32655,7 +32820,7 @@ async def on_message(message: discord.Message):
                     _ov_provider, _ov_model = ai_model_override
                     _ov_client = {
                         "nvidia": nvidia_client,
-                        "gemini": gemini_client if os.getenv("GEMINI_API_KEY") else None,
+                        "gemini": gemini_client if ai_gemini_available() else None,
                         "groq": groq_client,
                     }.get(_ov_provider)
                     if image_urls and not ai_model_supports_vision(
@@ -32728,6 +32893,173 @@ async def on_message(message: discord.Message):
                                 f"phase={ai_status.get('phase')} "
                                 f"elapsed={time.monotonic() - _ov_t0:.0f}s]")
                             ai_reply = None
+
+                # 🎯 Gemini 段抽成 closure 分兩次呼叫（OSLF
+                # 2026-12-23 Gemini 提前）：前段 Helium/Hydrogen
+                # 在 NIM 之前、其餘 Gemini 在 NIM 之後，同一套
+                # native/compat/冷卻邏輯不複製。
+                async def _run_gemini_segment(gemini_models):
+                    nonlocal ai_reply, tool_embeds, tool_views
+                    nonlocal think_secs, used_provider, used_model
+                    gemini_models, _gem_cooling = ai_gemini_cooldown_ordered(
+                        gemini_models)
+                    if _gem_cooling:
+                        logger.info(
+                            f"[cooldown] Gemini 冷卻中降尾: {_gem_cooling}，"
+                            f"順序: {gemini_models}")
+                    tag = "agent" if is_agent else "chat"
+
+                    # Phase 3：唯讀/檔案工具需要 OpenAI 相容路徑，一般聊天
+                    # 不先走 native（否則模型讀不到 Discord 頻道，也用不到
+                    # search_web 工具）。Native grounding 只保留給有圖
+                    # （tools 全關）的回合，維持 Phase 3 的優先序不變。
+                    need_native = (not use_tools) and bool(image_urls)
+                    for model_name in gemini_models:
+                        try:
+                            if need_native and not ai_reply:
+                                sys_txt = ""
+                                for m in ai_messages:
+                                    if m.get("role") == "system":
+                                        c = m.get("content") or ""
+                                        sys_txt = c if isinstance(c, str) else str(c)
+                                        break
+                                ai_file_slot.clear()
+                                # 🎯 native 路徑不經 run_agent_completion，
+                                # 換到這台一樣先跳回 Connecting（帶模型名，
+                                # 最終清單才有 Connected to {name}），
+                                # 隨即切 Thinking 計時
+                                _ai_status_connecting(ai_status, model_name)
+                                ai_status["phase"] = "thinking"
+                                ai_status["t0"] = time.monotonic()
+                                logger.info(f"🤖 [{tag}/Gemini native] ({model_name})...")
+                                _t0_native = time.monotonic()
+                                try:
+                                    native = await gemini_native_search_reply(
+                                        model_name,
+                                        sys_txt or "You are 67+AI in Discord.",
+                                        ((_untrusted_ctx["content"] + "\n\n")
+                                         if _untrusted_ctx else "")
+                                        + clean_for_model,
+                                        image_urls=image_urls if image_urls else None,
+                                        status_slot=ai_status,
+                                    )
+                                except Exception:
+                                    _ai_step_fail(ai_status)
+                                    raise
+                                _native_failed = ai_status.pop(
+                                    "native_failed", None)
+                                if _native_failed and _native_failed[0] in (429, 503):
+                                    # 🎯 native 429/503 是模型層級問題：
+                                    # 記冷卻、step 記 Fail、直接換下一台，
+                                    # 不用相容路徑重打同台（舊版每台
+                                    # native 429 後還打 compat 再炸一次）
+                                    if _native_failed[0] != 429:
+                                        # 429 已在 native 內記
+                                        # (model, key) 冷卻，不再記
+                                        # 模型層級拖累另一組 Key
+                                        ai_cooldown_record(
+                                            model_name,
+                                            RuntimeError(
+                                                f"{_native_failed[0]} "
+                                                f"{_native_failed[2]}"))
+                                    _ai_step_fail(ai_status)
+                                    logger.warning(
+                                        f"⚠️ Gemini native ({model_name}) "
+                                        f"{_native_failed[0]}，換下一台")
+                                    continue
+                                if not (native and native.strip()):
+                                    # native 空回覆改走同模型 agent 路徑：
+                                    # 沿用這次嘗試，不多一行 Connected
+                                    ai_status["reuse_attempt_model"] = model_name
+                                if native and native.strip():
+                                    _ai_step_start(ai_status, "writing")
+                                    if ai_status.get("first_token") is None:
+                                        ai_status["first_token"] = (
+                                            time.monotonic() - _t0_native)
+                                    ai_reply = native.strip()
+                                    think_secs = time.monotonic() - _t0_native
+                                    # ★ 仍算 Gemini，不要 gemini_native
+                                    if model_name in (
+                                        "gemini-3.8-flash",
+                                        "gemini-3.6-flash",
+                                        "gemini-3-flash",
+                                        "gemini-2.5-flash",
+                                    ):
+                                        used_provider = "gemini_loop"
+                                    else:
+                                        used_provider = "gemini_lite"
+                                    logger.info(f"✨ Gemini native ({model_name}) 成功")
+                                    ai_cooldown_clear(model_name)
+                                    used_model = model_name
+                                    break
+
+                            logger.info(f"🤖 [{tag}/Gemini] ({model_name})...")
+                            ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
+                                gemini_client,
+                                model_name,
+                                _vision_messages or ai_messages,
+                                message.guild,
+                                message.author,
+                                use_tools,
+                                # Gemini 3 thinking token 計入 maxOutputTokens：2000 會被硬切，
+                                # 放寬到 8000 讓長回覆不再結尾被截斷
+                                max_tokens=8000,
+                                # 串流：第一個進度最多等 60s（Gemini 思考 high 開流偏慢；
+                                # cascade 七台輪巡維持 60，不跟 override 的 120）
+                                first_token_timeout=ai_first_token_timeout("gemini"),
+                                stall_timeout=ai_stall_timeout("gemini"),
+                                # 🎯 Gemini 思考：4 系 Hydrogen/Helium 用模型預設
+                                # （不送參數），其他開最高（不接受自動降級）
+                                reasoning_effort=ai_gemini_reasoning_effort(model_name),
+                                # 不要再傳 enable_google_search；相容端點無效
+                                channel=message.channel,
+                                allow_file_tool=not image_urls,
+                                allow_read_tools=not image_urls,
+                                allow_memory_tools=not image_urls,
+                                allow_knowledge_tools=not image_urls,
+                                allow_search_tool=_ai_allow_search,
+                                search_directive=_search_directive,
+                                allow_run_code_tool=not image_urls,
+                                file_slot=ai_file_slot,
+                                status_slot=ai_status,
+                                allowed_target_ids=_allowed_target_ids,
+                            )
+                            if ai_reply and not re.search(
+                                r"<tool_call>|<function\s*=", ai_reply, re.I
+                            ):
+                                logger.info(f"✨ Gemini ({model_name}) 成功")
+                                ai_cooldown_clear(model_name)
+                                used_model = model_name
+                                if model_name in (
+                                    "gemini-3.8-flash",
+                                    "gemini-3.6-flash",
+                                    "gemini-3-flash",
+                                    "gemini-2.5-flash",
+                                ):
+                                    used_provider = "gemini_loop"
+                                else:
+                                    used_provider = "gemini_lite"
+                                break
+                            ai_cooldown_record(model_name, kind="empty")
+                            _ai_step_fail(ai_status)
+                            logger.warning(
+                                f"⚠️ Gemini ({model_name}) 空回覆，"
+                                f"照順序換下一個")
+                        except Exception as gemini_err:
+                            ai_cooldown_record(model_name, gemini_err)
+                            logger.warning(
+                                f"⚠️ Gemini ({model_name}) 失敗: "
+                                f"{ai_provider_error_summary(gemini_err)}，"
+                                f"照順序換下一個"
+                            )
+
+
+                # ───【Gemini 前段：Helium → Hydrogen 排第一】───
+                if ai_model_override is None and ai_gemini_available() and not ai_reply:
+                    await _run_gemini_segment([
+                        "gemini-helium",
+                        "gemini-4-hydrogen",
+                    ])
 
                 # ───【防線 A：非 Agent → NVIDIA】───
                 # 🎯 圖片回合（2026-12-21 修復）：NIM 清單只留確定
@@ -32872,169 +33204,15 @@ async def on_message(message: discord.Message):
                                 f"{ai_provider_error_summary(nv_err)}，"
                                 f"照順序換下一個")
 
-                # ───【Gemini】───
-                if ai_model_override is None and os.getenv("GEMINI_API_KEY") and not ai_reply:
-                    # 🎯 Gemini 段照智力（OSLF 2026-12-23）：Helium 55 →
-                    # Hydrogen 50 → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL。
-                    # 靜態順序、無動態分流（nimstats 只涵蓋 NIM）；
-                    # gemini-3-flash 已 404（模型不存在）→ 不放。
-                    gemini_models = [
-                        "gemini-helium",
-                        "gemini-4-hydrogen",
+                # ───【Gemini 後段：3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL】───
+                if ai_model_override is None and ai_gemini_available() and not ai_reply:
+                    await _run_gemini_segment([
                         "gemini-3.8-flash",
                         "gemini-3.6-flash",
                         "gemini-2.5-flash",
                         "gemini-3.5-flash-lite",
                         "gemini-3.1-flash-lite",
-                    ]
-                    # 本地冷卻：冷卻中降段尾，全段冷卻照靜態試
-                    gemini_models, _gem_cooling = ai_cooldown_ordered(
-                        gemini_models)
-                    if _gem_cooling:
-                        logger.info(
-                            f"[cooldown] Gemini 冷卻中降尾: {_gem_cooling}，"
-                            f"順序: {gemini_models}")
-                    tag = "agent" if is_agent else "chat"
-
-                    # Phase 3：唯讀/檔案工具需要 OpenAI 相容路徑，一般聊天
-                    # 不先走 native（否則模型讀不到 Discord 頻道，也用不到
-                    # search_web 工具）。Native grounding 只保留給有圖
-                    # （tools 全關）的回合，維持 Phase 3 的優先序不變。
-                    need_native = (not use_tools) and bool(image_urls)
-                    for model_name in gemini_models:
-                        try:
-                            if need_native and not ai_reply:
-                                sys_txt = ""
-                                for m in ai_messages:
-                                    if m.get("role") == "system":
-                                        c = m.get("content") or ""
-                                        sys_txt = c if isinstance(c, str) else str(c)
-                                        break
-                                ai_file_slot.clear()
-                                # 🎯 native 路徑不經 run_agent_completion，
-                                # 換到這台一樣先跳回 Connecting（帶模型名，
-                                # 最終清單才有 Connected to {name}），
-                                # 隨即切 Thinking 計時
-                                _ai_status_connecting(ai_status, model_name)
-                                ai_status["phase"] = "thinking"
-                                ai_status["t0"] = time.monotonic()
-                                logger.info(f"🤖 [{tag}/Gemini native] ({model_name})...")
-                                _t0_native = time.monotonic()
-                                try:
-                                    native = await gemini_native_search_reply(
-                                        model_name,
-                                        sys_txt or "You are 67+AI in Discord.",
-                                        ((_untrusted_ctx["content"] + "\n\n")
-                                         if _untrusted_ctx else "")
-                                        + clean_for_model,
-                                        image_urls=image_urls if image_urls else None,
-                                        status_slot=ai_status,
-                                    )
-                                except Exception:
-                                    _ai_step_fail(ai_status)
-                                    raise
-                                _native_failed = ai_status.pop(
-                                    "native_failed", None)
-                                if _native_failed and _native_failed[0] in (429, 503):
-                                    # 🎯 native 429/503 是模型層級問題：
-                                    # 記冷卻、step 記 Fail、直接換下一台，
-                                    # 不用相容路徑重打同台（舊版每台
-                                    # native 429 後還打 compat 再炸一次）
-                                    ai_cooldown_record(
-                                        model_name,
-                                        RuntimeError(
-                                            f"{_native_failed[0]} "
-                                            f"{_native_failed[2]}"))
-                                    _ai_step_fail(ai_status)
-                                    logger.warning(
-                                        f"⚠️ Gemini native ({model_name}) "
-                                        f"{_native_failed[0]}，換下一台")
-                                    continue
-                                if not (native and native.strip()):
-                                    # native 空回覆改走同模型 agent 路徑：
-                                    # 沿用這次嘗試，不多一行 Connected
-                                    ai_status["reuse_attempt_model"] = model_name
-                                if native and native.strip():
-                                    _ai_step_start(ai_status, "writing")
-                                    if ai_status.get("first_token") is None:
-                                        ai_status["first_token"] = (
-                                            time.monotonic() - _t0_native)
-                                    ai_reply = native.strip()
-                                    think_secs = time.monotonic() - _t0_native
-                                    # ★ 仍算 Gemini，不要 gemini_native
-                                    if model_name in (
-                                        "gemini-3.8-flash",
-                                        "gemini-3.6-flash",
-                                        "gemini-3-flash",
-                                        "gemini-2.5-flash",
-                                    ):
-                                        used_provider = "gemini_loop"
-                                    else:
-                                        used_provider = "gemini_lite"
-                                    logger.info(f"✨ Gemini native ({model_name}) 成功")
-                                    ai_cooldown_clear(model_name)
-                                    used_model = model_name
-                                    break
-
-                            logger.info(f"🤖 [{tag}/Gemini] ({model_name})...")
-                            ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
-                                gemini_client,
-                                model_name,
-                                _vision_messages or ai_messages,
-                                message.guild,
-                                message.author,
-                                use_tools,
-                                # Gemini 3 thinking token 計入 maxOutputTokens：2000 會被硬切，
-                                # 放寬到 8000 讓長回覆不再結尾被截斷
-                                max_tokens=8000,
-                                # 串流：第一個進度最多等 60s（Gemini 思考 high 開流偏慢；
-                                # cascade 七台輪巡維持 60，不跟 override 的 120）
-                                first_token_timeout=ai_first_token_timeout("gemini"),
-                                stall_timeout=ai_stall_timeout("gemini"),
-                                # 🎯 Gemini 思考：4 系 Hydrogen/Helium 用模型預設
-                                # （不送參數），其他開最高（不接受自動降級）
-                                reasoning_effort=ai_gemini_reasoning_effort(model_name),
-                                # 不要再傳 enable_google_search；相容端點無效
-                                channel=message.channel,
-                                allow_file_tool=not image_urls,
-                                allow_read_tools=not image_urls,
-                                allow_memory_tools=not image_urls,
-                                allow_knowledge_tools=not image_urls,
-                                allow_search_tool=_ai_allow_search,
-                                search_directive=_search_directive,
-                                allow_run_code_tool=not image_urls,
-                                file_slot=ai_file_slot,
-                                status_slot=ai_status,
-                                allowed_target_ids=_allowed_target_ids,
-                            )
-                            if ai_reply and not re.search(
-                                r"<tool_call>|<function\s*=", ai_reply, re.I
-                            ):
-                                logger.info(f"✨ Gemini ({model_name}) 成功")
-                                ai_cooldown_clear(model_name)
-                                used_model = model_name
-                                if model_name in (
-                                    "gemini-3.8-flash",
-                                    "gemini-3.6-flash",
-                                    "gemini-3-flash",
-                                    "gemini-2.5-flash",
-                                ):
-                                    used_provider = "gemini_loop"
-                                else:
-                                    used_provider = "gemini_lite"
-                                break
-                            ai_cooldown_record(model_name, kind="empty")
-                            _ai_step_fail(ai_status)
-                            logger.warning(
-                                f"⚠️ Gemini ({model_name}) 空回覆，"
-                                f"照順序換下一個")
-                        except Exception as gemini_err:
-                            ai_cooldown_record(model_name, gemini_err)
-                            logger.warning(
-                                f"⚠️ Gemini ({model_name}) 失敗: "
-                                f"{ai_provider_error_summary(gemini_err)}，"
-                                f"照順序換下一個"
-                            )
+                    ])
 
                 # ───【Agent 失敗 → NVIDIA 輕量】───
                 if ai_model_override is None and is_agent and (nvidia_client is not None) and not ai_reply:  # 去掉 not image_url

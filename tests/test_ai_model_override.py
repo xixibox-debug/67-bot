@@ -71,8 +71,8 @@ class ParserTest(unittest.TestCase):
 
     def test_roster_swapped_no_mistral(self):
         ids = [m for _, m in self.roster]
-        # 2026-12-23 照智力排：NIM 段第一台 MiniMax M3.1 Flash 29.1
-        self.assertEqual(ids[0], "minimaxai/minimax-m3.1-flash")
+        # 2026-12-23 Gemini 提前：第一台 Helium 55
+        self.assertEqual(ids[0], "gemini-helium")
         self.assertNotIn("mistralai/mistral-large-4-1t-a52b", ids)
         self.assertNotIn("mistral-large-4", SRC)
 
@@ -152,7 +152,8 @@ class FlowAuditTest(unittest.TestCase):
     def test_cascades_guarded_by_override(self):
         for marker in (
             "if ai_model_override is None and (nvidia_client is not None)",
-            'if ai_model_override is None and os.getenv("GEMINI_API_KEY")',
+            # Gemini 前/後段都 guard（2026-12-23 雙 Key available）
+            "if ai_model_override is None and ai_gemini_available()", 
             "if ai_model_override is None and is_agent",
             # Groq 尾段另加圖片回合跳過（2026-12-21 vision 修復）
             "if ai_model_override is None and not ai_reply",

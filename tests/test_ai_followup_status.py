@@ -115,6 +115,7 @@ def _build_namespace(events, *, banned=False, run_impl=None):
         "ai_language_prompt": lambda uid=None: "",
         "ai_first_token_timeout": lambda provider, **k: 90.0,
         "nvidia_client": object(), "gemini_client": None,
+        "ai_gemini_available": lambda: False,
         "parse_ai_followups": lambda text: (text, []),
         "_cache_bot_message": lambda *a, **k: events.append(("cache", None, {})),
         "_mark_ai_followup_clicked": lambda view, btn: events.append(("mark", None, {})),
