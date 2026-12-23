@@ -1,6 +1,6 @@
 """Gemini 段改版（OSLF 2026-12-19）測試。
 
-預設路徑 Hydrogen → Helium → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL
+預設路徑照智力 Helium 55 → Hydrogen 50 → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL
 （靜態順序、無動態分流）；Hydrogen/Helium 思考調回模型預設
 （不送 reasoning_effort/thinkingConfig），其他 Gemini 維持 high；
 Helium 官方 id gemini-helium，m.gemini-4-helium alias 可打。
@@ -16,8 +16,8 @@ SRC = MAIN.read_text(encoding="utf-8")
 TREE = ast.parse(SRC)
 
 GEMINI_PATH = [
-    "gemini-4-hydrogen",
     "gemini-helium",
+    "gemini-4-hydrogen",
     "gemini-3.8-flash",
     "gemini-3.6-flash",
     "gemini-2.5-flash",
@@ -80,7 +80,7 @@ class GeminiPathTest(unittest.TestCase):
         self.assertIsNotNone(m)
         cascade = re.findall(r'"([^"]+)"', m.group(1))
         self.assertEqual(cascade, GEMINI_PATH)
-        self.assertIn('_fu_candidates = [(gemini_client, "gemini-4-hydrogen")]',
+        self.assertIn('_fu_candidates = [(gemini_client, "gemini-helium")]',
                       SRC)
 
     def test_hydrogen_helium_thinking_default_others_high(self):

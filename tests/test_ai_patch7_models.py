@@ -51,17 +51,21 @@ class Patch7ModelsTest(unittest.TestCase):
 
     def test_intelligence_order(self):
         ids = self.ids
-        # OSLF 2026-12-23 整坨重排
+        # OSLF 2026-12-23 更正：整坨照智力排（AA Index 高→低，
+        # 段內；NIM 免費先行、Gemini 後段既有設計不變）
+        # NIM: M3.1 29.1 → Step5P 28.5 → InklingS 27.8 →
+        # Qwen4 23.9 → InklingMini 19 → NemotronVL 13 → Laguna 無分
+        # Gemini: Helium 55 → Hydrogen 50
         order = [
-            "stepfun-ai/step-5-preview",
             "minimaxai/minimax-m3.1-flash",
-            "nvidia/nemotron-3.5-super-vl-120b-a12b",
-            "qwen/qwen4-35b-a3b",
+            "stepfun-ai/step-5-preview",
             "thinkingmachines/inkling-2-small",
+            "qwen/qwen4-35b-a3b",
             "thinkingmachines/inkling-2-mini",
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
             "poolside/laguna-xs-2.1",
-            "gemini-4-hydrogen",
             "gemini-helium",
+            "gemini-4-hydrogen",
         ]
         idx = [ids.index(m) for m in order]
         self.assertEqual(idx, sorted(idx))

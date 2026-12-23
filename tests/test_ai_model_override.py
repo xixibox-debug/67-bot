@@ -71,7 +71,8 @@ class ParserTest(unittest.TestCase):
 
     def test_roster_swapped_no_mistral(self):
         ids = [m for _, m in self.roster]
-        self.assertEqual(ids[0], "stepfun-ai/step-5-preview")
+        # 2026-12-23 照智力排：NIM 段第一台 MiniMax M3.1 Flash 29.1
+        self.assertEqual(ids[0], "minimaxai/minimax-m3.1-flash")
         self.assertNotIn("mistralai/mistral-large-4-1t-a52b", ids)
         self.assertNotIn("mistral-large-4", SRC)
 

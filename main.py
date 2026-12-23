@@ -9188,23 +9188,31 @@ _NV_FAMILY_KEYS = (
 # NVIDIA_MODEL 環境變數若有設定，預設流程會把它排在 NVIDIA 清單最前面，
 # override 對照時也一併認得（見 _ai_model_roster）。
 AI_MODEL_ROSTER = (
-    ("nvidia", "stepfun-ai/step-5-preview"),
+    # 🎯 整坨照智力重排（OSLF 2026-12-23 更正：清單是成員，
+    # 照 AA Intelligence Index 高→低、越智障越後面）。
+    # NIM 段（免費先行，nimstats 動態分流照舊）分數：
+    # MiniMax M3.1 Flash 29.1 → Step 5 Preview 28.5 →
+    # Inkling 2 Small 27.8 → Qwen4 35B 23.9 →
+    # Inkling 2 Mini 19 → Nemotron 3.5 Super VL 13 →
+    # Laguna XS 2.1 無 AA 分（coding 小模型，段尾）。
+    # （AA v5.0.x 同表讀值；Step 5 非 Preview 的 36 是另一台，
+    # bot 用的是 Preview。Nemotron 13 為 v5.1。）
     ("nvidia", "minimaxai/minimax-m3.1-flash"),
-    ("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
-    # 🎯 整坨順序照 OSLF 2026-12-23 重排：Step 5 → M3.1 →
-    # 3.5 Super → Qwen4 → Inkling 2 Small → Inkling 2 Mini →
-    # Laguna XS → Hydrogen → Helium。nimstats 動態分流照舊。
-    ("nvidia", "qwen/qwen4-35b-a3b"),
+    ("nvidia", "stepfun-ai/step-5-preview"),
     ("nvidia", "thinkingmachines/inkling-2-small"),
+    ("nvidia", "qwen/qwen4-35b-a3b"),
     ("nvidia", "thinkingmachines/inkling-2-mini"),
+    ("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
     ("nvidia", "poolside/laguna-xs-2.1"),
-    # 🎯 Gemini 段預設路徑（OSLF 2026-12-19）：
-    # Hydrogen → Helium → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL。
+    # 🎯 Gemini 段照智力（AA v5.1 xhigh）：Helium 55 →
+    # Hydrogen 50 → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL。
+    # 整體智力 Helium/Hydrogen 高於 NIM 段，但 cascade 既有
+    # 設計是免費 NIM 先行、Gemini 後段，不因智力提前燒額度。
     # 靜態順序，無動態分流（nimstats 只涵蓋 NIM）。
     # Helium 官方 model id 是 gemini-helium（無代數；
     # gemini-4-helium 是未文件化 alias，m. 打法另有對照）。
-    ("gemini", "gemini-4-hydrogen"),
     ("gemini", "gemini-helium"),
+    ("gemini", "gemini-4-hydrogen"),
     ("gemini", "gemini-3.8-flash"),
     ("gemini", "gemini-3.6-flash"),
     ("gemini", "gemini-2.5-flash"),
@@ -15863,13 +15871,14 @@ class AIFollowupButton(ui.Button):
                 _fu_env = (os.getenv("NVIDIA_MODEL") or "").strip()
                 if _fu_env:
                     _fu_nv.append(_fu_env)
+                # 照智力排（同 roster NIM 段，2026-12-23）
                 _fu_nv.extend([
-                    "stepfun-ai/step-5-preview",
                     "minimaxai/minimax-m3.1-flash",
-                    "nvidia/nemotron-3.5-super-vl-120b-a12b",
-                    "qwen/qwen4-35b-a3b",
+                    "stepfun-ai/step-5-preview",
                     "thinkingmachines/inkling-2-small",
+                    "qwen/qwen4-35b-a3b",
                     "thinkingmachines/inkling-2-mini",
+                    "nvidia/nemotron-3.5-super-vl-120b-a12b",
                     "poolside/laguna-xs-2.1",
                 ])
                 _fu_seen = set()
@@ -15888,7 +15897,7 @@ class AIFollowupButton(ui.Button):
                 _fu_candidates = [(nvidia_client, m)
                                   for m in _fu_ordered[:2]]
             elif os.getenv("GEMINI_API_KEY"):
-                _fu_candidates = [(gemini_client, "gemini-4-hydrogen")]  # Gemini 預設路徑第一台
+                _fu_candidates = [(gemini_client, "gemini-helium")]  # Gemini 段第一台（照智力 Helium 55）
             if not _fu_candidates:
                 await interaction.followup.send("❌ AI unavailable.", ephemeral=True)
                 return
@@ -32735,14 +32744,15 @@ async def on_message(message: discord.Message):
                     env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
                     if env_m:
                         nvidia_models.append(env_m)
+                    # 照智力排（同 roster NIM 段，2026-12-23）
                     nvidia_models.extend(
                         [
-                            "stepfun-ai/step-5-preview",
                             "minimaxai/minimax-m3.1-flash",
-                            "nvidia/nemotron-3.5-super-vl-120b-a12b",
-                            "qwen/qwen4-35b-a3b",
+                            "stepfun-ai/step-5-preview",
                             "thinkingmachines/inkling-2-small",
+                            "qwen/qwen4-35b-a3b",
                             "thinkingmachines/inkling-2-mini",
+                            "nvidia/nemotron-3.5-super-vl-120b-a12b",
                             "poolside/laguna-xs-2.1",
                         ]
                     )
@@ -32864,13 +32874,13 @@ async def on_message(message: discord.Message):
 
                 # ───【Gemini】───
                 if ai_model_override is None and os.getenv("GEMINI_API_KEY") and not ai_reply:
-                    # 🎯 Gemini 預設路徑（OSLF 2026-12-19）：Hydrogen →
-                    # Helium → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL。
+                    # 🎯 Gemini 段照智力（OSLF 2026-12-23）：Helium 55 →
+                    # Hydrogen 50 → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL。
                     # 靜態順序、無動態分流（nimstats 只涵蓋 NIM）；
                     # gemini-3-flash 已 404（模型不存在）→ 不放。
                     gemini_models = [
-                        "gemini-4-hydrogen",
                         "gemini-helium",
+                        "gemini-4-hydrogen",
                         "gemini-3.8-flash",
                         "gemini-3.6-flash",
                         "gemini-2.5-flash",

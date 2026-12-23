@@ -95,10 +95,10 @@ class NimstatsTest(unittest.TestCase):
 
     def test_qwen_in_roster_after_nemotron(self):
         roster = [m for _, m in self.ns["AI_MODEL_ROSTER"]]
-        # 2026-12-23 整坨重排：Qwen 緊接 Nemotron
-        self.assertEqual(
+        # 2026-12-23 照智力排：Qwen 23.9 在 Nemotron VL 13 之前
+        self.assertLess(
             roster.index("qwen/qwen4-35b-a3b"),
-            roster.index("nvidia/nemotron-3.5-super-vl-120b-a12b") + 1)
+            roster.index("nvidia/nemotron-3.5-super-vl-120b-a12b"))
         self.assertLess(roster.index("qwen/qwen4-35b-a3b"),
                         roster.index("gemini-2.5-flash"))
         self.assertEqual(
