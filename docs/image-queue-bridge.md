@@ -24,6 +24,7 @@ Discord 使用者 ──明示要求生圖──▶ 67+AI generate_image 工具
   dashboard-sync 憑證路徑。bot 端讀自己的 env
   `DASHBOARD_SYNC_SECRET` 優先、退 `HEARTBEAT_SECRET`；
   Muse 端用同一把 secret。只走 Bearer header，不進 URL。
+  唯一例外 `pending-count` 免 auth，只回數量。
 - bot 端 endpoint 可用 env `IMAGE_QUEUE_URL` 覆寫，預設
   `https://67.bot.cd/api/image-queue`。
 
@@ -43,13 +44,15 @@ Discord 使用者 ──明示要求生圖──▶ 67+AI generate_image 工具
 
 ## API
 
-全部需要 Bearer auth。回應 JSON，`cache-control: no-store`。
+除 `pending-count` 外全部需要 Bearer auth。回應 JSON，
+`cache-control: no-store`。
 
 | 請求 | 說明 |
 |---|---|
 | `POST {action:"create",id,prompt,guild_id,user_id}` | 建 pending；全域 pending+claimed ≥3 回 429 `queue_busy` |
 | `GET ?id=<id>` | `{ok,status,result_url,error}`；查無 404 |
 | `GET ?action=pending` | 最舊 5 筆 pending（Muse 輪詢用） |
+| `GET ?action=pending-count` | **免 auth**，只回 `{ok,pending:<n>}`（不回 prompt/id）；D1 未綁回 503。供輕量腳本輪詢，有待處理才喚醒 agent |
 | `POST {action:"claim",id}` | 原子 pending→claimed；`{ok,claimed}`，搶輸回 false |
 | `POST {action:"complete",id,result_url}` | pending/claimed→done；result_url 必須 https |
 | `POST {action:"fail",id,error}` | pending/claimed→failed |
@@ -71,7 +74,9 @@ complete/fail/expire 覆寫（UPDATE 帶狀態條件）。
 
 ## Muse 端行為（輪詢者）
 
-1. 定時 `GET ?action=pending`（建議 1 分鐘一輪）。
+1. 輕量腳本定時 `GET ?action=pending-count`（免 auth、只回數量，
+   空佇列不喚醒 agent、不燒額度）；`pending > 0` 才喚醒 agent
+   `GET ?action=pending` 取明細。
 2. 對每筆先 `claim`，搶到才生圖（避免重複生成燒額度）。
 3. 生成後上傳圖片取得 https URL，`complete` 回寫；
    生成失敗 `fail` 回寫原因。

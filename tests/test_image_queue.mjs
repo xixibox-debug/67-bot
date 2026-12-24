@@ -54,8 +54,18 @@ async function get(qs, headers = H, e = env) {
 
 // auth + D1 未綁定
 assert.equal((await get("?id=abcd1234", {})).status, 401);
+assert.equal((await get("?action=pending", {})).status, 401);
 assert.equal(
   (await get("?id=abcd1234", H, { HEARTBEAT_SECRET: "s3cret" })).status,
+  503);
+
+// pending-count 免 auth、只回數量（不洩 prompt/id），D1 未綁仍 503
+let pc = await get("?action=pending-count", {});
+assert.equal(pc.status, 200);
+assert.deepEqual(pc.data, { ok: true, pending: 0 });
+assert.equal(
+  (await get("?action=pending-count", {}, { HEARTBEAT_SECRET: "s3cret" }))
+    .status,
   503);
 
 // create → pending → claim（原子，第二次搶輸）→ complete → GET
@@ -66,8 +76,15 @@ assert.equal(r.data.status, "pending");
 r = await get("?action=pending");
 assert.equal(r.data.items.length, 1);
 assert.equal(r.data.items[0].prompt, "a cat");
+assert.deepEqual(
+  (await get("?action=pending-count", {})).data,
+  { ok: true, pending: 1 });
 r = await post({ action: "claim", id: "req00001" });
 assert.equal(r.data.claimed, true);
+// claimed 不算 pending
+assert.deepEqual(
+  (await get("?action=pending-count", {})).data,
+  { ok: true, pending: 0 });
 r = await post({ action: "claim", id: "req00001" });
 assert.equal(r.data.claimed, false);
 r = await post({ action: "complete", id: "req00001",

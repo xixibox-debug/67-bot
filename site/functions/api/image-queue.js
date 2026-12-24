@@ -13,6 +13,9 @@
  *
  * GET  /api/image-queue?id=<id>          → {ok,status,result_url,error}
  * GET  /api/image-queue?action=pending   → {ok,items:[{id,prompt,...}]}
+ * GET  /api/image-queue?action=pending-count → {ok,pending:<n>}
+ *   （唯一免 auth：只回 pending 數量，不回 prompt/id，供 Muse 端
+ *    輕量腳本輪詢，有待處理才喚醒 agent，空佇列不燒額度）
  * POST {action:"create",id,prompt,guild_id,user_id}
  * POST {action:"claim",id}               → 原子 pending→claimed
  * POST {action:"complete",id,result_url} → claimed/pending→done
@@ -72,12 +75,22 @@ function nowSec() {
 
 export async function onRequestGet(context) {
   const { request, env } = context;
-  if (!authorized(request, env)) return json({ error: "unauthorized" }, 401);
-  if (!env.DB) return json({ error: "d1_not_bound" }, 503);
   const url = new URL(request.url);
+  const action = url.searchParams.get("action");
+  // pending-count 免 auth：只回數量，不洩 prompt/id/來源。
+  if (action !== "pending-count" && !authorized(request, env)) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  if (!env.DB) return json({ error: "d1_not_bound" }, 503);
   try {
     await ensureTable(env.DB);
-    if (url.searchParams.get("action") === "pending") {
+    if (action === "pending-count") {
+      const row = await env.DB.prepare(
+        `SELECT COUNT(*) AS n FROM ai_image_queue WHERE status = 'pending'`
+      ).first();
+      return json({ ok: true, pending: Number(row?.n ?? 0) });
+    }
+    if (action === "pending") {
       const { results } = await env.DB.prepare(
         `SELECT id, prompt, guild_id, user_id, created_at
            FROM ai_image_queue WHERE status = 'pending'
