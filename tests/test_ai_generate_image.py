@@ -185,6 +185,10 @@ class TestGenerateImage(unittest.TestCase):
         self.assertIn("allow_generate_image_tool=True,", SRC)
         self.assertEqual(SRC.count("download_ai_image_files("), 3)
         self.assertIn('"generate_image": "Generating image"', SRC)
+        # 圖沒附上修復：magic 副檔名、遠端 URL fallback、跨模型保留
+        self.assertIn('filename="generated" + _ext', SRC)
+        self.assertIn("MediaGalleryItem(media=url)", SRC)
+        self.assertIn('(file_slot or {}).get("images")', SRC)
         # D1 版：bot 端不直連 Turso 佇列
         self.assertNotIn("ai_image_queue_insert", SRC)
 

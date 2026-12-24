@@ -9024,7 +9024,8 @@ async def download_ai_image_files(pending_images) -> list:
         try:
             timeout = aiohttp.ClientTimeout(total=30)
             async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(url) as response:
+                async with session.get(url, headers={
+                        "User-Agent": "67-bot-image-fetch/1.0"}) as response:
                     if response.status != 200:
                         logger.warning(
                             f"[ai-image] download HTTP {response.status}")
@@ -9047,15 +9048,22 @@ async def download_ai_image_files(pending_images) -> list:
             if not data or len(data) > AI_IMAGE_DOWNLOAD_MAX_BYTES:
                 logger.warning("[ai-image] download empty/too large")
                 continue
+            # 副檔名以 magic bytes 為準：result_url 無副檔名時
+            # 預設 .png 但實際 webp，Discord gallery 不渲染
+            _ext = ".png" if data[:8].startswith(b"\x89PNG") else \
+                ".jpg" if data[:3] == b"\xff\xd8\xff" else \
+                ".gif" if data[:6] in (b"GIF87a", b"GIF89a") else \
+                ".webp" if data[:4] == b"RIFF" else ".png"
+            logger.info(
+                f"[ai-image] download ok {len(data)}B ext={_ext}")
             files.append(discord.File(
-                _io.BytesIO(data),
-                filename=payload.get("filename") or "generated.png"))
+                _io.BytesIO(data), filename="generated" + _ext))
         except Exception as e:
             logger.warning(f"[ai-image] download failed: {e!r}")
     return files
 
 
-def _ai_add_image_gallery(view, files) -> None:
+def _ai_add_image_gallery(view, files, payloads=None) -> None:
     """🎨 V2 附件未被 component 引用不會顯示（2026-12-24 圖沒
     附上真因）：把生成圖以 MediaGallery 引用 attachment://。
     只加圖檔，不動既有 Container 版面。"""
@@ -9065,6 +9073,13 @@ def _ai_add_image_gallery(view, files) -> None:
         if fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
             items.append(discord.MediaGalleryItem(
                 media=f"attachment://{fn}"))
+    if not items:
+        # 下載失敗 fallback：直接引用遠端 URL，Discord 自己抓圖，
+        # 不要讓圖整張消失
+        for payload in (payloads or []):
+            url = str((payload or {}).get("url") or "")
+            if url.startswith("https://"):
+                items.append(discord.MediaGalleryItem(media=url))
     if items:
         try:
             view.add_item(ui.MediaGallery(*items))
@@ -11623,14 +11638,17 @@ async def run_agent_completion(
         base_kwargs["tools"] = offered_tools
 
     pending_files: list = []
-    pending_images: list = []  # 🎨 generate_image 交付槽
+    # 🎨 已生成的圖跨 cascade 換模型保留：前一台生完圖但最終回答
+    # 失敗換台時，圖不能被 file_slot.clear() 洗掉（2026-12-24 無圖）
+    pending_images: list = list(
+        (file_slot or {}).get("images") or [])
     # 🚨 detect_spam 找到的嫌疑者併入候選集合（複製一份，不動呼叫端）
     if allowed_target_ids is not None:
         allowed_target_ids = set(allowed_target_ids)
     spam_candidate_ids: set = set()
     management_executed = False
     run_code_runs = 0  # 🧪 本回合沙箱執行次數（上限防迴圈燒額度）
-    generate_image_runs = 0  # 🎨 本回合生圖次數
+    generate_image_runs = len(pending_images)  # 🎨 本回合生圖次數
     search_calls = 0  # 🌐 本回合 search_web 呼叫次數（後台 log 用）
     memory_writes = 0  # 🧠 本回合記憶寫入次數（save/delete 上限）
     knowledge_writes = 0  # 📚 本回合知識寫入次數（save/delete/submit 上限）
@@ -16497,9 +16515,9 @@ class AIFollowupButton(ui.Button):
                 sent = None
                 for _si, (_sv, _sfiles) in enumerate(_segments):
                     _files = list(_sfiles)
-                    if _ai_files and _si == len(_segments) - 1:
+                    if (_ai_files or ai_file_slot.get("images")) and _si == len(_segments) - 1:
                         _files += _ai_files
-                        _ai_add_image_gallery(_sv, _ai_files)
+                        _ai_add_image_gallery(_sv, _ai_files, ai_file_slot.get("images"))
                     if _si == 0 and question_msg is not None:
                         kw = {"view": _sv,
                               "allowed_mentions": AI_PING_MENTIONS}
@@ -33810,7 +33828,7 @@ async def on_message(message: discord.Message):
                                         AI_SEARCH_FAILED_LINE))
                             _v.add_item(ui.TextDisplay(_chunks[_idx]))
                             if _idx == len(_chunks) - 1:
-                                _ai_add_image_gallery(_v, _ai_files)
+                                _ai_add_image_gallery(_v, _ai_files, ai_file_slot.get("images"))
                                 _v.add_item(ui.TextDisplay("\u200b"))
                                 import copy as _copy
                                 for container in tool_views:
@@ -33952,7 +33970,7 @@ async def on_message(message: discord.Message):
                             _files = list(_sfiles)
                             if _ai_files and _si == len(_segments) - 1:
                                 _files += _ai_files
-                                _ai_add_image_gallery(_sv, _ai_files)
+                                _ai_add_image_gallery(_sv, _ai_files, ai_file_slot.get("images"))
                             if _si == 0:
                                 send_kw = {
                                     "view": _sv,
