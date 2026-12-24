@@ -16,7 +16,8 @@
  *    rather than the session cookie are exempt, since the bot
  *    sends no Origin: /api/heartbeat and /api/health (POST,
  *    body secret) and /api/dashboard-sync (GET, Bearer secret —
- *    listed explicitly so a future POST there stays exempt).
+ *    listed explicitly so a future POST there stays exempt) and
+ *    /api/image-queue (Bearer secret, bot + Muse queue bridge).
  *
  * 2) Security headers on API responses (_headers only covers
  *    static assets, not Functions responses).
@@ -26,6 +27,7 @@ const CSRF_EXEMPT_PATHS = new Set([
   "/api/heartbeat",
   "/api/health",
   "/api/dashboard-sync",
+  "/api/image-queue",
 ]);
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);

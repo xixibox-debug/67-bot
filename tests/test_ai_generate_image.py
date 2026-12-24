@@ -1,0 +1,193 @@
+"""generate_image 生圖佇列橋（OSLF 2026-12-24，D1 版）測試。
+
+bot 經 site /api/image-queue（Bearer 同 dashboard sync 憑證）
+寫 D1 佇列，Muse 端輪詢生成回寫，bot 輪詢取回附檔。
+協定：docs/image-queue-bridge.md
+"""
+import ast
+import asyncio
+import json
+import logging
+import os
+import pathlib
+import re
+import secrets
+import time
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SRC = (ROOT / "main.py").read_text(encoding="utf-8")
+TREE = ast.parse(SRC)
+
+WANT = {
+    "AI_GENERATE_IMAGE_TOOL_NAME", "AI_IMAGE_QUEUE_URL_DEFAULT",
+    "AI_IMAGE_PROMPT_MAX_CHARS", "AI_IMAGE_MAX_PER_TURN",
+    "AI_IMAGE_COOLDOWN_SEC", "AI_IMAGE_POLL_INTERVAL_SEC",
+    "AI_IMAGE_POLL_TIMEOUT_SEC", "AI_IMAGE_DOWNLOAD_MAX_BYTES",
+    "AI_GENERATE_IMAGE_PROMPT", "GENERATE_IMAGE_TOOL",
+    "_ai_image_last_at", "_ai_image_semaphore",
+    "_ai_image_result", "_ai_image_queue_config",
+    "_ai_image_filename", "execute_generate_image_tool",
+}
+
+
+def build_ns(api=None):
+    ns = {"re": re, "time": time, "asyncio": asyncio, "os": os,
+          "json": json, "secrets": secrets,
+          "logger": logging.getLogger("t")}
+    nodes = []
+    for node in TREE.body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id in WANT
+                for t in node.targets):
+            nodes.append(node)
+        elif isinstance(node, ast.AnnAssign) and isinstance(
+                node.target, ast.Name) and node.target.id in WANT:
+            nodes.append(node)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and node.name in WANT:
+            nodes.append(node)
+    exec(compile(ast.Module(body=nodes, type_ignores=[]),
+                 "main.py", "exec"), ns)
+    if api is not None:
+        ns["_ai_image_queue_api"] = api
+    ns["AI_IMAGE_POLL_INTERVAL_SEC"] = 0.01
+    return ns
+
+
+class Obj:
+    def __init__(self, id):
+        self.id = id
+
+
+class TestGenerateImage(unittest.TestCase):
+    def setUp(self):
+        os.environ["HEARTBEAT_SECRET"] = "test-secret"
+        os.environ.pop("DASHBOARD_SYNC_SECRET", None)
+        os.environ.pop("IMAGE_QUEUE_URL", None)
+
+    def run_tool(self, ns, args, invoker=Obj(1), guild=Obj(2)):
+        return asyncio.run(
+            ns["execute_generate_image_tool"](args, invoker, guild))
+
+    def test_tool_schema_and_prompt(self):
+        ns = build_ns()
+        tool = ns["GENERATE_IMAGE_TOOL"]["function"]
+        self.assertEqual(tool["name"], "generate_image")
+        self.assertEqual(tool["parameters"]["required"], ["prompt"])
+        self.assertIn("ONLY when the user explicitly asks",
+                      ns["AI_GENERATE_IMAGE_PROMPT"])
+
+    def test_config_secret_path(self):
+        ns = build_ns()
+        url, secret = ns["_ai_image_queue_config"]()
+        self.assertEqual(url, "https://67.bot.cd/api/image-queue")
+        self.assertEqual(secret, "test-secret")
+        os.environ["DASHBOARD_SYNC_SECRET"] = "sync-secret"
+        try:
+            self.assertEqual(
+                ns["_ai_image_queue_config"]()[1], "sync-secret")
+        finally:
+            os.environ.pop("DASHBOARD_SYNC_SECRET", None)
+
+    def test_filename_whitelist(self):
+        ns = build_ns()
+        f = ns["_ai_image_filename"]
+        self.assertEqual(f("https://x/y.png"), "generated.png")
+        self.assertEqual(f("https://x/y.JPEG?a=1"), "generated.jpg")
+        self.assertEqual(f("https://x/y.exe"), "generated.png")
+        self.assertEqual(f(""), "generated.png")
+
+    def test_validation(self):
+        ns = build_ns()
+        text, payload = self.run_tool(ns, {"prompt": "  "})
+        self.assertIn('"ok": false', text)
+        self.assertIsNone(payload)
+        text, _ = self.run_tool(ns, {"prompt": "x" * 2001})
+        self.assertIn("too long", text)
+
+    def test_no_secret_unavailable(self):
+        os.environ.pop("HEARTBEAT_SECRET", None)
+        ns = build_ns()
+        text, payload = self.run_tool(ns, {"prompt": "a cat"})
+        self.assertIn("not configured", text)
+        self.assertIsNone(payload)
+
+    def test_done_flow(self):
+        calls = []
+
+        async def api(method, payload=None, params=None):
+            calls.append((method, payload, params))
+            if method == "POST":
+                return 200, {"ok": True, "status": "pending"}
+            return 200, {"ok": True, "status": "done",
+                         "result_url": "https://cdn.example/a.webp"}
+
+        ns = build_ns(api)
+        text, payload = self.run_tool(ns, {"prompt": "a cat"})
+        self.assertIn('"ok": true', text)
+        self.assertEqual(payload, {
+            "url": "https://cdn.example/a.webp",
+            "filename": "generated.webp"})
+        create = calls[0][1]
+        self.assertEqual(create["action"], "create")
+        self.assertEqual(create["prompt"], "a cat")
+        self.assertEqual(create["guild_id"], 2)
+        self.assertEqual(create["user_id"], 1)
+
+    def test_busy_and_failed_and_cooldown(self):
+        async def busy(method, payload=None, params=None):
+            return 429, {"error": "queue_busy"}
+
+        ns = build_ns(busy)
+        text, _ = self.run_tool(ns, {"prompt": "a cat"})
+        self.assertIn("busy", text)
+
+        async def failed(method, payload=None, params=None):
+            if method == "POST":
+                return 200, {"ok": True}
+            return 200, {"ok": True, "status": "failed",
+                         "error": "content policy"}
+
+        ns = build_ns(failed)
+        text, payload = self.run_tool(ns, {"prompt": "a cat"})
+        self.assertIn("content policy", text)
+        self.assertIsNone(payload)
+        # 成功建佇列後同使用者冷卻內再打 → cooldown 錯誤
+        text, _ = self.run_tool(ns, {"prompt": "a dog"})
+        self.assertIn("cooldown", text)
+
+    def test_timeout_expires(self):
+        actions = []
+
+        async def pending(method, payload=None, params=None):
+            if method == "POST":
+                actions.append(payload["action"])
+                return 200, {"ok": True}
+            return 200, {"ok": True, "status": "pending"}
+
+        ns = build_ns(pending)
+        ns["AI_IMAGE_POLL_TIMEOUT_SEC"] = 0.05
+        text, payload = self.run_tool(ns, {"prompt": "a cat"})
+        self.assertIn("timed out", text)
+        self.assertIsNone(payload)
+        self.assertEqual(actions, ["create", "expire"])
+
+    def test_wiring_in_source(self):
+        # 工具提供/allowlist/dispatch/交付/呼叫端全接上
+        self.assertIn("offered_tools.append(GENERATE_IMAGE_TOOL)", SRC)
+        self.assertIn(
+            "allowed_tools.add(AI_GENERATE_IMAGE_TOOL_NAME)", SRC)
+        self.assertIn("elif name == AI_GENERATE_IMAGE_TOOL_NAME:", SRC)
+        self.assertIn('file_slot["images"] = pending_images', SRC)
+        self.assertEqual(
+            SRC.count("allow_generate_image_tool=not image_urls,"), 6)
+        self.assertIn("allow_generate_image_tool=True,", SRC)
+        self.assertEqual(SRC.count("download_ai_image_files("), 3)
+        self.assertIn('"generate_image": "Generating image"', SRC)
+        # D1 版：bot 端不直連 Turso 佇列
+        self.assertNotIn("ai_image_queue_insert", SRC)
+
+
+if __name__ == "__main__":
+    unittest.main()
