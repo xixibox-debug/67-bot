@@ -72,7 +72,7 @@ class ParserTest(unittest.TestCase):
     def test_roster_swapped_no_mistral(self):
         ids = [m for _, m in self.roster]
         # 2026-12-23 Gemini 提前：第一台 Helium 55
-        self.assertEqual(ids[0], "gemini-helium")
+        self.assertEqual(ids[0], "minimaxai/minimax-m3.1-flash")
         self.assertNotIn("mistralai/mistral-large-4-1t-a52b", ids)
         self.assertNotIn("mistral-large-4", SRC)
 

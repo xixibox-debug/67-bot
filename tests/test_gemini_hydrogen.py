@@ -76,21 +76,14 @@ class GeminiPathTest(unittest.TestCase):
         self.assertIn(("gemini", "gemini-helium"), self.full_roster)
 
     def test_cascade_list_matches_default_path(self):
-        # Gemini 前段（Helium/Hydrogen）在 NIM 之前、其餘在 NIM 之後
-        front = re.search(
-            r"Gemini 前段.*?_run_gemini_segment\(\[(.*?)\]\)",
-            SRC, re.S)
+        # 2026-12-24 NIM 先、Gemini 段在 NIM 後
         back = re.search(
-            r"Gemini 後段.*?_run_gemini_segment\(\[(.*?)\]\)",
+            r"Gemini 段（NIM 後.*?_run_gemini_segment\(\[(.*?)\]\)",
             SRC, re.S)
-        self.assertIsNotNone(front)
         self.assertIsNotNone(back)
-        cascade = (re.findall(r'"([^"]+)"', front.group(1))
-                   + re.findall(r'"([^"]+)"', back.group(1)))
+        cascade = re.findall(r'"([^"]+)"', back.group(1))
         self.assertEqual(cascade, GEMINI_PATH)
-        nim_at = SRC.index("nvidia_models.extend(")
-        self.assertLess(front.start(), nim_at)
-        self.assertLess(nim_at, back.start())
+        self.assertLess(SRC.index("nvidia_models.extend("), back.start())
         self.assertIn('(gemini_client, "gemini-helium")', SRC)
 
     def test_hydrogen_helium_thinking_default_others_high(self):

@@ -80,10 +80,13 @@ class DualKeyTest(unittest.TestCase):
                 os.environ[k] = v
 
     def test_roster_gemini_front(self):
+        # 2026-12-24 改回 NIM 先、Gemini 後
         ids = [m for _, m in self.ns["AI_MODEL_ROSTER"]]
-        self.assertEqual(ids[:2],
-                         ["gemini-helium", "gemini-4-hydrogen"])
-        self.assertEqual(ids[2], "minimaxai/minimax-m3.1-flash")
+        self.assertEqual(ids[0], "minimaxai/minimax-m3.1-flash")
+        self.assertLess(ids.index("poolside/laguna-xs-2.1"),
+                        ids.index("gemini-helium"))
+        self.assertLess(ids.index("gemini-helium"),
+                        ids.index("gemini-4-hydrogen"))
         # 其餘 Gemini 在 NIM 段之後、Groq 之前
         self.assertLess(ids.index("poolside/laguna-xs-2.1"),
                         ids.index("gemini-3.8-flash"))
@@ -145,10 +148,8 @@ class DualKeyTest(unittest.TestCase):
 
     def test_wiring(self):
         # cascade：前段呼叫在 NIM 清單之前、後段在之後
-        front = SRC.index("Gemini 前段")
         nim = SRC.index("nvidia_models.extend(")
-        back = SRC.index("Gemini 後段")
-        self.assertLess(front, nim)
+        back = SRC.index("Gemini 段（NIM 後")
         self.assertLess(nim, back)
         # compat 與 native 兩處都有換 Key 重試
         self.assertIn("換 Key %d", SRC)

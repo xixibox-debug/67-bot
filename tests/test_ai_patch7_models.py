@@ -56,9 +56,8 @@ class Patch7ModelsTest(unittest.TestCase):
         # Gemini: Helium 55 → Hydrogen 50
         # NIM: M3.1 29.1 → Step5P 28.5 → InklingS 27.8 →
         # Qwen4 23.9 → InklingMini 19 → NemotronVL 13 → Laguna 無分
+        # 2026-12-24 改回 NIM 先、Gemini 後
         order = [
-            "gemini-helium",
-            "gemini-4-hydrogen",
             "minimaxai/minimax-m3.1-flash",
             "stepfun-ai/step-5-preview",
             "thinkingmachines/inkling-2-small",
@@ -66,6 +65,8 @@ class Patch7ModelsTest(unittest.TestCase):
             "thinkingmachines/inkling-2-mini",
             "nvidia/nemotron-3.5-super-vl-120b-a12b",
             "poolside/laguna-xs-2.1",
+            "gemini-helium",
+            "gemini-4-hydrogen",
         ]
         idx = [ids.index(m) for m in order]
         self.assertEqual(idx, sorted(idx))

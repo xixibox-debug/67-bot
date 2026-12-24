@@ -9031,12 +9031,19 @@ async def download_ai_image_files(pending_images) -> list:
                         continue
                     ctype = (response.headers.get("Content-Type")
                              or "").lower()
-                    if ctype and not ctype.startswith("image/"):
+                    data = await response.content.read(
+                        AI_IMAGE_DOWNLOAD_MAX_BYTES + 1)
+                    # Muse storage 可能回 octet-stream：以 magic
+                    # bytes 驗圖，不只看 Content-Type（2026-12-24
+                    # 圖下載被擋、附件消失的修復）
+                    _is_img = data[:8].startswith(b"\x89PNG") or \
+                        data[:3] == b"\xff\xd8\xff" or \
+                        data[:6] in (b"GIF87a", b"GIF89a") or \
+                        (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+                    if not _is_img and not ctype.startswith("image/"):
                         logger.warning(
                             f"[ai-image] download bad type {ctype}")
                         continue
-                    data = await response.content.read(
-                        AI_IMAGE_DOWNLOAD_MAX_BYTES + 1)
             if not data or len(data) > AI_IMAGE_DOWNLOAD_MAX_BYTES:
                 logger.warning("[ai-image] download empty/too large")
                 continue
@@ -9046,6 +9053,23 @@ async def download_ai_image_files(pending_images) -> list:
         except Exception as e:
             logger.warning(f"[ai-image] download failed: {e!r}")
     return files
+
+
+def _ai_add_image_gallery(view, files) -> None:
+    """🎨 V2 附件未被 component 引用不會顯示（2026-12-24 圖沒
+    附上真因）：把生成圖以 MediaGallery 引用 attachment://。
+    只加圖檔，不動既有 Container 版面。"""
+    items = []
+    for f in (files or []):
+        fn = getattr(f, "filename", "") or ""
+        if fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
+            items.append(discord.MediaGalleryItem(
+                media=f"attachment://{fn}"))
+    if items:
+        try:
+            view.add_item(ui.MediaGallery(*items))
+        except Exception as e:
+            logger.warning(f"[ai-image] gallery add failed: {e!r}")
 
 def _resolve_target_id(raw: str) -> str | None:
     raw = str(raw).strip()
@@ -9450,14 +9474,8 @@ _NV_FAMILY_KEYS = (
 # NVIDIA_MODEL 環境變數若有設定，預設流程會把它排在 NVIDIA 清單最前面，
 # override 對照時也一併認得（見 _ai_model_roster）。
 AI_MODEL_ROSTER = (
-    # 🎯 Gemini 提前整坨最前（OSLF 2026-12-23）：Helium 55 →
-    # Hydrogen 50（AA v5.1 xhigh）智力遠高 NIM 段，Bot 專用
-    # Key 與 Kortix 分開、額度不互吃，所以排第一燒 Bot 額度。
-    # Helium 官方 model id 是 gemini-helium（無代數；
-    # gemini-4-helium 是未文件化 alias，m. 打法另有對照）。
-    ("gemini", "gemini-helium"),
-    ("gemini", "gemini-4-hydrogen"),
-    # NIM 段照智力（AA v5.0.x 同表讀值，nimstats 動態分流照舊）：
+    # 🎯 NIM 先、Gemini 後（OSLF 2026-12-24 改回：Gemini 要等
+    # 200 沒那麼穩）。NIM 段照智力（AA v5.0.x 同表讀值，nimstats 動態分流照舊）：
     # MiniMax M3.1 Flash 29.1 → Step 5 Preview 28.5 →
     # Inkling 2 Small 27.8 → Qwen4 35B 23.9 →
     # Inkling 2 Mini 19 → Nemotron 3.5 Super VL 13 →
@@ -9471,7 +9489,10 @@ AI_MODEL_ROSTER = (
     ("nvidia", "thinkingmachines/inkling-2-mini"),
     ("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
     ("nvidia", "poolside/laguna-xs-2.1"),
-    # 其餘 Gemini（NIM 之後）：3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL。
+    # Gemini 段（NIM 之後）：Helium → Hydrogen → 3.8 → 3.6 →
+    # 2.5 → 3.5FL → 3.1FL。Helium 官方 id gemini-helium。
+    ("gemini", "gemini-helium"),
+    ("gemini", "gemini-4-hydrogen"),
     # 靜態順序，無動態分流（nimstats 只涵蓋 NIM）。
     ("gemini", "gemini-3.8-flash"),
     ("gemini", "gemini-3.6-flash"),
@@ -16294,15 +16315,10 @@ class AIFollowupButton(ui.Button):
                 {"role": "user", "content": MentionResolver.resolve(label, guild)},
             ]
             ai_reply, tool_embeds, tool_views = None, [], []
-            # 🎯 follow-up 同主 cascade（OSLF 2026-12-23 Gemini
-            # 提前）：Helium → Hydrogen 先行，失敗再試 nimstats
-            # 調節後前兩台 NIM（至少兩次 NIM 語意保留在備援段）。
+            # 🎯 follow-up 同主 cascade（OSLF 2026-12-24 改回
+            # NIM 先）：nimstats 調節後前兩台 NIM 先行，失敗再
+            # Gemini Helium → Hydrogen。
             _fu_candidates = []
-            if ai_gemini_available():
-                _fu_candidates.extend([
-                    (gemini_client, "gemini-helium"),
-                    (gemini_client, "gemini-4-hydrogen"),
-                ])
             if nvidia_client is not None:
                 _fu_nv = []
                 _fu_env = (os.getenv("NVIDIA_MODEL") or "").strip()
@@ -16333,6 +16349,11 @@ class AIFollowupButton(ui.Button):
                         f"順序: {_fu_ordered}")
                 _fu_candidates.extend(
                     (nvidia_client, m) for m in _fu_ordered[:2])
+            if ai_gemini_available():
+                _fu_candidates.extend([
+                    (gemini_client, "gemini-helium"),
+                    (gemini_client, "gemini-4-hydrogen"),
+                ])
             if not _fu_candidates:
                 await interaction.followup.send("❌ AI unavailable.", ephemeral=True)
                 return
@@ -16478,6 +16499,7 @@ class AIFollowupButton(ui.Button):
                     _files = list(_sfiles)
                     if _ai_files and _si == len(_segments) - 1:
                         _files += _ai_files
+                        _ai_add_image_gallery(_sv, _ai_files)
                     if _si == 0 and question_msg is not None:
                         kw = {"view": _sv,
                               "allowed_mentions": AI_PING_MENTIONS}
@@ -33075,7 +33097,7 @@ async def on_message(message: discord.Message):
                 think_secs = None  # 🎯 思考時長（秒），由成功回覆的 provider 寫入
 
                 # ===========================================================
-                # 🛡️ cascade：Gemini Helium/Hydrogen→NVIDIA→其餘 Gemini→Groq
+                # 🛡️ cascade：NVIDIA→Gemini Helium/Hydrogen/其餘→Groq（OSLF 2026-12-24 改回 NIM 先）
                 # ===========================================================
                 is_agent = bool(use_tools)
 
@@ -33348,13 +33370,6 @@ async def on_message(message: discord.Message):
                             )
 
 
-                # ───【Gemini 前段：Helium → Hydrogen 排第一】───
-                if ai_model_override is None and ai_gemini_available() and not ai_reply:
-                    await _run_gemini_segment([
-                        "gemini-helium",
-                        "gemini-4-hydrogen",
-                    ])
-
                 # ───【防線 A：非 Agent → NVIDIA】───
                 # 🎯 圖片回合（2026-12-21 修復）：NIM 清單只留確定
                 # 能看圖的 Nemotron Super VL 且必須有 data URI
@@ -33499,9 +33514,12 @@ async def on_message(message: discord.Message):
                                 f"{ai_provider_error_summary(nv_err)}，"
                                 f"照順序換下一個")
 
-                # ───【Gemini 後段：3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL】───
+                # ───【Gemini 段（NIM 後，OSLF 2026-12-24 改回）：
+                # Helium → Hydrogen → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL】───
                 if ai_model_override is None and ai_gemini_available() and not ai_reply:
                     await _run_gemini_segment([
+                        "gemini-helium",
+                        "gemini-4-hydrogen",
                         "gemini-3.8-flash",
                         "gemini-3.6-flash",
                         "gemini-2.5-flash",
@@ -33792,6 +33810,7 @@ async def on_message(message: discord.Message):
                                         AI_SEARCH_FAILED_LINE))
                             _v.add_item(ui.TextDisplay(_chunks[_idx]))
                             if _idx == len(_chunks) - 1:
+                                _ai_add_image_gallery(_v, _ai_files)
                                 _v.add_item(ui.TextDisplay("\u200b"))
                                 import copy as _copy
                                 for container in tool_views:
@@ -33933,6 +33952,7 @@ async def on_message(message: discord.Message):
                             _files = list(_sfiles)
                             if _ai_files and _si == len(_segments) - 1:
                                 _files += _ai_files
+                                _ai_add_image_gallery(_sv, _ai_files)
                             if _si == 0:
                                 send_kw = {
                                     "view": _sv,
