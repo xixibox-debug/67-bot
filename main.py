@@ -4229,7 +4229,7 @@ def _log_ts(unix: int) -> str:
 
 
 def _log_fmt_content(content) -> str:
-    """訊息內容放進行內代碼，避免破版；過長截斷。"""
+    """訊息內容放進三反引號 code block，避免破版；過長截斷。"""
     c = str(content or "").strip()
     if not c:
         return "(empty)"
@@ -4237,6 +4237,62 @@ def _log_fmt_content(content) -> str:
     if len(c) > 500:
         c = c[:500] + "…"
     return c
+
+
+def _log_attachment_dicts(attachments) -> list:
+    """附件正規化成 [{filename, content_type, url, size}]。
+
+    吃 discord.Attachment 物件、raw payload 的 dict、或快取存的 JSON 字串。
+    只取顯示需要的欄位，上限 10 個。
+    """
+    if isinstance(attachments, str):
+        try:
+            attachments = json.loads(attachments) if attachments.strip() else []
+        except Exception:
+            return []
+    out = []
+    for a in list(attachments or [])[:10]:
+        if isinstance(a, dict):
+            filename = a.get("filename") or a.get("name") or ""
+            content_type = a.get("content_type") or ""
+            url = a.get("url") or a.get("proxy_url") or ""
+            size = a.get("size") or 0
+        else:
+            filename = getattr(a, "filename", "") or ""
+            content_type = getattr(a, "content_type", "") or ""
+            url = getattr(a, "url", "") or getattr(a, "proxy_url", "") or ""
+            size = getattr(a, "size", 0) or 0
+        if not (filename or url):
+            continue
+        try:
+            size = int(size)
+        except Exception:
+            size = 0
+        out.append({
+            "filename": str(filename)[:100],
+            "content_type": str(content_type)[:100],
+            "url": str(url)[:500],
+            "size": size,
+        })
+    return out
+
+
+def _log_fmt_attachments(attachments) -> str:
+    """附件資訊文字（刪圖片訊息時不要只顯示 (empty)）；無附件回空字串。"""
+    items = _log_attachment_dicts(attachments)
+    if not items:
+        return ""
+    lines = []
+    for a in items:
+        meta = a["content_type"] or "attachment"
+        if a["size"]:
+            meta += f", {a['size'] / 1024:.0f} KB" if a["size"] >= 1024 else f", {a['size']} B"
+        name = (a["filename"] or "file").replace("`", "'")
+        line = f"📎 `{name}` ({meta})"
+        if a["url"]:
+            line += f"\n{a['url']}"
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def _log_rules_for(gid, kind: str):
@@ -4323,8 +4379,15 @@ def _log_msgcache_ensure_schema(conn) -> None:
         "message_id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, "
         "channel_id TEXT NOT NULL, author_id TEXT NOT NULL, "
         "author_name TEXT DEFAULT '', content TEXT DEFAULT '', "
-        "created_at INTEGER DEFAULT 0, cached_at INTEGER DEFAULT 0)"
+        "created_at INTEGER DEFAULT 0, cached_at INTEGER DEFAULT 0, "
+        "attachments TEXT DEFAULT '')"
     )
+    # 舊表補欄（附件資訊，刪圖片訊息時顯示用）
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(log_message_cache)")}
+    if "attachments" not in cols:
+        conn.execute(
+            "ALTER TABLE log_message_cache ADD COLUMN attachments TEXT DEFAULT ''"
+        )
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_log_msgcache_cached_at "
         "ON log_message_cache (cached_at)"
@@ -4377,8 +4440,8 @@ def _log_msgcache_store(message) -> None:
             _log_msgcache_ensure_schema(conn)
             conn.execute(
                 "INSERT OR REPLACE INTO log_message_cache "
-                "(message_id, guild_id, channel_id, author_id, author_name, content, created_at, cached_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "(message_id, guild_id, channel_id, author_id, author_name, content, created_at, cached_at, attachments) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     int(message.id),
                     str(message.guild.id),
@@ -4390,6 +4453,10 @@ def _log_msgcache_store(message) -> None:
                     if getattr(message, "created_at", None)
                     else 0,
                     int(time.time()),
+                    json.dumps(
+                        _log_attachment_dicts(getattr(message, "attachments", None)),
+                        ensure_ascii=False,
+                    ),
                 ),
             )
             conn.commit()
@@ -4407,7 +4474,7 @@ def _log_msgcache_get(message_id: int):
             _log_msgcache_ensure_schema(conn)
             cur = conn.cursor()
             cur.execute(
-                "SELECT guild_id, channel_id, author_id, author_name, content, created_at "
+                "SELECT guild_id, channel_id, author_id, author_name, content, created_at, attachments "
                 "FROM log_message_cache WHERE message_id = ?",
                 (int(message_id),),
             )
@@ -4426,18 +4493,31 @@ def _log_msgcache_get(message_id: int):
         "author_name": row[3],
         "content": row[4] or "",
         "created_at": row[5] or 0,
+        "attachments": _log_attachment_dicts(row[6] if len(row) > 6 else ""),
     }
 
 
-def _log_msgcache_update_content(message_id: int, content) -> None:
+def _log_msgcache_update_content(message_id: int, content, attachments=None) -> None:
     try:
         conn = db_connect()
         try:
             _log_msgcache_ensure_schema(conn)
-            conn.execute(
-                "UPDATE log_message_cache SET content = ?, cached_at = ? WHERE message_id = ?",
-                ((content or "")[:_LOG_MSGCACHE_CONTENT_MAX], int(time.time()), int(message_id)),
-            )
+            if attachments is None:
+                conn.execute(
+                    "UPDATE log_message_cache SET content = ?, cached_at = ? WHERE message_id = ?",
+                    ((content or "")[:_LOG_MSGCACHE_CONTENT_MAX], int(time.time()), int(message_id)),
+                )
+            else:
+                conn.execute(
+                    "UPDATE log_message_cache SET content = ?, cached_at = ?, attachments = ? "
+                    "WHERE message_id = ?",
+                    (
+                        (content or "")[:_LOG_MSGCACHE_CONTENT_MAX],
+                        int(time.time()),
+                        json.dumps(_log_attachment_dicts(attachments), ensure_ascii=False),
+                        int(message_id),
+                    ),
+                )
             conn.commit()
         finally:
             conn.close()
@@ -4598,45 +4678,55 @@ async def _log_dispatch_cached_delete(row, message_id: int) -> None:
         return
     safe = _LogCachedAuthor(row["author_id"], row["author_name"])
     content = _log_fmt_content(row["content"])
+    attachments = _log_fmt_attachments(row.get("attachments"))
     _channel_id = int(row["channel_id"])
 
     def build():
-        return _log_view_delete(safe, _channel_id, content)
+        return _log_view_delete(safe, _channel_id, content, attachments)
 
     await _dispatch_log(guild, "delete", build, "delete(raw)")
 
 
-def _log_view_delete(safe, channel_id, content: str) -> ui.LayoutView:
-    view = ui.LayoutView()
-    view.add_item(
-        ui.Container(
-            ui.TextDisplay(
-                f"**<:delete_yellow:1578332834584727562> {safe.mention} delete a message in <#{channel_id}>**\n-# {safe.name}"
-            ),
-            ui.TextDisplay("Original message:"),
-            ui.TextDisplay(f"`\n{content}\n`"),
-            ui.TextDisplay(_log_ts(time.time())),
-            accent_colour=0xCBB100,
+def _log_view_delete(safe, channel_id, content: str, attachments: str = "") -> ui.LayoutView:
+    items = [
+        ui.TextDisplay(
+            f"**<:delete_yellow:1578332834584727562> {safe.mention} delete a message in <#{channel_id}>**\n-# {safe.name}"
         ),
-    )
+        ui.TextDisplay("Original message:"),
+        ui.TextDisplay(f"```\n{content}\n```"),
+    ]
+    if attachments:
+        items.append(ui.TextDisplay(attachments))
+    items.append(ui.TextDisplay(_log_ts(time.time())))
+    view = ui.LayoutView()
+    view.add_item(ui.Container(*items, accent_colour=0xCBB100))
     return view
 
 
-def _log_view_edit(safe, channel_id, old_content: str, new_content: str) -> ui.LayoutView:
-    view = ui.LayoutView()
-    view.add_item(
-        ui.Container(
-            ui.TextDisplay(
-                f"**<:edit_yellow:1578334032620691477> {safe.mention} edit a message in <#{channel_id}>**\n-# {safe.name}"
-            ),
-            ui.TextDisplay("Original message:"),
-            ui.TextDisplay(f"`\n{old_content}\n`"),
-            ui.TextDisplay("New message:"),
-            ui.TextDisplay(f"`\n{new_content}\n`"),
-            ui.TextDisplay(_log_ts(time.time())),
-            accent_colour=0xCBB100,
+def _log_view_edit(
+    safe,
+    channel_id,
+    old_content: str,
+    new_content: str,
+    old_attachments: str = "",
+    new_attachments: str = "",
+) -> ui.LayoutView:
+    items = [
+        ui.TextDisplay(
+            f"**<:edit_yellow:1578334032620691477> {safe.mention} edit a message in <#{channel_id}>**\n-# {safe.name}"
         ),
-    )
+        ui.TextDisplay("Original message:"),
+        ui.TextDisplay(f"```\n{old_content}\n```"),
+    ]
+    if old_attachments:
+        items.append(ui.TextDisplay(old_attachments))
+    items.append(ui.TextDisplay("New message:"))
+    items.append(ui.TextDisplay(f"```\n{new_content}\n```"))
+    if new_attachments and new_attachments != old_attachments:
+        items.append(ui.TextDisplay(new_attachments))
+    items.append(ui.TextDisplay(_log_ts(time.time())))
+    view = ui.LayoutView()
+    view.add_item(ui.Container(*items, accent_colour=0xCBB100))
     return view
 
 
@@ -31913,10 +32003,11 @@ async def on_message_delete(message):
         elif message.guild is not None and not message.author.bot:
             safe = message.author
             content = _log_fmt_content(message.content)
+            attachments = _log_fmt_attachments(getattr(message, "attachments", None))
             _channel_id = message.channel.id
 
             def build():
-                return _log_view_delete(safe, _channel_id, content)
+                return _log_view_delete(safe, _channel_id, content, attachments)
 
             await _dispatch_log(message.guild, "delete", build, "delete")
             _log_msgcache_delete_row(message.id)  # 已記錄，清掉快取列保持表精簡
@@ -31930,7 +32021,9 @@ async def on_message_edit(before: discord.Message, after: discord.Message):
     try:
         if before.guild is None or before.author.bot:
             return
-        if (before.content or "") == (after.content or ""):
+        old_att = _log_fmt_attachments(getattr(before, "attachments", None))
+        new_att = _log_fmt_attachments(getattr(after, "attachments", None))
+        if (before.content or "") == (after.content or "") and old_att == new_att:
             return
         safe = before.author
         old_c = _log_fmt_content(before.content)
@@ -31938,10 +32031,11 @@ async def on_message_edit(before: discord.Message, after: discord.Message):
         _channel_id = before.channel.id
 
         def build():
-            return _log_view_edit(safe, _channel_id, old_c, new_c)
+            return _log_view_edit(safe, _channel_id, old_c, new_c, old_att, new_att)
 
         await _dispatch_log(before.guild, "edit", build, "edit")
-        _log_msgcache_update_content(after.id, after.content)  # 快取同步成新內容，之後被刪才不會記到舊版
+        # 快取同步成新內容＋新附件，之後被刪才不會記到舊版
+        _log_msgcache_update_content(after.id, after.content, getattr(after, "attachments", None))
     except Exception as e:
         logger.warning(f"[log] on_message_edit dispatch: {e}")
 
@@ -32006,13 +32100,20 @@ async def on_raw_message_edit(payload):
             return
         data = payload.data or {}
         new_raw = data.get("content")
-        if new_raw is None:
+        new_att_raw = data.get("attachments")
+        if new_raw is None and new_att_raw is None:
             return  # 不是內容變更（例如只更新 embed），無從比對
         row = _log_msgcache_get(payload.message_id)
         if row is None:
             logger.debug(f"[log] raw edit no cache row msg={payload.message_id}")
             return
-        if (row["content"] or "") == (new_raw or ""):
+        if new_raw is None:
+            new_raw = row["content"] or ""
+        old_att = _log_fmt_attachments(row.get("attachments"))
+        new_att = (
+            _log_fmt_attachments(new_att_raw) if new_att_raw is not None else old_att
+        )
+        if (row["content"] or "") == (new_raw or "") and old_att == new_att:
             return
         guild = await _log_msgcache_resolve_guild(payload.guild_id)
         if guild is None:
@@ -32028,10 +32129,14 @@ async def on_raw_message_edit(payload):
         _channel_id = int(row["channel_id"])
 
         def build():
-            return _log_view_edit(safe, _channel_id, old_c, new_c)
+            return _log_view_edit(safe, _channel_id, old_c, new_c, old_att, new_att)
 
         await _dispatch_log(guild, "edit", build, "edit(raw)")
-        _log_msgcache_update_content(payload.message_id, new_raw)
+        _log_msgcache_update_content(
+            payload.message_id,
+            new_raw,
+            new_att_raw if new_att_raw is not None else row.get("attachments"),
+        )
     except Exception as e:
         logger.warning(f"[log] on_raw_message_edit: {e}")
 
