@@ -10304,9 +10304,13 @@ async def decision_shadow_finish(state: dict, actual_searched: bool):
 # 但自動 cascade 至少保留兩台 NIM 候選：跳過 Jammed 後剩 <2 台，
 # 把 Jammed 中相對最好的（congestion 低、uptime 高）補回湊滿兩台；
 # 全 Jammed 就試最好的兩台。m. override 不受影響照打。
-# 資料過舊（Last probe >25 分鐘）或解析失敗 → 回靜態順序。
+# 資料過舊（Last probe >40 分鐘）或解析失敗 → 回靜態順序。
+# 間歇失效修（2026-12-25）：probe 約 10 分鐘一輪、poll 原本也
+# 10 分鐘且不同步，一次抓取失敗/probe 延遲就跨過舊 25 分鐘
+# 門檻回靜態（Jammed 照打卡 45s）；poll 改 5 分鐘＋失敗重試
+# ＋門檻放寬到 40 分鐘，容忍漏一輪 probe＋一次抓取失敗。
 NIMSTATS_URL = "https://nimstats.aathil.com/status.md"
-NIMSTATS_STALE_SEC = 25 * 60
+NIMSTATS_STALE_SEC = 40 * 60
 _NIMSTATS_CACHE = {"models": {}, "last_probe": None, "fetched_at": 0.0}
 _NIMSTATS_STATUS_ALIAS = {
     "healthy": "Healthy", "operational": "Healthy",
@@ -10646,36 +10650,49 @@ def ai_gemini_record_key_429(model: str, key_idx: int, exc) -> None:
 
 
 async def nimstats_refresh() -> bool:
-    """抓一次 status.md 更新 cache；失敗保留舊 cache 回 False。"""
-    try:
-        timeout = aiohttp.ClientTimeout(total=10)
-        headers = {
-            "User-Agent": "67-bot/1.0 (+https://67.bot.cd)",
-            "Accept": "text/markdown",
-        }
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(NIMSTATS_URL, headers=headers) as resp:
-                if resp.status != 200:
-                    logger.warning(f"[nimstats] HTTP {resp.status}，保留舊 cache")
-                    return False
-                text = await resp.text()
-        models, last_probe = parse_nimstats_status_md(text)
-        if not models:
-            logger.warning("[nimstats] 解析不到模型列，保留舊 cache")
-            return False
-        _NIMSTATS_CACHE["models"] = models
-        _NIMSTATS_CACHE["last_probe"] = last_probe
-        _NIMSTATS_CACHE["fetched_at"] = time.monotonic()
-        roster = [m.split("/")[-1] for p, m in AI_MODEL_ROSTER
-                  if p == "nvidia"]
-        summary = ", ".join(
-            f"{name}={models[name]['status']}"
-            for name in roster if name in models)
-        logger.info(f"[nimstats] {summary}")
-        return True
-    except Exception as e:
-        logger.warning(f"[nimstats] 抓取失敗，保留舊 cache: {e!r}")
-        return False
+    """抓 status.md 更新 cache；失敗隔 5 秒重試一次，仍失敗
+    保留舊 cache 回 False（下一個 5 分鐘 poll 再抓）。"""
+    for attempt in (1, 2):
+        try:
+            timeout = aiohttp.ClientTimeout(total=10)
+            headers = {
+                "User-Agent": "67-bot/1.0 (+https://67.bot.cd)",
+                "Accept": "text/markdown",
+            }
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(NIMSTATS_URL,
+                                       headers=headers) as resp:
+                    if resp.status != 200:
+                        raise RuntimeError(f"HTTP {resp.status}")
+                    text = await resp.text()
+            models, last_probe = parse_nimstats_status_md(text)
+            if not models:
+                raise RuntimeError("解析不到模型列")
+            now = time.time()
+            # Last probe 行格式若變、解析不到時間：用抓取時間當
+            # 資料時間，免得模型列明明有卻永遠判 stale 回靜態
+            if not last_probe:
+                last_probe = now
+            _NIMSTATS_CACHE["models"] = models
+            _NIMSTATS_CACHE["last_probe"] = last_probe
+            _NIMSTATS_CACHE["fetched_at"] = time.monotonic()
+            roster = [m.split("/")[-1].lower()
+                      for p, m in AI_MODEL_ROSTER if p == "nvidia"]
+            summary = ", ".join(
+                f"{name}={models[name]['status']}"
+                for name in roster if name in models)
+            logger.info(
+                f"[nimstats] probe_age={max(0, now - last_probe):.0f}s "
+                f"{summary}")
+            return True
+        except Exception as e:
+            if attempt == 1:
+                logger.warning(f"[nimstats] 抓取失敗重試: {e!r}")
+                await asyncio.sleep(5)
+            else:
+                logger.warning(
+                    f"[nimstats] 抓取失敗，保留舊 cache: {e!r}")
+    return False
 
 # 🎯 「Use default models」按鈕重跑原訊息時，標記該訊息 id：
 # 重跑時跳過 auto reaction/reply（第一次已套用）且 m. token 只剝除不攔截。
@@ -19915,10 +19932,11 @@ class SixSevenBot(commands.Bot):
         except Exception as e:
             logger.warning(f"[status heartbeat] {e}")
             
-    @tasks.loop(minutes=10)
+    @tasks.loop(minutes=5)
     async def nimstats_poll(self):
-        # 🎯 nimstats 動態調節資料（首跑在啟動時，之後每 10 分鐘；
-        # collector 本身約 10 分鐘 probe 一次，抓更快也是同一份）
+        # 🎯 nimstats 動態調節資料（首跑在啟動時，之後每 5 分鐘；
+        # collector 約 10 分鐘 probe 一次，5 分鐘抓是為了跟 probe
+        # 錯相時最多晚 5 分鐘拿到新資料，縮小 stale 窗口）
         try:
             await nimstats_refresh()
         except Exception as e:

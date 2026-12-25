@@ -205,7 +205,7 @@ class NimstatsTest(unittest.TestCase):
     def test_stale_or_missing_cache_static(self):
         c = cache(self.ns, {
             "step-5-preview": ("Jammed", 100, 0, 0),
-        }, age=26 * 60)
+        }, age=41 * 60)
         ordered, skipped = self.order(MODELS, cache=c, now_epoch=NOW)
         self.assertEqual(ordered, MODELS)
         self.assertEqual(skipped, [])
@@ -213,6 +213,20 @@ class NimstatsTest(unittest.TestCase):
             MODELS, cache={"models": {}, "last_probe": None},
             now_epoch=NOW)
         self.assertEqual(ordered, MODELS)
+
+    def test_probe_age_30min_still_fresh(self):
+        # 間歇失效修：漏一輪 probe（age 30 分）仍分流，不回靜態
+        c = cache(self.ns, {
+            "step-5-preview": ("Jammed", 100, 0, 0),
+            "minimax-m3.1-flash": ("Jammed", 100, 0, 0),
+            "nemotron-3.5-super-vl-120b-a12b": ("Healthy", 3, 86, 281),
+            "qwen4-35b-a3b": ("Busy", 21, 93, 2623),
+        }, age=30 * 60)
+        ordered, skipped = self.order(MODELS, cache=c, now_epoch=NOW)
+        self.assertEqual(ordered, [MODELS[2], MODELS[3]])
+        self.assertEqual(sorted(skipped), sorted([MODELS[0], MODELS[1]]))
+        self.assertEqual(self.ns["NIMSTATS_STALE_SEC"], 40 * 60)
+        self.assertIn("@tasks.loop(minutes=5)", SRC)
 
 
 if __name__ == "__main__":
