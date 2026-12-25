@@ -29,7 +29,7 @@ class TestAILanguagePrompt(unittest.TestCase):
             "Traditional Chinese only",
             "never Simplified Chinese",
             "explicitly requests another language",
-            "overrides the language of the persona",
+            "overrides the language of any background context",
         ]:
             self.assertIn(frag, p)
 
