@@ -6006,10 +6006,19 @@ _THOUGHT_LINE_RE = re.compile(
 AI_SEARCH_FAILED_LINE = (
     "-# <:error_red:1573271079210713159> Couldn't connect to web search"
 )
+# 模型會把歷史裡的步驟清單複誦進回答開頭（OSLF 2026-12-25 截圖：
+# 收合狀態下本文仍有一坨清單）。複誦形狀不固定：-# 可能被吃掉、
+# emoji 可能被壓成字面 :Successful:、Thinking 後可能是 ASCII |、
+# 第一行是 Decision。全部認，開頭連續步驟行一律剝掉，本文不動。
 _AI_STEP_LINE_RE = re.compile(
-    r"^\s*-#\s*<(?:a)?:(?:Successful|Fail|Tool|Search|Ask):\d+>\s*"
-    r"(?:Connected to [^\n]*|Connecting to [^\n]*|Thinking｜|Generating｜"
+    r"^\s*(?:-#\s*)?"
+    r"(?:<(?:a)?:(?:Successful|Fail|Tool|Search|Ask|"
+    r"67_plus_ai_loading_\d+):\d+>"
+    r"|:(?:Successful|Fail|Tool|Search|Ask):)\s*"
+    r"(?:Decision\b|Connected to [^\n]*|Connecting to [^\n]*"
+    r"|Thinking\s*[｜|]|Generating\s*[｜|]"
     r"|Search\b|Use tool\b|Asking\b)[^\n]*$",
+    re.I,
 )
 _SEARCH_FAILED_LINE_RE = re.compile(
     r"^\s*-#\s*(?:\[[^\]]*\]\([^)]*\)\s*[｜|]\s*)?"
@@ -16655,6 +16664,7 @@ class AIFollowupButton(ui.Button):
                     return
 
                 body, _ = parse_ai_followups(ai_reply)
+                body = _strip_leading_thought_lines(body)
                 _ts_fu = _ai_worked_secs(ai_status, _ts_fu)
                 # 🎯 follow-up 浮水印照實際模型顯示（OSLF 2026-12-21）：
                 # 同主回合 ai_watermark_version 規則，不寫 (follow-up)。
@@ -16705,6 +16715,7 @@ class AIFollowupButton(ui.Button):
                     _display, await refresh_ai_command_mentions()
                 )
                 _display = render_custom_emojis(_display, guild)
+                _display = _strip_leading_thought_lines(_display)
                 # 超長自動分段多則：Thought 第一段、浮水印最後一段，
                 # 只第一段 ping，其餘不提及依序送出
                 _progress_text = _ai_progress_final_text(ai_status)
@@ -33980,6 +33991,9 @@ async def on_message(message: discord.Message):
                 followup_labels = []
                 if ai_reply:
                     ai_reply, followup_labels = parse_ai_followups(ai_reply)
+                    # 複誦步驟清單在源頭剝掉：顯示、檔案、cache、
+                    # 對話歷史都不留，免得下一輪模型再模仿
+                    ai_reply = _strip_leading_thought_lines(ai_reply)
 
                 # 📎 長回答交付：摘要走既有版面、全文附檔案；指令提及只
                 # 渲染顯示文字，檔案與 cache 保留全文原文。
@@ -33996,6 +34010,11 @@ async def on_message(message: discord.Message):
                 )
                 _display_reply = render_custom_emojis(
                     _display_reply, message.guild)
+                # 模型複誦的步驟清單剝掉（tool_views/tool_embeds 路徑
+                # 不經 build_ai_reply_views，這裡統一守門；收合清單
+                # 本身走 progress_text，不受影響）
+                _display_reply = _strip_leading_thought_lines(
+                    _display_reply)
 
                 def _store_ai_turn(sent_msg):
                     # 💾 成功交付才存一輪：圖片只存註記不存 URL，檔案回答
