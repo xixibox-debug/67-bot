@@ -8910,13 +8910,21 @@ AI_IMAGE_PROMPT_MAX_CHARS = 2000
 AI_IMAGE_MAX_PER_TURN = 1        # 每回合最多生一張（Muse 額度）
 AI_IMAGE_COOLDOWN_SEC = 60.0    # 同使用者兩次生圖最小間隔
 AI_IMAGE_POLL_INTERVAL_SEC = 5.0
-AI_IMAGE_POLL_TIMEOUT_SEC = 240.0  # 等 Muse 生成上限，逾時標 expired
+AI_IMAGE_POLL_TIMEOUT_SEC = 600.0  # 等 Muse 生成上限（2026-12-26：輪詢空窗+同意卡常逾 240s），逾時標 expired
 AI_IMAGE_DOWNLOAD_MAX_BYTES = 10 * 1024 * 1024
+# FLUX 主力（2026-12-26 OSLF）：NIM hosted endpoint，沿用 NVIDIA_API_KEY；
+# 失敗/404/429 fallback Muse 佇列。width/height 合法 512-1568 step16、
+# 乘積 ≤1,062,400；1024x1024 合規。不送 seed。
+AI_IMAGE_FLUX_URL = ("https://ai.api.nvidia.com/v1/genai/"
+                     "black-forest-labs/flux-3-image-klein")
+AI_IMAGE_FLUX_WIDTH = 1024
+AI_IMAGE_FLUX_HEIGHT = 1024
+AI_IMAGE_FLUX_TIMEOUT_SEC = 120.0
 
 AI_GENERATE_IMAGE_PROMPT = (
     "【Image generation】You have a generate_image tool that creates "
     "an image from a text prompt (generation is queued and can take "
-    "a minute or two). Use it ONLY when the user explicitly asks you "
+    "several minutes). Use it ONLY when the user explicitly asks you "
     "to draw, generate, create or make an image/picture/illustration. "
     "Write the prompt as a detailed visual description (subject, "
     "style, composition, colors, mood); keep any text that must "
@@ -8933,7 +8941,7 @@ GENERATE_IMAGE_TOOL = {
         "name": "generate_image",
         "description": (
             "Generate an image from a text prompt. Queued generation; "
-            "can take a minute or two. Use ONLY when the user "
+            "can take several minutes. Use ONLY when the user "
             "explicitly asks to draw/generate/create an image or "
             "picture. The finished image is attached to your reply "
             "automatically; afterwards reply with a short caption "
@@ -9015,6 +9023,42 @@ def _ai_image_filename(url: str) -> str:
     return "generated" + (ext or ".png")
 
 
+
+async def _ai_image_flux(prompt: str):
+    """NIM FLUX 生圖；回 JPEG bytes，任何失敗回 None（fallback 佇列）。
+    回應 artifacts[0].base64（JPEG）。不記 prompt。"""
+    key = (os.getenv("NVIDIA_API_KEY") or "").strip()
+    if not key:
+        return None
+    try:
+        timeout = aiohttp.ClientTimeout(total=AI_IMAGE_FLUX_TIMEOUT_SEC)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(
+                    AI_IMAGE_FLUX_URL,
+                    json={"prompt": prompt,
+                          "width": AI_IMAGE_FLUX_WIDTH,
+                          "height": AI_IMAGE_FLUX_HEIGHT},
+                    headers={"Authorization": f"Bearer {key}",
+                             "Accept": "application/json"}) as resp:
+                if resp.status != 200:
+                    logger.warning(
+                        f"[ai-image] flux HTTP {resp.status} fallback queue")
+                    return None
+                data = await resp.json()
+        b64 = ((data.get("artifacts") or [{}])[0] or {}).get("base64")
+        if not b64:
+            logger.warning("[ai-image] flux no artifacts fallback queue")
+            return None
+        raw = base64.b64decode(b64, validate=False)
+        if not raw or len(raw) > AI_IMAGE_DOWNLOAD_MAX_BYTES:
+            return None
+        logger.info(f"[ai-image] flux ok {len(raw)}B")
+        return raw
+    except Exception as e:
+        logger.warning(f"[ai-image] flux failed {e!r} fallback queue")
+        return None
+
+
 async def execute_generate_image_tool(args: dict, invoker=None,
                                       guild=None):
     """執行 generate_image；回 (result_text, payload|None)，永不 raise。
@@ -9029,10 +9073,6 @@ async def execute_generate_image_tool(args: dict, invoker=None,
             f"prompt too long ({len(prompt)} chars, max "
             f"{AI_IMAGE_PROMPT_MAX_CHARS}). Shorten it and retry.")), None
     _url, secret = _ai_image_queue_config()
-    if not secret:
-        return _ai_image_result(False, error=(
-            "Image generation is not configured on this bot. Tell "
-            "the user you cannot generate images right now.")), None
     invoker_id = getattr(invoker, "id", None)
     if invoker_id is not None:
         now = time.monotonic()
@@ -9041,6 +9081,17 @@ async def execute_generate_image_tool(args: dict, invoker=None,
             return _ai_image_result(False, error=(
                 "Image generation cooldown: this user generated an "
                 "image recently. Ask them to wait a minute.")), None
+    # FLUX 主力；失敗才走 Muse 佇列（600s cap）
+    flux_raw = await _ai_image_flux(prompt)
+    if flux_raw:
+        if invoker_id is not None:
+            _ai_image_last_at[invoker_id] = time.monotonic()
+        return _ai_image_result(True, data={"status": "done"}), {
+            "data": flux_raw, "filename": "generated.jpg"}
+    if not secret:
+        return _ai_image_result(False, error=(
+            "Image generation is not configured on this bot. Tell "
+            "the user you cannot generate images right now.")), None
     req_id = secrets.token_hex(16)
     try:
         async with _ai_image_semaphore:
@@ -9102,9 +9153,11 @@ async def execute_generate_image_tool(args: dict, invoker=None,
                 pass
             logger.warning(f"[ai-image] timeout id={req_id[:8]}")
             return _ai_image_result(False, error=(
-                "Image generation timed out waiting in the queue. "
-                "Tell the user it did not finish and they can ask "
-                "again later.")), None
+                "Image generation timed out after waiting about "
+                "10 minutes in the queue; no image was attached. "
+                "Tell the user plainly that it did not finish in "
+                "time and they can ask again later. Do not claim "
+                "an image was made.")), None
     except Exception as e:
         logger.warning(f"[ai-image] generate_image failed: {e!r}")
         return _ai_image_result(False, error=(
@@ -9115,8 +9168,18 @@ async def execute_generate_image_tool(args: dict, invoker=None,
 async def download_ai_image_files(pending_images) -> list:
     """交付端：下載佇列回寫的圖片 URL → discord.File 清單。
     https only、image content-type、大小上限；失敗跳過不炸交付。"""
+    import io as _io
     files = []
     for payload in (pending_images or []):
+        raw = (payload or {}).get("data")
+        if isinstance(raw, (bytes, bytearray)) and raw:
+            if len(raw) <= AI_IMAGE_DOWNLOAD_MAX_BYTES:
+                _ext = ".png" if bytes(raw[:8]).startswith(b"\x89PNG") else \
+                    ".jpg" if bytes(raw[:3]) == b"\xff\xd8\xff" else \
+                    ".webp" if bytes(raw[:4]) == b"RIFF" else ".jpg"
+                files.append(discord.File(
+                    _io.BytesIO(bytes(raw)), filename="generated" + _ext))
+            continue
         url = str((payload or {}).get("url") or "")
         if not url.startswith("https://"):
             continue

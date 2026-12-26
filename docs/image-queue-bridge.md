@@ -9,7 +9,7 @@ Discord 使用者 ──明示要求生圖──▶ 67+AI generate_image 工具
                                                         ai_image_queue
   Muse 端定時輪詢 pending → claim → 生圖 → 上傳圖片拿 https URL
   Muse ──POST complete(result_url)──▶ 同一 API ──▶ D1 status=done
-  bot 輪詢 GET ?id=（5 秒一次、上限 240 秒）→ 下載圖片
+  bot 輪詢 GET ?id=（5 秒一次、上限 600 秒）→ 下載圖片
   → 附在回答訊息最後一段（discord.File）
 ```
 
@@ -66,7 +66,12 @@ complete/fail/expire 覆寫（UPDATE 帶狀態條件）。
 - 工具只在使用者明示要求生圖時由模型呼叫（prompt 規則）；
   每回合上限 1 張、同使用者冷卻 60 秒、全域佇列上限 3（API 端）。
 - 圖片回合（使用者附圖）不提供工具，同 run_code。
-- 輪詢 5 秒一次、上限 240 秒；逾時標 expired 並回模型明確錯誤，
+- FLUX 主力（2026-12-26）：先打 NIM hosted
+  `black-forest-labs/flux-3-image-klein`（沿用 `NVIDIA_API_KEY`，
+  1024x1024、不送 seed），base64 JPEG 直接附件；失敗/404/429
+  才 fallback 本佇列。Qwen-Image 無 hosted endpoint（只有
+  downloadable 自架，2026-12-26 查證），不接。
+- 輪詢 5 秒一次、上限 600 秒；逾時標 expired 並回模型明確錯誤，
   不卡死主回合。輪詢瞬斷（網路錯誤）不放棄，下一輪再查。
 - done 後下載 result_url（https only、image content-type、
   ≤10MB）附在回答最後一段；下載失敗跳過附件、不炸交付。

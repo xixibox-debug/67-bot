@@ -5,6 +5,7 @@ bot 經 site /api/image-queue（Bearer 同 dashboard sync 憑證）
 協定：docs/image-queue-bridge.md
 """
 import ast
+import base64
 import asyncio
 import json
 import logging
@@ -24,6 +25,8 @@ WANT = {
     "AI_IMAGE_PROMPT_MAX_CHARS", "AI_IMAGE_MAX_PER_TURN",
     "AI_IMAGE_COOLDOWN_SEC", "AI_IMAGE_POLL_INTERVAL_SEC",
     "AI_IMAGE_POLL_TIMEOUT_SEC", "AI_IMAGE_DOWNLOAD_MAX_BYTES",
+    "AI_IMAGE_FLUX_URL", "AI_IMAGE_FLUX_WIDTH", "AI_IMAGE_FLUX_HEIGHT",
+    "AI_IMAGE_FLUX_TIMEOUT_SEC", "_ai_image_flux",
     "AI_GENERATE_IMAGE_PROMPT", "GENERATE_IMAGE_TOOL",
     "_ai_image_last_at", "_ai_image_semaphore",
     "_ai_image_result", "_ai_image_queue_config",
@@ -32,7 +35,7 @@ WANT = {
 
 
 def build_ns(api=None):
-    ns = {"re": re, "time": time, "asyncio": asyncio, "os": os,
+    ns = {"re": re, "time": time, "asyncio": asyncio, "os": os, "base64": base64, "aiohttp": None,
           "json": json, "secrets": secrets,
           "logger": logging.getLogger("t")}
     nodes = []
@@ -49,6 +52,9 @@ def build_ns(api=None):
             nodes.append(node)
     exec(compile(ast.Module(body=nodes, type_ignores=[]),
                  "main.py", "exec"), ns)
+    async def _no_flux(prompt):
+        return None
+    ns["_ai_image_flux"] = _no_flux
     if api is not None:
         ns["_ai_image_queue_api"] = api
     ns["AI_IMAGE_POLL_INTERVAL_SEC"] = 0.01
@@ -157,6 +163,29 @@ class TestGenerateImage(unittest.TestCase):
         text, _ = self.run_tool(ns, {"prompt": "a dog"})
         self.assertIn("cooldown", text)
 
+    def test_flux_primary_and_fallback(self):
+        ns = build_ns()
+        self.assertTrue(ns["AI_IMAGE_FLUX_URL"].endswith(
+            "black-forest-labs/flux-3-image-klein"))
+        w, h = ns["AI_IMAGE_FLUX_WIDTH"], ns["AI_IMAGE_FLUX_HEIGHT"]
+        self.assertTrue(512 <= w <= 1568 and w % 16 == 0)
+        self.assertTrue(512 <= h <= 1568 and h % 16 == 0)
+        self.assertLessEqual(w * h, 1062400)
+        self.assertNotIn('"seed"', SRC.split("_ai_image_flux")[1][:1200])
+        async def flux_ok(prompt):
+            return b"\xff\xd8\xffjpegdata"
+        ns["_ai_image_flux"] = flux_ok
+        text, payload = self.run_tool(ns, {"prompt": "a cat"})
+        self.assertIn('"ok": true', text)
+        self.assertEqual(payload["filename"], "generated.jpg")
+        self.assertTrue(payload["data"].startswith(b"\xff\xd8"))
+
+    def test_poll_timeout_is_600(self):
+        # 2026-12-26：輪詢空窗+同意卡常逾舊 240s 上限，拉長到 600s
+        ns = build_ns()
+        self.assertEqual(ns["AI_IMAGE_POLL_TIMEOUT_SEC"], 600.0)
+        self.assertIn("several minutes", ns["AI_GENERATE_IMAGE_PROMPT"])
+
     def test_timeout_expires(self):
         actions = []
 
@@ -170,6 +199,7 @@ class TestGenerateImage(unittest.TestCase):
         ns["AI_IMAGE_POLL_TIMEOUT_SEC"] = 0.05
         text, payload = self.run_tool(ns, {"prompt": "a cat"})
         self.assertIn("timed out", text)
+        self.assertIn("no image was attached", text)
         self.assertIsNone(payload)
         self.assertEqual(actions, ["create", "expire"])
 
