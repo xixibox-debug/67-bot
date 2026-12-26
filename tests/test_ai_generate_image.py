@@ -31,6 +31,7 @@ WANT = {
     "AI_IMAGE_FLUX_CFG_SCALE", "AI_IMAGE_FLUX2_STEPS",
     "_ai_image_flux_valid",
     "AI_IMAGE_FLUX2_URL", "AI_IMAGE_FLUX2_PROMPT_MAX_CHARS",
+    "AI_IMAGE_SDXL_URL", "AI_IMAGE_SD3_URL", "AI_IMAGE_SDXL_TURBO_URL",
     "AI_GENERATE_IMAGE_PROMPT", "GENERATE_IMAGE_TOOL",
     "_ai_image_last_at", "_ai_image_semaphore",
     "_ai_image_result", "_ai_image_queue_config",
@@ -204,6 +205,32 @@ class TestGenerateImage(unittest.TestCase):
         self.assertEqual(calls, [("flux", 900), ("flux2", 800)])
         self.assertEqual(payload["filename"], "generated.jpg")
 
+
+    def test_sd_fallback_chain_order(self):
+        # FLUX 兩台被 filter → SDXL → SD3 → Turbo → 佇列
+        ns = build_ns()
+        self.assertTrue(ns["AI_IMAGE_SDXL_URL"].endswith(
+            "stabilityai/stable-diffusion-xl"))
+        self.assertTrue(ns["AI_IMAGE_SD3_URL"].endswith(
+            "stabilityai/stable-diffusion-3-medium"))
+        self.assertTrue(ns["AI_IMAGE_SDXL_TURBO_URL"].endswith(
+            "stabilityai/sdxl-turbo"))
+        calls = []
+        async def seq(prompt, url=None, label="flux"):
+            calls.append(label)
+            return b"\xff\xd8sd3" if label == "sd3" else None
+        ns["_ai_image_flux"] = seq
+        async def api(method, payload=None, params=None):
+            raise AssertionError("queue must not be used")
+        ns["_ai_image_queue_api"] = api
+        text, payload = self.run_tool(ns, {"prompt": "a cat"})
+        self.assertIn('"ok": true', text)
+        self.assertEqual(calls, ["flux", "flux2", "sdxl", "sd3"])
+        # 參數格式：SDXL text_prompts、SD3 aspect_ratio、Turbo steps2
+        self.assertIn('"text_prompts"', SRC)
+        self.assertIn('"aspect_ratio": "1:1"', SRC)
+        self.assertIn('"sampler": "K_EULER_ANCESTRAL"', SRC)
+        self.assertIn('data.get("image")', SRC)
 
     def test_flux_black_placeholder_rejected(self):
         # 2026-12-26：CONTENT_FILTERED 黑圖 6428B 被當成功交付

@@ -8920,7 +8920,8 @@ AI_IMAGE_POLL_INTERVAL_SEC = 5.0
 AI_IMAGE_POLL_TIMEOUT_SEC = 600.0  # 等 Muse 生成上限（2026-12-26：輪詢空窗+同意卡常逾 240s），逾時標 expired
 AI_IMAGE_DOWNLOAD_MAX_BYTES = 10 * 1024 * 1024
 # FLUX 主力（2026-12-26 OSLF）：NIM hosted endpoint，沿用 NVIDIA_API_KEY；
-# 備援順序 FLUX-3 Klein → FLUX.2 Klein 4B → Muse 佇列（600s）。
+# 備援順序 FLUX-3 → FLUX.2 → SDXL → SD3-medium → SDXL-Turbo → Muse 佇列（600s）。
+# SD 三台是舊 hosted endpoint（2026-12-26 探測 401=存在），隨時可能 EOL，失敗自動往下。
 # width/height 合法 512-1568 step16、乘積 ≤1,062,400；1024x1024 合規。
 # 不送 seed。FLUX.2 prompt 上限 800 字，送出前截斷。
 AI_IMAGE_FLUX_URL = ("https://ai.api.nvidia.com/v1/genai/"
@@ -8938,6 +8939,12 @@ AI_IMAGE_FLUX_MIN_BYTES = 16 * 1024
 AI_IMAGE_FLUX_STEPS = 50        # hosted 預設（API ref）
 AI_IMAGE_FLUX_CFG_SCALE = 3.5   # hosted 預設（API ref，>1）
 AI_IMAGE_FLUX2_STEPS = 4        # FLUX.2 Klein hosted 預設
+AI_IMAGE_SDXL_URL = ("https://ai.api.nvidia.com/v1/genai/"
+                     "stabilityai/stable-diffusion-xl")
+AI_IMAGE_SD3_URL = ("https://ai.api.nvidia.com/v1/genai/"
+                    "stabilityai/stable-diffusion-3-medium")
+AI_IMAGE_SDXL_TURBO_URL = ("https://ai.api.nvidia.com/v1/genai/"
+                           "stabilityai/sdxl-turbo")
 
 AI_GENERATE_IMAGE_PROMPT = (
     "【Image generation】You have a generate_image tool that creates "
@@ -9060,15 +9067,33 @@ async def _ai_image_flux(prompt: str, url: str | None = None,
     key = (os.getenv("NVIDIA_API_KEY") or "").strip()
     if not key:
         return None
-    payload = {"prompt": prompt,
-               "width": AI_IMAGE_FLUX_WIDTH,
-               "height": AI_IMAGE_FLUX_HEIGHT,
-               "samples": 1}
-    if label == "flux2":
-        payload["steps"] = AI_IMAGE_FLUX2_STEPS
+    if label in ("sdxl", "sdxl-turbo"):
+        # SDXL 家族：text_prompts 陣列（weight 1 / 負向 -1）
+        payload = {"text_prompts": [{"text": prompt, "weight": 1},
+                                    {"text": "", "weight": -1}],
+                   "width": AI_IMAGE_FLUX_WIDTH,
+                   "height": AI_IMAGE_FLUX_HEIGHT,
+                   "samples": 1}
+        if label == "sdxl-turbo":
+            payload.update({"cfg_scale": 0, "steps": 2,
+                            "sampler": "K_EULER_ANCESTRAL"})
+        else:
+            payload.update({"cfg_scale": 5, "steps": 25,
+                            "sampler": "K_DPM_2_ANCESTRAL"})
+    elif label == "sd3":
+        payload = {"prompt": prompt, "cfg_scale": 5,
+                   "aspect_ratio": "1:1", "steps": 50,
+                   "negative_prompt": "", "output_format": "jpeg"}
     else:
-        payload["steps"] = AI_IMAGE_FLUX_STEPS
-        payload["cfg_scale"] = AI_IMAGE_FLUX_CFG_SCALE
+        payload = {"prompt": prompt,
+                   "width": AI_IMAGE_FLUX_WIDTH,
+                   "height": AI_IMAGE_FLUX_HEIGHT,
+                   "samples": 1}
+        if label == "flux2":
+            payload["steps"] = AI_IMAGE_FLUX2_STEPS
+        else:
+            payload["steps"] = AI_IMAGE_FLUX_STEPS
+            payload["cfg_scale"] = AI_IMAGE_FLUX_CFG_SCALE
     try:
         timeout = aiohttp.ClientTimeout(total=AI_IMAGE_FLUX_TIMEOUT_SEC)
         async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -9083,14 +9108,16 @@ async def _ai_image_flux(prompt: str, url: str | None = None,
                     return None
                 data = await resp.json()
         artifact = ((data.get("artifacts") or [{}])[0] or {})
-        finish = str(artifact.get("finishReason") or "")
+        finish = str(artifact.get("finishReason")
+                     or data.get("finishReason") or "")
         if finish and finish != "SUCCESS":
             logger.warning(
                 f"[ai-image] {label} finishReason={finish} fallback")
             return None
-        b64 = artifact.get("base64")
+        # SD3 回 image 欄位；其餘 artifacts[0].base64
+        b64 = artifact.get("base64") or data.get("image")
         if not b64:
-            logger.warning(f"[ai-image] {label} no artifacts fallback")
+            logger.warning(f"[ai-image] {label} no image fallback")
             return None
         raw = base64.b64decode(b64, validate=False)
         if not _ai_image_flux_valid(raw):
@@ -9126,12 +9153,18 @@ async def execute_generate_image_tool(args: dict, invoker=None,
             return _ai_image_result(False, error=(
                 "Image generation cooldown: this user generated an "
                 "image recently. Ask them to wait a minute.")), None
-    # FLUX-3 主力 → FLUX.2 備援；都失敗才走 Muse 佇列（600s cap）
+    # FLUX-3 → FLUX.2 → SDXL → SD3 → SDXL-Turbo；都失敗才走佇列
     flux_raw = await _ai_image_flux(prompt)
     if not flux_raw:
         flux_raw = await _ai_image_flux(
             prompt[:AI_IMAGE_FLUX2_PROMPT_MAX_CHARS],
             url=AI_IMAGE_FLUX2_URL, label="flux2")
+    for _url, _label in ((AI_IMAGE_SDXL_URL, "sdxl"),
+                         (AI_IMAGE_SD3_URL, "sd3"),
+                         (AI_IMAGE_SDXL_TURBO_URL, "sdxl-turbo")):
+        if flux_raw:
+            break
+        flux_raw = await _ai_image_flux(prompt, url=_url, label=_label)
     if flux_raw:
         if invoker_id is not None:
             _ai_image_last_at[invoker_id] = time.monotonic()
