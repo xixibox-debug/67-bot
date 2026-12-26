@@ -9099,13 +9099,16 @@ async def _ai_image_flux(prompt: str, url: str | None = None,
         else:
             payload["steps"] = AI_IMAGE_FLUX_STEPS
             payload["cfg_scale"] = AI_IMAGE_FLUX_CFG_SCALE
-    # Klein 蒸餾參數變體：cfg_scale=0 → 422 改 1.0 → guidance_scale=1.0
+    # Klein 蒸餾參數變體：cfg_scale=0 → 404/422 改 1.0 →
+    # guidance_scale=1.0 → 不送 cfg（NIM 對不合法參數回 404 非 422，
+    # 2026-12-26 實測全 404 只接 422 漏掉）
     variants = [payload]
     if label in ("flux", "flux2"):
         v2 = dict(payload); v2["cfg_scale"] = 1.0
         v3 = dict(payload); v3.pop("cfg_scale", None)
         v3["guidance_scale"] = 1.0
-        variants += [v2, v3]
+        v4 = dict(payload); v4.pop("cfg_scale", None)
+        variants += [v2, v3, v4]
     try:
         timeout = aiohttp.ClientTimeout(total=AI_IMAGE_FLUX_TIMEOUT_SEC)
         data = None
@@ -9116,9 +9119,11 @@ async def _ai_image_flux(prompt: str, url: str | None = None,
                         json=variant,
                         headers={"Authorization": f"Bearer {key}",
                                  "Accept": "application/json"}) as resp:
-                    if resp.status == 422 and variant is not variants[-1]:
+                    if resp.status in (404, 422) \
+                            and variant is not variants[-1]:
                         logger.warning(
-                            f"[ai-image] {label} HTTP 422 retry params")
+                            f"[ai-image] {label} HTTP {resp.status} "
+                            "retry params")
                         continue
                     if resp.status != 200:
                         logger.warning(

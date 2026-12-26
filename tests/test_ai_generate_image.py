@@ -301,6 +301,11 @@ class TestGenerateImage(unittest.TestCase):
         self.assertEqual(sent[0]["samples"], 1)
         self.assertNotIn("seed", sent[0])
 
+    def test_flux_404_retries_param_variants(self):
+        # NIM 對 cfg=0 回 404 非 422；404/422 都要試變體含不送 cfg
+        self.assertIn("resp.status in (404, 422)", SRC)
+        self.assertIn('v4.pop("cfg_scale", None)', SRC)
+
     def test_poll_timeout_is_600(self):
         # 2026-12-26：輪詢空窗+同意卡常逾舊 240s 上限，拉長到 600s
         ns = build_ns()
