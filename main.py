@@ -8936,9 +8936,13 @@ AI_IMAGE_FLUX_TIMEOUT_SEC = 120.0
 # 黑圖 placeholder（2026-12-26 實測 6428B）；finishReason 非 SUCCESS
 # 或圖太小/魔術字節不對一律視失敗，往下一台 fallback。
 AI_IMAGE_FLUX_MIN_BYTES = 16 * 1024
-AI_IMAGE_FLUX_STEPS = 50        # hosted 預設（API ref）
-AI_IMAGE_FLUX_CFG_SCALE = 3.5   # hosted 預設（API ref，>1）
-AI_IMAGE_FLUX2_STEPS = 4        # FLUX.2 Klein hosted 預設
+# Klein 兩台皆步數蒸餾模型：steps=4、cfg_scale=0（cfg 3.5/steps 50
+# 會過飽和 NaN 溢位回 6428B 黑圖，2026-12-26 實測）。422 時依序
+# 改 cfg_scale=1.0、guidance_scale=1.0 重試。
+AI_IMAGE_FLUX_STEPS = 4
+AI_IMAGE_FLUX_CFG_SCALE = 0
+AI_IMAGE_FLUX2_STEPS = 4
+AI_IMAGE_FLUX2_CFG_SCALE = 0
 AI_IMAGE_SDXL_URL = ("https://ai.api.nvidia.com/v1/genai/"
                      "stabilityai/stable-diffusion-xl")
 AI_IMAGE_SD3_URL = ("https://ai.api.nvidia.com/v1/genai/"
@@ -9091,35 +9095,52 @@ async def _ai_image_flux(prompt: str, url: str | None = None,
                    "samples": 1}
         if label == "flux2":
             payload["steps"] = AI_IMAGE_FLUX2_STEPS
+            payload["cfg_scale"] = AI_IMAGE_FLUX2_CFG_SCALE
         else:
             payload["steps"] = AI_IMAGE_FLUX_STEPS
             payload["cfg_scale"] = AI_IMAGE_FLUX_CFG_SCALE
+    # Klein 蒸餾參數變體：cfg_scale=0 → 422 改 1.0 → guidance_scale=1.0
+    variants = [payload]
+    if label in ("flux", "flux2"):
+        v2 = dict(payload); v2["cfg_scale"] = 1.0
+        v3 = dict(payload); v3.pop("cfg_scale", None)
+        v3["guidance_scale"] = 1.0
+        variants += [v2, v3]
     try:
         timeout = aiohttp.ClientTimeout(total=AI_IMAGE_FLUX_TIMEOUT_SEC)
+        data = None
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(
-                    url or AI_IMAGE_FLUX_URL,
-                    json=payload,
-                    headers={"Authorization": f"Bearer {key}",
-                             "Accept": "application/json"}) as resp:
-                if resp.status != 200:
-                    logger.warning(
-                        f"[ai-image] {label} HTTP {resp.status} fallback")
-                    return None
-                data = await resp.json()
+            for variant in variants:
+                async with session.post(
+                        url or AI_IMAGE_FLUX_URL,
+                        json=variant,
+                        headers={"Authorization": f"Bearer {key}",
+                                 "Accept": "application/json"}) as resp:
+                    if resp.status == 422 and variant is not variants[-1]:
+                        logger.warning(
+                            f"[ai-image] {label} HTTP 422 retry params")
+                        continue
+                    if resp.status != 200:
+                        logger.warning(
+                            f"[ai-image] {label} HTTP {resp.status} fallback")
+                        return None
+                    data = await resp.json()
+                    break
         artifact = ((data.get("artifacts") or [{}])[0] or {})
         finish = str(artifact.get("finishReason")
                      or data.get("finishReason") or "")
-        if finish and finish != "SUCCESS":
-            logger.warning(
-                f"[ai-image] {label} finishReason={finish} fallback")
-            return None
         # SD3 回 image 欄位；其餘 artifacts[0].base64
         b64 = artifact.get("base64") or data.get("image")
+        raw = base64.b64decode(b64, validate=False) if b64 else b""
+        logger.info(
+            f"[ai-image] {label} finishReason={finish or '-'} "
+            f"size={len(raw)}B")
+        if finish and finish != "SUCCESS":
+            logger.warning(f"[ai-image] {label} filtered fallback")
+            return None
         if not b64:
             logger.warning(f"[ai-image] {label} no image fallback")
             return None
-        raw = base64.b64decode(b64, validate=False)
         if not _ai_image_flux_valid(raw):
             logger.warning(
                 f"[ai-image] {label} invalid image {len(raw)}B fallback")

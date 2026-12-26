@@ -29,6 +29,7 @@ WANT = {
     "AI_IMAGE_FLUX_TIMEOUT_SEC", "_ai_image_flux",
     "AI_IMAGE_FLUX_MIN_BYTES", "AI_IMAGE_FLUX_STEPS",
     "AI_IMAGE_FLUX_CFG_SCALE", "AI_IMAGE_FLUX2_STEPS",
+    "AI_IMAGE_FLUX2_CFG_SCALE",
     "_ai_image_flux_valid",
     "AI_IMAGE_FLUX2_URL", "AI_IMAGE_FLUX2_PROMPT_MAX_CHARS",
     "AI_IMAGE_SDXL_URL", "AI_IMAGE_SD3_URL", "AI_IMAGE_SDXL_TURBO_URL",
@@ -239,10 +240,13 @@ class TestGenerateImage(unittest.TestCase):
         self.assertFalse(valid(b"\xff\xd8\xff" + b"\x00" * 6425))
         self.assertFalse(valid(b"notanimage" + b"x" * 20000))
         self.assertTrue(valid(b"\xff\xd8\xff" + b"x" * 20000))
-        self.assertEqual(ns["AI_IMAGE_FLUX_STEPS"], 50)
-        self.assertEqual(ns["AI_IMAGE_FLUX_CFG_SCALE"], 3.5)
+        self.assertEqual(ns["AI_IMAGE_FLUX_STEPS"], 4)
+        self.assertEqual(ns["AI_IMAGE_FLUX_CFG_SCALE"], 0)
+        self.assertEqual(ns["AI_IMAGE_FLUX2_CFG_SCALE"], 0)
         self.assertEqual(ns["AI_IMAGE_FLUX2_STEPS"], 4)
         self.assertIn("finishReason", SRC)
+        self.assertIn("guidance_scale", SRC)
+        self.assertIn("size={len(raw)}B", SRC)
 
         import base64 as b64mod
         black = b64mod.b64encode(
@@ -292,8 +296,8 @@ class TestGenerateImage(unittest.TestCase):
             self.assertTrue(out.startswith(b"\xff\xd8"))
         finally:
             os.environ.pop("NVIDIA_API_KEY", None)
-        self.assertEqual(sent[0]["steps"], 50)
-        self.assertEqual(sent[0]["cfg_scale"], 3.5)
+        self.assertEqual(sent[0]["steps"], 4)
+        self.assertEqual(sent[0]["cfg_scale"], 0)
         self.assertEqual(sent[0]["samples"], 1)
         self.assertNotIn("seed", sent[0])
 
