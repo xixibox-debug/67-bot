@@ -8950,8 +8950,12 @@ AI_GENERATE_IMAGE_PROMPT = (
     "an image from a text prompt (generation is queued and can take "
     "several minutes). Use it ONLY when the user explicitly asks you "
     "to draw, generate, create or make an image/picture/illustration. "
-    "Write the prompt as a detailed visual description (subject, "
-    "style, composition, colors, mood); keep any text that must "
+    "Write prompt as a faithful, short English description of "
+    "only what the user asked for; do NOT invent or add age, "
+    "body, clothing, mood or other details the user did not "
+    "mention. Also provide fallback_prompt: a minimal English "
+    "subject-and-scene-only version, used if the first prompt "
+    "is safety-filtered. Keep any text that must "
     "appear in the image short and quoted. Do NOT use it for charts "
     "or data you can present as text/table, for editing an image the "
     "user uploaded, or when the user only asks about images. If the "
@@ -8977,9 +8981,18 @@ GENERATE_IMAGE_TOOL = {
                 "prompt": {
                     "type": "string",
                     "description": (
-                        "Detailed visual description of the image: "
-                        "subject, style, composition, colors, mood. "
-                        "Keep in-image text short and quoted."
+                        "Faithful, short English description of "
+                        "only what the user asked for. Do not add "
+                        "age, body, clothing, mood or unmentioned "
+                        "details. Keep in-image text short/quoted."
+                    ),
+                },
+                "fallback_prompt": {
+                    "type": "string",
+                    "description": (
+                        "Minimal English subject-and-scene-only "
+                        "version of prompt, no added details; "
+                        "used if prompt is safety-filtered."
                     ),
                 },
             },
@@ -9059,7 +9072,7 @@ def _ai_image_flux_valid(raw: bytes) -> bool:
 
 
 async def _ai_image_flux(prompt: str, url: str | None = None,
-                         label: str = "flux"):
+                         label: str = "flux", state: dict | None = None):
     """NIM FLUX 生圖；回 JPEG bytes，任何失敗回 None（fallback 下一台）。
     回應 artifacts[0].base64（JPEG）+ finishReason，SUCCESS 才算成功
     （CONTENT_FILTERED 會附黑圖 placeholder）。不記 prompt。"""
@@ -9122,6 +9135,8 @@ async def _ai_image_flux(prompt: str, url: str | None = None,
             f"[ai-image] {label} finishReason={finish or '-'} "
             f"size={len(raw)}B")
         if finish and finish != "SUCCESS":
+            if state is not None:
+                state["filtered"] = True
             logger.warning(f"[ai-image] {label} filtered fallback")
             return None
         if not b64:
@@ -9145,6 +9160,9 @@ async def execute_generate_image_tool(args: dict, invoker=None,
     if not isinstance(args, dict):
         args = {}
     prompt = str(args.get("prompt") or "").strip()
+    fallback_prompt = str(args.get("fallback_prompt") or "").strip()[:500]
+    logger.info(f"[ai-image] prompt_len={len(prompt)} "
+                f"fallback_len={len(fallback_prompt)}")
     if not prompt:
         return _ai_image_result(False, error="prompt is required."), None
     if len(prompt) > AI_IMAGE_PROMPT_MAX_CHARS:
@@ -9161,7 +9179,13 @@ async def execute_generate_image_tool(args: dict, invoker=None,
                 "Image generation cooldown: this user generated an "
                 "image recently. Ask them to wait a minute.")), None
     # FLUX-3 → SDXL → SD3 → SDXL-Turbo；都失敗才走佇列
-    flux_raw = await _ai_image_flux(prompt)
+    _flux_state: dict = {}
+    flux_raw = await _ai_image_flux(prompt, state=_flux_state)
+    if (not flux_raw and _flux_state.get("filtered")
+            and fallback_prompt and fallback_prompt != prompt):
+        logger.info("[ai-image] filtered, retry fallback_prompt "
+                    f"len={len(fallback_prompt)}")
+        flux_raw = await _ai_image_flux(fallback_prompt)
     for _url, _label in ((AI_IMAGE_SDXL_URL, "sdxl"),
                          (AI_IMAGE_SD3_URL, "sd3"),
                          (AI_IMAGE_SDXL_TURBO_URL, "sdxl-turbo")):

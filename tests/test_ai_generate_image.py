@@ -195,7 +195,7 @@ class TestGenerateImage(unittest.TestCase):
         self.assertTrue(ns["AI_IMAGE_SDXL_TURBO_URL"].endswith(
             "stabilityai/sdxl-turbo"))
         calls = []
-        async def seq(prompt, url=None, label="flux"):
+        async def seq(prompt, url=None, label="flux", state=None):
             calls.append(label)
             return b"\xff\xd8sd3" if label == "sd3" else None
         ns["_ai_image_flux"] = seq
@@ -279,6 +279,25 @@ class TestGenerateImage(unittest.TestCase):
         # flux.2 已下線移除；flux-3 不送 cfg/guidance
         self.assertNotIn("flux.2-klein-4b", SRC)
         self.assertNotIn("AI_IMAGE_FLUX2", SRC)
+
+    def test_prompt_constraint_and_fallback_retry(self):
+        self.assertIn("fallback_prompt", SRC)
+        self.assertIn("do NOT invent or add age", SRC)
+        self.assertNotIn("detailed visual description", SRC)
+        ns = build_ns()
+        calls = []
+        async def seq(prompt, url=None, label="flux", state=None):
+            calls.append(prompt)
+            if len(calls) == 1:
+                if state is not None:
+                    state["filtered"] = True
+                return None
+            return b"\xff\xd8\xffok"
+        ns["_ai_image_flux"] = seq
+        text, payload = self.run_tool(ns, {
+            "prompt": "long prompt", "fallback_prompt": "a cat"})
+        self.assertIn('"ok": true', text)
+        self.assertEqual(calls, ["long prompt", "a cat"])
 
     def test_poll_timeout_is_600(self):
         # 2026-12-26：輪詢空窗+同意卡常逾舊 240s 上限，拉長到 600s
