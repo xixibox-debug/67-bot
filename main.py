@@ -9274,6 +9274,28 @@ async def execute_generate_image_tool(args: dict, invoker=None,
             "user you could not generate the image.")), None
 
 
+
+def _ai_image_webp_to_jpeg(raw: bytes):
+    """webp → JPEG bytes（Discord gallery 載不出 webp，OSLF
+    2026-12-26）；非 webp 回 None，轉失敗回 None（呼叫端保留原圖）。"""
+    if not (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"):
+        return None
+    try:
+        import io as _io
+        from PIL import Image
+        with Image.open(_io.BytesIO(raw)) as img:
+            img.seek(0)
+            rgb = img.convert("RGB")
+            out = _io.BytesIO()
+            rgb.save(out, format="JPEG", quality=90)
+            data = out.getvalue()
+        logger.info(f"[ai-image] webp {len(raw)}B -> jpeg {len(data)}B")
+        return data
+    except Exception as e:
+        logger.warning(f"[ai-image] webp convert failed: {e!r}")
+        return None
+
+
 async def download_ai_image_files(pending_images) -> list:
     """交付端：下載佇列回寫的圖片 URL → discord.File 清單。
     https only、image content-type、大小上限；失敗跳過不炸交付。"""
@@ -9283,9 +9305,13 @@ async def download_ai_image_files(pending_images) -> list:
         raw = (payload or {}).get("data")
         if isinstance(raw, (bytes, bytearray)) and raw:
             if len(raw) <= AI_IMAGE_DOWNLOAD_MAX_BYTES:
-                _ext = ".png" if bytes(raw[:8]).startswith(b"\x89PNG") else \
-                    ".jpg" if bytes(raw[:3]) == b"\xff\xd8\xff" else \
-                    ".webp" if bytes(raw[:4]) == b"RIFF" else ".jpg"
+                _jpg = _ai_image_webp_to_jpeg(bytes(raw))
+                if _jpg:
+                    raw, _ext = _jpg, ".jpg"
+                else:
+                    _ext = ".png" if bytes(raw[:8]).startswith(b"\x89PNG") else \
+                        ".jpg" if bytes(raw[:3]) == b"\xff\xd8\xff" else \
+                        ".webp" if bytes(raw[:4]) == b"RIFF" else ".jpg"
                 files.append(discord.File(
                     _io.BytesIO(bytes(raw)), filename="generated" + _ext))
             continue
@@ -9321,10 +9347,14 @@ async def download_ai_image_files(pending_images) -> list:
                 continue
             # 副檔名以 magic bytes 為準：result_url 無副檔名時
             # 預設 .png 但實際 webp，Discord gallery 不渲染
-            _ext = ".png" if data[:8].startswith(b"\x89PNG") else \
-                ".jpg" if data[:3] == b"\xff\xd8\xff" else \
-                ".gif" if data[:6] in (b"GIF87a", b"GIF89a") else \
-                ".webp" if data[:4] == b"RIFF" else ".png"
+            _jpg = _ai_image_webp_to_jpeg(data)
+            if _jpg:
+                data, _ext = _jpg, ".jpg"
+            else:
+                _ext = ".png" if data[:8].startswith(b"\x89PNG") else \
+                    ".jpg" if data[:3] == b"\xff\xd8\xff" else \
+                    ".gif" if data[:6] in (b"GIF87a", b"GIF89a") else \
+                    ".webp" if data[:4] == b"RIFF" else ".png"
             logger.info(
                 f"[ai-image] download ok {len(data)}B ext={_ext}")
             files.append(discord.File(

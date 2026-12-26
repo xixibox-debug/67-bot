@@ -29,6 +29,7 @@ WANT = {
     "AI_IMAGE_FLUX_TIMEOUT_SEC", "_ai_image_flux",
     "AI_IMAGE_FLUX_MIN_BYTES", "AI_IMAGE_FLUX_STEPS",
     "_ai_image_flux_valid",
+    "_ai_image_webp_to_jpeg",
     "AI_IMAGE_SDXL_URL", "AI_IMAGE_SD3_URL", "AI_IMAGE_SDXL_TURBO_URL",
     "AI_GENERATE_IMAGE_PROMPT", "GENERATE_IMAGE_TOOL",
     "_ai_image_last_at", "_ai_image_semaphore",
@@ -107,6 +108,16 @@ class TestGenerateImage(unittest.TestCase):
         self.assertEqual(f("https://x/y.JPEG?a=1"), "generated.jpg")
         self.assertEqual(f("https://x/y.exe"), "generated.png")
         self.assertEqual(f(""), "generated.png")
+
+    def test_webp_to_jpeg(self):
+        import io
+        from PIL import Image
+        ns = build_ns()
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8), (255, 0, 0)).save(buf, format="WEBP")
+        out = ns["_ai_image_webp_to_jpeg"](buf.getvalue())
+        self.assertTrue(out.startswith(b"\xff\xd8\xff"))
+        self.assertIsNone(ns["_ai_image_webp_to_jpeg"](b"\xff\xd8\xffx"))
 
     def test_validation(self):
         ns = build_ns()
