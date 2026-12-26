@@ -6469,6 +6469,7 @@ def build_ai_reply_views(
     progress_text: str = "",
     owner_id: int | None = None,
     jump_back_url: str = "",
+    image_media: list | None = None,
 ) -> list:
     """回答交付 views（可能多則）：內容不截斷，超過單則上限自動分段
     依序送出。Thought 只在第一段、浮水印與 Quick Follow-up 按鈕只在
@@ -6612,6 +6613,12 @@ def build_ai_reply_views(
                     description="table",
                 )))
         if is_last:
+            # 生成圖放本文區（watermark 上方）；render 重建
+            # （展開/收合/逾期）也帶著，不會點開步驟就消失
+            if image_media:
+                view.add_item(ui.MediaGallery(*[
+                    discord.MediaGalleryItem(media=m)
+                    for m in image_media]))
             if has_fu:
                 view.add_item(ui.TextDisplay("_ _"))
                 view.add_item(ui.TextDisplay("Quick Follow-up"))
@@ -8924,6 +8931,13 @@ AI_IMAGE_FLUX2_PROMPT_MAX_CHARS = 800
 AI_IMAGE_FLUX_WIDTH = 1024
 AI_IMAGE_FLUX_HEIGHT = 1024
 AI_IMAGE_FLUX_TIMEOUT_SEC = 120.0
+# NIM safety filter 會回 HTTP 200 + finishReason=CONTENT_FILTERED +
+# 黑圖 placeholder（2026-12-26 實測 6428B）；finishReason 非 SUCCESS
+# 或圖太小/魔術字節不對一律視失敗，往下一台 fallback。
+AI_IMAGE_FLUX_MIN_BYTES = 16 * 1024
+AI_IMAGE_FLUX_STEPS = 50        # hosted 預設（API ref）
+AI_IMAGE_FLUX_CFG_SCALE = 3.5   # hosted 預設（API ref，>1）
+AI_IMAGE_FLUX2_STEPS = 4        # FLUX.2 Klein hosted 預設
 
 AI_GENERATE_IMAGE_PROMPT = (
     "【Image generation】You have a generate_image tool that creates "
@@ -9028,21 +9042,39 @@ def _ai_image_filename(url: str) -> str:
 
 
 
+def _ai_image_flux_valid(raw: bytes) -> bool:
+    """FLUX 回圖驗證：大小下限（擋黑圖 placeholder）+ 魔術字節。"""
+    if not raw or not (AI_IMAGE_FLUX_MIN_BYTES <= len(raw)
+                       <= AI_IMAGE_DOWNLOAD_MAX_BYTES):
+        return False
+    return (raw.startswith(b"\xff\xd8\xff")          # JPEG
+            or raw.startswith(b"\x89PNG\r\n\x1a\n")  # PNG
+            or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"))
+
+
 async def _ai_image_flux(prompt: str, url: str | None = None,
                          label: str = "flux"):
     """NIM FLUX 生圖；回 JPEG bytes，任何失敗回 None（fallback 下一台）。
-    回應 artifacts[0].base64（JPEG）。不記 prompt。"""
+    回應 artifacts[0].base64（JPEG）+ finishReason，SUCCESS 才算成功
+    （CONTENT_FILTERED 會附黑圖 placeholder）。不記 prompt。"""
     key = (os.getenv("NVIDIA_API_KEY") or "").strip()
     if not key:
         return None
+    payload = {"prompt": prompt,
+               "width": AI_IMAGE_FLUX_WIDTH,
+               "height": AI_IMAGE_FLUX_HEIGHT,
+               "samples": 1}
+    if label == "flux2":
+        payload["steps"] = AI_IMAGE_FLUX2_STEPS
+    else:
+        payload["steps"] = AI_IMAGE_FLUX_STEPS
+        payload["cfg_scale"] = AI_IMAGE_FLUX_CFG_SCALE
     try:
         timeout = aiohttp.ClientTimeout(total=AI_IMAGE_FLUX_TIMEOUT_SEC)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.post(
                     url or AI_IMAGE_FLUX_URL,
-                    json={"prompt": prompt,
-                          "width": AI_IMAGE_FLUX_WIDTH,
-                          "height": AI_IMAGE_FLUX_HEIGHT},
+                    json=payload,
                     headers={"Authorization": f"Bearer {key}",
                              "Accept": "application/json"}) as resp:
                 if resp.status != 200:
@@ -9050,12 +9082,20 @@ async def _ai_image_flux(prompt: str, url: str | None = None,
                         f"[ai-image] {label} HTTP {resp.status} fallback")
                     return None
                 data = await resp.json()
-        b64 = ((data.get("artifacts") or [{}])[0] or {}).get("base64")
+        artifact = ((data.get("artifacts") or [{}])[0] or {})
+        finish = str(artifact.get("finishReason") or "")
+        if finish and finish != "SUCCESS":
+            logger.warning(
+                f"[ai-image] {label} finishReason={finish} fallback")
+            return None
+        b64 = artifact.get("base64")
         if not b64:
             logger.warning(f"[ai-image] {label} no artifacts fallback")
             return None
         raw = base64.b64decode(b64, validate=False)
-        if not raw or len(raw) > AI_IMAGE_DOWNLOAD_MAX_BYTES:
+        if not _ai_image_flux_valid(raw):
+            logger.warning(
+                f"[ai-image] {label} invalid image {len(raw)}B fallback")
             return None
         logger.info(f"[ai-image] {label} ok {len(raw)}B")
         return raw
@@ -9234,26 +9274,31 @@ async def download_ai_image_files(pending_images) -> list:
     return files
 
 
+def _ai_image_gallery_media(files, payloads=None) -> list:
+    """生成圖 MediaGallery media 清單：attachment:// 引用已附檔，
+    下載失敗 fallback 遠端 URL（Discord 自己抓圖）。"""
+    media = []
+    for f in (files or []):
+        fn = getattr(f, "filename", "") or ""
+        if fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
+            media.append(f"attachment://{fn}")
+    if not media:
+        for payload in (payloads or []):
+            url = str((payload or {}).get("url") or "")
+            if url.startswith("https://"):
+                media.append(url)
+    return media
+
+
 def _ai_add_image_gallery(view, files, payloads=None) -> None:
     """🎨 V2 附件未被 component 引用不會顯示（2026-12-24 圖沒
     附上真因）：把生成圖以 MediaGallery 引用 attachment://。
     只加圖檔，不動既有 Container 版面。"""
-    items = []
-    for f in (files or []):
-        fn = getattr(f, "filename", "") or ""
-        if fn.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
-            items.append(discord.MediaGalleryItem(
-                media=f"attachment://{fn}"))
-    if not items:
-        # 下載失敗 fallback：直接引用遠端 URL，Discord 自己抓圖，
-        # 不要讓圖整張消失
-        for payload in (payloads or []):
-            url = str((payload or {}).get("url") or "")
-            if url.startswith("https://"):
-                items.append(discord.MediaGalleryItem(media=url))
-    if items:
+    media = _ai_image_gallery_media(files, payloads)
+    if media:
         try:
-            view.add_item(ui.MediaGallery(*items))
+            view.add_item(ui.MediaGallery(*[
+                discord.MediaGalleryItem(media=m) for m in media]))
         except Exception as e:
             logger.warning(f"[ai-image] gallery add failed: {e!r}")
 
@@ -16801,12 +16846,16 @@ class AIFollowupButton(ui.Button):
                         owner_id=author.id,
                         jump_back_url=_jump_url or "",
                         search_failed=bool(ai_status.get("web_search_failed")),
+                        image_media=_ai_image_gallery_media(
+                            _ai_files, ai_file_slot.get("images")),
                     )
                 else:
                     _segments = build_ai_reply_views(
                         _display,
                         wm_text,
                         think_text=_think_line,
+                        image_media=_ai_image_gallery_media(
+                            _ai_files, ai_file_slot.get("images")),
                     )
                 await _stop_ai_progress(progress_task, progress_holder)
                 sent = None
@@ -16814,7 +16863,6 @@ class AIFollowupButton(ui.Button):
                     _files = list(_sfiles)
                     if (_ai_files or ai_file_slot.get("images")) and _si == len(_segments) - 1:
                         _files += _ai_files
-                        _ai_add_image_gallery(_sv, _ai_files, ai_file_slot.get("images"))
                     if _si == 0 and question_msg is not None:
                         kw = {"view": _sv,
                               "allowed_mentions": AI_PING_MENTIONS}
@@ -34288,6 +34336,8 @@ async def on_message(message: discord.Message):
                             search_failed=_search_failed,
                             progress_text=_progress_text,
                             owner_id=message.author.id,
+                            image_media=_ai_image_gallery_media(
+                                _ai_files, ai_file_slot.get("images")),
                         )
                         await _stop_ai_progress(progress_task, progress_holder)
                         progress_task = None
@@ -34297,7 +34347,6 @@ async def on_message(message: discord.Message):
                             _files = list(_sfiles)
                             if _ai_files and _si == len(_segments) - 1:
                                 _files += _ai_files
-                                _ai_add_image_gallery(_sv, _ai_files, ai_file_slot.get("images"))
                             if _si == 0:
                                 send_kw = {
                                     "view": _sv,

@@ -27,6 +27,9 @@ WANT = {
     "AI_IMAGE_POLL_TIMEOUT_SEC", "AI_IMAGE_DOWNLOAD_MAX_BYTES",
     "AI_IMAGE_FLUX_URL", "AI_IMAGE_FLUX_WIDTH", "AI_IMAGE_FLUX_HEIGHT",
     "AI_IMAGE_FLUX_TIMEOUT_SEC", "_ai_image_flux",
+    "AI_IMAGE_FLUX_MIN_BYTES", "AI_IMAGE_FLUX_STEPS",
+    "AI_IMAGE_FLUX_CFG_SCALE", "AI_IMAGE_FLUX2_STEPS",
+    "_ai_image_flux_valid",
     "AI_IMAGE_FLUX2_URL", "AI_IMAGE_FLUX2_PROMPT_MAX_CHARS",
     "AI_GENERATE_IMAGE_PROMPT", "GENERATE_IMAGE_TOOL",
     "_ai_image_last_at", "_ai_image_semaphore",
@@ -35,7 +38,7 @@ WANT = {
 }
 
 
-def build_ns(api=None):
+def build_ns(api=None, keep_flux=False):
     ns = {"re": re, "time": time, "asyncio": asyncio, "os": os, "base64": base64, "aiohttp": None,
           "json": json, "secrets": secrets,
           "logger": logging.getLogger("t")}
@@ -53,9 +56,10 @@ def build_ns(api=None):
             nodes.append(node)
     exec(compile(ast.Module(body=nodes, type_ignores=[]),
                  "main.py", "exec"), ns)
-    async def _no_flux(prompt, **kw):
-        return None
-    ns["_ai_image_flux"] = _no_flux
+    if not keep_flux:
+        async def _no_flux(prompt, **kw):
+            return None
+        ns["_ai_image_flux"] = _no_flux
     if api is not None:
         ns["_ai_image_queue_api"] = api
     ns["AI_IMAGE_POLL_INTERVAL_SEC"] = 0.01
@@ -172,7 +176,7 @@ class TestGenerateImage(unittest.TestCase):
         self.assertTrue(512 <= w <= 1568 and w % 16 == 0)
         self.assertTrue(512 <= h <= 1568 and h % 16 == 0)
         self.assertLessEqual(w * h, 1062400)
-        self.assertNotIn('"seed"', SRC.split("_ai_image_flux")[1][:1200])
+        self.assertNotIn('"seed"', SRC.split("_ai_image_flux")[1][:2500])
         async def flux_ok(prompt, **kw):
             return b"\xff\xd8\xffjpegdata"
         ns["_ai_image_flux"] = flux_ok
@@ -199,6 +203,72 @@ class TestGenerateImage(unittest.TestCase):
         self.assertIn('"ok": true', text)
         self.assertEqual(calls, [("flux", 900), ("flux2", 800)])
         self.assertEqual(payload["filename"], "generated.jpg")
+
+
+    def test_flux_black_placeholder_rejected(self):
+        # 2026-12-26：CONTENT_FILTERED 黑圖 6428B 被當成功交付
+        ns = build_ns(keep_flux=True)
+        valid = ns["_ai_image_flux_valid"]
+        self.assertFalse(valid(b"\xff\xd8\xff" + b"\x00" * 6425))
+        self.assertFalse(valid(b"notanimage" + b"x" * 20000))
+        self.assertTrue(valid(b"\xff\xd8\xff" + b"x" * 20000))
+        self.assertEqual(ns["AI_IMAGE_FLUX_STEPS"], 50)
+        self.assertEqual(ns["AI_IMAGE_FLUX_CFG_SCALE"], 3.5)
+        self.assertEqual(ns["AI_IMAGE_FLUX2_STEPS"], 4)
+        self.assertIn("finishReason", SRC)
+
+        import base64 as b64mod
+        black = b64mod.b64encode(
+            b"\xff\xd8\xff" + b"\x00" * 6425).decode()
+        good = b64mod.b64encode(
+            b"\xff\xd8\xff" + b"x" * 20000).decode()
+        responses = [
+            {"artifacts": [{"base64": black,
+                            "finishReason": "CONTENT_FILTERED"}]},
+            {"artifacts": [{"base64": good,
+                            "finishReason": "SUCCESS"}]},
+        ]
+        sent = []
+
+        class Resp:
+            status = 200
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+            async def json(self):
+                return responses.pop(0)
+
+        class Session:
+            def __init__(self, timeout=None):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *a):
+                return False
+            def post(self, url, json=None, headers=None):
+                sent.append(json)
+                return Resp()
+
+        class FakeAiohttp:
+            ClientSession = Session
+            @staticmethod
+            def ClientTimeout(total=None):
+                return total
+
+        ns["aiohttp"] = FakeAiohttp
+        os.environ["NVIDIA_API_KEY"] = "test-key"
+        try:
+            out = asyncio.run(ns["_ai_image_flux"]("a cat"))
+            self.assertIsNone(out)  # filtered → fallback
+            out = asyncio.run(ns["_ai_image_flux"]("a cat"))
+            self.assertTrue(out.startswith(b"\xff\xd8"))
+        finally:
+            os.environ.pop("NVIDIA_API_KEY", None)
+        self.assertEqual(sent[0]["steps"], 50)
+        self.assertEqual(sent[0]["cfg_scale"], 3.5)
+        self.assertEqual(sent[0]["samples"], 1)
+        self.assertNotIn("seed", sent[0])
 
     def test_poll_timeout_is_600(self):
         # 2026-12-26：輪詢空窗+同意卡常逾舊 240s 上限，拉長到 600s
@@ -237,7 +307,12 @@ class TestGenerateImage(unittest.TestCase):
         self.assertIn('"generate_image": "Generating image"', SRC)
         # 圖沒附上修復：magic 副檔名、遠端 URL fallback、跨模型保留
         self.assertIn('filename="generated" + _ext', SRC)
-        self.assertIn("MediaGalleryItem(media=url)", SRC)
+        self.assertIn("discord.MediaGalleryItem(media=m)", SRC)
+        # 圖在本文區 watermark 上方，且 render 重建（展開/收合）帶著
+        _seg = SRC.split("def render_segment")[1]
+        self.assertLess(_seg.index("if image_media:"),
+                        _seg.index("ui.Container(ui.TextDisplay(wm_text))"))
+        self.assertEqual(SRC.count("image_media=_ai_image_gallery_media("), 3)
         self.assertIn('(file_slot or {}).get("images")', SRC)
         # D1 版：bot 端不直連 Turso 佇列
         self.assertNotIn("ai_image_queue_insert", SRC)
