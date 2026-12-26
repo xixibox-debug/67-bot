@@ -412,6 +412,7 @@ body.mob-open-from-account .mob-slot-left .mob-face-close {
   cursor: pointer;
   flex-shrink: 0;
   line-height: 0;
+  overflow: hidden;
 }
 
 .mob-icon-btn .material-symbols-outlined {

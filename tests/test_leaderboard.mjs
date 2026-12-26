@@ -142,4 +142,13 @@ const redirects = readFileSync(new URL("../site/_redirects", import.meta.url), "
 assert.match(redirects, /^\/leaderboard\/:guild_id \/leaderboard 200$/m);
 assert.doesNotMatch(redirects, /\/leaderboard\.html/);
 
+// Page regressions (OSLF 2026-12-26): nav menu icon needs the Material
+// Symbols font on this page (else literal "menu" text overflows the bar),
+// and the 67 Times tab's primary stat must be the count, not Level
+// (mobile hides the secondary stat).
+const page = readFileSync(new URL("../site/leaderboard.html", import.meta.url), "utf8");
+assert.match(page, /Material\+Symbols\+Outlined/);
+assert.match(page, /\.material-symbols-outlined \{ font-family: "Material Symbols Outlined"/);
+assert.match(page, /sortMode === "67"\s*\?\s*'<div class="stat"><div class="v">' \+ fmtNum\(e\.count_67\)/);
+
 console.log("test_leaderboard.mjs: all passed");
