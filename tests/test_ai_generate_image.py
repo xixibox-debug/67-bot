@@ -27,6 +27,7 @@ WANT = {
     "AI_IMAGE_POLL_TIMEOUT_SEC", "AI_IMAGE_DOWNLOAD_MAX_BYTES",
     "AI_IMAGE_FLUX_URL", "AI_IMAGE_FLUX_WIDTH", "AI_IMAGE_FLUX_HEIGHT",
     "AI_IMAGE_FLUX_TIMEOUT_SEC", "_ai_image_flux",
+    "AI_IMAGE_FLUX2_URL", "AI_IMAGE_FLUX2_PROMPT_MAX_CHARS",
     "AI_GENERATE_IMAGE_PROMPT", "GENERATE_IMAGE_TOOL",
     "_ai_image_last_at", "_ai_image_semaphore",
     "_ai_image_result", "_ai_image_queue_config",
@@ -52,7 +53,7 @@ def build_ns(api=None):
             nodes.append(node)
     exec(compile(ast.Module(body=nodes, type_ignores=[]),
                  "main.py", "exec"), ns)
-    async def _no_flux(prompt):
+    async def _no_flux(prompt, **kw):
         return None
     ns["_ai_image_flux"] = _no_flux
     if api is not None:
@@ -172,13 +173,32 @@ class TestGenerateImage(unittest.TestCase):
         self.assertTrue(512 <= h <= 1568 and h % 16 == 0)
         self.assertLessEqual(w * h, 1062400)
         self.assertNotIn('"seed"', SRC.split("_ai_image_flux")[1][:1200])
-        async def flux_ok(prompt):
+        async def flux_ok(prompt, **kw):
             return b"\xff\xd8\xffjpegdata"
         ns["_ai_image_flux"] = flux_ok
         text, payload = self.run_tool(ns, {"prompt": "a cat"})
         self.assertIn('"ok": true', text)
         self.assertEqual(payload["filename"], "generated.jpg")
         self.assertTrue(payload["data"].startswith(b"\xff\xd8"))
+
+    def test_flux2_fallback_order(self):
+        # FLUX-3 失敗 → FLUX.2（prompt 截 800）→ 成功不進佇列
+        ns = build_ns()
+        self.assertTrue(ns["AI_IMAGE_FLUX2_URL"].endswith(
+            "black-forest-labs/flux.2-klein-4b"))
+        self.assertEqual(ns["AI_IMAGE_FLUX2_PROMPT_MAX_CHARS"], 800)
+        calls = []
+        async def flux_seq(prompt, url=None, label="flux"):
+            calls.append((label, len(prompt)))
+            return b"\xff\xd8flux2" if label == "flux2" else None
+        ns["_ai_image_flux"] = flux_seq
+        async def api(method, payload=None, params=None):
+            raise AssertionError("queue must not be used")
+        ns["_ai_image_queue_api"] = api
+        text, payload = self.run_tool(ns, {"prompt": "x" * 900})
+        self.assertIn('"ok": true', text)
+        self.assertEqual(calls, [("flux", 900), ("flux2", 800)])
+        self.assertEqual(payload["filename"], "generated.jpg")
 
     def test_poll_timeout_is_600(self):
         # 2026-12-26：輪詢空窗+同意卡常逾舊 240s 上限，拉長到 600s

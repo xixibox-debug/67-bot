@@ -8913,10 +8913,14 @@ AI_IMAGE_POLL_INTERVAL_SEC = 5.0
 AI_IMAGE_POLL_TIMEOUT_SEC = 600.0  # 等 Muse 生成上限（2026-12-26：輪詢空窗+同意卡常逾 240s），逾時標 expired
 AI_IMAGE_DOWNLOAD_MAX_BYTES = 10 * 1024 * 1024
 # FLUX 主力（2026-12-26 OSLF）：NIM hosted endpoint，沿用 NVIDIA_API_KEY；
-# 失敗/404/429 fallback Muse 佇列。width/height 合法 512-1568 step16、
-# 乘積 ≤1,062,400；1024x1024 合規。不送 seed。
+# 備援順序 FLUX-3 Klein → FLUX.2 Klein 4B → Muse 佇列（600s）。
+# width/height 合法 512-1568 step16、乘積 ≤1,062,400；1024x1024 合規。
+# 不送 seed。FLUX.2 prompt 上限 800 字，送出前截斷。
 AI_IMAGE_FLUX_URL = ("https://ai.api.nvidia.com/v1/genai/"
                      "black-forest-labs/flux-3-image-klein")
+AI_IMAGE_FLUX2_URL = ("https://ai.api.nvidia.com/v1/genai/"
+                      "black-forest-labs/flux.2-klein-4b")
+AI_IMAGE_FLUX2_PROMPT_MAX_CHARS = 800
 AI_IMAGE_FLUX_WIDTH = 1024
 AI_IMAGE_FLUX_HEIGHT = 1024
 AI_IMAGE_FLUX_TIMEOUT_SEC = 120.0
@@ -9024,8 +9028,9 @@ def _ai_image_filename(url: str) -> str:
 
 
 
-async def _ai_image_flux(prompt: str):
-    """NIM FLUX 生圖；回 JPEG bytes，任何失敗回 None（fallback 佇列）。
+async def _ai_image_flux(prompt: str, url: str | None = None,
+                         label: str = "flux"):
+    """NIM FLUX 生圖；回 JPEG bytes，任何失敗回 None（fallback 下一台）。
     回應 artifacts[0].base64（JPEG）。不記 prompt。"""
     key = (os.getenv("NVIDIA_API_KEY") or "").strip()
     if not key:
@@ -9034,7 +9039,7 @@ async def _ai_image_flux(prompt: str):
         timeout = aiohttp.ClientTimeout(total=AI_IMAGE_FLUX_TIMEOUT_SEC)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.post(
-                    AI_IMAGE_FLUX_URL,
+                    url or AI_IMAGE_FLUX_URL,
                     json={"prompt": prompt,
                           "width": AI_IMAGE_FLUX_WIDTH,
                           "height": AI_IMAGE_FLUX_HEIGHT},
@@ -9042,20 +9047,20 @@ async def _ai_image_flux(prompt: str):
                              "Accept": "application/json"}) as resp:
                 if resp.status != 200:
                     logger.warning(
-                        f"[ai-image] flux HTTP {resp.status} fallback queue")
+                        f"[ai-image] {label} HTTP {resp.status} fallback")
                     return None
                 data = await resp.json()
         b64 = ((data.get("artifacts") or [{}])[0] or {}).get("base64")
         if not b64:
-            logger.warning("[ai-image] flux no artifacts fallback queue")
+            logger.warning(f"[ai-image] {label} no artifacts fallback")
             return None
         raw = base64.b64decode(b64, validate=False)
         if not raw or len(raw) > AI_IMAGE_DOWNLOAD_MAX_BYTES:
             return None
-        logger.info(f"[ai-image] flux ok {len(raw)}B")
+        logger.info(f"[ai-image] {label} ok {len(raw)}B")
         return raw
     except Exception as e:
-        logger.warning(f"[ai-image] flux failed {e!r} fallback queue")
+        logger.warning(f"[ai-image] {label} failed {e!r} fallback")
         return None
 
 
@@ -9081,8 +9086,12 @@ async def execute_generate_image_tool(args: dict, invoker=None,
             return _ai_image_result(False, error=(
                 "Image generation cooldown: this user generated an "
                 "image recently. Ask them to wait a minute.")), None
-    # FLUX 主力；失敗才走 Muse 佇列（600s cap）
+    # FLUX-3 主力 → FLUX.2 備援；都失敗才走 Muse 佇列（600s cap）
     flux_raw = await _ai_image_flux(prompt)
+    if not flux_raw:
+        flux_raw = await _ai_image_flux(
+            prompt[:AI_IMAGE_FLUX2_PROMPT_MAX_CHARS],
+            url=AI_IMAGE_FLUX2_URL, label="flux2")
     if flux_raw:
         if invoker_id is not None:
             _ai_image_last_at[invoker_id] = time.monotonic()
