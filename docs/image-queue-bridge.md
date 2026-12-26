@@ -67,11 +67,12 @@ complete/fail/expire 覆寫（UPDATE 帶狀態條件）。
   每回合上限 1 張、同使用者冷卻 60 秒、全域佇列上限 3（API 端）。
 - 圖片回合（使用者附圖）不提供工具，同 run_code。
 - FLUX 主力（2026-12-26）：備援順序 FLUX-3 Klein
-  `black-forest-labs/flux-3-image-klein` → FLUX.2 Klein 4B
-  `black-forest-labs/flux.2-klein-4b`（prompt 截 800 字）→
-  本佇列；沿用 `NVIDIA_API_KEY`，1024x1024、不送 seed，
-  base64 JPEG 直接附件。Qwen-Image 無 hosted endpoint（只有
-  downloadable 自架，2026-12-26 查證），不接。
+  `black-forest-labs/flux-3-image-klein`（極簡 payload
+  prompt+steps=16+width/height，不送 cfg/guidance/samples/seed）
+  → SDXL → SD3-medium → SDXL-Turbo → 本佇列；沿用
+  `NVIDIA_API_KEY`，1024x1024，base64 JPEG 直接附件。
+  flux.2-klein-4b 已下線移除；Qwen-Image 無 hosted endpoint
+  （只有 downloadable 自架，2026-12-26 查證），不接。
 - 輪詢 5 秒一次、上限 600 秒；逾時標 expired 並回模型明確錯誤，
   不卡死主回合。輪詢瞬斷（網路錯誤）不放棄，下一輪再查。
 - done 後下載 result_url（https only、image content-type、

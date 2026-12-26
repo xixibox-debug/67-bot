@@ -8920,15 +8920,13 @@ AI_IMAGE_POLL_INTERVAL_SEC = 5.0
 AI_IMAGE_POLL_TIMEOUT_SEC = 600.0  # 等 Muse 生成上限（2026-12-26：輪詢空窗+同意卡常逾 240s），逾時標 expired
 AI_IMAGE_DOWNLOAD_MAX_BYTES = 10 * 1024 * 1024
 # FLUX 主力（2026-12-26 OSLF）：NIM hosted endpoint，沿用 NVIDIA_API_KEY；
-# 備援順序 FLUX-3 → FLUX.2 → SDXL → SD3-medium → SDXL-Turbo → Muse 佇列（600s）。
-# SD 三台是舊 hosted endpoint（2026-12-26 探測 401=存在），隨時可能 EOL，失敗自動往下。
+# 備援順序 FLUX-3 → SDXL → SD3-medium → SDXL-Turbo → Muse 佇列（600s）。
+# FLUX.2 已下線（404）移除。SD 三台是舊 hosted endpoint
+# （2026-12-26 探測 401=存在），隨時可能 EOL，失敗自動往下。
 # width/height 合法 512-1568 step16、乘積 ≤1,062,400；1024x1024 合規。
-# 不送 seed。FLUX.2 prompt 上限 800 字，送出前截斷。
+# 不送 seed。
 AI_IMAGE_FLUX_URL = ("https://ai.api.nvidia.com/v1/genai/"
                      "black-forest-labs/flux-3-image-klein")
-AI_IMAGE_FLUX2_URL = ("https://ai.api.nvidia.com/v1/genai/"
-                      "black-forest-labs/flux.2-klein-4b")
-AI_IMAGE_FLUX2_PROMPT_MAX_CHARS = 800
 AI_IMAGE_FLUX_WIDTH = 1024
 AI_IMAGE_FLUX_HEIGHT = 1024
 AI_IMAGE_FLUX_TIMEOUT_SEC = 120.0
@@ -8936,13 +8934,10 @@ AI_IMAGE_FLUX_TIMEOUT_SEC = 120.0
 # 黑圖 placeholder（2026-12-26 實測 6428B）；finishReason 非 SUCCESS
 # 或圖太小/魔術字節不對一律視失敗，往下一台 fallback。
 AI_IMAGE_FLUX_MIN_BYTES = 16 * 1024
-# Klein 兩台皆步數蒸餾模型：steps=4、cfg_scale=0（cfg 3.5/steps 50
-# 會過飽和 NaN 溢位回 6428B 黑圖，2026-12-26 實測）。422 時依序
-# 改 cfg_scale=1.0、guidance_scale=1.0 重試。
-AI_IMAGE_FLUX_STEPS = 4
-AI_IMAGE_FLUX_CFG_SCALE = 0
-AI_IMAGE_FLUX2_STEPS = 4
-AI_IMAGE_FLUX2_CFG_SCALE = 0
+# flux-3-image-klein 蒸餾版官方預設 steps=16、no guidance：
+# 極簡 payload 只送 prompt+steps+width/height，不送 cfg/guidance/
+# samples（多傳不認識欄位易 422/404，2026-12-26 OSLF 查證）。
+AI_IMAGE_FLUX_STEPS = 16
 AI_IMAGE_SDXL_URL = ("https://ai.api.nvidia.com/v1/genai/"
                      "stabilityai/stable-diffusion-xl")
 AI_IMAGE_SD3_URL = ("https://ai.api.nvidia.com/v1/genai/"
@@ -9089,26 +9084,12 @@ async def _ai_image_flux(prompt: str, url: str | None = None,
                    "aspect_ratio": "1:1", "steps": 50,
                    "negative_prompt": "", "output_format": "jpeg"}
     else:
+        # flux-3 極簡 payload：prompt+steps+width/height
         payload = {"prompt": prompt,
+                   "steps": AI_IMAGE_FLUX_STEPS,
                    "width": AI_IMAGE_FLUX_WIDTH,
-                   "height": AI_IMAGE_FLUX_HEIGHT,
-                   "samples": 1}
-        if label == "flux2":
-            payload["steps"] = AI_IMAGE_FLUX2_STEPS
-            payload["cfg_scale"] = AI_IMAGE_FLUX2_CFG_SCALE
-        else:
-            payload["steps"] = AI_IMAGE_FLUX_STEPS
-            payload["cfg_scale"] = AI_IMAGE_FLUX_CFG_SCALE
-    # Klein 蒸餾參數變體：cfg_scale=0 → 404/422 改 1.0 →
-    # guidance_scale=1.0 → 不送 cfg（NIM 對不合法參數回 404 非 422，
-    # 2026-12-26 實測全 404 只接 422 漏掉）
+                   "height": AI_IMAGE_FLUX_HEIGHT}
     variants = [payload]
-    if label in ("flux", "flux2"):
-        v2 = dict(payload); v2["cfg_scale"] = 1.0
-        v3 = dict(payload); v3.pop("cfg_scale", None)
-        v3["guidance_scale"] = 1.0
-        v4 = dict(payload); v4.pop("cfg_scale", None)
-        variants += [v2, v3, v4]
     try:
         timeout = aiohttp.ClientTimeout(total=AI_IMAGE_FLUX_TIMEOUT_SEC)
         data = None
@@ -9179,12 +9160,8 @@ async def execute_generate_image_tool(args: dict, invoker=None,
             return _ai_image_result(False, error=(
                 "Image generation cooldown: this user generated an "
                 "image recently. Ask them to wait a minute.")), None
-    # FLUX-3 → FLUX.2 → SDXL → SD3 → SDXL-Turbo；都失敗才走佇列
+    # FLUX-3 → SDXL → SD3 → SDXL-Turbo；都失敗才走佇列
     flux_raw = await _ai_image_flux(prompt)
-    if not flux_raw:
-        flux_raw = await _ai_image_flux(
-            prompt[:AI_IMAGE_FLUX2_PROMPT_MAX_CHARS],
-            url=AI_IMAGE_FLUX2_URL, label="flux2")
     for _url, _label in ((AI_IMAGE_SDXL_URL, "sdxl"),
                          (AI_IMAGE_SD3_URL, "sd3"),
                          (AI_IMAGE_SDXL_TURBO_URL, "sdxl-turbo")):

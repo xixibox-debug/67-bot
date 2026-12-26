@@ -28,10 +28,7 @@ WANT = {
     "AI_IMAGE_FLUX_URL", "AI_IMAGE_FLUX_WIDTH", "AI_IMAGE_FLUX_HEIGHT",
     "AI_IMAGE_FLUX_TIMEOUT_SEC", "_ai_image_flux",
     "AI_IMAGE_FLUX_MIN_BYTES", "AI_IMAGE_FLUX_STEPS",
-    "AI_IMAGE_FLUX_CFG_SCALE", "AI_IMAGE_FLUX2_STEPS",
-    "AI_IMAGE_FLUX2_CFG_SCALE",
     "_ai_image_flux_valid",
-    "AI_IMAGE_FLUX2_URL", "AI_IMAGE_FLUX2_PROMPT_MAX_CHARS",
     "AI_IMAGE_SDXL_URL", "AI_IMAGE_SD3_URL", "AI_IMAGE_SDXL_TURBO_URL",
     "AI_GENERATE_IMAGE_PROMPT", "GENERATE_IMAGE_TOOL",
     "_ai_image_last_at", "_ai_image_semaphore",
@@ -187,28 +184,9 @@ class TestGenerateImage(unittest.TestCase):
         self.assertEqual(payload["filename"], "generated.jpg")
         self.assertTrue(payload["data"].startswith(b"\xff\xd8"))
 
-    def test_flux2_fallback_order(self):
-        # FLUX-3 失敗 → FLUX.2（prompt 截 800）→ 成功不進佇列
-        ns = build_ns()
-        self.assertTrue(ns["AI_IMAGE_FLUX2_URL"].endswith(
-            "black-forest-labs/flux.2-klein-4b"))
-        self.assertEqual(ns["AI_IMAGE_FLUX2_PROMPT_MAX_CHARS"], 800)
-        calls = []
-        async def flux_seq(prompt, url=None, label="flux"):
-            calls.append((label, len(prompt)))
-            return b"\xff\xd8flux2" if label == "flux2" else None
-        ns["_ai_image_flux"] = flux_seq
-        async def api(method, payload=None, params=None):
-            raise AssertionError("queue must not be used")
-        ns["_ai_image_queue_api"] = api
-        text, payload = self.run_tool(ns, {"prompt": "x" * 900})
-        self.assertIn('"ok": true', text)
-        self.assertEqual(calls, [("flux", 900), ("flux2", 800)])
-        self.assertEqual(payload["filename"], "generated.jpg")
-
 
     def test_sd_fallback_chain_order(self):
-        # FLUX 兩台被 filter → SDXL → SD3 → Turbo → 佇列
+        # FLUX-3 被 filter → SDXL → SD3 → Turbo → 佇列
         ns = build_ns()
         self.assertTrue(ns["AI_IMAGE_SDXL_URL"].endswith(
             "stabilityai/stable-diffusion-xl"))
@@ -226,7 +204,7 @@ class TestGenerateImage(unittest.TestCase):
         ns["_ai_image_queue_api"] = api
         text, payload = self.run_tool(ns, {"prompt": "a cat"})
         self.assertIn('"ok": true', text)
-        self.assertEqual(calls, ["flux", "flux2", "sdxl", "sd3"])
+        self.assertEqual(calls, ["flux", "sdxl", "sd3"])
         # 參數格式：SDXL text_prompts、SD3 aspect_ratio、Turbo steps2
         self.assertIn('"text_prompts"', SRC)
         self.assertIn('"aspect_ratio": "1:1"', SRC)
@@ -240,12 +218,8 @@ class TestGenerateImage(unittest.TestCase):
         self.assertFalse(valid(b"\xff\xd8\xff" + b"\x00" * 6425))
         self.assertFalse(valid(b"notanimage" + b"x" * 20000))
         self.assertTrue(valid(b"\xff\xd8\xff" + b"x" * 20000))
-        self.assertEqual(ns["AI_IMAGE_FLUX_STEPS"], 4)
-        self.assertEqual(ns["AI_IMAGE_FLUX_CFG_SCALE"], 0)
-        self.assertEqual(ns["AI_IMAGE_FLUX2_CFG_SCALE"], 0)
-        self.assertEqual(ns["AI_IMAGE_FLUX2_STEPS"], 4)
+        self.assertEqual(ns["AI_IMAGE_FLUX_STEPS"], 16)
         self.assertIn("finishReason", SRC)
-        self.assertIn("guidance_scale", SRC)
         self.assertIn("size={len(raw)}B", SRC)
 
         import base64 as b64mod
@@ -296,15 +270,15 @@ class TestGenerateImage(unittest.TestCase):
             self.assertTrue(out.startswith(b"\xff\xd8"))
         finally:
             os.environ.pop("NVIDIA_API_KEY", None)
-        self.assertEqual(sent[0]["steps"], 4)
-        self.assertEqual(sent[0]["cfg_scale"], 0)
-        self.assertEqual(sent[0]["samples"], 1)
-        self.assertNotIn("seed", sent[0])
+        # 極簡 payload：prompt+steps=16+width/height，無 cfg/guidance/samples/seed
+        self.assertEqual(set(sent[0]),
+                         {"prompt", "steps", "width", "height"})
+        self.assertEqual(sent[0]["steps"], 16)
 
-    def test_flux_404_retries_param_variants(self):
-        # NIM 對 cfg=0 回 404 非 422；404/422 都要試變體含不送 cfg
-        self.assertIn("resp.status in (404, 422)", SRC)
-        self.assertIn('v4.pop("cfg_scale", None)', SRC)
+    def test_flux3_minimal_payload_no_flux2(self):
+        # flux.2 已下線移除；flux-3 不送 cfg/guidance
+        self.assertNotIn("flux.2-klein-4b", SRC)
+        self.assertNotIn("AI_IMAGE_FLUX2", SRC)
 
     def test_poll_timeout_is_600(self):
         # 2026-12-26：輪詢空窗+同意卡常逾舊 240s 上限，拉長到 600s
