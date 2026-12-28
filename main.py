@@ -9285,7 +9285,15 @@ def _ai_image_webp_to_jpeg(raw: bytes):
         from PIL import Image
         with Image.open(_io.BytesIO(raw)) as img:
             img.seek(0)
-            rgb = img.convert("RGB")
+            img.load()
+            if img.mode in ("RGBA", "LA") or (
+                    img.mode == "P" and "transparency" in img.info):
+                rgba = img.convert("RGBA")
+                bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                bg.paste(rgba, mask=rgba.split()[3])
+                rgb = bg
+            else:
+                rgb = img.convert("RGB")
             out = _io.BytesIO()
             rgb.save(out, format="JPEG", quality=90)
             data = out.getvalue()
@@ -9329,8 +9337,15 @@ async def download_ai_image_files(pending_images) -> list:
                         continue
                     ctype = (response.headers.get("Content-Type")
                              or "").lower()
-                    data = await response.content.read(
-                        AI_IMAGE_DOWNLOAD_MAX_BYTES + 1)
+                    # content.read(n) 可能只回部分 chunk，截斷的
+                    # webp 轉出灰圖（2026-12-28）；逐塊讀完整檔
+                    _chunks, _total = [], 0
+                    async for _chunk in response.content.iter_chunked(65536):
+                        _total += len(_chunk)
+                        if _total > AI_IMAGE_DOWNLOAD_MAX_BYTES:
+                            break
+                        _chunks.append(_chunk)
+                    data = b"".join(_chunks)
                     # Muse storage 可能回 octet-stream：以 magic
                     # bytes 驗圖，不只看 Content-Type（2026-12-24
                     # 圖下載被擋、附件消失的修復）

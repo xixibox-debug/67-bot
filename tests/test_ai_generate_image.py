@@ -118,6 +118,15 @@ class TestGenerateImage(unittest.TestCase):
         out = ns["_ai_image_webp_to_jpeg"](buf.getvalue())
         self.assertTrue(out.startswith(b"\xff\xd8\xff"))
         self.assertIsNone(ns["_ai_image_webp_to_jpeg"](b"\xff\xd8\xffx"))
+        # RGBA 半透明紅合成白底，像素非灰（2026-12-28 灰圖）
+        buf = io.BytesIO()
+        Image.new("RGBA", (16, 16), (255, 0, 0, 128)).save(
+            buf, format="WEBP")
+        out = ns["_ai_image_webp_to_jpeg"](buf.getvalue())
+        px = Image.open(io.BytesIO(out)).convert("RGB").getpixel((8, 8))
+        self.assertGreater(px[0], 200)
+        self.assertLess(px[1], 180)
+        self.assertNotEqual(px[0], px[1])
 
     def test_validation(self):
         ns = build_ns()
