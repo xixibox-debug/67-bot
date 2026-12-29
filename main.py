@@ -4884,6 +4884,15 @@ SAFE_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False
 # 兩者都明確設定 replied_user，不靠 mention_author 與 allowed_mentions 的版本相依互動；users=False 避免回答內文的 @ 提及第三方。
 AI_NO_PING_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=False)
 AI_PING_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False, replied_user=True)
+
+def _ai_edit_mentions(owner_id):
+    """答案 edit 專用：明確帶原作者 id，Discord edit 重建 mentions
+    時才保留 reply 黃色高亮（只帶 replied_user 不夠，展開會掉）。
+    edit 不會重新發通知。"""
+    oid = int(owner_id or 0)
+    return discord.AllowedMentions(
+        users=[discord.Object(id=oid)] if oid else False,
+        roles=False, everyone=False, replied_user=True)
 # 公告類（定時/歡迎/離群/warn 轉發）：@everyone/@here 與身分組 mention 不給 ping
 # （模板與 warn 回覆內容可被塞入）；使用者 mention 保留（歡迎新成員、
 # {user.mention}、warn 的 warner/receiver 本來就要 ping）。與 send_announce 同規則。
@@ -6338,7 +6347,8 @@ class _AIAnswerInfoButton(ui.Button):
             old_view = self.view
             await interaction.response.edit_message(
                 view=self._render(self._segment_idx),
-                allowed_mentions=AI_PING_MENTIONS,
+                allowed_mentions=_ai_edit_mentions(
+                    getattr(old_view, "owner_id", 0)),
             )
             if old_view is not None:
                 old_view.stop()
@@ -6346,12 +6356,11 @@ class _AIAnswerInfoButton(ui.Button):
         self._state["expanded"] = not self._state.get("expanded")
         old_view = self.view
         new_view = self._render(self._segment_idx)
-        # edit 帶 AI_PING_MENTIONS；Discord edit 重建 mentions，
-        # 展開後黃底消失（OSLF 2026-12-19 放棄 chip 方案，接受）。
-        # edit 不會重新發送通知。
+        # edit 明確帶原作者 id 保留 reply 黃底；不重新發通知。
         await interaction.response.edit_message(
             view=new_view,
-            allowed_mentions=AI_PING_MENTIONS,
+            allowed_mentions=_ai_edit_mentions(
+                getattr(old_view, "owner_id", 0)),
         )
         # 新 view 綁回原訊息，5 分鐘 on_timeout 才 edit 得到
         # disabled 版（discord.py 不會自動綁 view.message）。
@@ -6424,7 +6433,7 @@ class AIAnswerLayoutView(ui.LayoutView):
             # 逾期 edit 成 disabled 版（變灰、按不下去）。
             await msg.edit(
                 view=self._render(self._segment_idx),
-                allowed_mentions=AI_PING_MENTIONS
+                allowed_mentions=_ai_edit_mentions(self.owner_id)
                 if self._segment_idx == 0 else AI_NO_PING_MENTIONS,
             )
         except Exception:
@@ -16642,7 +16651,7 @@ class AIFollowupButton(ui.Button):
                 try:
                     await interaction.response.edit_message(
                         view=view._render(view._segment_idx),
-                        allowed_mentions=AI_PING_MENTIONS
+                        allowed_mentions=_ai_edit_mentions(view.owner_id)
                         if view._segment_idx == 0
                         else AI_NO_PING_MENTIONS,
                     )
@@ -16665,7 +16674,7 @@ class AIFollowupButton(ui.Button):
             asyncio.create_task(
                 _edit_ai_followup_clicked_message(
                     interaction, _new_view,
-                    AI_PING_MENTIONS
+                    _ai_edit_mentions(view.owner_id)
                     if view._segment_idx == 0
                     else AI_NO_PING_MENTIONS))
         else:

@@ -33,7 +33,7 @@ WANT_FUNC = {
     "_ai_step_fail", "_ai_progress_final_text", "_ai_current_step_line",
     "_ai_status_connecting", "ai_model_display_name",
     "_ai_answer_state", "_ai_answer_header_items",
-    "_ai_bind_answer_view", "ai_max_tokens_for_model",
+    "_ai_bind_answer_view", "ai_max_tokens_for_model", "_ai_edit_mentions",
 }
 WANT_CLASS = {"_AIAnswerInfoButton", "AIAnswerLayoutView"}
 
@@ -162,10 +162,10 @@ class SevenFixesTest(unittest.TestCase):
 
         asyncio.run(btn.callback(Interaction()))
         self.assertEqual(len(edits), 1)
-        # 無 chip 方案（OSLF 放棄 mention）：edit 帶 AI_PING_MENTIONS，
-        # Thought 行不出現提問者提及，黃底消失接受
+        # edit 明確帶原作者 id 保留 reply 黃底（OSLF 2026-12-29）
         am = edits[0]["allowed_mentions"]
-        self.assertIs(am, ns["AI_PING_MENTIONS"])
+        self.assertEqual([u.id for u in am.users], [42])
+        self.assertTrue(am.replied_user)
         blob = str(edits[0]["view"].to_components())
         self.assertNotIn("<@42>", blob)
         # 新 view 已綁訊息，on_timeout edit 得到
@@ -209,8 +209,8 @@ class SevenFixesTest(unittest.TestCase):
         asyncio.run(view.on_timeout())
         self.assertTrue(state["expired"])
         self.assertEqual(len(edits), 1)
-        # segment 0 用 AI_PING_MENTIONS（replied_user ping 提問者）
-        self.assertIs(edits[0]["allowed_mentions"], ns["AI_PING_MENTIONS"])
+        self.assertEqual(
+            [u.id for u in edits[0]["allowed_mentions"].users], [42])
         self.assertTrue(view_buttons(edits[0]["view"])[0].disabled)
 
 

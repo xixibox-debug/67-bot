@@ -81,8 +81,11 @@ class StatusSendEditAuditTest(unittest.TestCase):
         kw_sites = 0
         dict_sites = 0
         for node in ast.walk(TREE):
-            if isinstance(node, ast.Call) and _is_name(
-                _kw(node, "allowed_mentions"), "AI_PING_MENTIONS"
+            _am = _kw(node, "allowed_mentions") if isinstance(node, ast.Call) else None
+            if isinstance(node, ast.Call) and (
+                _is_name(_am, "AI_PING_MENTIONS")
+                or (isinstance(_am, ast.Call)
+                    and _is_name(_am.func, "_ai_edit_mentions"))
             ):
                 kw_sites += 1
             if isinstance(node, ast.Dict):
@@ -90,9 +93,8 @@ class StatusSendEditAuditTest(unittest.TestCase):
                     if isinstance(k, ast.Constant) and k.value == "allowed_mentions" \
                             and _is_name(v, "AI_PING_MENTIONS"):
                         dict_sites += 1
-        # 無 chip 方案（OSLF 2026-12-19 放棄 mention）：答案按鈕
-        # edit 與最終回答第一段都帶 AI_PING_MENTIONS，展開後
-        # 黃底消失接受；_ai_answer_mentions 已移除
+        # 答案 edit 帶 _ai_edit_mentions(owner) 明確原作者 id
+        # 保留黃底（OSLF 2026-12-29）；最終回答帶 AI_PING_MENTIONS
         self.assertGreaterEqual(kw_sites, 3)
         self.assertGreaterEqual(dict_sites, 3)
         self.assertNotIn("_ai_answer_mentions", SRC)
