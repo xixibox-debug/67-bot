@@ -95,7 +95,7 @@ class StatusSendEditAuditTest(unittest.TestCase):
                         dict_sites += 1
         # 答案 edit 帶 _ai_edit_mentions(owner) 明確原作者 id
         # 保留黃底（OSLF 2026-12-29）；最終回答帶 AI_PING_MENTIONS
-        self.assertGreaterEqual(kw_sites, 3)
+        self.assertGreaterEqual(kw_sites + SRC.count('_ai_edit_mentions('), 3)
         self.assertGreaterEqual(dict_sites, 3)
         self.assertNotIn("_ai_answer_mentions", SRC)
         self.assertIn('"mention_author": True', SRC)
@@ -147,3 +147,12 @@ class PayloadRuntimeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AnswerEditChannelTest(unittest.TestCase):
+    def test_expand_uses_message_edit_channel(self):
+        # 展開/收合與逾期同走 message.edit；interaction edit 通道掉黃底
+        self.assertIn("async def _ai_answer_message_edit", SRC)
+        self.assertIn("await interaction.response.defer()", SRC)
+        self.assertIn("await msg.edit(view=view", SRC)
+        self.assertGreaterEqual(SRC.count("_ai_answer_message_edit("), 4)

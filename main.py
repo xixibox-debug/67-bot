@@ -6319,6 +6319,19 @@ def _ai_answer_state() -> dict:
     }
 
 
+async def _ai_answer_message_edit(interaction, view, allowed_mentions):
+    """答案段 edit 一律 defer 後走 message.edit（與逾期 on_timeout
+    同通道）：interaction.response.edit_message 通道不重建 reply
+    提及、黃底會掉（8f4098e 實測），message.edit 帶
+    _ai_edit_mentions 才保留。"""
+    await interaction.response.defer()
+    msg = getattr(interaction, "message", None)
+    if msg is not None:
+        await msg.edit(view=view, allowed_mentions=allowed_mentions)
+    else:
+        await interaction.edit_original_response(
+            view=view, allowed_mentions=allowed_mentions)
+
 class _AIAnswerInfoButton(ui.Button):
     def __init__(self, state: dict, render, segment_idx: int):
         expanded = bool(state.get("expanded"))
@@ -6345,11 +6358,9 @@ class _AIAnswerInfoButton(ui.Button):
                 time.monotonic() >= self._state.get("deadline", 0):
             self._state["expired"] = True
             old_view = self.view
-            await interaction.response.edit_message(
-                view=self._render(self._segment_idx),
-                allowed_mentions=_ai_edit_mentions(
-                    getattr(old_view, "owner_id", 0)),
-            )
+            await _ai_answer_message_edit(
+                interaction, self._render(self._segment_idx),
+                _ai_edit_mentions(getattr(old_view, "owner_id", 0)))
             if old_view is not None:
                 old_view.stop()
             return
@@ -6357,11 +6368,9 @@ class _AIAnswerInfoButton(ui.Button):
         old_view = self.view
         new_view = self._render(self._segment_idx)
         # edit 明確帶原作者 id 保留 reply 黃底；不重新發通知。
-        await interaction.response.edit_message(
-            view=new_view,
-            allowed_mentions=_ai_edit_mentions(
-                getattr(old_view, "owner_id", 0)),
-        )
+        await _ai_answer_message_edit(
+            interaction, new_view,
+            _ai_edit_mentions(getattr(old_view, "owner_id", 0)))
         # 新 view 綁回原訊息，5 分鐘 on_timeout 才 edit 得到
         # disabled 版（discord.py 不會自動綁 view.message）。
         _ai_bind_answer_view(new_view, interaction.message)
@@ -16581,11 +16590,18 @@ async def _edit_ai_followup_clicked_message(
     保留 reply 提及，獨立 follow-up 訊息帶 AI_NO_PING_MENTIONS
     維持不提及；不給會被 Discord 預設值重新判定。"""
     try:
-        await interaction.edit_original_response(
-            view=view,
-            allowed_mentions=allowed_mentions
-            if allowed_mentions is not None else AI_PING_MENTIONS,
-        )
+        # 已 defer 過：走 message.edit 同逾期通道保留黃底
+        _msg = getattr(interaction, "message", None)
+        if _msg is not None:
+            await _msg.edit(
+                view=view,
+                allowed_mentions=allowed_mentions
+                if allowed_mentions is not None else AI_PING_MENTIONS)
+        else:
+            await interaction.edit_original_response(
+                view=view,
+                allowed_mentions=allowed_mentions
+                if allowed_mentions is not None else AI_PING_MENTIONS)
     except Exception as e:
         logger.warning(f"followup button state edit: {e}")
 
@@ -16649,12 +16665,11 @@ class AIFollowupButton(ui.Button):
             if _state.get("followup_clicked") is None:
                 _state["expired"] = True
                 try:
-                    await interaction.response.edit_message(
-                        view=view._render(view._segment_idx),
-                        allowed_mentions=_ai_edit_mentions(view.owner_id)
+                    await _ai_answer_message_edit(
+                        interaction, view._render(view._segment_idx),
+                        _ai_edit_mentions(view.owner_id)
                         if view._segment_idx == 0
-                        else AI_NO_PING_MENTIONS,
-                    )
+                        else AI_NO_PING_MENTIONS)
                 except Exception:
                     await interaction.response.defer()
                 view.stop()
