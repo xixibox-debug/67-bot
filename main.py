@@ -10032,6 +10032,7 @@ AI_MODEL_ALIASES = {
     "deepseek-v4.1-flash": "deepseek-v4.1-flash-1214",
     "deepseek-v4.1-flash-1214": "deepseek-v4.1-flash-1214",
     "大肥魚": "deepseek-v4.1-flash-1214",
+    "1214": "deepseek-v4.1-flash-1214",
     "gemini-4-helium": "gemini-helium",
     "leguna-xs-2.1": "laguna-xs-2.1",
 }
