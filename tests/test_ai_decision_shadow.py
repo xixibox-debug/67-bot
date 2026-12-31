@@ -21,6 +21,7 @@ NAMES = {
     "DECISION_SHADOW_URL", "DECISION_SHADOW_MODEL",
     "DECISION_SHADOW_TIMEOUT_SEC", "DECISION_SHADOW_INPUT_MAX_CHARS",
     "DECISION_SHADOW_AGREE_THRESHOLD", "DECISION_PRESEARCH_THRESHOLD",
+    "DECISION_HEAVY_THRESHOLD",
     "decision_presearch_should", "decision_presearch_maybe",
     "build_decision_shadow_payload", "parse_decision_shadow_answers",
     "decision_shadow_agreement", "fetch_decision_shadow",
@@ -117,6 +118,8 @@ GOOD = {"answers": {
                    "confidence": 0.91},
     "prompt_guard": {"type": "noul", "noul": 0.01,
                      "confidence": 0.99},
+    "needs_heavy_model": {"type": "noul", "noul": 0.77,
+                          "confidence": 0.77},
     "question_type": {"type": "choice", "choice": "research",
                       "probabilities": {"research": 0.8},
                       "confidence": 0.8},
@@ -129,7 +132,8 @@ class PayloadTest(unittest.TestCase):
         self.assertEqual(p["model"], "gemini-decision-2")
         self.assertEqual(set(p["questions"]), {
             "needs_search", "sensitive_topic", "needs_tool",
-            "prompt_guard", "language", "question_type"})
+            "prompt_guard", "needs_heavy_model", "language",
+            "question_type"})
         self.assertEqual(
             p["questions"]["needs_search"]["type"], "noul")
         self.assertEqual(
@@ -148,6 +152,7 @@ class ParseTest(unittest.TestCase):
         r = NS["parse_decision_shadow_answers"](GOOD)
         self.assertEqual(r, {"search": 0.83, "sensitive": 0.02,
                              "tool": 0.91, "guard": 0.01,
+                             "heavy": 0.77,
                              "lang": "zh", "type": "research"})
 
     def test_parse_bad(self):
@@ -161,10 +166,12 @@ class ParseTest(unittest.TestCase):
         data = copy.deepcopy(GOOD)
         del data["answers"]["needs_tool"]
         del data["answers"]["prompt_guard"]
+        del data["answers"]["needs_heavy_model"]
         r = NS["parse_decision_shadow_answers"](data)
         self.assertIsNotNone(r)
         self.assertIsNone(r["tool"])
         self.assertIsNone(r["guard"])
+        self.assertIsNone(r["heavy"])
         self.assertEqual(r["search"], 0.83)
 
     def test_agreement(self):

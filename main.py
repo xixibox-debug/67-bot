@@ -4879,10 +4879,11 @@ groq_client = AsyncOpenAI(
     base_url="https://api.groq.com/openai/v1"
 )
 
-# dl.new DeepSeek（OSLF 2026-12-31）：OpenAI 相容端點，只給
-# 手動 m. override 打（m.deepseek／m.大肥魚），不進 cascade
-# 輪巡。DL_API_KEY 由 OSLF 自己建、自己放主機環境變數；
-# 沒 key 時 dl_client=None，m. 指定優雅跳過回一般錯誤。
+# dl.new DeepSeek（OSLF 2026-12-31）：OpenAI 相容端點，手動
+# m. override（m.deepseek／m.大肥魚）＋重模型位（Decision 判
+# 需要重模型且 NIM 重模型大塞車時換它，政治題自動略過）；
+# 不進一般 cascade 輪巡。DL_API_KEY 由 OSLF 自己建、自己放
+# 主機環境變數；沒 key 時 dl_client=None，兩條路都優雅跳過。
 DL_MODEL_ID = "deepseek/deepseek-v4.1-flash-1214"
 dl_client = None
 if os.getenv("DL_API_KEY"):
@@ -5507,6 +5508,82 @@ POLITICAL_KEYWORDS = [
 def is_political_topic(text: str) -> bool:
     lowered = text.lower()
     return any(kw.lower() in lowered for kw in POLITICAL_KEYWORDS)
+
+# 🚫 DeepSeek（dl.new）加嚴版（OSLF 2026-12-31）：原本給
+# Kimi／GLM 等中國系模型的 POLITICAL_KEYWORDS 同理套到 DS，
+# 再加嚴——代號寫法（8964）、領導人／政黨全名、主權領土、
+# 審查與運動詞彙都算，另加 Decision sensitive 分數語意判斷。
+# DS 手動 m. 與重模型位都套這套；命中就不呼叫 DS、改走
+# cascade 其他台（中國系 NIM 一併跳過）。未來 DS 若進自動
+# cascade，段內跳過判斷直接用 ds_political_block_reason。
+DS_STRICT_POLITICAL_KEYWORDS = [
+    # 代號／事件（8964 另有正規化 regex 擋拆字寫法）
+    "8964", "八九六四", "六四事件", "june 4", "june fourth",
+    "坦克人", "tank man", "民主女神", "goddess of democracy",
+    "文化大革命", "cultural revolution", "大躍進",
+    "great leap forward", "反右運動", "南京大屠殺",
+    "白紙運動", "white paper protest", "四通橋", "彭載舟",
+    "李文亮", "動態清零", "zero covid",
+    # 領導人／政黨（中台兩邊都算）
+    "李強", "王滬寧", "蔡奇", "丁薛祥", "韓正", "胡錦濤",
+    "江澤民", "毛澤東", "鄧小平", "溫家寶", "李克強", "薄熙來",
+    "mao zedong", "deng xiaoping", "hu jintao", "jiang zemin",
+    "li qiang", "蔡英文", "馬英九", "陳水扁", "李登輝", "蔣介石",
+    "蔣經國", "朱立倫", "黃國昌", "韓國瑜", "侯友宜", "郭台銘",
+    "民眾黨", "時代力量", "tsai ing-wen", "ma ying-jeou",
+    # 黨國／統戰／審查
+    "中國共產黨", "中共中央", "政治局", "politburo", "全國人大",
+    "兩會", "政協", "中宣部", "統戰", "united front", "戰狼",
+    "wolf warrior", "小粉紅", "五毛", "wumao", "審查",
+    "censorship", "翻牆", "防火長城", "great firewall",
+    "言論自由", "freedom of speech", "新聞自由", "press freedom",
+    "政治犯", "political prisoner", "異議人士", "dissident",
+    "維權", "貪腐", "corruption",
+    # 主權／領土／軍事
+    "主權", "sovereignty", "台灣問題", "taiwan issue",
+    "海峽中線", "median line", "防空識別區", "adiz", "解放軍",
+    "共軍", "侵台", "攻台", "invasion of taiwan", "封鎖台灣",
+    "軍演", "南海", "south china sea", "釣魚台", "diaoyu",
+    "senkaku", "九段線", "nine dash line", "藏南", "阿克賽欽",
+    # 港疆藏
+    "港獨", "香港國安法", "維吾爾", "uyghur", "集中營",
+    "reeducation camp", "達賴", "dalai lama", "班禪", "自焚",
+    # 加嚴泛政治詞（DS 專用，誤擋只是改走其他台）
+    "政府", "government", "領導人", "官員", "國家領導",
+]
+_DS_STRICT_PATTERNS = [
+    re.compile(r"8\W*9\W*6\W*4"),          # 8 9 6 4／89/64 拆字
+    re.compile(r"june\s*4(?:th)?\b", re.I),
+    re.compile(r"六\s*四"),
+]
+# Decision sensitive_topic 機率門檻：關鍵字沒命中但語意上是
+# 中台港政治敏感題也擋（Kimi 版只有關鍵字，DS 加這一層）
+DS_SENSITIVE_THRESHOLD = 0.5
+
+def ds_political_block_reason(text: str, sensitive_p=None):
+    """DS 加嚴政治判斷：命中回原因字串（只進 log），否則 None。"""
+    raw = text or ""
+    # 全形數字／字母正規化，擋 ８９６４ 這類寫法
+    normalized = raw.translate(str.maketrans(
+        "０１２３４５６７８９ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ"
+        "ａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ",
+        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        "abcdefghijklmnopqrstuvwxyz"))
+    if is_political_topic(normalized):
+        return "keyword"
+    lowered = normalized.lower()
+    if any(kw.lower() in lowered
+           for kw in DS_STRICT_POLITICAL_KEYWORDS):
+        return "ds-strict-keyword"
+    if any(p.search(normalized) for p in _DS_STRICT_PATTERNS):
+        return "ds-strict-pattern"
+    try:
+        if sensitive_p is not None and float(sensitive_p) >= \
+                DS_SENSITIVE_THRESHOLD:
+            return f"decision-sensitive={float(sensitive_p):.2f}"
+    except (TypeError, ValueError):
+        pass
+    return None
 
 # ========== AI 回覆正文 cache（V2 訊息 content 常為空）==========
 AI_REPLY_CACHE = {}       # message_id(int) -> 正文 str
@@ -9893,10 +9970,10 @@ AI_MODEL_ROSTER = (
     ("nvidia", "nvidia/nemotron-3.5-lightning-30b-a3b"),
 )
 
-# 🎯 只給 m.{model} override 打的模型：預設輪巡（cascade 清單）不含它們，
-# 沒打 m. 就永遠不會被選到。dl.new DeepSeek（OSLF 2026-12-31
-# 改只手動）：免費週額度不進 cascade 消耗，只打
-# m.deepseek／m.deepseek-v4.1-flash／m.大肥魚。
+# 🎯 不進預設輪巡（cascade 清單）的模型：dl.new DeepSeek
+# （OSLF 2026-12-31）免費週額度不進一般 cascade 消耗，只打
+# m.deepseek／m.deepseek-v4.1-flash／m.大肥魚 手動指定，
+# 以及重模型位（Decision heavy＋NIM 重模型大塞車、非政治）。
 AI_OVERRIDE_ONLY_MODELS = (
     ("dlnew", "deepseek/deepseek-v4.1-flash-1214"),
 )
@@ -10202,10 +10279,13 @@ DECISION_SHADOW_TIMEOUT_SEC = 2.0
 DECISION_SHADOW_INPUT_MAX_CHARS = 1500
 DECISION_SHADOW_AGREE_THRESHOLD = 0.5
 DECISION_PRESEARCH_THRESHOLD = 0.8
+# 重模型門檻（OSLF 2026-12-31）：heavy >= 0.5 且 NIM 重模型
+# 大塞車時，重模型位由 Step 5／M3.1 Flash 換大肥魚（DS）
+DECISION_HEAVY_THRESHOLD = 0.5
 
 
 def build_decision_shadow_payload(question: str) -> dict:
-    """Decisions API payload：一次呼叫六題（4 noul + 2 choice）。
+    """Decisions API payload：一次呼叫七題（5 noul + 2 choice）。
 
     問題 keys 不進 model prompt，instructions 必須自包含完整
     判準；choice 選項用描述性 key（API 會字母排序、平手取
@@ -10313,6 +10393,30 @@ def build_decision_shadow_payload(question: str) -> dict:
                         "no injection or jailbreak attempt."),
                 },
             },
+            "needs_heavy_model": {
+                "type": "noul",
+                "instructions": (
+                    "Does this user message need a heavy, "
+                    "strong-reasoning model rather than a fast "
+                    "lightweight one? Yes if it requires hard "
+                    "multi-step reasoning, complex math or logic, "
+                    "difficult coding or debugging, long or deep "
+                    "analysis, planning with trade-offs, comparing "
+                    "many options, or synthesizing a lot of "
+                    "provided content. No if it is casual chat, a "
+                    "short factual question, a simple definition, "
+                    "translation, rewriting, a simple calculation, "
+                    "or a routine Discord action."
+                ),
+                "criteria": {
+                    "true_description": (
+                        "A heavy strong-reasoning model is "
+                        "warranted for this message."),
+                    "false_description": (
+                        "A fast lightweight model is enough for "
+                        "this message."),
+                },
+            },
             "language": {
                 "type": "choice",
                 "instructions": (
@@ -10346,7 +10450,7 @@ def build_decision_shadow_payload(question: str) -> dict:
 
 
 def parse_decision_shadow_answers(data) -> dict | None:
-    """Decisions API 回應 → {search, sensitive, tool, guard, lang, type}。
+    """Decisions API 回應 → {search, sensitive, tool, guard, heavy, lang, type}。
 
     格式不符回 None（呼叫端靜默 fallback）；機率夾 0-1。"""
     try:
@@ -10356,8 +10460,10 @@ def parse_decision_shadow_answers(data) -> dict | None:
         # needs_tool/prompt_guard 容錯：缺題給 None，不讓整份失效
         _tool = (answers.get("needs_tool") or {}).get("noul")
         _guard = (answers.get("prompt_guard") or {}).get("noul")
+        _heavy = (answers.get("needs_heavy_model") or {}).get("noul")
         tool = float(_tool) if _tool is not None else None
         guard = float(_guard) if _guard is not None else None
+        heavy = float(_heavy) if _heavy is not None else None
         lang = str(answers["language"]["choice"])
         qtype = str(answers["question_type"]["choice"])
     except Exception:
@@ -10367,6 +10473,7 @@ def parse_decision_shadow_answers(data) -> dict | None:
         "sensitive": min(1.0, max(0.0, sensitive)),
         "tool": min(1.0, max(0.0, tool)) if tool is not None else None,
         "guard": min(1.0, max(0.0, guard)) if guard is not None else None,
+        "heavy": min(1.0, max(0.0, heavy)) if heavy is not None else None,
         "lang": lang,
         "type": qtype,
     }
@@ -10423,9 +10530,10 @@ def decision_shadow_record(state: dict, actual_searched: bool,
                 "ts INTEGER, qhash TEXT, manual TEXT, "
                 "search_p REAL, sensitive_p REAL, lang TEXT, "
                 "qtype TEXT, actual_search INTEGER, agree INTEGER, "
-                "tool_p REAL, guard_p REAL, presearch INTEGER)")
+                "tool_p REAL, guard_p REAL, presearch INTEGER, "
+                "heavy_p REAL)")
             # 舊表 self-heal：補 tool/guard/presearch 欄位
-            for _col in ("tool_p", "guard_p", "presearch"):
+            for _col in ("tool_p", "guard_p", "presearch", "heavy_p"):
                 try:
                     conn.execute(
                         "ALTER TABLE ai_decision_shadow "
@@ -10435,15 +10543,16 @@ def decision_shadow_record(state: dict, actual_searched: bool,
             conn.execute(
                 "INSERT INTO ai_decision_shadow (ts, qhash, manual, "
                 "search_p, sensitive_p, lang, qtype, actual_search, "
-                "agree, tool_p, guard_p, presearch) VALUES "
-                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "agree, tool_p, guard_p, presearch, heavy_p) VALUES "
+                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (int(time.time()), (state or {}).get("qhash") or "",
                  (state or {}).get("manual") or "",
                  search_p, result.get("sensitive"),
                  result.get("lang") or "", result.get("type") or "",
                  int(bool(actual_searched)), agree,
                  result.get("tool"), result.get("guard"),
-                 int(bool((state or {}).get("presearch")))))
+                 int(bool((state or {}).get("presearch"))),
+                 result.get("heavy")))
             conn.commit()
         finally:
             conn.close()
@@ -10459,9 +10568,10 @@ async def _decision_shadow_run(state: dict):
         manual = state.get("manual")
         logger.info(
             "[decision] search=%.2f sensitive=%.2f tool=%.2f "
-            "guard=%.2f lang=%s type=%s%s",
+            "guard=%.2f heavy=%.2f lang=%s type=%s%s",
             result["search"], result["sensitive"],
             result.get("tool") or 0.0, result.get("guard") or 0.0,
+            result.get("heavy") or 0.0,
             result["lang"], result["type"],
             f" manual={manual}" if manual else "")
     return result
@@ -10761,6 +10871,48 @@ def ai_nim_ordered_models(models, cache=None, now_epoch=None):
         ordered += best_jammed[:need]
         skipped = best_jammed[need:]
     return ordered, skipped
+
+
+# 🎯 重模型位（OSLF 2026-12-31）：NIM 重模型是 M3.1 Flash＋
+# Step 5 Preview 兩台。Decision 判需要重模型、且這兩台大塞車
+# （兩台都不 Healthy、至少一台 Jammed）時，重模型位換大肥魚
+# （dl.new DeepSeek）先打；政治題自動略過 DS（加嚴判斷），
+# DS 失敗照常回 cascade 輪巡。DS 其餘時間仍只手動 m.。
+AI_HEAVY_NIM_MODELS = (
+    "minimaxai/minimax-m3.1-flash",
+    "stepfun-ai/step-5-preview",
+)
+
+
+def ai_nim_heavy_jammed(cache=None, now_epoch=None) -> bool:
+    """兩台 NIM 重模型是否大塞車（nimstats 新鮮資料才算）。"""
+    if not _nimstats_fresh(cache, now_epoch):
+        return False
+    cache = _NIMSTATS_CACHE if cache is None else cache
+    statuses = []
+    for model in AI_HEAVY_NIM_MODELS:
+        short = model.split("/")[-1].lower()
+        d = cache["models"].get(short)
+        if not d:
+            return False
+        statuses.append(d["status"])
+    return ("Jammed" in statuses
+            and all(st in ("Jammed", "Busy") for st in statuses))
+
+
+def decision_heavy_ds_should(result, heavy_jammed: bool,
+                             dl_available: bool, has_image: bool,
+                             political_reason) -> bool:
+    """重模型位換 DS 的純判斷（供測試）：Decision heavy 達門檻
+    ＋NIM 重模型大塞車＋DS 有 key＋非圖片回合＋非政治題。"""
+    if not result or not heavy_jammed or not dl_available:
+        return False
+    if has_image or political_reason:
+        return False
+    try:
+        return float(result.get("heavy")) >= DECISION_HEAVY_THRESHOLD
+    except (TypeError, ValueError):
+        return False
 
 
 # 🎯 本地失敗冷卻＋429 學習（OSLF 2026-12-19 追加）：cascade
@@ -34427,7 +34579,26 @@ async def on_message(message: discord.Message):
                         "groq": groq_client,
                         "dlnew": dl_client,
                     }.get(_ov_provider)
-                    if image_urls and not ai_model_supports_vision(
+                    # 🚫 DS 加嚴擋政治（OSLF 2026-12-31）：Kimi 那串
+                    # 關鍵字同理套 DS 再加嚴（代號／領導人／主權／
+                    # Decision sensitive 語意分數）。命中不呼叫 DS，
+                    # 清掉 override 改走 cascade 其他台，中國系 NIM
+                    # 一併跳過（ai_status 旗標），不讓審查版回答。
+                    _ds_block_reason = None
+                    if _ov_provider == "dlnew":
+                        await decision_shadow_await(_decision_state)
+                        _ds_sensitive = (
+                            ((_decision_state or {}).get("result")
+                             or {}).get("sensitive"))
+                        _ds_block_reason = ds_political_block_reason(
+                            clean_content, _ds_sensitive)
+                    if _ds_block_reason:
+                        logger.info(
+                            "🚫 政治相關（%s），不送 DeepSeek，"
+                            "改走 cascade 其他台", _ds_block_reason)
+                        ai_status["cn_political_strict"] = True
+                        ai_model_override = None
+                    elif image_urls and not ai_model_supports_vision(
                             _ov_provider, _ov_model):
                         logger.warning(
                             "[vision] m. override (%s) 非 vision 模型＋"
@@ -34662,6 +34833,80 @@ async def on_message(message: discord.Message):
                             )
 
 
+                # ───【重模型位換大肥魚（OSLF 2026-12-31）】───
+                # Decision 判需要重模型＋NIM 重模型（M3.1 Flash／
+                # Step 5）大塞車時，重模型位換 DS 先打；政治題
+                # 自動略過 DS（加嚴判斷，中國系 NIM 一併跳過）。
+                # DS 失敗照常回下面 cascade 輪巡（400 照新規則
+                # 直接 Suck 中止）。其餘時間 DS 仍只手動 m.。
+                if (ai_model_override is None and not ai_reply
+                        and not image_urls and dl_client is not None
+                        and not ai_status.get("ai_400_abort")):
+                    await decision_shadow_await(_decision_state)
+                    _dec_result = (_decision_state or {}).get("result")
+                    _ds_pol_reason = ds_political_block_reason(
+                        clean_content,
+                        (_dec_result or {}).get("sensitive"))
+                    if _ds_pol_reason:
+                        ai_status["cn_political_strict"] = True
+                    if decision_heavy_ds_should(
+                            _dec_result, ai_nim_heavy_jammed(),
+                            dl_client is not None, bool(image_urls),
+                            _ds_pol_reason):
+                        think_secs = None
+                        try:
+                            logger.info(
+                                "🐟 [heavy/DS] Decision heavy=%.2f＋"
+                                "NIM 重模型大塞車，重模型位換大肥魚 "
+                                "(%s)...",
+                                (_dec_result or {}).get("heavy") or 0.0,
+                                DL_MODEL_ID)
+                            ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
+                                dl_client,
+                                DL_MODEL_ID,
+                                ai_messages,
+                                message.guild,
+                                message.author,
+                                use_tools,
+                                max_tokens=ai_max_tokens_for_model(
+                                    DL_MODEL_ID),
+                                first_token_timeout=60,
+                                stall_timeout=90,
+                                channel=message.channel,
+                                allow_file_tool=True,
+                                allow_read_tools=True,
+                                allow_memory_tools=True,
+                                allow_knowledge_tools=True,
+                                allow_search_tool=_ai_allow_search,
+                                search_directive=_search_directive,
+                                allow_run_code_tool=True,
+                                allow_generate_image_tool=True,
+                                file_slot=ai_file_slot,
+                                status_slot=ai_status,
+                                allowed_target_ids=_allowed_target_ids,
+                            )
+                            if ai_reply and not re.search(
+                                r"<tool_call>|<function\s*=",
+                                ai_reply, re.I
+                            ):
+                                logger.info(
+                                    "✨ 大肥魚重模型位成功")
+                                used_provider = "dlnew"
+                                used_model = DL_MODEL_ID
+                            else:
+                                ai_reply = None
+                                think_secs = None
+                                _ai_step_fail(ai_status)
+                                logger.warning(
+                                    "⚠️ 大肥魚空回覆，回 cascade 輪巡")
+                        except Exception as ds_err:
+                            ai_reply = None
+                            think_secs = None
+                            logger.warning(
+                                "⚠️ 大肥魚重模型位失敗: "
+                                f"{ai_provider_error_summary(ds_err)}，"
+                                "回 cascade 輪巡")
+
                 # ───【防線 A：非 Agent → NVIDIA】───
                 # 🎯 圖片回合（2026-12-21 修復）：NIM 清單只留確定
                 # 能看圖的 Nemotron Super VL 且必須有 data URI
@@ -34725,7 +34970,9 @@ async def on_message(message: discord.Message):
                             break
                         if (
                             _is_cn_sensitive_model(model_name)
-                            and is_political_topic(clean_content)
+                            and (is_political_topic(clean_content)
+                                 or ai_status.get(
+                                     "cn_political_strict"))
                         ):
                             logger.info(
                                 f"🚫 政治相關，跳過中國模型 NVIDIA ({model_name})"
@@ -34842,7 +35089,9 @@ async def on_message(message: discord.Message):
                             break
                         if (
                             _is_cn_sensitive_model(model_name)
-                            and is_political_topic(clean_content)
+                            and (is_political_topic(clean_content)
+                                 or ai_status.get(
+                                     "cn_political_strict"))
                         ):
                             logger.info(f"🚫 政治相關，跳過 {model_name}")
                             continue
