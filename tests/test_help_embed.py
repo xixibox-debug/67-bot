@@ -142,8 +142,8 @@ class HelpEmbedTests(unittest.TestCase):
         return entries
 
     def test_registration_inventory(self):
-        # 知識層暫緩（OSLF 2026-12-21）：/ai-knowledge-* 六指令不註冊，51-6=45
-        self.assertEqual(len(self.slash), 45)
+        # 知識層暫緩（OSLF 2026-12-21）：/ai-knowledge-* 六指令不註冊，52-6=46（含 /counterfeit）
+        self.assertEqual(len(self.slash), 46)
         self.assertEqual(
             self.owner_only,
             {
@@ -168,7 +168,7 @@ class HelpEmbedTests(unittest.TestCase):
         for name in self.context:
             self.assertIn(name, entries)
             self.assertEqual(entries[name][0], "Context Menu Commands")
-        self.assertEqual(len(entries), 41)  # 47-6 knowledge 暫緩
+        self.assertEqual(len(entries), 42)  # 48-6 knowledge 暫緩（含 /counterfeit）
 
     def test_owner_only_commands_are_absent(self):
         help_text = "\n".join(value for _, value in self.fields)
@@ -199,7 +199,7 @@ class HelpEmbedTests(unittest.TestCase):
             set(self.slash) - self.owner_only - expected_admin,
         )
         self.assertEqual(len(actual_admin), 16)
-        self.assertEqual(len(actual_user), 23)  # 29-6 knowledge 暫緩
+        self.assertEqual(len(actual_user), 24)  # 30-6 knowledge 暫緩（含 /counterfeit）
 
     def test_embed_style_and_discord_limits(self):
         self.assertEqual(
