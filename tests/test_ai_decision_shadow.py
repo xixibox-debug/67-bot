@@ -9,6 +9,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import tempfile
 import time
@@ -27,6 +28,9 @@ NAMES = {
     "decision_shadow_agreement", "fetch_decision_shadow",
     "decision_shadow_record", "_decision_shadow_run",
     "decision_shadow_start", "decision_shadow_actual_searched",
+    "_DECISION_HEAVY_EXPLICIT_RE", "_DECISION_HEAVY_DELEGATE_RE",
+    "_DECISION_HEAVY_CONTEXT_RE", "decision_heavy_floor",
+    "decision_context_input",
     "decision_shadow_finish", "decision_shadow_await",
 }
 
@@ -92,7 +96,7 @@ def _load():
     assert len(nodes) == len(NAMES), (
         f"extracted {len(nodes)}/{len(NAMES)}")
     ns = {
-        "os": os, "json": json, "sqlite3": sqlite3, "time": time,
+        "os": os, "re": re, "json": json, "sqlite3": sqlite3, "time": time,
         "asyncio": asyncio, "hashlib": hashlib,
         "logger": logging.getLogger("test-decision"),
         "aiohttp": _FakeAiohttp, "DB_PATH": ":memory:",
@@ -382,6 +386,63 @@ class PresearchTest(unittest.TestCase):
                 state, "問題", {}, search_fn=fake_search)
 
         self.assertIsNotNone(asyncio.run(_run()))
+
+
+class HeavyContextTest(unittest.TestCase):
+    """heavy 上下文繼承（OSLF 2026-12-31）：短跟進委派選題
+    要繼承前文「思考複雜問題」，不能只看本則判 0.15。"""
+
+    HIST = [
+        {"role": "user", "content": "思考一個複雜的問題"},
+        {"role": "assistant",
+         "content": "你丟一個具體題目過來，我就認真拆解；"
+                    "或者你說一聲，我自己挑一個最難的來想。"},
+    ]
+
+    def test_context_input_includes_history_and_current(self):
+        out = NS["decision_context_input"]("自己挑一個題目", self.HIST)
+        self.assertIn("思考一個複雜的問題", out)
+        self.assertIn("[Current user message]", out)
+        self.assertIn("自己挑一個題目", out)
+        self.assertLessEqual(len(out), 1500)
+        # 無歷史行為不變
+        self.assertEqual(
+            NS["decision_context_input"]("你好", []), "你好")
+        self.assertEqual(
+            NS["decision_context_input"]("你好", None), "你好")
+
+    def test_heavy_floor_delegation_inherits(self):
+        f = NS["decision_heavy_floor"]
+        # 截圖情境：委派選題＋前文重意圖 → floor
+        self.assertEqual(f("自己挑一個題目", self.HIST), 0.9)
+        # 委派選題但前文閒聊 → 不 floor，交 Decision 判
+        self.assertEqual(f("自己挑一個題目", [
+            {"role": "user", "content": "今天天氣不錯"},
+            {"role": "assistant", "content": "對啊"}]), 0.0)
+        # 本則明說複雜思考 → floor（不需前文）
+        self.assertEqual(f("思考一個複雜的問題", []), 0.9)
+        self.assertEqual(f("深入分析這個架構", []), 0.9)
+        # 一般閒聊不 floor
+        self.assertEqual(f("你好嗎", self.HIST), 0.0)
+        self.assertEqual(f("翻譯這句話", []), 0.0)
+
+    def test_heavy_instructions_mention_inheritance(self):
+        p = NS["build_decision_shadow_payload"]("自己挑一個題目")
+        ins = p["questions"]["needs_heavy_model"]["instructions"]
+        self.assertIn("inherits", ins)
+        self.assertIn("recent conversation", ins)
+
+    def test_start_state_carries_context_and_floor(self):
+        async def _run():
+            state = NS["decision_shadow_start"](
+                "自己挑一個題目", history=self.HIST)
+            self.assertIn("思考一個複雜的問題",
+                          state["decision_input"])
+            self.assertEqual(state["heavy_floor"], 0.9)
+            self.assertEqual(state["question"], "自己挑一個題目")
+            if state["task"] is not None:
+                state["task"].cancel()
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":

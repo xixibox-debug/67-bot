@@ -10323,6 +10323,76 @@ DECISION_PRESEARCH_THRESHOLD = 0.8
 DECISION_HEAVY_THRESHOLD = 0.5
 
 
+
+# 🎯 上下文繼承（OSLF 2026-12-31）：Decision 原本只看本則，
+# 「自己挑一個題目」這種短跟進被判 heavy=0.15 沒開重模型，
+# 小模型硬想 40s。改餵最近對話＋本則一起判，短跟進繼承
+# 前文任務複雜度；另加確定性 floor 兜底委派選題情境。
+_DECISION_HEAVY_EXPLICIT_RE = re.compile(
+    r"(思考|想一?想|想).{0,8}(複雜|困難|最難|難).{0,4}(問題|題目|題)"
+    r"|(複雜|困難|最難|艱深).{0,4}(問題|題目|主題)"
+    r"|深入(思考|分析|探討|研究)"
+    r"|認真(思考|想|拆解)"
+    r"|\b(hardest|most complex|complex problem|deep(ly)? think)\b",
+    re.I)
+_DECISION_HEAVY_DELEGATE_RE = re.compile(
+    r"(自己|你自己|隨便你|交給你).{0,8}(挑|想|選|決定|出)"
+    r".{0,8}(題目|問題|主題|題)"
+    r"|(挑|選)一(個|道)(題目|問題|難題)"
+    r"|\byou (pick|choose|decide)\b.{0,30}\b(topic|problem|question)\b",
+    re.I)
+_DECISION_HEAVY_CONTEXT_RE = re.compile(
+    r"複雜|難題|最難|深入|認真拆解|hardest|complex|deep thinking",
+    re.I)
+
+
+def decision_heavy_floor(question: str, history=None) -> float:
+    """確定性 heavy 下限：本則明說複雜思考，或委派選題且
+    前文有重意圖（繼承），回 0.9；其餘 0 交 Decision 判。"""
+    q = question or ""
+    if _DECISION_HEAVY_EXPLICIT_RE.search(q):
+        return 0.9
+    if _DECISION_HEAVY_DELEGATE_RE.search(q):
+        ctx = "\n".join(
+            str((m or {}).get("content") or "")
+            for m in (history or [])[-6:])
+        if _DECISION_HEAVY_CONTEXT_RE.search(ctx):
+            return 0.9
+    return 0.0
+
+
+def decision_context_input(question: str, history=None) -> str:
+    """Decision 輸入：最近對話（舊→新）＋本則，總長有界。
+
+    無歷史回本則原文（行為不變）。本則保留優先，上下文
+    超額先丟最舊的。"""
+    q = (question or "").strip()
+    lines = []
+    for m in (history or [])[-6:]:
+        content = " ".join(
+            str((m or {}).get("content") or "").split())
+        if not content:
+            continue
+        role = ("Assistant" if (m or {}).get("role") == "assistant"
+                else "User")
+        lines.append(f"{role}: {content[:280]}")
+    if not lines:
+        return q
+    current = q[:700]
+    budget = DECISION_SHADOW_INPUT_MAX_CHARS - len(current) - 220
+    while lines and sum(len(x) + 1 for x in lines) > max(0, budget):
+        lines.pop(0)
+    if not lines:
+        return q
+    return (
+        "[Recent conversation context]\n"
+        + "\n".join(lines)
+        + "\n[Current user message]\n" + current
+        + "\n[Judge the current user message in context; "
+          "a short follow-up inherits the earlier task and "
+          "its complexity.]")
+
+
 def build_decision_shadow_payload(question: str) -> dict:
     """Decisions API payload：一次呼叫七題（5 noul + 2 choice）。
 
@@ -10437,12 +10507,21 @@ def build_decision_shadow_payload(question: str) -> dict:
                 "instructions": (
                     "Does this user message need a heavy, "
                     "strong-reasoning model rather than a fast "
-                    "lightweight one? Yes if it requires hard "
+                    "lightweight one? Judge the current message "
+                    "in the context of the recent conversation: "
+                    "a short follow-up inherits the task and "
+                    "complexity of the earlier turns, so if the "
+                    "user previously asked for deep thinking on "
+                    "a complex problem and now delegates the "
+                    "topic choice to the assistant (e.g. 'you "
+                    "pick a topic yourself'), that is still "
+                    "heavy. Yes if it requires hard "
                     "multi-step reasoning, complex math or logic, "
                     "difficult coding or debugging, long or deep "
                     "analysis, planning with trade-offs, comparing "
-                    "many options, or synthesizing a lot of "
-                    "provided content. No if it is casual chat, a "
+                    "many options, inventing and deeply thinking "
+                    "through a hard problem, or synthesizing a "
+                    "lot of provided content. No if it is casual chat, a "
                     "short factual question, a simple definition, "
                     "translation, rewriting, a simple calculation, "
                     "or a routine Discord action."
@@ -10450,7 +10529,9 @@ def build_decision_shadow_payload(question: str) -> dict:
                 "criteria": {
                     "true_description": (
                         "A heavy strong-reasoning model is "
-                        "warranted for this message."),
+                        "warranted for this message, including a "
+                        "short follow-up that inherits a complex "
+                        "task from the recent conversation."),
                     "false_description": (
                         "A fast lightweight model is enough for "
                         "this message."),
@@ -10601,7 +10682,12 @@ def decision_shadow_record(state: dict, actual_searched: bool,
 
 
 async def _decision_shadow_run(state: dict):
-    result = await fetch_decision_shadow(state.get("question") or "")
+    result = await fetch_decision_shadow(
+        state.get("decision_input") or state.get("question") or "")
+    if result:
+        _floor = float(state.get("heavy_floor") or 0.0)
+        if _floor > (result.get("heavy") or 0.0):
+            result["heavy"] = _floor
     state["result"] = result
     if result:
         manual = state.get("manual")
@@ -10616,10 +10702,16 @@ async def _decision_shadow_run(state: dict):
     return result
 
 
-def decision_shadow_start(question: str, manual=None) -> dict:
-    """回合開始並行啟動 shadow 判斷（不阻塞 Connecting）。"""
+def decision_shadow_start(question: str, manual=None,
+                          history=None) -> dict:
+    """回合開始並行啟動 shadow 判斷（不阻塞 Connecting）。
+
+    history＝最近對話（role/content），餵 Decision 做上下文
+    繼承判斷；presearch query/hash 仍只用本則原文。"""
     state = {
         "question": question or "",
+        "decision_input": decision_context_input(question, history),
+        "heavy_floor": decision_heavy_floor(question, history),
         "qhash": hashlib.sha256(
             (question or "").encode("utf-8")).hexdigest()[:16],
         "manual": manual or "",
@@ -34003,10 +34095,10 @@ async def on_message(message: discord.Message):
                 return
 
         ai_cooldowns[user_id] = current_time
-        # 🎯 Decision 2 shadow：並行判斷只記錄不介入
-        _decision_state = decision_shadow_start(
-            clean_content,
-            manual=(_search_directive or {}).get("mode"))
+        # 🎯 Decision 2 shadow：等回覆鏈＋持久歷史組裝完才啟動
+        # （見下方），餵最近上下文判，短跟進繼承前文複雜度
+        # （OSLF 2026-12-31 heavy 上下文繼承）；先佔位防例外路徑。
+        _decision_state = None
 
         progress_holder = {}
         progress_task = None
@@ -34256,6 +34348,14 @@ async def on_message(message: discord.Message):
 
                 conversation_history = _persistent_history + \
                     ConversationManager.summarize_prefix(_reply_chain_history)
+                # 🎯 Decision 啟動點（上下文繼承）：歷史齊了才判，
+                # 「自己挑一個題目」能繼承前文「思考複雜問題」；
+                # 之後 prompt 組裝期間並行跑，presearch/heavy
+                # 用到時才 await（2s timeout 有界）。
+                _decision_state = decision_shadow_start(
+                    clean_content,
+                    manual=(_search_directive or {}).get("mode"),
+                    history=conversation_history)
                 runtime_ctx = ConversationManager.build_runtime_context(message)
                 # 🎯 Prompt Guard Phase A（角色分級）：system 只留
                 # ID/數字/權限型事實；名稱類欄位、線索、persona、
