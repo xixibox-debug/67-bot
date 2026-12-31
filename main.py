@@ -237,6 +237,7 @@ TURSO_SETTINGS_TABLES = (
     "server_stats",
     "guild_webhooks",
     "auto_ban_settings",
+    "counterfeit_settings",
 )
 
 # 本地有、Turso 沒有的欄位不參與 settings 同步
@@ -498,6 +499,11 @@ def turso_ensure_schema():
         """CREATE TABLE IF NOT EXISTS ai_settings (
             guild_id TEXT PRIMARY KEY, enabled INTEGER DEFAULT 1,
             only_selected INTEGER DEFAULT 0, channel_id TEXT)""",
+        """CREATE TABLE IF NOT EXISTS counterfeit_settings (
+            guild_id TEXT PRIMARY KEY, access_mode TEXT DEFAULT 'everyone',
+            allowed_roles TEXT DEFAULT '[]', channel_mode TEXT DEFAULT 'blacklist',
+            channels TEXT DEFAULT '[]', cooldown TEXT DEFAULT '10s',
+            protected_roles TEXT DEFAULT '[]', log_channel_id TEXT DEFAULT '')""",
         """CREATE TABLE IF NOT EXISTS auto_reactions (
             id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL,
             trigger_text TEXT NOT NULL, emoji TEXT NOT NULL,
@@ -3278,10 +3284,11 @@ _warn_meta_primed = None
 _autoban_meta_primed = None
 _counting_meta_primed = None
 _levels_meta_primed = None
+_counterfeit_meta_primed = None
 
 # 注意順序：log_rules 必須排在 coin_payments 之前 — log_rule_extra 付款處理要先看到
 # rule 已 pull 進本地，否則會把「尚未同步」誤判成「rule 已刪除」而取消付款單。
-_FASTPULL_SCOPES = ("auto_mute", "auto_reaction", "auto_reply_rules", "ai_settings", "warn", "auto_ban", "log_rules", "coin_payments", "counting", "levels", "economy_games")
+_FASTPULL_SCOPES = ("auto_mute", "auto_reaction", "auto_reply_rules", "ai_settings", "warn", "auto_ban", "log_rules", "coin_payments", "counting", "levels", "economy_games", "counterfeit")
 _FASTPULL_ONLY = {
     "economy_games": ("economy_games",),
     "auto_mute": ("mutes", "feature_toggles"),
@@ -3290,6 +3297,8 @@ _FASTPULL_ONLY = {
     "auto_reply_rules": ("auto_replies", "feature_toggles", "paid_features"),
     # 67+AI：enabled 在 feature_toggles 'ai67'，only_selected/channel 在 ai_settings
     "ai_settings": ("feature_toggles", "ai_settings"),
+    # Counterfeit：enabled 在 feature_toggles 'counterfeit'，其餘在 counterfeit_settings
+    "counterfeit": ("feature_toggles", "counterfeit_settings"),
     # Warn：只拉設定，不拉 warns（本地剛寫入、尚未 push 的 warn 不可被 pull 誤刪）
     "warn": ("warn_settings",),
     "auto_ban": (),  # 專屬 pull_auto_ban_from_turso（有 updated_at 比較 + 公告卡）
@@ -3301,7 +3310,7 @@ def check_dashboard_fast_changes() -> None:
     """官網儲存 Auto Mute / Auto Reaction / Auto Reply 規則時會 UPSERT sync_meta(scope=..., source="dashboard")。
     fast loop 每 TURSO_FASTPULL_SEC 秒看一眼這張小表，哪個 scope 的 updated_at 有變
     才拉對應的表，不用等 120 秒循環。"""
-    global _automute_meta_primed, _autoreact_meta_primed, _autoreplyr_meta_primed, _coinpay_meta_primed, _logrules_meta_primed, _econgames_meta_primed, _aisettings_meta_primed, _warn_meta_primed, _autoban_meta_primed, _counting_meta_primed, _levels_meta_primed
+    global _automute_meta_primed, _autoreact_meta_primed, _autoreplyr_meta_primed, _coinpay_meta_primed, _logrules_meta_primed, _econgames_meta_primed, _aisettings_meta_primed, _warn_meta_primed, _autoban_meta_primed, _counting_meta_primed, _levels_meta_primed, _counterfeit_meta_primed
     if not turso_enabled():
         return
     try:
@@ -3344,6 +3353,7 @@ def check_dashboard_fast_changes() -> None:
         "auto_ban": _autoban_meta_primed,
         "counting": _counting_meta_primed,
         "levels": _levels_meta_primed,
+        "counterfeit": _counterfeit_meta_primed,
     }
     for scope in _FASTPULL_SCOPES:
         cur = fresh[scope]
@@ -3441,6 +3451,7 @@ def check_dashboard_fast_changes() -> None:
     _autoban_meta_primed = states["auto_ban"]
     _counting_meta_primed = states["counting"]
     _levels_meta_primed = states["levels"]
+    _counterfeit_meta_primed = states["counterfeit"]
 
 
 # ---------- 內建 67 回覆關閉收費：Server Coin 每月集資制 ----------
@@ -15912,6 +15923,19 @@ def init_db():
     """)
 
     cursor.execute("""
+        CREATE TABLE IF NOT EXISTS counterfeit_settings (
+            guild_id TEXT PRIMARY KEY,
+            access_mode TEXT DEFAULT 'everyone',
+            allowed_roles TEXT DEFAULT '[]',
+            channel_mode TEXT DEFAULT 'blacklist',
+            channels TEXT DEFAULT '[]',
+            cooldown TEXT DEFAULT '10s',
+            protected_roles TEXT DEFAULT '[]',
+            log_channel_id TEXT DEFAULT ''
+        )
+    """)
+
+    cursor.execute("""
     CREATE TABLE IF NOT EXISTS auto_reactions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id TEXT NOT NULL,
@@ -24539,6 +24563,7 @@ async def help_cmd(interaction: discord.Interaction):
             "`/leaderboard streaks` — Check rank of this server\n"
             "`/enlargeemoji` — Enlarge an emoji image in a Container and show its URL\n"
             "`/enlargesticker` — Enlarge the latest sticker or image from the message above\n"
+            "`/counterfeit` — Impersonate via webhook\n"
             "`/user avatar` — View someone's avatar\n"
             "`/user banner` — View someone's banner\n"
             "`/tts content: [language:] [file_name:]` — Text to Speech\n"
@@ -25571,6 +25596,447 @@ async def manualmsg(interaction: discord.Interaction, fake_ai: bool = False):
     await interaction.response.send_modal(
         ManualMsgModal(fake_ai=fake_ai, allow_reply=allow_reply)
     )
+
+
+COUNTERFEIT_WEBHOOK_NAME = "67 Counterfeit"
+COUNTERFEIT_WEBHOOK_MAX_PER_CHANNEL = 15
+COUNTERFEIT_MAX_MESSAGE_LEN = 2000
+_COUNTERFEIT_COOLDOWNS = {}
+
+
+def _counterfeit_parse_id_list(raw) -> list:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            raw = []
+    if not isinstance(raw, list):
+        return []
+    out = []
+    seen = set()
+    for v in raw:
+        s = str(v or "").strip()
+        if s.isdigit() and s not in seen:
+            seen.add(s)
+            out.append(s)
+    return out
+
+
+def _counterfeit_parse_cooldown_sec(cooldown_str) -> int:
+    s = str(cooldown_str if cooldown_str is not None else "10s").strip().lower()
+    if not s or s in ("0", "none", "off"):
+        return 0
+    m = re.match(r"^(\d+)([smhd])$", s)
+    if not m:
+        return 10
+    amount = int(m.group(1))
+    mult = {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+    return min(amount * mult, 86400)
+
+
+def _counterfeit_load_settings(guild_id) -> dict:
+    defaults = {
+        "enabled": True,
+        "access_mode": "everyone",
+        "allowed_roles": [],
+        "channel_mode": "blacklist",
+        "channels": [],
+        "cooldown": "10s",
+        "protected_roles": [],
+        "log_channel_id": "",
+    }
+    gid = str(guild_id)
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        ft_row = cur.execute(
+            "SELECT enabled FROM feature_toggles WHERE guild_id = ? AND feature = 'counterfeit'",
+            (gid,),
+        ).fetchone()
+        if ft_row is not None:
+            defaults["enabled"] = bool(ft_row[0])
+        try:
+            row = cur.execute(
+                "SELECT access_mode, allowed_roles, channel_mode, channels, "
+                "cooldown, protected_roles, log_channel_id "
+                "FROM counterfeit_settings WHERE guild_id = ?",
+                (gid,),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            row = None
+        conn.close()
+        if row:
+            access_mode = str(row[0] or "everyone").strip().lower()
+            channel_mode = str(row[2] or "blacklist").strip().lower()
+            defaults["access_mode"] = (
+                access_mode
+                if access_mode in ("everyone", "roles", "moderators")
+                else "everyone"
+            )
+            defaults["allowed_roles"] = _counterfeit_parse_id_list(row[1])
+            defaults["channel_mode"] = (
+                channel_mode
+                if channel_mode in ("all", "blacklist", "whitelist")
+                else "blacklist"
+            )
+            defaults["channels"] = _counterfeit_parse_id_list(row[3])
+            defaults["cooldown"] = str(row[4] if row[4] is not None else "10s").strip()
+            defaults["protected_roles"] = _counterfeit_parse_id_list(row[5])
+            defaults["log_channel_id"] = str(row[6] or "").strip()
+    except Exception:
+        pass
+    return defaults
+
+
+def _counterfeit_check_rules(
+    interaction,
+    target,
+    webhook_channel,
+    send_thread,
+    cfg: dict,
+    zh: bool,
+    *,
+    now: float | None = None,
+) -> tuple[bool, str | None, int]:
+    """Validate dashboard counterfeit rules. Returns (allowed, err_msg, cooldown_sec)."""
+    if not cfg.get("enabled", True):
+        return (
+            False,
+            "❌ 此伺服器的 Counterfeit 功能已停用。"
+            if zh
+            else "❌ Counterfeit is disabled in this server.",
+            0,
+        )
+
+    perms = getattr(getattr(interaction, "user", None), "guild_permissions", None)
+    is_mod = bool(
+        perms is not None
+        and (
+            getattr(perms, "administrator", False)
+            or getattr(perms, "manage_guild", False)
+            or getattr(perms, "manage_messages", False)
+        )
+    )
+    access_mode = cfg.get("access_mode", "everyone")
+    if access_mode == "moderators" and not is_mod:
+        return (
+            False,
+            "❌ 只有管理員可以使用 `/counterfeit`。"
+            if zh
+            else "❌ Only moderators can use `/counterfeit`.",
+            0,
+        )
+    if access_mode == "roles" and not is_mod:
+        allowed_roles = set(cfg.get("allowed_roles") or [])
+        user_role_ids = {
+            str(getattr(r, "id", ""))
+            for r in (getattr(interaction.user, "roles", None) or [])
+        }
+        if not (user_role_ids & allowed_roles):
+            return (
+                False,
+                "❌ 你沒有允許使用 `/counterfeit` 的身份組。"
+                if zh
+                else "❌ You don't have a role allowed to use `/counterfeit`.",
+                0,
+            )
+
+    ch_mode = cfg.get("channel_mode", "blacklist")
+    ch_list = set(cfg.get("channels") or [])
+    if ch_mode in ("blacklist", "whitelist"):
+        check_ids = set()
+        if webhook_channel is not None and getattr(webhook_channel, "id", None) is not None:
+            check_ids.add(str(webhook_channel.id))
+        if send_thread is not None and getattr(send_thread, "id", None) is not None:
+            check_ids.add(str(send_thread.id))
+        matched = bool(check_ids & ch_list)
+        if ch_mode == "blacklist" and matched:
+            return (
+                False,
+                "❌ 此頻道已停用 `/counterfeit`。"
+                if zh
+                else "❌ `/counterfeit` is disabled in this channel.",
+                0,
+            )
+        if ch_mode == "whitelist" and not matched:
+            return (
+                False,
+                "❌ 此頻道不在 `/counterfeit` 允許清單中。"
+                if zh
+                else "❌ `/counterfeit` is not allowed in this channel.",
+                0,
+            )
+
+    protected = set(cfg.get("protected_roles") or [])
+    if protected:
+        target_role_ids = {
+            str(getattr(r, "id", ""))
+            for r in (getattr(target, "roles", None) or [])
+        }
+        if target_role_ids & protected:
+            return (
+                False,
+                "❌ 無法仿冒受保護身份組的成員。"
+                if zh
+                else "❌ Cannot impersonate a member with a protected role.",
+                0,
+            )
+
+    cd_sec = _counterfeit_parse_cooldown_sec(cfg.get("cooldown", "10s"))
+    if cd_sec > 0 and not is_mod:
+        key = (str(getattr(interaction, "guild_id", "")), str(getattr(interaction.user, "id", "")))
+        cur_now = time.monotonic() if now is None else now
+        ready_at = _COUNTERFEIT_COOLDOWNS.get(key, 0.0)
+        if cur_now < ready_at:
+            remain = max(1, int(ready_at - cur_now + 0.999))
+            return (
+                False,
+                f"⏳ 冷卻中，請等待 **{remain} 秒**再試。"
+                if zh
+                else f"⏳ On cooldown — wait **{remain}s** before trying again.",
+                cd_sec,
+            )
+
+    return True, None, cd_sec
+
+
+def _counterfeit_sanitize_username(name: str) -> str:
+    """Normalize display name to satisfy Discord webhook username rules (1-80 chars, no discord/clyde)."""
+    cleaned = (name or "").strip()
+    if not cleaned:
+        return "User"
+    cleaned = re.sub(
+        r"(?i)(discord|clyde)",
+        lambda m: m.group(0)[0] + "\u200b" + m.group(0)[1:],
+        cleaned,
+    )
+    return cleaned[:80].strip() or "User"
+
+
+def _counterfeit_resolve_channel(channel):
+    """Return (webhook_channel, send_thread) for text channels and threads."""
+    if channel is None:
+        return None, None
+    parent = getattr(channel, "parent", None)
+    if parent is not None and not callable(getattr(channel, "webhooks", None)):
+        webhook_channel = parent
+        send_thread = channel
+    else:
+        webhook_channel = channel
+        send_thread = None
+    if not callable(getattr(webhook_channel, "webhooks", None)) or not callable(
+        getattr(webhook_channel, "create_webhook", None)
+    ):
+        return None, None
+    return webhook_channel, send_thread
+
+
+async def _counterfeit_get_or_create_webhook(webhook_channel, bot_user, *, reason: str):
+    """Reuse this bot's counterfeit webhook in the channel, or create one if absent."""
+    existing = await webhook_channel.webhooks()
+    bot_id = getattr(bot_user, "id", None)
+    for wh in existing:
+        wh_user = getattr(wh, "user", None)
+        if (
+            getattr(wh, "name", None) == COUNTERFEIT_WEBHOOK_NAME
+            and bool(getattr(wh, "token", None))
+            and (bot_id is None or getattr(wh_user, "id", None) == bot_id)
+        ):
+            return wh, False
+    if len(existing) >= COUNTERFEIT_WEBHOOK_MAX_PER_CHANNEL:
+        raise ValueError("webhook_limit")
+    wh = await webhook_channel.create_webhook(
+        name=COUNTERFEIT_WEBHOOK_NAME, reason=reason
+    )
+    return wh, True
+
+
+async def _counterfeit_send_log(guild, cfg: dict, invoker, target, channel, content: str):
+    log_cid = str(cfg.get("log_channel_id") or "").strip()
+    if not log_cid or not log_cid.isdigit():
+        return
+    try:
+        log_ch = guild.get_channel(int(log_cid))
+        if log_ch is None:
+            return
+        preview = content if len(content) <= 1000 else content[:997] + "…"
+        ch_label = getattr(channel, "mention", None) or f"#{getattr(channel, 'name', '')}"
+        embed = discord.Embed(title="Counterfeit Used", color=0xF7B0B8)
+        embed.add_field(
+            name="Sender",
+            value=f"{getattr(invoker, 'mention', str(invoker))} (`{invoker.id}`)",
+            inline=True,
+        )
+        embed.add_field(
+            name="Impersonated",
+            value=f"{getattr(target, 'mention', str(target))} (`{target.id}`)",
+            inline=True,
+        )
+        embed.add_field(name="Channel", value=ch_label, inline=True)
+        embed.add_field(name="Message", value=preview or "—", inline=False)
+        await log_ch.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+    except Exception:
+        pass
+
+
+@bot.tree.command(
+    name="counterfeit",
+    description=app_commands.locale_str(
+        "Impersonate via webhook",
+        **{
+            "zh-TW": "用 Webhook 仿冒指定使用者發送訊息",
+            "zh-CN": "用 Webhook 仿冒指定使用者發送訊息",
+        },
+    ),
+)
+@app_commands.guild_only()
+@app_commands.describe(
+    user=app_commands.locale_str(
+        "The user to impersonate",
+        **{"zh-TW": "要仿冒的使用者", "zh-CN": "要仿冒的使用者"},
+    ),
+    message=app_commands.locale_str(
+        "Message content to send",
+        **{"zh-TW": "要發送的訊息內容", "zh-CN": "要發送的訊息內容"},
+    ),
+)
+async def counterfeit(
+    interaction: discord.Interaction,
+    user: discord.User,
+    message: str,
+):
+    zh = _is_zh_locale(interaction)
+    if interaction.guild is None or bot.get_guild(interaction.guild_id) is None:
+        return await interaction.response.send_message(
+            "❌ 此指令只能在有加入機器人的伺服器中使用。"
+            if zh
+            else "❌ This command can only be used in a server where the bot is installed.",
+            ephemeral=True,
+        )
+
+    if not message or not message.strip():
+        return await interaction.response.send_message(
+            "❌ 訊息不能為空白。" if zh else "❌ Message cannot be empty.",
+            ephemeral=True,
+        )
+    if len(message) > COUNTERFEIT_MAX_MESSAGE_LEN:
+        return await interaction.response.send_message(
+            f"❌ 訊息長度不能超過 {COUNTERFEIT_MAX_MESSAGE_LEN} 字。"
+            if zh
+            else f"❌ Message cannot exceed {COUNTERFEIT_MAX_MESSAGE_LEN} characters.",
+            ephemeral=True,
+        )
+
+    webhook_channel, send_thread = _counterfeit_resolve_channel(interaction.channel)
+    if webhook_channel is None:
+        return await interaction.response.send_message(
+            "❌ 目前頻道不支援 Webhook。"
+            if zh
+            else "❌ This channel does not support webhooks.",
+            ephemeral=True,
+        )
+
+    target = interaction.guild.get_member(user.id) or user
+    cfg = _counterfeit_load_settings(interaction.guild_id)
+    ok_rule, rule_err, cd_sec = _counterfeit_check_rules(
+        interaction, target, webhook_channel, send_thread, cfg, zh
+    )
+    if not ok_rule:
+        return await interaction.response.send_message(
+            rule_err,
+            ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    me = getattr(interaction.guild, "me", None)
+    if me is not None and callable(getattr(webhook_channel, "permissions_for", None)):
+        if not getattr(webhook_channel.permissions_for(me), "manage_webhooks", False):
+            return await interaction.response.send_message(
+                "❌ 機器人缺少「管理 Webhook」權限，請先請管理員開啟。"
+                if zh
+                else "❌ I need the `Manage Webhooks` permission in this channel.",
+                ephemeral=True,
+            )
+
+    await interaction.response.defer(ephemeral=True)
+
+    raw_name = (
+        getattr(target, "display_name", None)
+        or getattr(target, "global_name", None)
+        or getattr(target, "name", None)
+        or "User"
+    )
+    username = _counterfeit_sanitize_username(raw_name)
+    display_label = raw_name.strip()[:80] or "User"
+    avatar = getattr(target, "display_avatar", None)
+    avatar_url = avatar.url if avatar is not None else None
+    allowed = _manualmsg_allowed_mentions(interaction, message)
+
+    try:
+        wh, _ = await _counterfeit_get_or_create_webhook(
+            webhook_channel,
+            bot.user,
+            reason=f"Counterfeit used by {interaction.user} ({interaction.user.id})",
+        )
+        send_kwargs = {
+            "content": message,
+            "username": username,
+            "allowed_mentions": allowed,
+            "wait": True,
+        }
+        if avatar_url:
+            send_kwargs["avatar_url"] = avatar_url
+        if send_thread is not None:
+            send_kwargs["thread"] = send_thread
+        sent = await wh.send(**send_kwargs)
+    except ValueError as ve:
+        if str(ve) == "webhook_limit":
+            return await interaction.followup.send(
+                f"❌ 這個頻道的 Webhook 數量已達上限（{COUNTERFEIT_WEBHOOK_MAX_PER_CHANNEL} 個），請先刪除幾個再試。"
+                if zh
+                else f"❌ This channel has reached the webhook limit ({COUNTERFEIT_WEBHOOK_MAX_PER_CHANNEL}). Delete one and try again.",
+                ephemeral=True,
+            )
+        return await interaction.followup.send(
+            f"❌ 發送失敗：{ve}" if zh else f"❌ Failed to send: {ve}",
+            ephemeral=True,
+        )
+    except discord.Forbidden:
+        return await interaction.followup.send(
+            "❌ 權限不足，無法建立或使用 Webhook。"
+            if zh
+            else "❌ Missing permissions to create or use a webhook here.",
+            ephemeral=True,
+        )
+    except discord.HTTPException as e:
+        return await interaction.followup.send(
+            f"❌ 發送失敗：{e}" if zh else f"❌ Failed to send: {e}",
+            ephemeral=True,
+        )
+
+    if cd_sec > 0:
+        _COUNTERFEIT_COOLDOWNS[
+            (str(interaction.guild_id), str(interaction.user.id))
+        ] = time.monotonic() + cd_sec
+
+    _cache_bot_message(
+        sent,
+        message,
+        source="counterfeit",
+        by=str(interaction.user),
+    )
+    await _counterfeit_send_log(
+        interaction.guild, cfg, interaction.user, target, interaction.channel, message
+    )
+    await interaction.followup.send(
+        f"✅ 已以 **{display_label}** 的身分發送！"
+        if zh
+        else f"✅ Sent as **{display_label}**!",
+        ephemeral=True,
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
 
 
 async def resolve_ban_target(interaction: discord.Interaction, user_input: str):
