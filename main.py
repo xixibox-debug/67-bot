@@ -1615,11 +1615,10 @@ def eco_save_row(
     lw, lp, lr = int(last_work), int(last_pay), int(last_rob)
     sc = _clamp_eco_amount(server_coins)
 
-    # 本機
-    conn = db_connect()  # 順便：不要裸 sqlite3.connect
-    cur = conn.cursor()
-    cur.execute(
-        """INSERT INTO economy
+    # 本機：locked 重試（背景 Turso pull 寫入交易可能短暫持鎖，
+    # busy_timeout 單次等不夠就退避再試；例外也要 close，
+    # 不然未關連線自己就繼續占著鎖，下一寫入跟著炸）
+    _eco_sql = """INSERT INTO economy
            (guild_id, user_id, balance, last_daily, last_work, last_pay, last_rob, server_coins)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(guild_id, user_id) DO UPDATE SET
@@ -1628,11 +1627,25 @@ def eco_save_row(
              last_work=excluded.last_work,
              last_pay=excluded.last_pay,
              last_rob=excluded.last_rob,
-             server_coins=excluded.server_coins""",
-        (gid, uid, bal, ld, lw, lp, lr, sc),
-    )
-    conn.commit()
-    conn.close()
+             server_coins=excluded.server_coins"""
+    for _attempt in range(6):
+        conn = db_connect()  # 順便：不要裸 sqlite3.connect
+        try:
+            conn.execute("PRAGMA busy_timeout=2000")
+            conn.execute(_eco_sql, (gid, uid, bal, ld, lw, lp, lr, sc))
+            conn.commit()
+            break
+        except sqlite3.OperationalError as e:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            if "locked" not in str(e).lower() or _attempt == 5:
+                raise
+            logger.warning(f"[eco] save locked, retry {_attempt + 1}/5")
+            time.sleep(0.15 * (2 ** _attempt))
+        finally:
+            conn.close()
 
     # Turso：背景寫，不擋 slash 回覆
     if not turso_enabled():
@@ -1704,75 +1717,78 @@ def pull_level_settings_from_turso(guild_id: str | None = None) -> int:
                 if g and g not in gids:
                     gids.append(g)
 
-        conn = sqlite3.connect(DB_PATH)
-        cur = conn.cursor()
-
         for gid in gids:
-            # levelup
+            # 先把遠端全查完才開本地寫入交易：寫到一半再做網路查詢，
+            # 交易會整段占著寫鎖（Turso 慢/斷線時 >5 秒），
+            # 前景指令（如 /eco rob）就吃 database is locked。
             up = _turso_query_all(
                 "SELECT channel_id, message, reply_mode, admin_xp_per_level, message_components FROM levelup WHERE guild_id = ?",
                 [gid],
             )
-            if up:
-                u = up[0]
-                cur.execute(
-                    """
-                    INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level, message_components)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(guild_id) DO UPDATE SET
-                        channel_id = excluded.channel_id,
-                        message = excluded.message,
-                        reply_mode = excluded.reply_mode,
-                        admin_xp_per_level = excluded.admin_xp_per_level,
-                        message_components = excluded.message_components
-                    """,
-                    (
-                        gid,
-                        u.get("channel_id"),
-                        u.get("message") or "Level up to {level}!",
-                        int(u.get("reply_mode") or 0),
-                        int(u.get("admin_xp_per_level") or 500),
-                        u.get("message_components"),
-                    ),
-                )
-
-            # level_roles：以 Turso 為準整表置換該 guild
             roles = _turso_query_all(
                 "SELECT level, role_id FROM level_roles WHERE guild_id = ? ORDER BY level ASC",
                 [gid],
             )
-            cur.execute("DELETE FROM level_roles WHERE guild_id = ?", (gid,))
-            for r in roles:
-                try:
-                    lvl = int(r.get("level"))
-                    rid = str(r.get("role_id") or "")
-                    if lvl >= 1 and rid.isdigit():
-                        cur.execute(
-                            "INSERT OR REPLACE INTO level_roles (guild_id, level, role_id) VALUES (?, ?, ?)",
-                            (gid, lvl, rid),
-                        )
-                except Exception:
-                    continue
-
-            # 可選：若 dashboard 也寫 feature_toggles
             ft = _turso_query_all(
                 "SELECT enabled FROM feature_toggles WHERE guild_id = ? AND feature = 'level'",
                 [gid],
             )
-            if ft:
-                en = 1 if int(ft[0].get("enabled") or 0) else 0
-                cur.execute(
-                    """
-                    INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'level', ?)
-                    ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled
-                    """,
-                    (gid, en),
-                )
+            conn = db_connect()
+            cur = conn.cursor()
+            try:
+                if up:
+                    u = up[0]
+                    cur.execute(
+                        """
+                        INSERT INTO levelup (guild_id, channel_id, message, reply_mode, admin_xp_per_level, message_components)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(guild_id) DO UPDATE SET
+                            channel_id = excluded.channel_id,
+                            message = excluded.message,
+                            reply_mode = excluded.reply_mode,
+                            admin_xp_per_level = excluded.admin_xp_per_level,
+                            message_components = excluded.message_components
+                        """,
+                        (
+                            gid,
+                            u.get("channel_id"),
+                            u.get("message") or "Level up to {level}!",
+                            int(u.get("reply_mode") or 0),
+                            int(u.get("admin_xp_per_level") or 500),
+                            u.get("message_components"),
+                        ),
+                    )
 
+                # level_roles：以 Turso 為準整表置換該 guild
+                cur.execute("DELETE FROM level_roles WHERE guild_id = ?", (gid,))
+                for r in roles:
+                    try:
+                        lvl = int(r.get("level"))
+                        rid = str(r.get("role_id") or "")
+                        if lvl >= 1 and rid.isdigit():
+                            cur.execute(
+                                "INSERT OR REPLACE INTO level_roles (guild_id, level, role_id) VALUES (?, ?, ?)",
+                                (gid, lvl, rid),
+                            )
+                    except Exception:
+                        continue
+
+                # 可選：若 dashboard 也寫 feature_toggles
+                if ft:
+                    en = 1 if int(ft[0].get("enabled") or 0) else 0
+                    cur.execute(
+                        """
+                        INSERT INTO feature_toggles (guild_id, feature, enabled) VALUES (?, 'level', ?)
+                        ON CONFLICT(guild_id, feature) DO UPDATE SET enabled = excluded.enabled
+                        """,
+                        (gid, en),
+                    )
+
+                conn.commit()
+            finally:
+                conn.close()
             updated += 1
 
-        conn.commit()
-        conn.close()
         if updated:
             logger.info(f"[Turso] pulled level settings for {updated} guild(s)")
     except Exception as e:
@@ -1877,7 +1893,13 @@ def pull_level_from_turso(since_ms: int | None = None) -> int:
                 "SELECT channel_id, message, reply_mode, admin_xp_per_level, message_components FROM levelup WHERE guild_id=?",
                 [gid],
             )
-            conn = sqlite3.connect(DB_PATH)
+            # roles 也先查完才開本地寫入交易（同 pull_level_settings：
+            # 寫到一半做網路查詢會長時間占寫鎖，前景指令吃 locked）
+            rr = _turso_select_rows(
+                "SELECT level, role_id FROM level_roles WHERE guild_id=? ORDER BY level",
+                [gid],
+            )
+            conn = db_connect()
             cur = conn.cursor()
             if up_rows:
                 u = up_rows[0]
@@ -1901,10 +1923,6 @@ def pull_level_from_turso(since_ms: int | None = None) -> int:
             # roles 整服覆蓋；🎯 先查遠端、查成功才覆蓋（turso_query 失敗回 []，
             # 舊寫法先 DELETE 再查，查詢失敗會把本地 roles 清空；且 rr 是 list，
             # 舊的 getattr(rr, "rows") 永遠是 None → 拉了也沒塞進去）
-            rr = _turso_select_rows(
-                "SELECT level, role_id FROM level_roles WHERE guild_id=? ORDER BY level",
-                [gid],
-            )
             if rr is not None:
                 cur.execute("DELETE FROM level_roles WHERE guild_id=?", (str(gid),))
                 for lr in rr:
