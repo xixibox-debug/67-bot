@@ -9913,6 +9913,11 @@ AI_GEMINI_DEFAULT_THINKING_MODELS = frozenset({
 # 但使用者自然會打 m.gemini-4-helium）。
 AI_MODEL_ALIASES = {
     "deepseek": "deepseek-v4.1-flash-1214",
+    # 🎯 DeepSeek 別名（OSLF 2026-12-31）：無日期短名與
+    # 「大肥魚」都指同一台；帶日期短名本來就是 roster 短名。
+    "deepseek-v4.1-flash": "deepseek-v4.1-flash-1214",
+    "deepseek-v4.1-flash-1214": "deepseek-v4.1-flash-1214",
+    "大肥魚": "deepseek-v4.1-flash-1214",
     "gemini-4-helium": "gemini-helium",
     "leguna-xs-2.1": "laguna-xs-2.1",
 }

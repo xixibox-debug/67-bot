@@ -61,7 +61,8 @@ class DlNewDeepSeekTest(unittest.TestCase):
                          "deepseek/deepseek-v4.1-flash-1214")
 
     def test_override_alias_short_and_full(self):
-        for typed in ("m.deepseek", "m.deepseek-v4.1-flash-1214",
+        for typed in ("m.deepseek", "m.deepseek-v4.1-flash",
+                      "m.deepseek-v4.1-flash-1214", "m.大肥魚",
                       "m.deepseek/deepseek-v4.1-flash-1214"):
             _, _, hit = self.ns["parse_ai_model_override"](
                 f"hi\n{typed}")
