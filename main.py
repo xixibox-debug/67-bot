@@ -16724,6 +16724,76 @@ def render_task_checkboxes(text: str) -> str:
     parts.append(_TASK_CHECKBOX_RE.sub(_sub, text[pos:]))
     return "".join(parts)
 
+# Discord 不支援的 Markdown 格式（OSLF 2026-12-31）：註腳轉括號、
+# ==高亮== 轉粗體、上標有對應 Unicode 小字才轉、沒有就保留 ^。
+# code block / inline code 內一律原樣保留。
+_FOOTNOTE_DEF_RE = re.compile(r"(?m)^([ \t]{0,3})\[\^([^\]\s]+)\]:[ \t]*")
+_FOOTNOTE_REF_RE = re.compile(r"\[\^([^\]\s]+)\]")
+_HIGHLIGHT_RE = re.compile(r"(?<![=])==(?![=\s])([^=\n]{1,200}?)(?<![\s=])==")
+_SUPERSCRIPT_MAP = {
+    "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴",
+    "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
+    "+": "⁺", "-": "⁻", "−": "⁻", "=": "⁼", "(": "⁽", ")": "⁾",
+    "a": "ᵃ", "b": "ᵇ", "c": "ᶜ", "d": "ᵈ", "e": "ᵉ", "f": "ᶠ",
+    "g": "ᵍ", "h": "ʰ", "i": "ⁱ", "j": "ʲ", "k": "ᵏ", "l": "ˡ",
+    "m": "ᵐ", "n": "ⁿ", "o": "ᵒ", "p": "ᵖ", "r": "ʳ", "s": "ˢ",
+    "t": "ᵗ", "u": "ᵘ", "v": "ᵛ", "w": "ʷ", "x": "ˣ", "y": "ʸ",
+    "z": "ᶻ",
+    "A": "ᴬ", "B": "ᴮ", "D": "ᴰ", "E": "ᴱ", "G": "ᴳ", "H": "ᴴ",
+    "I": "ᴵ", "J": "ᴶ", "K": "ᴷ", "L": "ᴸ", "M": "ᴹ", "N": "ᴺ",
+    "O": "ᴼ", "P": "ᴾ", "R": "ᴿ", "T": "ᵀ", "U": "ᵁ", "V": "ⱽ",
+    "W": "ᵂ",
+    "α": "ᵅ", "β": "ᵝ", "γ": "ᵞ", "δ": "ᵟ", "ε": "ᵋ",
+    "θ": "ᶿ", "ι": "ᶥ", "φ": "ᶲ", "χ": "ᵡ",
+}
+_SUPERSCRIPT_RE = re.compile(
+    r"(?<!\^)\^(?:"
+    r"\(([^()\n]{1,40})\)"                      # ^(n+1)
+    r"|\{([^{}\n]{1,40})\}"                     # ^{n+1}
+    r"|([0-9]+|[A-Za-z]+)\^(?![0-9])"          # ^10^ 配對寫法
+    r"|([+\-−]?(?:[0-9]+(?!\.[0-9])|[A-Za-zα-ωΑ-Ω]+))"
+    r")"
+)
+
+def _to_superscript(s: str):
+    """全字元都有對應小字才回傳轉換結果，否則 None（保留 ^）。"""
+    s = s.replace(" ", "").replace("\t", "")
+    if not s or any(ch not in _SUPERSCRIPT_MAP for ch in s):
+        return None
+    return "".join(_SUPERSCRIPT_MAP[ch] for ch in s)
+
+def render_unsupported_markdown(text: str) -> str:
+    """註腳 [^1]→(1)、==高亮==→**粗體**、上標轉小字；code 內保留。"""
+    if not text or ("^" not in text and "==" not in text):
+        return text or ""
+
+    def _highlight(m):
+        inner = m.group(1)
+        if "**" in inner or "__" in inner:
+            return inner
+        return f"**{inner}**"
+
+    def _superscript(m):
+        inner = next(g for g in m.groups() if g is not None)
+        converted = _to_superscript(inner)
+        return converted if converted is not None else m.group(0)
+
+    def _convert(segment: str) -> str:
+        segment = _FOOTNOTE_DEF_RE.sub(r"\1(\2) ", segment)
+        segment = _FOOTNOTE_REF_RE.sub(r"(\1)", segment)
+        segment = _HIGHLIGHT_RE.sub(_highlight, segment)
+        segment = _SUPERSCRIPT_RE.sub(_superscript, segment)
+        return segment
+
+    parts = []
+    pos = 0
+    for cm in _CODE_SPAN_RE.finditer(text):
+        parts.append(_convert(text[pos:cm.start()]))
+        parts.append(cm.group(0))
+        pos = cm.end()
+    parts.append(_convert(text[pos:]))
+    return "".join(parts)
+
 _FU_RE = re.compile(
     r"\s*\[\[fu:\s*(.+?)\]\]\s*$",
     re.I | re.S,
@@ -17469,6 +17539,7 @@ class AIFollowupButton(ui.Button):
                 )
                 _display = render_custom_emojis(_display, guild)
                 _display = render_task_checkboxes(_display)
+                _display = render_unsupported_markdown(_display)
                 _display = _strip_leading_thought_lines(_display)
                 # 超長自動分段多則：Thought 第一段、浮水印最後一段，
                 # 只第一段 ping，其餘不提及依序送出
@@ -35437,6 +35508,8 @@ async def on_message(message: discord.Message):
                 _display_reply = render_custom_emojis(
                     _display_reply, message.guild)
                 _display_reply = render_task_checkboxes(_display_reply)
+                _display_reply = render_unsupported_markdown(
+                    _display_reply)
                 # 模型複誦的步驟清單剝掉（tool_views/tool_embeds 路徑
                 # 不經 build_ai_reply_views，這裡統一守門；收合清單
                 # 本身走 progress_text，不受影響）
