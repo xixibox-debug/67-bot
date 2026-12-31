@@ -27,8 +27,18 @@ class TestAILanguagePrompt(unittest.TestCase):
             "English question gets an English answer",
             "do not switch to Chinese",
             "Traditional Chinese only",
+            "Taiwan Mandarin as written in Taiwan (zh-TW)",
             "never Simplified Chinese",
-            "explicitly requests another language",
+            "never Cantonese or Hong Kong written",
+            "唔係",
+            "冇",
+            "嘅",
+            "喺",
+            "咗",
+            "Keep the whole answer in one language",
+            "never switch language, dialect, or script midway",
+            "silently convert any such wording to Taiwan Mandarin",
+            "explicitly requests Cantonese",
             "overrides the language of any background context",
         ]:
             self.assertIn(frag, p)
@@ -103,7 +113,8 @@ class TestUserLocale(unittest.TestCase):
         ns["record_user_locale"](111, "zh-CN")
         p = ns["ai_language_prompt"](111)
         self.assertIn("interface locale is zh-CN", p)
-        self.assertIn("Traditional Chinese (never Simplified Chinese)", p)
+        self.assertIn("Taiwan Mandarin in Traditional Chinese (zh-TW", p)
+        self.assertIn("never Cantonese", p)
         self.assertIn("explicitly requests", p)
         self.assertIn("language of the user's latest message", p)
         self.assertIn("tiebreaker", p)

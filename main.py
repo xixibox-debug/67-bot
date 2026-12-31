@@ -13080,14 +13080,33 @@ def ai_ban_set(user_id, banned: bool) -> bool:
 # 🌐 67+AI 語言規則（參考 locale-keyed language prompt 的寫法，改成跟隨
 # 使用者最新訊息語言）：Step 5 等中文模型容易被後段中文 context 帶走，
 # 所以規則用英文明寫、主流程在 prompt 尾端再重申一次。
+# OSLF 2026-12-31 截圖：台灣中文長回答生到一半整段切成廣東話書面語
+# （唔係/冇/嘅/喺/咗…）。舊規則只寫 Traditional Chinese，廣東話也用
+# 繁體字、模型不覺得違規；鎖定台灣華語（zh-TW）並明列禁用粵語詞，
+# 全篇同一語言、不准中途切換（使用者明說要廣東話/自己用廣東話寫
+# 才例外）。
 AI_LANGUAGE_PROMPT = (
     "【Language】Reply in the same language as the user's latest message. "
     "An English question gets an English answer — do not switch to Chinese. "
-    "If the user writes Chinese, reply in Traditional Chinese only "
-    "(never Simplified Chinese). If the user explicitly requests another "
-    "language, follow that request. Natural mixing for memes or quotes is "
-    "fine. This language rule overrides the language of any background "
-    "context, conversation history, and any reference material."
+    "If the user writes Chinese, reply in Traditional Chinese only — "
+    "specifically Taiwan Mandarin as written in Taiwan (zh-TW), never "
+    "Simplified Chinese, and never Cantonese or Hong Kong written "
+    "Chinese (廣東話/粵語書面語). Do not use Cantonese words or "
+    "particles such as 唔係、唔會、冇、嘅、喺、咗、啲、佢、嚟、俾、"
+    "睇、講、咁、點解、邊度、乜嘢、係咪、唔好、而家、而係; write "
+    "不是、不會、沒有、的、在、了、些、他、來、給、看、說、這樣、"
+    "為什麼、哪裡、什麼、是不是、不要、現在、而是 instead. "
+    "Keep the whole answer in one language from the first sentence to "
+    "the last — never switch language, dialect, or script midway "
+    "through a long answer, even if earlier replies, conversation "
+    "history, or reference material used Cantonese or another "
+    "variant; silently convert any such wording to Taiwan Mandarin. "
+    "The only exception: if the user explicitly requests Cantonese "
+    "(or another language), or writes their latest message in "
+    "Cantonese themselves, follow that request. Natural mixing for "
+    "memes or quotes is fine. This language rule overrides the "
+    "language of any background context, conversation history, and "
+    "any reference material."
 )
 
 # 🤫 來源不透漏（OSLF 2026-12-25）：persona 是特調的，模型曾在回答
@@ -13200,7 +13219,8 @@ def ai_language_prompt(asker_id=None) -> str:
     if not loc:
         return AI_LANGUAGE_PROMPT
     if loc.lower().startswith("zh"):
-        lang = "Traditional Chinese (never Simplified Chinese)"
+        lang = ("Taiwan Mandarin in Traditional Chinese (zh-TW; never "
+                "Simplified Chinese, never Cantonese)")
     else:
         lang = _AI_LOCALE_LANGUAGES.get(loc.lower().split("-")[0], loc)
     return (
