@@ -9987,11 +9987,12 @@ def ai_watermark_version(provider: str, model: str) -> str:
     """浮水印版本（OSLF 2026-12-19，2026-12-21 修正）：
     Gemini Hydrogen/Helium 跟 NIM 同一個 (3 PRVW Patch 7)，
     正式版 3 還沒出；其他 Gemini 是 (2.8 loop)，NVIDIA 維持
-    3 PRVW Patch 7，Groq 維持 1。"""
+    3 PRVW Patch 7，Groq 維持 1；DeepSeek（dlnew）一樣
+    3 PRVW Patch 7（OSLF 2026-12-31）。"""
     m = (model or "").strip().lower().split("/")[-1]
-    if provider == "nvidia":
+    if provider in ("nvidia", "dlnew"):
         return "3 PRVW Patch 7"
-    if provider in ("groq", "dlnew"):
+    if provider == "groq":
         return "1"
     if m in AI_GEMINI_DEFAULT_THINKING_MODELS:
         return "3 PRVW Patch 7"

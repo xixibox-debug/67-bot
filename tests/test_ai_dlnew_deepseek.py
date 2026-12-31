@@ -76,10 +76,11 @@ class DlNewDeepSeekTest(unittest.TestCase):
             self.ns["ai_model_display_name"](
                 "deepseek/deepseek-v4.1-flash-1214"),
             "DeepSeek V4.1 Flash")
-        # 尾段浮水印比照 Groq (1)
+        # 浮水印一樣 (3 PRVW Patch 7)（OSLF 2026-12-31）
         self.assertEqual(
             self.ns["ai_watermark_version"](
-                "dlnew", "deepseek/deepseek-v4.1-flash-1214"), "1")
+                "dlnew", "deepseek/deepseek-v4.1-flash-1214"),
+            "3 PRVW Patch 7")
         # thinking 模型 max_tokens 放寬，避免思考吃光 visible
         self.assertEqual(
             self.ns["ai_max_tokens_for_model"](
