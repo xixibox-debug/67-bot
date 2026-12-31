@@ -4,7 +4,8 @@
 AI_OVERRIDE_ONLY_MODELS，m.deepseek／m.大肥魚 等別名可指定；
 另有重模型位：Decision heavy＋NIM 重模型大塞車＋非政治時
 換 DS 先打。政治加嚴判斷（Kimi 關鍵字＋代號／領導人／主權
-／Decision sensitive）命中不送 DS。DL_API_KEY 缺 key 時
+／Decision sensitive）只套自動重模型位，命中不送 DS；
+手動 m. 強打大肥魚不過濾（OSLF 2026-12-31）。DL_API_KEY 缺 key 時
 dl_client=None，兩條路都跳過。AST 抽取，不 import 整支 bot。
 """
 import ast
@@ -163,6 +164,14 @@ class DlNewDeepSeekTest(unittest.TestCase):
         self.assertFalse(should({"heavy": 0.9}, True, True,
                                 False, "keyword"))
         self.assertFalse(should(None, True, True, False, None))
+
+    def test_manual_override_not_political_filtered(self):
+        # 手動強打大肥魚不用被政治過濾：ds_political_block_reason
+        # 只剩自動重模型位一處呼叫，override 分派不再攔截
+        self.assertEqual(
+            SRC.count("ds_political_block_reason("), 2)  # def＋自動位
+        self.assertIn("手動強打大肥魚不用被政治過濾", SRC)
+        self.assertNotIn("不送 DeepSeek", SRC)
 
     def test_minimal_payload_no_chat_template_kwargs(self):
         # dl.new 端點未實測：只送最小 payload，不走 NV family

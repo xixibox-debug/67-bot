@@ -5531,9 +5531,9 @@ def is_political_topic(text: str) -> bool:
 # Kimi／GLM 等中國系模型的 POLITICAL_KEYWORDS 同理套到 DS，
 # 再加嚴——代號寫法（8964）、領導人／政黨全名、主權領土、
 # 審查與運動詞彙都算，另加 Decision sensitive 分數語意判斷。
-# DS 手動 m. 與重模型位都套這套；命中就不呼叫 DS、改走
-# cascade 其他台（中國系 NIM 一併跳過）。未來 DS 若進自動
-# cascade，段內跳過判斷直接用 ds_political_block_reason。
+# 只套自動重模型位（OSLF 2026-12-31：手動強打大肥魚不用
+# 被政治過濾）；自動命中就不呼叫 DS、改走 cascade 其他台
+# （中國系 NIM 一併跳過）。
 DS_STRICT_POLITICAL_KEYWORDS = [
     # 代號／事件（8964 另有正規化 regex 擋拆字寫法）
     "8964", "八九六四", "六四事件", "june 4", "june fourth",
@@ -34716,26 +34716,10 @@ async def on_message(message: discord.Message):
                         "groq": groq_client,
                         "dlnew": dl_client,
                     }.get(_ov_provider)
-                    # 🚫 DS 加嚴擋政治（OSLF 2026-12-31）：Kimi 那串
-                    # 關鍵字同理套 DS 再加嚴（代號／領導人／主權／
-                    # Decision sensitive 語意分數）。命中不呼叫 DS，
-                    # 清掉 override 改走 cascade 其他台，中國系 NIM
-                    # 一併跳過（ai_status 旗標），不讓審查版回答。
-                    _ds_block_reason = None
-                    if _ov_provider == "dlnew":
-                        await decision_shadow_await(_decision_state)
-                        _ds_sensitive = (
-                            ((_decision_state or {}).get("result")
-                             or {}).get("sensitive"))
-                        _ds_block_reason = ds_political_block_reason(
-                            clean_content, _ds_sensitive)
-                    if _ds_block_reason:
-                        logger.info(
-                            "🚫 政治相關（%s），不送 DeepSeek，"
-                            "改走 cascade 其他台", _ds_block_reason)
-                        ai_status["cn_political_strict"] = True
-                        ai_model_override = None
-                    elif image_urls and not ai_model_supports_vision(
+                    # 🐟 手動強打大肥魚不用被政治過濾（OSLF
+                    # 2026-12-31）：m. 指定 DS 照打，政治加嚴只套
+                    # 自動重模型位。
+                    if image_urls and not ai_model_supports_vision(
                             _ov_provider, _ov_model):
                         logger.warning(
                             "[vision] m. override (%s) 非 vision 模型＋"
