@@ -16702,6 +16702,28 @@ def render_custom_emojis(text: str, guild=None, emoji_map=None) -> str:
     parts.append(_CUSTOM_EMOJI_LITERAL_RE.sub(_sub, text[pos:]))
     return "".join(parts)
 
+# ☑ Markdown 任務清單勾選框（OSLF 2026-12-31）：Discord 不渲染
+# [ ] / [x]，交付前確定性轉成 □ / ☑；code block / inline code
+# 內不轉（要看字面時保留），連結 [文字](url) 不受影響。
+_TASK_CHECKBOX_RE = re.compile(r"\[( |x|X)\]")
+
+def render_task_checkboxes(text: str) -> str:
+    """把回答裡的 [ ] 轉 □、[x]／[X] 轉 ☑；code 內原樣保留。"""
+    if not text or "[" not in text:
+        return text or ""
+
+    def _sub(m):
+        return "□" if m.group(1) == " " else "☑"
+
+    parts = []
+    pos = 0
+    for cm in _CODE_SPAN_RE.finditer(text):
+        parts.append(_TASK_CHECKBOX_RE.sub(_sub, text[pos:cm.start()]))
+        parts.append(cm.group(0))
+        pos = cm.end()
+    parts.append(_TASK_CHECKBOX_RE.sub(_sub, text[pos:]))
+    return "".join(parts)
+
 _FU_RE = re.compile(
     r"\s*\[\[fu:\s*(.+?)\]\]\s*$",
     re.I | re.S,
@@ -17446,6 +17468,7 @@ class AIFollowupButton(ui.Button):
                     _display, await refresh_ai_command_mentions()
                 )
                 _display = render_custom_emojis(_display, guild)
+                _display = render_task_checkboxes(_display)
                 _display = _strip_leading_thought_lines(_display)
                 # 超長自動分段多則：Thought 第一段、浮水印最後一段，
                 # 只第一段 ping，其餘不提及依序送出
@@ -35413,6 +35436,7 @@ async def on_message(message: discord.Message):
                 )
                 _display_reply = render_custom_emojis(
                     _display_reply, message.guild)
+                _display_reply = render_task_checkboxes(_display_reply)
                 # 模型複誦的步驟清單剝掉（tool_views/tool_embeds 路徑
                 # 不經 build_ai_reply_views，這裡統一守門；收合清單
                 # 本身走 progress_text，不受影響）
