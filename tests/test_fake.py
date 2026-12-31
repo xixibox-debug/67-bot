@@ -49,6 +49,7 @@ class FakeResponse:
         self.messages = []
         self.deferred = False
         self.defer_ephemeral = None
+        self.modal = None
 
     async def send_message(self, content=None, **kwargs):
         self.messages.append((content, kwargs))
@@ -56,6 +57,9 @@ class FakeResponse:
     async def defer(self, *, ephemeral=False):
         self.deferred = True
         self.defer_ephemeral = ephemeral
+
+    async def send_modal(self, modal):
+        self.modal = modal
 
 
 class FakeFollowup:
@@ -72,10 +76,16 @@ class FakeWebhook:
         self.user = types.SimpleNamespace(id=user_id) if user_id is not None else None
         self.token = token
         self.sent = []
+        self.deleted = False
+        self.delete_reason = None
 
     async def send(self, **kwargs):
         self.sent.append(kwargs)
         return types.SimpleNamespace(id=123456)
+
+    async def delete(self, *, reason=None):
+        self.deleted = True
+        self.delete_reason = reason
 
 
 class FakeChannel:
@@ -211,6 +221,36 @@ def _load_fake_namespace(db_path=":memory:"):
         HTTPException = FakeHTTPException
         Interaction = object
         User = object
+        TextStyle = types.SimpleNamespace(paragraph=2, short=1)
+
+    class _StubModal:
+        def __init__(self, title=None):
+            self.title = title
+            self.items = []
+
+        def add_item(self, item):
+            self.items.append(item)
+
+    class _StubLabel:
+        def __init__(self, *, text, component):
+            self.text = text
+            self.component = component
+
+    class _StubUserSelect:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.values = []
+
+    class _StubTextInput:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.value = ""
+
+    class _FakeUI:
+        Modal = _StubModal
+        Label = _StubLabel
+        UserSelect = _StubUserSelect
+        TextInput = _StubTextInput
 
     class _FakeBot:
         def __init__(self):
@@ -236,7 +276,8 @@ def _load_fake_namespace(db_path=":memory:"):
         "_fake_check_rules",
         "_fake_sanitize_username",
         "_fake_resolve_channel",
-        "_fake_get_or_create_webhook",
+        "_fake_create_webhook",
+        "_fake_execute",
         "_fake_send_log",
         "fake",
     }
@@ -247,6 +288,8 @@ def _load_fake_namespace(db_path=":memory:"):
             if names and names[0] in target_assigns:
                 nodes.append(node)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in target_funcs:
+            nodes.append(node)
+        elif isinstance(node, ast.ClassDef) and node.name == "FakeModal":
             nodes.append(node)
 
     cached = []
@@ -262,6 +305,7 @@ def _load_fake_namespace(db_path=":memory:"):
         "time": time,
         "DB_PATH": db_path,
         "discord": _FakeDiscord,
+        "ui": _FakeUI,
         "app_commands": _FakeAppCommands(),
         "bot": fake_bot,
         "_cache_bot_message": _cache_bot_message,
@@ -298,6 +342,7 @@ class FakeTests(unittest.TestCase):
         self.bot = self.ns["bot"]
         self.cached = self.ns["_cached"]
         self.fake = self.ns["fake"]
+        self.execute = self.ns["_fake_execute"]
 
     def tearDown(self):
         Path(self.tmp.name).unlink(missing_ok=True)
@@ -360,32 +405,20 @@ class FakeTests(unittest.TestCase):
         bad_thread = FakeThread(FakeUnsupportedChannel())
         self.assertEqual(fn(bad_thread), (None, None))
 
-    def test_get_or_create_webhook_reuses_and_filters(self):
-        fn = self.ns["_fake_get_or_create_webhook"]
-        other_name = FakeWebhook(name="Other", user_id=999, token="t1")
-        other_owner = FakeWebhook(name="67 Fake", user_id=123, token="t2")
-        no_token = FakeWebhook(name="67 Fake", user_id=999, token=None)
-        good = FakeWebhook(name="67 Fake", user_id=999, token="t3")
-
-        ch = FakeChannel(webhooks=[other_name, other_owner, no_token, good])
-        wh, created = asyncio.run(fn(ch, self.bot.user, reason="test"))
-        self.assertIs(wh, good)
-        self.assertFalse(created)
-        self.assertEqual(ch.created, [])
-
-    def test_get_or_create_webhook_creates_or_hits_limit(self):
-        fn = self.ns["_fake_get_or_create_webhook"]
-        ch = FakeChannel(webhooks=[])
-        wh, created = asyncio.run(fn(ch, self.bot.user, reason="why"))
-        self.assertTrue(created)
+    def test_create_webhook_always_fresh_or_hits_limit(self):
+        fn = self.ns["_fake_create_webhook"]
+        existing = FakeWebhook(name="67 Fake", user_id=999)
+        ch = FakeChannel(webhooks=[existing])
+        wh = asyncio.run(fn(ch, reason="why"))
+        self.assertIsNot(wh, existing)
         self.assertEqual(wh.name, "67 Fake")
         self.assertEqual(ch.created, [("67 Fake", "why")])
 
         full = FakeChannel(
-            webhooks=[FakeWebhook(name=f"w{i}", user_id=111, token="t") for i in range(15)]
+            webhooks=[FakeWebhook(name=f"w{i}", user_id=111) for i in range(15)]
         )
         with self.assertRaisesRegex(ValueError, "webhook_limit"):
-            asyncio.run(fn(full, self.bot.user, reason="why"))
+            asyncio.run(fn(full, reason="why"))
 
     def test_fake_reuses_manualmsg_safe_mention_no_perm(self):
         member = FakeUser(42, display_name="Server Nick", name="bob", avatar_url="https://cdn.example/member.png")
@@ -398,7 +431,7 @@ class FakeTests(unittest.TestCase):
         ch = FakeChannel()
         inter = FakeInteraction(guild=guild, channel=ch, invoker=invoker, mention_everyone=False)
 
-        asyncio.run(self.fake(inter, base_user, "@everyone look!"))
+        asyncio.run(self.execute(inter, base_user, "@everyone look!"))
 
         self.assertTrue(inter.response.deferred)
         self.assertTrue(inter.response.defer_ephemeral)
@@ -410,6 +443,7 @@ class FakeTests(unittest.TestCase):
         self.assertTrue(payload["allowed_mentions"].roles)
         self.assertFalse(payload["allowed_mentions"].everyone)
         self.assertEqual(self.cached[0][2], "fake")
+        self.assertTrue(ch._webhooks[0].deleted)
         # Log channel received audit embed with AllowedMentions.none()
         self.assertEqual(len(log_ch.logged), 1)
         self.assertFalse(log_ch.logged[0]["allowed_mentions"].everyone)
@@ -423,7 +457,7 @@ class FakeTests(unittest.TestCase):
         ch = FakeChannel()
         inter = FakeInteraction(guild=guild, channel=ch, invoker=invoker, mention_everyone=True, is_mod=True, locale="zh-TW")
 
-        asyncio.run(self.fake(inter, target, "@here hi"))
+        asyncio.run(self.execute(inter, target, "@here hi"))
 
         payload = ch._webhooks[0].sent[0]
         self.assertTrue(payload["allowed_mentions"].everyone)
@@ -440,19 +474,19 @@ class FakeTests(unittest.TestCase):
         # Disabled feature toggle
         self._set_cfg("1", enabled=0)
         inter = FakeInteraction(guild=guild, channel=FakeChannel(cid=500), invoker=invoker)
-        asyncio.run(self.fake(inter, target, "hi"))
+        asyncio.run(self.execute(inter, target, "hi"))
         self.assertIn("disabled", inter.response.messages[0][0].lower())
 
         # Moderators only
         self._set_cfg("1", enabled=1, access_mode="moderators")
         inter = FakeInteraction(guild=guild, channel=FakeChannel(cid=500), invoker=invoker)
-        asyncio.run(self.fake(inter, target, "hi"))
+        asyncio.run(self.execute(inter, target, "hi"))
         self.assertIn("moderators", inter.response.messages[0][0].lower())
 
         # Allowed roles mismatch
         self._set_cfg("1", enabled=1, access_mode="roles", allowed_roles=["555"])
         inter = FakeInteraction(guild=guild, channel=FakeChannel(cid=500), invoker=invoker)
-        asyncio.run(self.fake(inter, target, "hi"))
+        asyncio.run(self.execute(inter, target, "hi"))
         self.assertIn("role", inter.response.messages[0][0].lower())
 
         # Channel blacklist (thread parent matched)
@@ -460,19 +494,19 @@ class FakeTests(unittest.TestCase):
         parent = FakeChannel(cid=500)
         thread = FakeThread(parent, cid=600)
         inter = FakeInteraction(guild=guild, channel=thread, invoker=invoker)
-        asyncio.run(self.fake(inter, target, "hi"))
+        asyncio.run(self.execute(inter, target, "hi"))
         self.assertIn("disabled in this channel", inter.response.messages[0][0].lower())
 
         # Channel whitelist
         self._set_cfg("1", enabled=1, channel_mode="whitelist", channels=["888"])
         inter = FakeInteraction(guild=guild, channel=FakeChannel(cid=500), invoker=invoker)
-        asyncio.run(self.fake(inter, target, "hi"))
+        asyncio.run(self.execute(inter, target, "hi"))
         self.assertIn("not allowed in this channel", inter.response.messages[0][0].lower())
 
         # Protected role
         self._set_cfg("1", enabled=1, protected_roles=["901"])
         inter = FakeInteraction(guild=guild, channel=FakeChannel(cid=500), invoker=invoker)
-        asyncio.run(self.fake(inter, target, "hi"))
+        asyncio.run(self.execute(inter, target, "hi"))
         self.assertIn("protected role", inter.response.messages[0][0].lower())
 
         # Cooldown enforced for non-mod
@@ -481,10 +515,10 @@ class FakeTests(unittest.TestCase):
         guild._members[43] = normal_target
         ch = FakeChannel(cid=500)
         inter1 = FakeInteraction(guild=guild, channel=ch, invoker=invoker)
-        asyncio.run(self.fake(inter1, normal_target, "first"))
+        asyncio.run(self.execute(inter1, normal_target, "first"))
         self.assertEqual(len(ch._webhooks[0].sent), 1)
         inter2 = FakeInteraction(guild=guild, channel=ch, invoker=invoker)
-        asyncio.run(self.fake(inter2, normal_target, "second"))
+        asyncio.run(self.execute(inter2, normal_target, "second"))
         self.assertIn("cooldown", inter2.response.messages[0][0].lower())
 
     def test_fake_thread_and_error_guards(self):
@@ -497,35 +531,35 @@ class FakeTests(unittest.TestCase):
         parent = FakeChannel()
         thread = FakeThread(parent)
         inter = FakeInteraction(guild=guild, channel=thread, invoker=invoker)
-        asyncio.run(self.fake(inter, target, "in thread"))
+        asyncio.run(self.execute(inter, target, "in thread"))
         self.assertIs(parent._webhooks[0].sent[0]["thread"], thread)
 
         no_perm_ch = FakeChannel(manage_webhooks=False)
         inter = FakeInteraction(guild=guild, channel=no_perm_ch, invoker=invoker, locale="zh-TW")
-        asyncio.run(self.fake(inter, target, "hi"))
+        asyncio.run(self.execute(inter, target, "hi"))
         self.assertIn("管理 Webhook", inter.response.messages[0][0])
 
         inter = FakeInteraction(guild=guild, channel=FakeChannel(), invoker=invoker)
-        asyncio.run(self.fake(inter, target, "   "))
+        asyncio.run(self.execute(inter, target, "   "))
         self.assertIn("empty", inter.response.messages[0][0])
 
         inter = FakeInteraction(guild=guild, channel=FakeChannel(), invoker=invoker)
-        asyncio.run(self.fake(inter, target, "x" * 2001))
+        asyncio.run(self.execute(inter, target, "x" * 2001))
         self.assertIn("2000", inter.response.messages[0][0])
 
         inter = FakeInteraction(guild=guild, channel=FakeUnsupportedChannel(), invoker=invoker)
-        asyncio.run(self.fake(inter, target, "hi"))
+        asyncio.run(self.execute(inter, target, "hi"))
         self.assertIn("does not support webhooks", inter.response.messages[0][0])
 
         inter = FakeInteraction(guild=None, channel=FakeChannel(), invoker=invoker)
-        asyncio.run(self.fake(inter, target, "hi"))
+        asyncio.run(self.execute(inter, target, "hi"))
         self.assertIn("server", inter.response.messages[0][0])
 
         full_ch = FakeChannel(
             webhooks=[FakeWebhook(name=f"w{i}", user_id=111, token="t") for i in range(15)]
         )
         inter = FakeInteraction(guild=guild, channel=full_ch, invoker=invoker)
-        asyncio.run(self.fake(inter, target, "hi"))
+        asyncio.run(self.execute(inter, target, "hi"))
         self.assertIn("15", inter.followup.messages[0][0])
 
         bad_wh = FakeWebhook()
@@ -534,9 +568,17 @@ class FakeTests(unittest.TestCase):
             raise FakeForbidden("nope")
 
         bad_wh.send = _raise_forbidden
-        inter = FakeInteraction(guild=guild, channel=FakeChannel(webhooks=[bad_wh]), invoker=invoker)
-        asyncio.run(self.fake(inter, target, "hi"))
+        bad_ch = FakeChannel()
+
+        async def _create_bad(*, name, reason=None):
+            bad_ch._webhooks.append(bad_wh)
+            return bad_wh
+
+        bad_ch.create_webhook = _create_bad
+        inter = FakeInteraction(guild=guild, channel=bad_ch, invoker=invoker)
+        asyncio.run(self.execute(inter, target, "hi"))
         self.assertIn("permissions", inter.followup.messages[0][0])
+        self.assertTrue(bad_wh.deleted)
 
         err_wh = FakeWebhook()
 
@@ -544,9 +586,56 @@ class FakeTests(unittest.TestCase):
             raise FakeHTTPException("bad gateway")
 
         err_wh.send = _raise_http
-        inter = FakeInteraction(guild=guild, channel=FakeChannel(webhooks=[err_wh]), invoker=invoker)
-        asyncio.run(self.fake(inter, target, "hi"))
+        err_ch = FakeChannel()
+
+        async def _create_err(*, name, reason=None):
+            err_ch._webhooks.append(err_wh)
+            return err_wh
+
+        err_ch.create_webhook = _create_err
+        inter = FakeInteraction(guild=guild, channel=err_ch, invoker=invoker)
+        asyncio.run(self.execute(inter, target, "hi"))
         self.assertIn("bad gateway", inter.followup.messages[0][0])
+        self.assertTrue(err_wh.deleted)
+
+    def test_fake_command_opens_form_and_submit_sends_then_deletes_webhook(self):
+        member = FakeUser(42, display_name="Server Nick", name="bob", avatar_url="https://cdn.example/member.png")
+        invoker = FakeUser(7, display_name="Invoker", name="inv")
+        guild = FakeGuild(1, members={42: member})
+        self.bot.guilds[1] = guild
+        self._set_cfg("1", enabled=1, cooldown="0")
+        ch = FakeChannel()
+        inter = FakeInteraction(guild=guild, channel=ch, invoker=invoker, locale="zh-TW")
+
+        asyncio.run(self.fake(inter))
+
+        modal = inter.response.modal
+        self.assertIsNotNone(modal)
+        self.assertEqual(modal.target_select.text, "要仿冒的使用者")
+        self.assertTrue(modal.target_select.component.kwargs["required"])
+        self.assertEqual(modal.message_input.text, "訊息內容")
+        self.assertEqual(modal.message_input.component.kwargs["max_length"], 2000)
+
+        modal.target_select.component.values = [member]
+        modal.message_input.component.value = "hello from form"
+        submit = FakeInteraction(guild=guild, channel=ch, invoker=invoker, locale="zh-TW")
+        asyncio.run(modal.on_submit(submit))
+
+        payload = ch._webhooks[0].sent[0]
+        self.assertEqual(payload["content"], "hello from form")
+        self.assertEqual(payload["username"], "Server Nick")
+        self.assertEqual(payload["avatar_url"], "https://cdn.example/member.png")
+        self.assertTrue(ch._webhooks[0].deleted)
+
+    def test_fake_command_prechecks_before_form(self):
+        invoker = FakeUser(7, display_name="Invoker", name="inv")
+        guild = FakeGuild(1, members={})
+        self.bot.guilds[1] = guild
+        self._set_cfg("1", enabled=0)
+        inter = FakeInteraction(guild=guild, channel=FakeChannel(), invoker=invoker)
+        asyncio.run(self.fake(inter))
+        self.assertIsNone(inter.response.modal)
+        self.assertIn("disabled", inter.response.messages[0][0].lower())
 
     def test_ast_contract(self):
         fn = next(
@@ -556,7 +645,16 @@ class FakeTests(unittest.TestCase):
         self.assertTrue(any("guild_only" in d for d in decos))
         self.assertFalse(any("description_localizations=" in d for d in decos))
         body = ast.unparse(fn)
-        self.assertIn("_manualmsg_allowed_mentions(interaction, message)", body)
+        self.assertIn("send_modal(FakeModal(zh=zh))", body)
+        self.assertEqual([a.arg for a in fn.args.args], ["interaction"])
+        execute_fn = next(
+            n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "_fake_execute"
+        )
+        execute_body = ast.unparse(execute_fn)
+        self.assertIn("_manualmsg_allowed_mentions(interaction, message)", execute_body)
+        self.assertIn("await wh.delete(", execute_body)
+        self.assertIn("class FakeModal(ui.Modal)", SRC)
+        self.assertIn("ui.UserSelect(", SRC)
         self.assertIn("fake_settings", SRC)
         self.assertIn('"fake": ("feature_toggles", "fake_settings")', SRC)
 

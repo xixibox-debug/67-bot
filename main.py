@@ -25831,24 +25831,14 @@ def _fake_resolve_channel(channel):
     return webhook_channel, send_thread
 
 
-async def _fake_get_or_create_webhook(webhook_channel, bot_user, *, reason: str):
-    """Reuse this bot's fake webhook in the channel, or create one if absent."""
+async def _fake_create_webhook(webhook_channel, *, reason: str):
+    """Create a fresh fake webhook for one send; caller deletes it after."""
     existing = await webhook_channel.webhooks()
-    bot_id = getattr(bot_user, "id", None)
-    for wh in existing:
-        wh_user = getattr(wh, "user", None)
-        if (
-            getattr(wh, "name", None) == FAKE_WEBHOOK_NAME
-            and bool(getattr(wh, "token", None))
-            and (bot_id is None or getattr(wh_user, "id", None) == bot_id)
-        ):
-            return wh, False
     if len(existing) >= FAKE_WEBHOOK_MAX_PER_CHANNEL:
         raise ValueError("webhook_limit")
-    wh = await webhook_channel.create_webhook(
+    return await webhook_channel.create_webhook(
         name=FAKE_WEBHOOK_NAME, reason=reason
     )
-    return wh, True
 
 
 async def _fake_send_log(guild, cfg: dict, invoker, target, channel, content: str):
@@ -25879,32 +25869,7 @@ async def _fake_send_log(guild, cfg: dict, invoker, target, channel, content: st
         pass
 
 
-@bot.tree.command(
-    name="fake",
-    description=app_commands.locale_str(
-        "Impersonate via webhook",
-        **{
-            "zh-TW": "用 Webhook 仿冒指定使用者發送訊息",
-            "zh-CN": "用 Webhook 仿冒指定使用者發送訊息",
-        },
-    ),
-)
-@app_commands.guild_only()
-@app_commands.describe(
-    user=app_commands.locale_str(
-        "The user to impersonate",
-        **{"zh-TW": "要仿冒的使用者", "zh-CN": "要仿冒的使用者"},
-    ),
-    message=app_commands.locale_str(
-        "Message content to send",
-        **{"zh-TW": "要發送的訊息內容", "zh-CN": "要發送的訊息內容"},
-    ),
-)
-async def fake(
-    interaction: discord.Interaction,
-    user: discord.User,
-    message: str,
-):
+async def _fake_execute(interaction, user, message: str):
     zh = _is_zh_locale(interaction)
     if interaction.guild is None or bot.get_guild(interaction.guild_id) is None:
         return await interaction.response.send_message(
@@ -25972,10 +25937,10 @@ async def fake(
     avatar_url = avatar.url if avatar is not None else None
     allowed = _manualmsg_allowed_mentions(interaction, message)
 
+    wh = None
     try:
-        wh, _ = await _fake_get_or_create_webhook(
+        wh = await _fake_create_webhook(
             webhook_channel,
-            bot.user,
             reason=f"Fake used by {interaction.user} ({interaction.user.id})",
         )
         send_kwargs = {
@@ -26013,6 +25978,15 @@ async def fake(
             f"❌ 發送失敗：{e}" if zh else f"❌ Failed to send: {e}",
             ephemeral=True,
         )
+    finally:
+        # 發送後移除 webhook（刪 webhook 不會刪已發出的訊息）
+        if wh is not None:
+            try:
+                await wh.delete(
+                    reason=f"Fake cleanup by {interaction.user} ({interaction.user.id})"
+                )
+            except Exception:
+                pass
 
     if cd_sec > 0:
         _FAKE_COOLDOWNS[
@@ -26035,6 +26009,98 @@ async def fake(
         ephemeral=True,
         allowed_mentions=discord.AllowedMentions.none(),
     )
+
+
+class FakeModal(ui.Modal):
+    """Forms：選被仿冒者 + 填內容，送出後以其頭像/暱稱 webhook 發送。"""
+
+    def __init__(self, zh: bool = False):
+        super().__init__(title="仿冒發送" if zh else "Fake")
+        self.zh = zh
+        self.target_select = ui.Label(
+            text="要仿冒的使用者" if zh else "User to impersonate",
+            component=ui.UserSelect(
+                min_values=1,
+                max_values=1,
+                required=True,
+                placeholder="選擇使用者" if zh else "Select a user",
+            ),
+        )
+        self.add_item(self.target_select)
+        self.message_input = ui.Label(
+            text="訊息內容" if zh else "Message content",
+            component=ui.TextInput(
+                style=discord.TextStyle.paragraph,
+                required=True,
+                max_length=FAKE_MAX_MESSAGE_LEN,
+                placeholder="輸入要發送的內容" if zh else "Enter content",
+            ),
+        )
+        self.add_item(self.message_input)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        values = list(self.target_select.component.values or [])
+        if not values:
+            return await interaction.response.send_message(
+                "❌ 請選擇要仿冒的使用者。"
+                if self.zh
+                else "❌ Please select a user to impersonate.",
+                ephemeral=True,
+            )
+        await _fake_execute(
+            interaction, values[0], self.message_input.component.value or ""
+        )
+
+
+@bot.tree.command(
+    name="fake",
+    description=app_commands.locale_str(
+        "Impersonate via webhook",
+        **{
+            "zh-TW": "用 Webhook 仿冒指定使用者發送訊息",
+            "zh-CN": "用 Webhook 仿冒指定使用者發送訊息",
+        },
+    ),
+)
+@app_commands.guild_only()
+async def fake(interaction: discord.Interaction):
+    zh = _is_zh_locale(interaction)
+    if interaction.guild is None or bot.get_guild(interaction.guild_id) is None:
+        return await interaction.response.send_message(
+            "❌ 此指令只能在有加入機器人的伺服器中使用。"
+            if zh
+            else "❌ This command can only be used in a server where the bot is installed.",
+            ephemeral=True,
+        )
+    webhook_channel, send_thread = _fake_resolve_channel(interaction.channel)
+    if webhook_channel is None:
+        return await interaction.response.send_message(
+            "❌ 目前頻道不支援 Webhook。"
+            if zh
+            else "❌ This channel does not support webhooks.",
+            ephemeral=True,
+        )
+    # 開表單前先預檢（不含被仿冒者相關的 protected roles，送出時再完整檢查）
+    cfg = _fake_load_settings(interaction.guild_id)
+    ok_rule, rule_err, _cd = _fake_check_rules(
+        interaction, None, webhook_channel, send_thread, cfg, zh
+    )
+    if not ok_rule:
+        return await interaction.response.send_message(
+            rule_err,
+            ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+    me = getattr(interaction.guild, "me", None)
+    if me is not None and callable(getattr(webhook_channel, "permissions_for", None)):
+        if not getattr(webhook_channel.permissions_for(me), "manage_webhooks", False):
+            return await interaction.response.send_message(
+                "❌ 機器人缺少「管理 Webhook」權限，請先請管理員開啟。"
+                if zh
+                else "❌ I need the `Manage Webhooks` permission in this channel.",
+                ephemeral=True,
+            )
+    await interaction.response.send_modal(FakeModal(zh=zh))
 
 
 
