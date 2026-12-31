@@ -9377,7 +9377,7 @@ async def execute_fetch_webpage_tool(args: dict, model: str | None = None) -> tu
     from urllib.parse import urlparse
 
     host = (urlparse(url).hostname or "?")
-    # 📸 截圖+VL 與正文並行（免費服務+VL 內部呼叫）；截圖層
+    # 📸 截圖+VL 與正文並行（CF Browser Run 主路+VL 內部呼叫）；截圖層
     # 缺席/失敗不影響正文結果
     _capture = globals().get("_capture_and_describe_webpage")
     _shot_task = (
@@ -9444,20 +9444,25 @@ async def execute_fetch_webpage_tool(args: dict, model: str | None = None) -> tu
 
 # =================================================================
 # 📸 網頁截圖丟 VL（OSLF 2026-12-31：快照要是內容截圖丟給 VL
-# 看；能輕鬆做瀏覽器更好；免費最重要）
-# 512MB 主機跑不了 Chromium，完整瀏覽器不做；改用免費免 key
-# 截圖服務渲染頁面：mShots 主路（WordPress.com 服務、免 key、
-# 無公開上限、1280x960；首次請求回 placeholder GIF 並排隊，
-# 等幾秒重抓）、thum.io 備援（免註冊 1000 impressions/月）、
-# Microlink 最後（免 key 但只有 5 次/天，額度太少只當救急）。
+# 看；能輕鬆做瀏覽器更好；免費最重要；後改 Cloudflare
+# Browser Run /screenshot 為主路）
+# 512MB 主機跑不了 Chromium，完整瀏覽器不做。主路 Cloudflare
+# Browser Run Quick Actions REST（真 Chromium 渲染 JS）：
+# POST api.cloudflare.com/client/v4/accounts/<id>/browser-run/
+# screenshot，Bearer token 需 Browser Run - Edit 權限，env
+# CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_BROWSER_RUN_TOKEN（選填，
+# 沒填自動跳過）。Workers Free 額度：10 分鐘 browser time/天、
+# Quick Actions 1 次/10 秒，超額 429 不重試。CF 未設定/失敗/
+# 超額時退免費免 key 鏈：mShots（首次 placeholder 等 4 秒重抓）
+# → thum.io（1000/月）→ Microlink（5/天救急）。
 # 截圖不塞給主模型（非 VL 模型收到 image part 會 400，而
 # 400 規則是直接 Suck 整輪）：內部丟 Nemotron Super VL 看圖
 # 描述（版面/可見標題/價格/按鈕/圖片），描述文字併入
 # fetch_webpage 結果回主模型。瀏覽 = 正文+截圖描述+連結清單，
-# 模型 fetch 下一個連結即翻頁點擊。全程免費：截圖服務免 key、
-# VL 走既有 NVIDIA_API_KEY 的 NIM 免費額度。
+# 模型 fetch 下一個連結即翻頁點擊。
 # =================================================================
 AI_SCREENSHOT_TIMEOUT_SEC = 20
+AI_SCREENSHOT_CF_TIMEOUT_SEC = 45
 AI_SCREENSHOT_MAX_BYTES = 4_000_000
 AI_SCREENSHOT_MIN_BYTES = 12_000
 AI_SCREENSHOT_VL_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
@@ -9502,12 +9507,80 @@ def _screenshot_image_kind(raw: bytes) -> str | None:
     return None
 
 
-async def _download_webpage_screenshot(url: str):
-    """依序試免費截圖服務，回 (raw, ctype, source) 或 None。
 
-    mShots 首次回 placeholder（redirect 到 /mshots/v1/default
-    或 GIF）：等 4 秒重抓一次（它已排隊渲染）。每家逾時/失敗
-    換下一家，永不 raise。"""
+def _cloudflare_screenshot_request(url: str, account_id: str):
+    """Cloudflare Browser Run /screenshot endpoint+payload，純函式。
+
+    文件：developers.cloudflare.com/browser-run/quick-actions/
+    screenshot-endpoint（2026-12-31 查證）。JPEG q80 比 PNG 小，
+    VL 讀圖快；networkidle2 等 JS 渲染完，bestAttempt 讓等不到
+    的事件不整張失敗。"""
+    endpoint = ("https://api.cloudflare.com/client/v4/accounts/"
+                + account_id + "/browser-run/screenshot")
+    payload = {
+        "url": url,
+        "viewport": {"width": 1280, "height": 960},
+        "gotoOptions": {"waitUntil": "networkidle2",
+                        "timeout": 30000},
+        "screenshotOptions": {"type": "jpeg", "quality": 80},
+        "bestAttempt": True,
+    }
+    return endpoint, payload
+
+
+async def _cloudflare_browser_screenshot(url: str):
+    """Cloudflare Browser Run 截圖，回 (raw, ctype, source)/None。
+
+    env 沒填 account/token 直接 None（退免費鏈）；429（Free
+    1 次/10 秒或 10 分鐘/天用完）不重試退免費鏈，省額度。
+    永不 raise、不印 token。"""
+    account_id = (os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip()
+    token = ((os.getenv("CLOUDFLARE_BROWSER_RUN_TOKEN") or "")
+             .strip()
+             or (os.getenv("CLOUDFLARE_API_TOKEN") or "").strip())
+    if not account_id or not token:
+        return None
+    endpoint, payload = _cloudflare_screenshot_request(
+        url, account_id)
+    try:
+        timeout = aiohttp.ClientTimeout(
+            total=AI_SCREENSHOT_CF_TIMEOUT_SEC)
+        headers = {"Authorization": "Bearer " + token,
+                   "Content-Type": "application/json"}
+        async with aiohttp.ClientSession(
+                timeout=timeout, headers=headers) as session:
+            async with session.post(endpoint, json=payload) as resp:
+                if resp.status != 200:
+                    raise RuntimeError(
+                        f"screenshot_cf_http_{resp.status}")
+                chunks, total = [], 0
+                async for chunk in resp.content.iter_chunked(65536):
+                    chunks.append(chunk)
+                    total += len(chunk)
+                    if total > AI_SCREENSHOT_MAX_BYTES:
+                        break
+                raw = b"".join(chunks)
+                ms_used = resp.headers.get("X-Browser-Ms-Used")
+        ctype = _screenshot_image_kind(raw)
+        if not ctype:
+            raise RuntimeError("screenshot_cf_bad_image")
+        logger.info('[screenshot] source=cloudflare bytes=%d '
+                    'browser_ms=%s', len(raw), ms_used or "?")
+        return raw, ctype, "cloudflare"
+    except Exception as e:
+        logger.info('[screenshot] source=cloudflare failed '
+                    'reason=%r; trying free fallback', e)
+        return None
+
+async def _download_webpage_screenshot(url: str):
+    """CF Browser Run 主路，失敗退免費截圖服務鏈。
+
+    回 (raw, ctype, source) 或 None。mShots 首次回 placeholder
+    （redirect 到 /mshots/v1/default 或 GIF）：等 4 秒重抓一次
+    （它已排隊渲染）。每家逾時/失敗換下一家，永不 raise。"""
+    shot = await _cloudflare_browser_screenshot(url)
+    if shot:
+        return shot
     headers = {"User-Agent": "Mozilla/5.0 (compatible; 67Bot/1.0)"}
     for source, service_url in _screenshot_service_urls(url):
         attempts = 2 if source == "mshots" else 1

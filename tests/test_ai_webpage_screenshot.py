@@ -25,7 +25,7 @@ WANT_ASSIGN = {
     "AI_FETCH_DIRECT_MAX_BYTES", "AI_FETCH_MAX_REDIRECTS",
     "AI_FETCH_PROMPT", "FETCH_WEBPAGE_TOOL",
     "AI_READ_RESULT_MAX_CHARS",
-    "AI_SCREENSHOT_TIMEOUT_SEC", "AI_SCREENSHOT_MAX_BYTES",
+    "AI_SCREENSHOT_TIMEOUT_SEC", "AI_SCREENSHOT_CF_TIMEOUT_SEC", "AI_SCREENSHOT_MAX_BYTES",
     "AI_SCREENSHOT_MIN_BYTES", "AI_SCREENSHOT_VL_MODEL",
     "AI_SCREENSHOT_VL_TIMEOUT_SEC", "AI_SCREENSHOT_DESC_MAX_CHARS",
     "AI_VISION_IMAGE_MAX_BYTES", "AI_VISION_IMAGE_MAX_COUNT",
@@ -38,6 +38,7 @@ WANT_FUNC = {
     "_ai_fetch_result", "_format_fetch_webpage_data",
     "execute_fetch_webpage_tool",
     "_screenshot_service_urls", "_screenshot_image_kind",
+    "_cloudflare_screenshot_request", "_cloudflare_browser_screenshot",
     "_download_webpage_screenshot", "_vl_describe_screenshot",
     "_capture_and_describe_webpage", "ai_image_data_uri",
 }
@@ -193,6 +194,43 @@ class FetchIntegrationTest(ScreenshotBase):
         payload, ok = await self._run(text_ok=False, shot=None)
         self.assertFalse(ok)
         self.assertFalse(payload["ok"])
+
+
+class CloudflareScreenshotTest(ScreenshotBase):
+    def test_request_endpoint_and_payload(self):
+        endpoint, payload = self.ns["_cloudflare_screenshot_request"](
+            "https://example.com/a", "acct123")
+        self.assertEqual(
+            endpoint,
+            "https://api.cloudflare.com/client/v4/accounts/"
+            "acct123/browser-run/screenshot")
+        self.assertEqual(payload["url"], "https://example.com/a")
+        self.assertEqual(payload["viewport"],
+                         {"width": 1280, "height": 960})
+        self.assertEqual(payload["screenshotOptions"]["type"], "jpeg")
+        self.assertEqual(payload["gotoOptions"]["waitUntil"],
+                         "networkidle2")
+
+    async def test_no_env_skips_to_none(self):
+        import unittest.mock as mock
+        with mock.patch.dict(os.environ, {}, clear=True):
+            shot = await self.ns["_cloudflare_browser_screenshot"](
+                "https://example.com/")
+        self.assertIsNone(shot)
+
+    async def test_cf_primary_and_fallback(self):
+        ns = build_ns()
+        calls = []
+
+        async def fake_cf(url):
+            calls.append(url)
+            return JPEG, "image/jpeg", "cloudflare"
+
+        ns["_cloudflare_browser_screenshot"] = fake_cf
+        shot = await ns["_download_webpage_screenshot"](
+            "https://example.com/")
+        self.assertEqual(shot[2], "cloudflare")
+        self.assertEqual(calls, ["https://example.com/"])
 
 
 if __name__ == "__main__":
