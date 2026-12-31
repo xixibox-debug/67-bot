@@ -1,8 +1,9 @@
-"""dl.new DeepSeek 接進 cascade 尾段（OSLF 2026-12-31）測試。
+"""dl.new DeepSeek 只手動 m.（OSLF 2026-12-31）測試。
 
-定位：Groq（Llama → GPT-OSS）後、NIM Lightning 最後手段前，
-免費週額度先量實際扣額。DL_API_KEY 缺 key 時 dl_client=None
-整段跳過；m.deepseek 別名可指定。AST 抽取，不 import 整支 bot。
+不進 cascade 輪巡（AI_MODEL_ROSTER 無它、無 cascade 段），
+只在 AI_OVERRIDE_ONLY_MODELS，m.deepseek／m.大肥魚 等別名
+可指定。DL_API_KEY 缺 key 時 dl_client=None，override 跳過。
+AST 抽取，不 import 整支 bot。
 """
 import ast
 import os
@@ -46,17 +47,17 @@ class DlNewDeepSeekTest(unittest.TestCase):
     def setUpClass(cls):
         cls.ns = build_ns()
 
-    def test_roster_tail_position_and_provider(self):
+    def test_override_only_not_in_cascade_roster(self):
         roster = self.ns["AI_MODEL_ROSTER"]
         models = [m for _, m in roster]
+        self.assertNotIn("deepseek/deepseek-v4.1-flash-1214", models)
         self.assertEqual(
-            models[-4:],
+            models[-3:],
             ["llama-3.3-70b-versatile", "openai/gpt-oss-120b",
-             "deepseek/deepseek-v4.1-flash-1214",
              "nvidia/nemotron-3.5-lightning-30b-a3b"])
         self.assertEqual(
-            dict((m, p) for p, m in roster)
-            ["deepseek/deepseek-v4.1-flash-1214"], "dlnew")
+            self.ns["AI_OVERRIDE_ONLY_MODELS"],
+            (("dlnew", "deepseek/deepseek-v4.1-flash-1214"),))
         self.assertEqual(self.ns["DL_MODEL_ID"],
                          "deepseek/deepseek-v4.1-flash-1214")
 
@@ -88,21 +89,14 @@ class DlNewDeepSeekTest(unittest.TestCase):
         self.assertIn('os.getenv("DL_API_KEY")', SRC)
         self.assertIn('base_url="https://api.dl.new/v1"', SRC)
         self.assertIn("dl_client = None", SRC)
-        # cascade 段與 override 都要能缺 key 跳過
-        self.assertIn("dl_client is not None", SRC)
+        # override 缺 key 跳過（client 為 None 不呼叫）
         self.assertIn('"dlnew": dl_client', SRC)
 
-    def test_cascade_segment_order(self):
-        tail = SRC.split("【Groq：Llama → GPT-OSS】")[1]
-        self.assertLess(tail.index("openai/gpt-oss-120b"),
-                        tail.index("【dl.new DeepSeek"))
-        self.assertLess(tail.index("【dl.new DeepSeek"),
-                        tail.index("【尾段最後手段"))
-        # 圖片回合跳過（非 vision）、400 直接 Suck 不換最後手段
-        seg = tail.split("【dl.new DeepSeek")[1] \
-            .split("【尾段最後手段")[0]
-        self.assertIn("not image_urls", seg)
-        self.assertIn('ai_400_abort', seg)
+    def test_no_cascade_segment(self):
+        # cascade 無 dl.new 段：Groq 後直接 Lightning 最後手段，
+        # DeepSeek 只剩 m. override 分派一處呼叫
+        self.assertNotIn("【dl.new DeepSeek", SRC)
+        self.assertIn('"dlnew": dl_client', SRC)
 
     def test_minimal_payload_no_chat_template_kwargs(self):
         # dl.new 端點未實測：只送最小 payload，不走 NV family

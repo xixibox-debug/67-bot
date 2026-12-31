@@ -112,14 +112,13 @@ class NimstatsTest(unittest.TestCase):
             self.ns["ai_max_tokens_for_model"]("qwen/qwen4-35b-a3b"), 8000)
 
     def test_cascade_tail_gpt_oss_then_lightning(self):
-        # 尾段：Groq Llama → GPT-OSS → dl.new DeepSeek
-        # （OSLF 2026-12-31）→ NIM Lightning 最後手段
+        # 尾段：Groq Llama → GPT-OSS → NIM Lightning 最後手段
+        # （dl.new DeepSeek 只手動 m.，不進 roster，2026-12-31）
         roster = self.ns["AI_MODEL_ROSTER"]
         models = [m for _, m in roster]
         self.assertEqual(
-            models[-4:],
+            models[-3:],
             ["llama-3.3-70b-versatile", "openai/gpt-oss-120b",
-             "deepseek/deepseek-v4.1-flash-1214",
              "nvidia/nemotron-3.5-lightning-30b-a3b"])
         self.assertEqual(dict((m, p) for p, m in roster)
                          ["openai/gpt-oss-120b"], "groq")
@@ -155,9 +154,8 @@ class NimstatsTest(unittest.TestCase):
         self.assertLess(tail.index("llama-3.3-70b-versatile"),
                         tail.index("openai/gpt-oss-120b"))
         self.assertLess(tail.index("openai/gpt-oss-120b"),
-                        tail.index("DL_MODEL_ID"))
-        self.assertLess(tail.index("DL_MODEL_ID"),
                         tail.index("nemotron-3.5-lightning-30b-a3b"))
+        self.assertNotIn("DL_MODEL_ID", tail)
 
     def test_jammed_skipped_healthy_first(self):
         c = cache(self.ns, {
