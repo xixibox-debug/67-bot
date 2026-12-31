@@ -26865,10 +26865,6 @@ async def mute(
                         ui.TextDisplay(f"時間：{time}\n原因：{reason_show}"),
                         accessory=ui.Thumbnail(MUTE_THUMB),
                     ),
-                    ui.Separator(),
-                    ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> 指令由 **{interaction.user.name}**"
-                    ),
                     accent_colour=0xCBB100,
                 ),
             )
@@ -26879,10 +26875,6 @@ async def mute(
                         ui.TextDisplay(f"**{user.mention} has been muted**\n-# {user.name}"),
                         ui.TextDisplay(f"Time: {time}\nReason: {reason_show}"),
                         accessory=ui.Thumbnail(MUTE_THUMB),
-                    ),
-                    ui.Separator(),
-                    ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> Command by **{interaction.user.name}**"
                     ),
                     accent_colour=0xCBB100,
                 ),
@@ -26969,10 +26961,6 @@ async def unmute(
                         ui.TextDisplay(f"原因：{reason_show}"),
                         accessory=ui.Thumbnail(UNMUTE_THUMB),
                     ),
-                    ui.Separator(),
-                    ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> 指令由 **{interaction.user.name}**"
-                    ),
                     accent_colour=0x00CB6A,
                 ),
             )
@@ -26983,10 +26971,6 @@ async def unmute(
                         ui.TextDisplay(f"**{user.mention} has been unmuted**\n-# {user.name}"),
                         ui.TextDisplay(f"Reason: {reason_show}"),
                         accessory=ui.Thumbnail(UNMUTE_THUMB),
-                    ),
-                    ui.Separator(),
-                    ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> Command by **{interaction.user.name}**"
                     ),
                     accent_colour=0x00CB6A,
                 ),
@@ -27087,10 +27071,6 @@ async def kick(
                         ui.TextDisplay(f"原因：{reason_show}"),
                         accessory=ui.Thumbnail(KICK_THUMB),
                     ),
-                    ui.Separator(),
-                    ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> 指令由 **{interaction.user.name}**"
-                    ),
                     accent_colour=0xCBB100,
                 ),
             )
@@ -27101,10 +27081,6 @@ async def kick(
                         ui.TextDisplay(f"**{user.mention} has been kicked**\n-# {user.name}"),
                         ui.TextDisplay(f"Reason: {reason_show}"),
                         accessory=ui.Thumbnail(KICK_THUMB),
-                    ),
-                    ui.Separator(),
-                    ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> Command by **{interaction.user.name}**"
                     ),
                     accent_colour=0xCBB100,
                 ),
@@ -27274,10 +27250,6 @@ async def ban(
                         ui.TextDisplay(detail),
                         accessory=ui.Thumbnail(BAN_THUMB),
                     ),
-                    ui.Separator(),
-                    ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> 指令由 **{commander.name}**"
-                    ),
                     accent_colour=0xCBB100,
                 ),
             )
@@ -27291,10 +27263,6 @@ async def ban(
                         ui.TextDisplay(f"**{um} has been banned**\n-# {uname}"),
                         ui.TextDisplay(detail),
                         accessory=ui.Thumbnail(BAN_THUMB),
-                    ),
-                    ui.Separator(),
-                    ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> Command by **{commander.name}**"
                     ),
                     accent_colour=0xCBB100,
                 ),
@@ -27401,10 +27369,6 @@ async def unban(
                         ui.TextDisplay(f"原因：{reason_show}"),
                         accessory=ui.Thumbnail(UNBAN_THUMB),
                     ),
-                    ui.Separator(),
-                    ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> 指令由 **{commander.name}**"
-                    ),
                     accent_colour=0x00CB6A,
                 ),
             )
@@ -27415,10 +27379,6 @@ async def unban(
                         ui.TextDisplay(f"**{um} has been unbanned**\n-# {uname}"),
                         ui.TextDisplay(f"Reason: {reason_show}"),
                         accessory=ui.Thumbnail(UNBAN_THUMB),
-                    ),
-                    ui.Separator(),
-                    ui.TextDisplay(
-                        f"-# <:command_grey:1577625673160327178> Command by **{commander.name}**"
                     ),
                     accent_colour=0x00CB6A,
                 ),
