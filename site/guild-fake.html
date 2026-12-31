@@ -1,0 +1,1062 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Fake · 67</title>
+  <meta name="theme-color" content="#f7b0b8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <link rel="icon" href="/67-logo.png" type="image/png" />
+  <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&family=Ubuntu+Mono:wght@400;700&family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
+  <link rel="stylesheet" href="/shared-nav.css" />
+  <link rel="stylesheet" href="/tap-reset.css" />
+  <style>
+    /* Matches Stitch prototype + site/guild-counting.html tokens (CSP-safe, no external JS CDN) */
+    :root {
+      --primary: #BEC2FF;
+      --primary-container: #5865F2;
+      --secondary: #F7B0B8;
+      --status-online: #23A55A;
+      --error: #FFB4AB;
+      --surface: #0A0204;
+      --surface-lowest: #120407;
+      --surface-low: #1D080D;
+      --surface-container: #260C12;
+      --surface-high: #321219;
+      --surface-highest: #3F1922;
+      --text: #FFFFFF;
+      --muted: #E5CDD2;
+      --outline: #A37A84;
+      --outline-variant: #4A212B;
+      --discord-bg: #313338;
+      --discord-surface: #2B2D31;
+      --discord-text: #DBDEE1;
+      --discord-muted: #949BA4;
+      --nav: #F7B0B8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      min-height: 100%;
+      min-height: 100dvh;
+      font-family: Ubuntu, system-ui, sans-serif;
+      color: var(--text);
+      background: radial-gradient(120% 90% at 50% 20%, #3A1018 0%, #1A0508 55%, #0A0204 100%);
+      background-attachment: fixed;
+      background-color: #0A0204;
+      -webkit-font-smoothing: antialiased;
+    }
+    .material-symbols-outlined {
+      font-family: "Material Symbols Outlined";
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1;
+      font-weight: normal;
+      font-style: normal;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+      -webkit-font-smoothing: antialiased;
+    }
+    .font-display { font-family: "Chillax", "Outfit", sans-serif; }
+    .font-mono { font-family: "Ubuntu Mono", ui-monospace, monospace; }
+    .wrap { max-width: 768px; margin: 0 auto; padding: 48px 32px 128px; }
+
+    /* Header */
+    .page-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: 32px;
+    }
+    .head-left { display: flex; align-items: center; gap: 16px; min-width: 0; }
+    .head-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 16px;
+      background: var(--surface-high);
+      border: 1px solid var(--outline-variant);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text);
+      flex-shrink: 0;
+    }
+    .head-icon .material-symbols-outlined { font-size: 24px; }
+    .head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    h1 {
+      font-family: "Chillax", "Outfit", sans-serif;
+      font-size: 28px;
+      line-height: 36px;
+      letter-spacing: -0.3px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .sub { font-size: 13px; line-height: 20px; color: var(--muted); }
+
+    /* Master switch */
+    .sys-switch { position: relative; width: 48px; height: 28px; flex-shrink: 0; cursor: pointer; display: inline-flex; }
+    .sys-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+    .sys-switch .track {
+      width: 48px;
+      height: 28px;
+      border-radius: 9999px;
+      background: var(--surface-highest);
+      transition: background 120ms ease-out;
+    }
+    .sys-switch .thumb {
+      position: absolute;
+      left: 2px;
+      top: 2px;
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      background: #fff;
+      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .sys-switch input:checked + .track { background: var(--status-online); }
+    .sys-switch input:checked ~ .thumb { transform: translateX(20px); }
+    .sys-switch input:focus-visible + .track { outline: 2px solid var(--secondary); outline-offset: 2px; }
+
+    /* Loading */
+    .loading-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      padding: 48px 16px;
+      color: var(--muted);
+      text-align: center;
+      font-size: 14px;
+    }
+    .spinner {
+      width: 28px;
+      height: 28px;
+      border: 3px solid var(--surface-high);
+      border-top-color: var(--secondary);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .retry-btn {
+      border: 1px solid var(--outline-variant);
+      background: var(--surface-high);
+      color: #fff;
+      border-radius: 12px;
+      padding: 8px 16px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    /* Main stack */
+    #mainContent { display: flex; flex-direction: column; gap: 16px; animation: cf-fade-in 0.45s ease backwards; }
+    .sys-switch.load-fade { animation: cf-fade-in 0.45s ease backwards; }
+    @keyframes cf-fade-in { from { opacity: 0; } to { opacity: 1; } }
+    #mainContent.is-disabled .setting-card {
+      opacity: 0.45;
+      filter: grayscale(0.8);
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .setting-card {
+      padding: 24px;
+      border-radius: 16px;
+      background: var(--surface-low);
+      border: 1px solid var(--outline-variant);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      transition: opacity 220ms cubic-bezier(0.2, 0, 0, 1), filter 220ms ease;
+    }
+    .section-sep {
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--outline-variant);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .section-last { display: flex; flex-direction: column; gap: 6px; }
+    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .label { font-size: 13px; line-height: 18px; font-weight: 500; color: var(--text); }
+    .hint-accent { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--secondary); }
+    .hint { font-size: 13px; line-height: 20px; color: var(--muted); }
+    .hint code {
+      font-family: "Ubuntu Mono", ui-monospace, monospace;
+      font-size: 13px;
+      color: var(--text);
+      background: var(--surface-high);
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+
+    /* Access 3-tile selector */
+    .access-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .access-tile {
+      min-height: 96px;
+      padding: 16px;
+      border-radius: 12px;
+      border: 1px solid var(--outline-variant);
+      background: var(--surface);
+      color: var(--muted);
+      font: inherit;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: border-color 120ms ease-out, background 120ms ease-out, color 120ms ease-out;
+    }
+    .access-tile:hover { border-color: var(--outline); }
+    .access-tile .material-symbols-outlined { font-size: 24px; }
+    .access-tile span:last-child { font-size: 12px; font-weight: 500; color: var(--muted); }
+    .access-tile[aria-pressed="true"] {
+      border: 2px solid var(--secondary);
+      background: var(--surface-high);
+      color: var(--text);
+    }
+    .access-tile[aria-pressed="true"] span:last-child { color: var(--text); }
+
+    /* Segmented channel mode */
+    .seg-bar {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      padding: 4px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--outline-variant);
+    }
+    .chmode-btn {
+      padding: 8px 12px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 120ms ease-out, color 120ms ease-out;
+    }
+    .chmode-btn:hover { color: var(--text); }
+    .chmode-btn[aria-pressed="true"] {
+      background: var(--primary-container);
+      color: #fff;
+    }
+
+    /* Picker button & chips */
+    .picker-btn {
+      width: 100%;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--outline-variant);
+      color: var(--text);
+      font: inherit;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 120ms ease-out;
+    }
+    .picker-btn:hover { border-color: var(--outline); }
+    .picker-btn .val { font-size: 13px; color: var(--text); }
+    .picker-btn .val.empty { color: var(--muted); }
+    .picker-btn .val.mono { font-family: "Ubuntu Mono", ui-monospace, monospace; }
+    .picker-btn .material-symbols-outlined { font-size: 18px; color: var(--muted); flex-shrink: 0; }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      background: var(--surface-high);
+      border: 1px solid var(--outline-variant);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text);
+    }
+    .chip-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .chip button {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      padding: 0;
+    }
+    .chip button:hover { color: var(--text); }
+    .chip button .material-symbols-outlined { font-size: 14px; }
+
+    /* Inputs */
+    input[type="text"], input[type="search"] {
+      width: 100%;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: var(--surface);
+      border: 1px solid var(--outline-variant);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 120ms ease-out;
+    }
+    input.mono-in { font-family: "Ubuntu Mono", ui-monospace, monospace; }
+    input:focus { border-color: var(--primary); }
+
+    /* Preview card */
+    .perm-pill {
+      padding: 4px 12px;
+      border-radius: 9999px;
+      border: 1px solid var(--outline-variant);
+      background: var(--surface-container);
+      color: var(--muted);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+    }
+    .perm-pill:hover { border-color: var(--outline); }
+    .perm-pill[aria-pressed="true"] {
+      background: var(--primary-container);
+      border-color: var(--primary-container);
+      color: #fff;
+    }
+    .discord-box {
+      padding: 16px;
+      border-radius: 12px;
+      background: var(--discord-bg);
+      border: 1px solid var(--outline-variant);
+      display: flex;
+      align-items: flex-start;
+      gap: 16px;
+    }
+    .discord-avatar {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: var(--primary-container);
+      color: #fff;
+      font-family: "Chillax", "Outfit", sans-serif;
+      font-weight: 700;
+      font-size: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .discord-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+    .discord-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .discord-name { font-size: 15px; font-weight: 500; color: #fff; }
+    .app-tag {
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: var(--primary-container);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.1;
+    }
+    .discord-time { font-size: 12px; color: var(--discord-muted); font-variant-numeric: tabular-nums; }
+    .discord-msg { font-size: 15px; line-height: 23px; color: var(--discord-text); overflow-wrap: anywhere; }
+    .mention-ping { padding: 0 4px; border-radius: 4px; background: rgba(88, 101, 242, 0.3); color: var(--primary); font-weight: 500; }
+    .mention-safe { padding: 0 4px; border-radius: 4px; background: var(--surface-highest); color: var(--muted); }
+    .preview-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+    /* Picker modal */
+    .picker-sheet {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(10, 2, 4, 0.8);
+    }
+    .picker-panel {
+      width: 100%;
+      max-width: 448px;
+      border-radius: 16px;
+      background: var(--surface-low);
+      border: 1px solid var(--outline-variant);
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+    }
+    .picker-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .picker-head h3 { font-size: 16px; font-weight: 700; color: #fff; }
+    .picker-close {
+      width: 32px;
+      height: 32px;
+      border: none;
+      border-radius: 8px;
+      background: var(--surface-container);
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .picker-close:hover { background: var(--surface-high); color: #fff; }
+    .picker-list { max-height: 256px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+    .picker-item {
+      width: 100%;
+      padding: 8px 12px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      cursor: pointer;
+      transition: background 120ms ease-out;
+    }
+    .picker-item:hover { background: var(--surface-container); }
+    .picker-item.active { background: var(--surface-high); color: var(--primary); }
+    .picker-item-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+    .picker-item-left.mono { font-family: "Ubuntu Mono", ui-monospace, monospace; }
+    .picker-item .check { font-size: 18px; color: var(--primary); flex-shrink: 0; }
+
+    /* Unsaved bar */
+    .unsaved-bar {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(16px);
+      width: min(576px, calc(100% - 24px));
+      padding: 12px 16px;
+      border-radius: 16px;
+      background: var(--discord-surface);
+      border: 1px solid var(--outline-variant);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      z-index: 50;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease, visibility 200ms ease;
+    }
+    .unsaved-bar.show {
+      transform: translateX(-50%) translateY(0);
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+    }
+    .unsaved-msg { font-size: 13px; font-weight: 500; color: #fff; }
+    .unsaved-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .btn-reset {
+      border: none;
+      background: transparent;
+      color: var(--primary);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn-reset:hover { background: var(--surface-container); }
+    .btn-save {
+      border: none;
+      background: var(--status-online);
+      color: #fff;
+      padding: 6px 16px;
+      border-radius: 9999px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn-save:disabled { opacity: 0.6; cursor: default; }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 92px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 90;
+      padding: 8px 16px;
+      border-radius: 8px;
+      background: var(--surface-high);
+      border: 1px solid var(--outline-variant);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 500;
+      max-width: 90%;
+      text-align: center;
+    }
+    .toast.err { border-color: #7c2d37; color: var(--error); }
+
+    [hidden] { display: none !important; }
+    @media (prefers-reduced-motion: reduce) {
+      #mainContent, .sys-switch.load-fade { animation: none; }
+      .sys-switch .thumb, .unsaved-bar { transition: none; }
+    }
+    @media (max-width: 640px) {
+      .wrap { padding: 24px 18px 128px; }
+      .page-head { margin-bottom: 24px; }
+      .setting-card { padding: 16px; }
+      .access-grid { gap: 8px; }
+      .access-tile { min-height: 82px; padding: 12px 8px; }
+      .preview-inputs { grid-template-columns: 1fr; }
+      .picker-sheet { align-items: flex-end; padding: 0; }
+      .picker-panel { max-width: 100%; border-radius: 20px 20px 0 0; padding: 16px 16px 24px; }
+    }
+  </style>
+</head>
+<body class="is-logged-in">
+  <div id="nav-root"></div>
+
+  <main class="wrap">
+    <div class="page-head">
+      <div class="head-left">
+        <div class="head-icon">
+          <span class="material-symbols-outlined" aria-hidden="true">masks</span>
+        </div>
+        <div class="head-text">
+          <h1 class="font-display">Fake</h1>
+          <p class="sub" id="guildLabel">Loading…</p>
+        </div>
+      </div>
+
+      <label class="sys-switch" id="sysSwitchWrap" title="Enable fake" aria-label="Enable fake" hidden>
+        <input id="sysEnabled" type="checkbox" checked />
+        <span class="track"></span>
+        <span class="thumb"></span>
+      </label>
+    </div>
+
+    <div id="loadingBox" class="loading-box">
+      <div class="spinner"></div>
+      <span id="loadingText">Loading fake settings…</span>
+      <button type="button" class="retry-btn" id="btnRetry" hidden>Retry</button>
+    </div>
+
+    <div id="mainContent" hidden>
+      <div class="setting-card">
+        <!-- Access -->
+        <div class="section-sep">
+          <div class="row-between">
+            <span class="label">Access</span>
+            <span id="accessHint" class="hint-accent">Everyone</span>
+          </div>
+          <div class="access-grid">
+            <button type="button" data-access="everyone" aria-pressed="true" class="access-tile">
+              <span class="material-symbols-outlined" aria-hidden="true">group</span>
+              <span>Everyone</span>
+            </button>
+            <button type="button" data-access="roles" aria-pressed="false" class="access-tile">
+              <span class="material-symbols-outlined" aria-hidden="true">verified_user</span>
+              <span>Roles</span>
+            </button>
+            <button type="button" data-access="moderators" aria-pressed="false" class="access-tile">
+              <span class="material-symbols-outlined" aria-hidden="true">lock</span>
+              <span>Moderators</span>
+            </button>
+          </div>
+          <div id="allowedRolesWrap" hidden style="padding-top:4px;display:flex;flex-direction:column;gap:8px">
+            <button id="btnPickAllowedRoles" type="button" class="picker-btn">
+              <span id="allowedRolesLabel" class="val empty">Select roles…</span>
+              <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
+            </button>
+            <div id="allowedRolesChips" class="chips"></div>
+          </div>
+        </div>
+
+        <!-- Channels -->
+        <div class="section-sep">
+          <span class="label">Channels</span>
+          <div class="seg-bar">
+            <button type="button" data-chmode="all" aria-pressed="false" class="chmode-btn">All</button>
+            <button type="button" data-chmode="blacklist" aria-pressed="true" class="chmode-btn">Blacklist</button>
+            <button type="button" data-chmode="whitelist" aria-pressed="false" class="chmode-btn">Whitelist</button>
+          </div>
+          <div id="channelPickerWrap" style="display:flex;flex-direction:column;gap:8px">
+            <button id="btnPickChannels" type="button" class="picker-btn">
+              <span id="channelsLabel" class="val empty">Select channels…</span>
+              <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
+            </button>
+            <div id="channelChips" class="chips"></div>
+          </div>
+          <p class="hint">Safe mention follows <code>/manualmsg</code> permissions.</p>
+        </div>
+
+        <!-- Cooldown -->
+        <div class="section-sep">
+          <label for="f-cooldown" class="label">Cooldown</label>
+          <input id="f-cooldown" class="mono-in" type="text" maxlength="20" value="10s" placeholder="10s" />
+          <p class="hint">Examples: <code>10s</code>, <code>1m</code>, <code>0</code> / <code>none</code> to disable.</p>
+        </div>
+
+        <!-- Protected roles -->
+        <div class="section-sep">
+          <span class="label">Protected roles</span>
+          <button id="btnPickProtectedRoles" type="button" class="picker-btn">
+            <span id="protectedRolesLabel" class="val empty">Select roles…</span>
+            <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
+          </button>
+          <div id="protectedRolesChips" class="chips"></div>
+          <p class="hint">Members with these roles cannot be impersonated.</p>
+        </div>
+
+        <!-- Log channel -->
+        <div class="section-last">
+          <span class="label">Log channel</span>
+          <button id="btnPickLogChannel" type="button" class="picker-btn">
+            <span id="logChannelLabel" class="val empty">None (disabled)</span>
+            <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
+          </button>
+          <p class="hint">Records real sender. None disables logging.</p>
+        </div>
+      </div>
+
+      <!-- Preview -->
+      <div class="setting-card">
+        <div class="row-between">
+          <span class="label">Preview</span>
+          <button id="btnTogglePerm" type="button" aria-pressed="false" class="perm-pill">Mention Everyone: Off</button>
+        </div>
+        <div class="discord-box">
+          <div id="previewAvatar" class="discord-avatar">D</div>
+          <div class="discord-body">
+            <div class="discord-head">
+              <span id="previewNameOut" class="discord-name">Discord User</span>
+              <span class="app-tag">APP</span>
+              <span class="discord-time">Today at 1:57 AM</span>
+            </div>
+            <p id="previewMsgOut" class="discord-msg"></p>
+          </div>
+        </div>
+        <div class="preview-inputs">
+          <input id="previewNameIn" type="text" value="Discord User" maxlength="80" placeholder="Target display name" aria-label="Target display name" />
+          <input id="previewMsgIn" type="text" value="@everyone check general" maxlength="200" placeholder="Message content" aria-label="Message content" />
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Picker modal -->
+  <div id="pickerSheet" class="picker-sheet" hidden>
+    <div class="picker-panel" role="dialog" aria-modal="true" aria-labelledby="pickerTitle">
+      <div class="picker-head">
+        <h3 id="pickerTitle">Select</h3>
+        <button id="pickerClose" type="button" class="picker-close" aria-label="Close picker">
+          <span class="material-symbols-outlined" aria-hidden="true">close</span>
+        </button>
+      </div>
+      <input id="pickerSearch" type="search" placeholder="Search…" autocomplete="off" />
+      <div id="pickerList" class="picker-list"></div>
+    </div>
+  </div>
+
+  <!-- Unsaved bar -->
+  <div id="unsavedBar" class="unsaved-bar">
+    <span class="unsaved-msg">Careful – you have unsaved changes!</span>
+    <div class="unsaved-actions">
+      <button id="btnReset" type="button" class="btn-reset">Reset</button>
+      <button id="btnSave" type="button" class="btn-save">Save Changes</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/shared-nav.js"></script>
+  <script>
+    (function () {
+      const params = new URLSearchParams(location.search);
+      const guildId = params.get("id") || "";
+      const guildName = params.get("name") || "Server";
+      const guildIcon = params.get("icon") || "";
+
+      let roles = [];
+      let channels = [];
+      let resourcesOk = false;
+      let cf = {
+        enabled: 1,
+        access: "everyone",
+        allowed_roles: [],
+        channel_mode: "blacklist",
+        channels: [],
+        cooldown: "10s",
+        protected_roles: [],
+        log_channel_id: "",
+      };
+      let saved = null;
+      let mentionEveryone = false;
+      let activePicker = null;
+      let toastTimer = null;
+
+      function esc(s) {
+        return String(s).replace(/[&<>"']/g, function (c) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+      }
+
+      function roleColor(r) {
+        if (typeof r.color === "string" && /^#[0-9a-f]{6}$/i.test(r.color)) return r.color;
+        if (typeof r.color === "number" && r.color > 0) {
+          return "#" + r.color.toString(16).padStart(6, "0");
+        }
+        return "#949BA4";
+      }
+
+      function toast(msg, isErr) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.toggle("err", !!isErr);
+        el.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { el.hidden = true; }, 2600);
+      }
+
+      function snap() { return JSON.stringify(cf); }
+      function updateUnsaved() {
+        const dirty = saved !== null && snap() !== saved;
+        document.getElementById("unsavedBar").classList.toggle("show", dirty);
+      }
+
+      function fetchTimeout(url, opts, ms) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(function () { ctrl.abort(); }, ms || 15000);
+        return fetch(url, Object.assign({}, opts, { signal: ctrl.signal }))
+          .finally(function () { clearTimeout(timer); });
+      }
+
+      function showLoadError(msg) {
+        document.getElementById("loadingText").textContent = msg;
+        const btn = document.getElementById("btnRetry");
+        btn.hidden = false;
+        btn.onclick = function () { location.reload(); };
+        const sp = document.querySelector("#loadingBox .spinner");
+        if (sp) sp.hidden = true;
+      }
+
+      function renderChips(containerId, ids, catalog, prefix, isRole, onRemove) {
+        const wrap = document.getElementById(containerId);
+        wrap.innerHTML = ids.map(function (id) {
+          const item = catalog.find(function (x) { return String(x.id) === String(id); });
+          const label = item ? prefix + item.name : prefix + id;
+          const dot = isRole
+            ? '<span class="chip-dot" style="background:' + roleColor(item || {}) + '"></span>'
+            : "";
+          return '<span class="chip">' + dot + "<span>" + esc(label) + "</span>" +
+            '<button type="button" data-remove="' + esc(id) + '" aria-label="Remove">' +
+            '<span class="material-symbols-outlined" aria-hidden="true">close</span></button></span>';
+        }).join("");
+        wrap.querySelectorAll("[data-remove]").forEach(function (btn) {
+          btn.addEventListener("click", function () { onRemove(btn.dataset.remove); });
+        });
+      }
+
+      function renderPreview() {
+        const name = document.getElementById("previewNameIn").value.trim() || "Discord User";
+        const msg = document.getElementById("previewMsgIn").value || "";
+        document.getElementById("previewAvatar").textContent = name.charAt(0).toUpperCase();
+        document.getElementById("previewNameOut").textContent = name;
+        const cls = mentionEveryone ? "mention-ping" : "mention-safe";
+        document.getElementById("previewMsgOut").innerHTML = esc(msg).replace(
+          /(@everyone|@here)/g,
+          '<span class="' + cls + '">$1</span>'
+        );
+      }
+
+      function syncUI() {
+        const on = !!cf.enabled;
+        document.getElementById("sysEnabled").checked = on;
+        document.getElementById("mainContent").classList.toggle("is-disabled", !on);
+
+        const accessHints = { everyone: "Everyone", roles: "Selected roles", moderators: "Moderators only" };
+        document.getElementById("accessHint").textContent = accessHints[cf.access] || "Everyone";
+        document.querySelectorAll(".access-tile").forEach(function (btn) {
+          btn.setAttribute("aria-pressed", btn.dataset.access === cf.access ? "true" : "false");
+        });
+
+        document.getElementById("allowedRolesWrap").hidden = cf.access !== "roles";
+        const aLbl = document.getElementById("allowedRolesLabel");
+        aLbl.textContent = cf.allowed_roles.length ? cf.allowed_roles.length + " selected" : "Select roles…";
+        aLbl.classList.toggle("empty", !cf.allowed_roles.length);
+        renderChips("allowedRolesChips", cf.allowed_roles, roles, "@", true, function (id) {
+          cf.allowed_roles = cf.allowed_roles.filter(function (x) { return String(x) !== String(id); });
+          syncUI(); updateUnsaved();
+        });
+
+        document.querySelectorAll(".chmode-btn").forEach(function (btn) {
+          btn.setAttribute("aria-pressed", btn.dataset.chmode === cf.channel_mode ? "true" : "false");
+        });
+        document.getElementById("channelPickerWrap").hidden = cf.channel_mode === "all";
+        const cLbl = document.getElementById("channelsLabel");
+        cLbl.textContent = cf.channels.length ? cf.channels.length + " selected" : "Select channels…";
+        cLbl.classList.toggle("empty", !cf.channels.length);
+        renderChips("channelChips", cf.channels, channels, "#", false, function (id) {
+          cf.channels = cf.channels.filter(function (x) { return String(x) !== String(id); });
+          syncUI(); updateUnsaved();
+        });
+
+        document.getElementById("f-cooldown").value = cf.cooldown;
+
+        const pLbl = document.getElementById("protectedRolesLabel");
+        pLbl.textContent = cf.protected_roles.length ? cf.protected_roles.length + " selected" : "Select roles…";
+        pLbl.classList.toggle("empty", !cf.protected_roles.length);
+        renderChips("protectedRolesChips", cf.protected_roles, roles, "@", true, function (id) {
+          cf.protected_roles = cf.protected_roles.filter(function (x) { return String(x) !== String(id); });
+          syncUI(); updateUnsaved();
+        });
+
+        const logCh = channels.find(function (c) { return String(c.id) === String(cf.log_channel_id); });
+        const lLbl = document.getElementById("logChannelLabel");
+        lLbl.textContent = logCh ? "#" + logCh.name : (cf.log_channel_id ? "#" + cf.log_channel_id : "None (disabled)");
+        lLbl.classList.toggle("empty", !cf.log_channel_id);
+        lLbl.classList.toggle("mono", !!cf.log_channel_id);
+
+        renderPreview();
+      }
+
+      function renderPickerList(query) {
+        const q = (query || "").trim().toLowerCase();
+        const listEl = document.getElementById("pickerList");
+        let html = "";
+
+        if (activePicker === "log_channel_id") {
+          const noneSel = !cf.log_channel_id;
+          html += '<button type="button" data-pick-id="" class="picker-item' + (noneSel ? " active" : "") + '">' +
+            '<span class="picker-item-left">None (disabled)</span>' +
+            (noneSel ? '<span class="material-symbols-outlined check" aria-hidden="true">check</span>' : "") +
+            "</button>";
+          channels.filter(function (c) { return c.name.toLowerCase().includes(q); }).forEach(function (c) {
+            const id = String(c.id);
+            const sel = String(cf.log_channel_id) === id;
+            html += '<button type="button" data-pick-id="' + esc(id) + '" class="picker-item' + (sel ? " active" : "") + '">' +
+              '<span class="picker-item-left mono">#' + esc(c.name) + "</span>" +
+              (sel ? '<span class="material-symbols-outlined check" aria-hidden="true">check</span>' : "") +
+              "</button>";
+          });
+        } else if (activePicker === "channels") {
+          channels.filter(function (c) { return c.name.toLowerCase().includes(q); }).forEach(function (c) {
+            const id = String(c.id);
+            const sel = cf.channels.includes(id);
+            html += '<button type="button" data-pick-id="' + esc(id) + '" class="picker-item' + (sel ? " active" : "") + '">' +
+              '<span class="picker-item-left mono">#' + esc(c.name) + "</span>" +
+              (sel ? '<span class="material-symbols-outlined check" aria-hidden="true">check</span>' : "") +
+              "</button>";
+          });
+        } else {
+          const arr = cf[activePicker] || [];
+          roles.filter(function (r) { return r.name.toLowerCase().includes(q); }).forEach(function (r) {
+            const id = String(r.id);
+            const sel = arr.includes(id);
+            html += '<button type="button" data-pick-id="' + esc(id) + '" class="picker-item' + (sel ? " active" : "") + '">' +
+              '<span class="picker-item-left"><span class="chip-dot" style="background:' + roleColor(r) + '"></span><span>@' + esc(r.name) + "</span></span>" +
+              (sel ? '<span class="material-symbols-outlined check" aria-hidden="true">check</span>' : "") +
+              "</button>";
+          });
+        }
+
+        listEl.innerHTML = html || '<p class="hint" style="text-align:center;padding:16px">No matches found</p>';
+        listEl.querySelectorAll("[data-pick-id]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            const id = btn.dataset.pickId;
+            if (activePicker === "log_channel_id") {
+              cf.log_channel_id = id;
+              document.getElementById("pickerSheet").hidden = true;
+            } else {
+              const cur = cf[activePicker];
+              cf[activePicker] = cur.includes(id)
+                ? cur.filter(function (x) { return x !== id; })
+                : cur.concat([id]);
+              renderPickerList(document.getElementById("pickerSearch").value);
+            }
+            syncUI();
+            updateUnsaved();
+          });
+        });
+      }
+
+      function openPicker(type, title) {
+        activePicker = type;
+        document.getElementById("pickerTitle").textContent = title;
+        document.getElementById("pickerSearch").value = "";
+        renderPickerList("");
+        document.getElementById("pickerSheet").hidden = false;
+      }
+
+      document.getElementById("sysEnabled").addEventListener("change", function (e) {
+        cf.enabled = e.target.checked ? 1 : 0;
+        syncUI(); updateUnsaved();
+      });
+      document.querySelectorAll(".access-tile").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          cf.access = btn.dataset.access;
+          syncUI(); updateUnsaved();
+        });
+      });
+      document.querySelectorAll(".chmode-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          cf.channel_mode = btn.dataset.chmode;
+          syncUI(); updateUnsaved();
+        });
+      });
+      document.getElementById("f-cooldown").addEventListener("input", function (e) {
+        cf.cooldown = e.target.value;
+        updateUnsaved();
+      });
+      document.getElementById("btnPickAllowedRoles").addEventListener("click", function () {
+        openPicker("allowed_roles", "Select allowed roles");
+      });
+      document.getElementById("btnPickChannels").addEventListener("click", function () {
+        openPicker("channels", "Select channels");
+      });
+      document.getElementById("btnPickProtectedRoles").addEventListener("click", function () {
+        openPicker("protected_roles", "Select protected roles");
+      });
+      document.getElementById("btnPickLogChannel").addEventListener("click", function () {
+        openPicker("log_channel_id", "Select log channel");
+      });
+      document.getElementById("pickerSearch").addEventListener("input", function (e) {
+        renderPickerList(e.target.value);
+      });
+      document.getElementById("pickerClose").addEventListener("click", function () {
+        document.getElementById("pickerSheet").hidden = true;
+      });
+      document.getElementById("pickerSheet").addEventListener("click", function (e) {
+        if (e.target.id === "pickerSheet") e.target.hidden = true;
+      });
+      document.getElementById("btnTogglePerm").addEventListener("click", function (e) {
+        mentionEveryone = !mentionEveryone;
+        const btn = e.currentTarget;
+        btn.setAttribute("aria-pressed", mentionEveryone ? "true" : "false");
+        btn.textContent = "Mention Everyone: " + (mentionEveryone ? "On" : "Off");
+        renderPreview();
+      });
+      document.getElementById("previewNameIn").addEventListener("input", renderPreview);
+      document.getElementById("previewMsgIn").addEventListener("input", renderPreview);
+
+      document.getElementById("btnReset").addEventListener("click", function () {
+        if (saved === null) return;
+        cf = JSON.parse(saved);
+        syncUI(); updateUnsaved();
+        toast("Changes discarded");
+      });
+
+      document.getElementById("btnSave").addEventListener("click", async function () {
+        const btn = document.getElementById("btnSave");
+        btn.disabled = true;
+        try {
+          const res = await fetchTimeout("/api/fake", {
+            method: "POST",
+            credentials: "include",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ guild_id: guildId, fake: cf }),
+          }, 20000);
+          const data = await res.json().catch(function () { return {}; });
+          if (!res.ok) {
+            toast(data.message || data.error || "Save failed", true);
+          } else {
+            cf = Object.assign(cf, data.fake || {});
+            saved = snap();
+            syncUI();
+            updateUnsaved();
+            toast("Saved Fake settings");
+          }
+        } catch (e) {
+          toast(e && e.name === "AbortError" ? "Save timed out — retry" : "Network error", true);
+        }
+        btn.disabled = false;
+      });
+
+      (async function init() {
+        document.getElementById("guildLabel").textContent = guildName + " · Impersonation & mention rules";
+        let me = {};
+        try {
+          if (window.Nav67 && Nav67.mount) {
+            me = (await Nav67.mount({
+              mode: "guild",
+              guildId: guildId,
+              guildIcon: guildIcon,
+              guildName: guildName,
+              pageTitle: "Fake",
+            })) || {};
+          }
+        } catch (_) {}
+        if (!me.loggedIn) {
+          location.href = "/api/me?go=login";
+          return;
+        }
+        if (!guildId) {
+          showLoadError("Missing server id");
+          return;
+        }
+        try {
+          const [cfRes, grRes] = await Promise.all([
+            fetchTimeout("/api/fake?guild_id=" + encodeURIComponent(guildId), { credentials: "include", cache: "no-store" }, 15000),
+            fetchTimeout("/api/guild-resources?guild_id=" + encodeURIComponent(guildId), { credentials: "include", cache: "no-store" }, 15000).catch(function () { return null; }),
+          ]);
+          const data = await cfRes.json().catch(function () { return {}; });
+          if (!cfRes.ok) {
+            showLoadError("Could not load fake (" + (data.message || data.error || cfRes.status) + ")");
+            return;
+          }
+          let gr = {};
+          if (grRes && grRes.ok) gr = await grRes.json().catch(function () { return {}; });
+          channels = Array.isArray(gr.channels) ? gr.channels : [];
+          roles = Array.isArray(gr.roles) ? gr.roles : [];
+          resourcesOk = !!(grRes && grRes.ok);
+
+          const src = data.fake || {};
+          cf = {
+            enabled: src.enabled === undefined || src.enabled === null ? 1 : src.enabled,
+            access: src.access || "everyone",
+            allowed_roles: Array.isArray(src.allowed_roles) ? src.allowed_roles.map(String) : [],
+            channel_mode: src.channel_mode || "blacklist",
+            channels: Array.isArray(src.channels) ? src.channels.map(String) : [],
+            cooldown: src.cooldown != null ? String(src.cooldown) : "10s",
+            protected_roles: Array.isArray(src.protected_roles) ? src.protected_roles.map(String) : [],
+            log_channel_id: src.log_channel_id || "",
+          };
+          saved = snap();
+          syncUI();
+          updateUnsaved();
+          document.getElementById("loadingBox").hidden = true;
+          document.getElementById("mainContent").hidden = false;
+          const sw = document.getElementById("sysSwitchWrap");
+          sw.hidden = false;
+          sw.classList.add("load-fade");
+          if (data.warning) {
+            document.getElementById("guildLabel").textContent = guildName + " · Impersonation & mention rules · " + data.warning;
+          }
+          if (!resourcesOk) {
+            toast("Channels/roles unavailable — settings loaded without pickers", true);
+          }
+        } catch (e) {
+          showLoadError(e && e.name === "AbortError" ? "Loading timed out — retry" : "Network error — retry");
+        }
+      })();
+    })();
+  </script>
+</body>
+</html>
