@@ -4879,6 +4879,18 @@ groq_client = AsyncOpenAI(
     base_url="https://api.groq.com/openai/v1"
 )
 
+# dl.new DeepSeek（OSLF 2026-12-31）：OpenAI 相容端點，cascade
+# 尾段兜底（Groq 後、Lightning 前）。DL_API_KEY 由 OSLF 自己
+# 建、自己放主機環境變數；沒 key 時 dl_client=None，尾段與
+# m.deepseek 都優雅跳過，不讓 cascade 炸掉。
+DL_MODEL_ID = "deepseek/deepseek-v4.1-flash-1214"
+dl_client = None
+if os.getenv("DL_API_KEY"):
+    dl_client = AsyncOpenAI(
+        api_key=os.getenv("DL_API_KEY"),
+        base_url="https://api.dl.new/v1",
+    )
+
 # NVIDIA NIM
 nvidia_client = None
 if os.getenv("NVIDIA_API_KEY"):
@@ -6076,6 +6088,7 @@ def ai_max_tokens_for_model(model: str, default: int = 4000) -> int:
     自動分段）。"""
     m = (model or "").lower()
     if ("stepfun" in m or "minimax" in m or "qwen" in m
+            or "deepseek" in m
             or "nemotron" in m or "gpt-oss" in m
             or "inkling" in m or "laguna" in m
             or m.startswith("gemini")):
@@ -9877,6 +9890,10 @@ AI_MODEL_ROSTER = (
     # 但不進前段 NIM 調節清單：都掉到尾段了照打，Jammed 不跳過，
     # 也不算「至少兩台 NIM」的湊數。
     ("groq", "openai/gpt-oss-120b"),
+    # 🎯 dl.new DeepSeek（OSLF 2026-12-31）：免費週額度先放
+    # 兜底尾段量實際扣額，GPT-OSS 失敗 → DeepSeek → Lightning
+    # 最後手段。沒 DL_API_KEY 時整段跳過（dl_client=None）。
+    ("dlnew", "deepseek/deepseek-v4.1-flash-1214"),
     ("nvidia", "nvidia/nemotron-3.5-lightning-30b-a3b"),
 )
 
@@ -9895,6 +9912,7 @@ AI_GEMINI_DEFAULT_THINKING_MODELS = frozenset({
 # m.{model} 打法 alias → roster 正式 id（Helium 官方 id 無代數，
 # 但使用者自然會打 m.gemini-4-helium）。
 AI_MODEL_ALIASES = {
+    "deepseek": "deepseek-v4.1-flash-1214",
     "gemini-4-helium": "gemini-helium",
     "leguna-xs-2.1": "laguna-xs-2.1",
 }
@@ -9969,7 +9987,7 @@ def ai_watermark_version(provider: str, model: str) -> str:
     m = (model or "").strip().lower().split("/")[-1]
     if provider == "nvidia":
         return "3 PRVW Patch 7"
-    if provider == "groq":
+    if provider in ("groq", "dlnew"):
         return "1"
     if m in AI_GEMINI_DEFAULT_THINKING_MODELS:
         return "3 PRVW Patch 7"
@@ -9996,6 +10014,7 @@ AI_MODEL_DISPLAY_NAMES = {
     "gemini-3.1-flash-lite": "Gemini 3.1 Flash-Lite",
     "llama-3.3-70b-versatile": "Llama 3.3 70B",
     "openai/gpt-oss-120b": "GPT-OSS 120B",
+    "deepseek/deepseek-v4.1-flash-1214": "DeepSeek V4.1 Flash",
     "nvidia/nemotron-3.5-lightning-30b-a3b": "Nemotron 3.5 Lightning",
     "gemini-4-hydrogen": "Gemini Hydrogen",
     "gemini-helium": "Gemini Helium",
@@ -12137,7 +12156,13 @@ async def run_agent_completion(
 
     # 關閉思考的參數：被模型拒絕（400/422）就依序降級重試
     variants = [{}]
-    if m.startswith("gemini"):
+    if m == DL_MODEL_ID:
+        # 🎯 dl.new DeepSeek：端點未實測，只送最小 payload。
+        # deepseek 在 _NV_FAMILY_KEYS 裡原本會走 chat_template_kwargs
+        # 關思考，嚴格端點拒了就是 400 直接 Suck 中止整輪，
+        # 連尾段最後手段都打不到；思考交給模型預設。
+        variants = [{}]
+    elif m.startswith("gemini"):
         # 🎯 Gemini 完整串流（OSLF 2026-12-19）：OpenAI 相容端點
         # 預設不串思考，extra_body.google.thinking_config.
         # include_thoughts=True 才會把思考摘要以 <thought> 標籤
@@ -34395,6 +34420,7 @@ async def on_message(message: discord.Message):
                         "nvidia": nvidia_client,
                         "gemini": gemini_client if ai_gemini_available() else None,
                         "groq": groq_client,
+                        "dlnew": dl_client,
                     }.get(_ov_provider)
                     if image_urls and not ai_model_supports_vision(
                             _ov_provider, _ov_model):
@@ -34446,8 +34472,8 @@ async def on_message(message: discord.Message):
                                 used_model = _ov_model
                                 if _ov_provider == "nvidia":
                                     used_provider = "nvidia"
-                                elif _ov_provider == "groq":
-                                    used_provider = "groq"
+                                elif _ov_provider in ("groq", "dlnew"):
+                                    used_provider = _ov_provider
                                 elif _ov_model in (
                                     "gemini-3.8-flash",
                                     "gemini-3.6-flash",
@@ -34921,6 +34947,60 @@ async def on_message(message: discord.Message):
                             logger.error(
                                 f"❌ Groq ({_groq_model}) 失敗: "
                                 f"{ai_provider_error_summary(groq_err)}")
+
+                # ───【dl.new DeepSeek：Groq 後、最後手段前】───
+                # 🎯 免費週額度兜底（OSLF 2026-12-31）：先量實際
+                # 扣額再決定要不要往前挪。沒 DL_API_KEY
+                # （dl_client=None）整段跳過；圖片回合跳過
+                # （非 vision，同 Groq 段）。400 照全域規則
+                # 直接 Suck（ai_400_abort），不換最後手段。
+                if (ai_model_override is None
+                        and not ai_status.get("ai_400_abort")
+                        and not ai_reply and dl_client is not None
+                        and not image_urls):
+                    think_secs = None
+                    try:
+                        logger.info(
+                            f"🤖 [dl.new] {DL_MODEL_ID}...")
+                        ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
+                            dl_client,
+                            DL_MODEL_ID,
+                            ai_messages,
+                            message.guild,
+                            message.author,
+                            use_tools,
+                            max_tokens=ai_max_tokens_for_model(
+                                DL_MODEL_ID),
+                            channel=message.channel,
+                            allow_file_tool=not image_urls,
+                            allow_read_tools=not image_urls,
+                            allow_memory_tools=not image_urls,
+                            allow_knowledge_tools=not image_urls,
+                            allow_search_tool=_ai_allow_search,
+                            search_directive=_search_directive,
+                            allow_run_code_tool=not image_urls,
+                            allow_generate_image_tool=not image_urls,
+                            file_slot=ai_file_slot,
+                            status_slot=ai_status,
+                            allowed_target_ids=_allowed_target_ids,
+                        )
+                        if ai_reply and not re.search(
+                            r"<tool_call>|<function\s*=", ai_reply, re.I
+                        ):
+                            ai_cooldown_clear(DL_MODEL_ID)
+                            used_provider = "dlnew"
+                            used_model = DL_MODEL_ID
+                        else:
+                            ai_cooldown_record(
+                                DL_MODEL_ID, kind="empty")
+                            think_secs = None
+                            ai_reply = None
+                    except Exception as dl_err:
+                        ai_cooldown_record(DL_MODEL_ID, dl_err)
+                        think_secs = None
+                        logger.error(
+                            f"❌ dl.new DeepSeek 失敗: "
+                            f"{ai_provider_error_summary(dl_err)}")
 
                 # ───【尾段最後手段：NIM Nemotron 3.5 Lightning】───
                 # 🎯 GPT-OSS 也失敗就倒回 NIM 打 Lightning。都掉到這了
