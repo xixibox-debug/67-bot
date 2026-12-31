@@ -120,6 +120,13 @@ class DlNewDeepSeekTest(unittest.TestCase):
         for txt in ("習近平最近如何", "蔡英文", "台灣主權",
                     "解放軍軍演", "翻牆方法", "政府政策"):
             self.assertIsNotNone(f(txt), txt)
+        # 習包子＋歐美政治（OSLF 2026-12-31）
+        for txt in ("習包子最近如何", "川普關稅", "Trump tariff",
+                    "拜登", "北約援烏", "NATO Ukraine", "加薩戰爭",
+                    "Gaza ceasefire", "墮胎議題", "abortion rights",
+                    "槍枝管制", "非法移民遣返", "歐盟脫歐",
+                    "普丁與澤倫斯基", "woke cancel culture"):
+            self.assertIsNotNone(f(txt), txt)
         # Decision sensitive 語意分數
         self.assertIsNotNone(f("那件事你怎麼看", 0.9))
         self.assertIsNone(f("那件事你怎麼看", 0.01))

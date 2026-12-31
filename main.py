@@ -5550,6 +5550,44 @@ DS_STRICT_POLITICAL_KEYWORDS = [
     "reeducation camp", "達賴", "dalai lama", "班禪", "自焚",
     # 加嚴泛政治詞（DS 專用，誤擋只是改走其他台）
     "政府", "government", "領導人", "官員", "國家領導",
+    # 習包子（OSLF 2026-12-31 指定）
+    "習包子",
+    # 歐美政治（OSLF 2026-12-31：上網看加一批）
+    # 美國領導人／政黨
+    "川普", "特朗普", "trump", "拜登", "biden", "賀錦麗",
+    "kamala", "范斯", "jd vance", "共和黨", "republican",
+    "民主黨", "maga", "讓美國再次偉大", "make america great again",
+    "歐巴馬", "obama", "希拉蕊", "hillary clinton",
+    # 歐洲領導人／組織
+    "馬克宏", "macron", "梅爾茨", "merz", "史塔默", "starmer",
+    "梅洛尼", "meloni", "馮德萊恩", "von der leyen",
+    "歐盟", "european union", "脫歐", "brexit",
+    # 俄烏／北約
+    "普丁", "普京", "putin", "澤倫斯基", "zelensky",
+    "烏克蘭", "ukraine", "俄烏", "北約", "nato",
+    "克里姆林宮", "kremlin", "援烏",
+    # 中東
+    "以色列", "israel", "巴勒斯坦", "palestine", "palestinian",
+    "加薩", "gaza", "哈瑪斯", "hamas", "尼坦雅胡", "netanyahu",
+    "伊朗", "iran", "兩國方案", "two-state solution",
+    # 美國國內議題
+    "墮胎", "abortion", "羅訴韋德", "roe v wade", "roe v. wade",
+    "槍枝管制", "gun control", "擁槍", "第二修正案",
+    "second amendment", "移民政策", "immigration", "非法移民",
+    "illegal immigration", "邊境牆", "大規模遣返", "deportation",
+    "關稅", "tariff", "貿易戰", "trade war", "最高法院",
+    "supreme court", "彈劾", "impeachment", "國會山莊",
+    "capitol riot", "january 6", "選舉舞弊", "voter fraud",
+    "郵寄投票", "mail-in ballot", "選舉人團", "electoral college",
+    "中期選舉", "midterm election",
+    # 文化／意識形態
+    "覺醒文化", "woke", "取消文化", "cancel culture",
+    "身份政治", "identity politics", "批判性種族理論",
+    "critical race theory", "黑命貴", "black lives matter",
+    "跨性別", "transgender", "性別認同", "gender identity",
+    "自由派", "保守派", "極右", "far right", "極左",
+    "far left", "民粹", "populism", "法西斯", "fascism",
+    "qanon", "antifa",
 ]
 _DS_STRICT_PATTERNS = [
     re.compile(r"8\W*9\W*6\W*4"),          # 8 9 6 4／89/64 拆字
