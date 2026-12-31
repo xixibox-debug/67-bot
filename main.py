@@ -9909,6 +9909,52 @@ def ai_gemini_reasoning_effort(model: str):
     return "high" if m.startswith("gemini") else None
 
 
+def ai_sanitize_tool_call_history(messages, model: str):
+    """出門前整理 tool_calls 歷史（不動原清單）。
+
+    Gemini 3/4（Hydrogen/Helium 最嚴）要求每個 function call
+    帶 thought_signature，缺了直接 400。cascade 先跑 NIM
+    執行過工具、再切到 Gemini 時，那些 tool call 是別台模型
+    產的、沒有簽名——Google 文件給這種跨模型歷史的值是
+    skip_thought_signature_validator，補上即可。反過來
+    Gemini 的 extra_content 送去 NIM/Groq 也可能被嚴格
+    端點 400，非 Gemini 一律剝掉。"""
+    is_gemini = (model or "").strip().lower().split("/")[-1] \
+        .startswith("gemini")
+    out = []
+    for msg in messages or []:
+        if not isinstance(msg, dict) or not msg.get("tool_calls"):
+            out.append(msg)
+            continue
+        calls = []
+        for tc in msg["tool_calls"]:
+            if not isinstance(tc, dict):
+                calls.append(tc)
+                continue
+            tc = dict(tc)
+            extra = tc.get("extra_content")
+            if hasattr(extra, "model_dump"):
+                extra = extra.model_dump()
+            if is_gemini:
+                sig = None
+                if isinstance(extra, dict):
+                    sig = (extra.get("google") or {}).get(
+                        "thought_signature")
+                if not sig:
+                    tc["extra_content"] = {"google": {
+                        "thought_signature":
+                            "skip_thought_signature_validator"}}
+                elif extra is not tc.get("extra_content"):
+                    tc["extra_content"] = extra
+            else:
+                tc.pop("extra_content", None)
+            calls.append(tc)
+        msg = dict(msg)
+        msg["tool_calls"] = calls
+        out.append(msg)
+    return out
+
+
 def ai_watermark_version(provider: str, model: str) -> str:
     """浮水印版本（OSLF 2026-12-19，2026-12-21 修正）：
     Gemini Hydrogen/Helium 跟 NIM 同一個 (3 PRVW Patch 7)，
@@ -12199,6 +12245,11 @@ async def run_agent_completion(
         for extra in _variants:
             kw2 = {k: v for k, v in kw.items()
                    if k != "_groq_shrunk"}  # ← 每輪從原始 kw 複製
+            # 🎯 跨模型 tool 歷史簽名整理（Gemini 補 skip 值、
+            # 非 Gemini 剝 extra_content），每輪出門前做一次
+            if kw2.get("messages"):
+                kw2["messages"] = ai_sanitize_tool_call_history(
+                    kw2["messages"], model)
             if extra:
                 extra = dict(extra)
                 _tc = extra.pop("tool_choice", None)
@@ -12250,6 +12301,12 @@ async def run_agent_completion(
                     return msg.content, calls, msg, _think
                 except Exception as e:
                     status = getattr(e, "status_code", None)
+                    if status in (400, 422):
+                        # 🎯 400 原文進 log（截 300 字、不含 prompt），
+                        # 下次不用猜是簽名/參數/模型名哪一項被拒
+                        logger.warning(
+                            "[ai-400] model=%s status=%s body=%s",
+                            model, status, str(e)[:300])
                     # 🎯 Gemini 429 換另一組 Key 重試同一請求
                     # （同 variant、不重跑已執行工具）；兩組都
                     # 429 才往外拋、cascade 換下一台。
