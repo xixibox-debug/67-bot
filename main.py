@@ -9909,6 +9909,12 @@ def ai_gemini_reasoning_effort(model: str):
     return "high" if m.startswith("gemini") else None
 
 
+class AiProviderBadRequest(Exception):
+    """Provider 回 400（OSLF 2026-12-31）：不降級 variant、
+    不換下一台 cascade，整輪直接回 Suck。"""
+    status_code = 400
+
+
 def ai_sanitize_tool_call_history(messages, model: str):
     """出門前整理 tool_calls 歷史（不動原清單）。
 
@@ -12301,12 +12307,22 @@ async def run_agent_completion(
                     return msg.content, calls, msg, _think
                 except Exception as e:
                     status = getattr(e, "status_code", None)
-                    if status in (400, 422):
-                        # 🎯 400 原文進 log（截 300 字、不含 prompt），
-                        # 下次不用猜是簽名/參數/模型名哪一項被拒
+                    if status == 400:
+                        # 🎯 400 原文進 log（壓成一行、截 600 字、
+                        # 不含 prompt），下次不用猜被拒欄位；
+                        # OSLF 2026-12-31：400 直接 Suck，
+                        # 不降級 variant、不換下一台。
+                        _body = getattr(e, "body", None) or \
+                            getattr(e, "message", None) or str(e)
                         logger.warning(
-                            "[ai-400] model=%s status=%s body=%s",
-                            model, status, str(e)[:300])
+                            "[ai-400] model=%s status=400 body=%s",
+                            model,
+                            " ".join(str(_body).split())[:600])
+                        _ai_step_fail(status_slot)
+                        if status_slot is not None:
+                            status_slot["ai_400_abort"] = True
+                        raise AiProviderBadRequest(
+                            f"{model} 400: {_body}") from e
                     # 🎯 Gemini 429 換另一組 Key 重試同一請求
                     # （同 variant、不重跑已執行工具）；兩組都
                     # 429 才往外拋、cascade 換下一台。
@@ -12334,7 +12350,7 @@ async def run_agent_completion(
                              if k != "_groq_shrunk"}, shrink=0.55)
                         kw2retry["_groq_shrunk"] = True
                         return await _request(kw2retry)
-                    if extra and status in (400, 422):
+                    if extra and status == 422:
                         last_err = e
                         break
                     # 🎯 逾時就是逾時：不再耗一個 variant 的重試，直接拋出去換下一台模型
@@ -17014,12 +17030,17 @@ class AIFollowupButton(ui.Button):
                     ai_cooldown_record(model, kind="empty")
                   except Exception as _fu_err:
                       ai_cooldown_record(model, _fu_err)
+                      ai_reply = None
+                      if isinstance(_fu_err, AiProviderBadRequest):
+                          # 400 直接 Suck，不換下一台
+                          break
                       logger.warning(
                           f"⚠️ follow-up ({model}) 失敗: {_fu_err!r}，換下一台")
-                      ai_reply = None
                 if not ai_reply:
                     await _stop_ai_progress(progress_task, progress_holder)
-                    await interaction.followup.send("❌ Empty reply.", ephemeral=True)
+                    await interaction.followup.send(
+                        AI_ERROR_TEXT if ai_status.get("ai_400_abort")
+                        else "❌ Empty reply.", ephemeral=True)
                     return
 
                 body, _ = parse_ai_followups(ai_reply)
@@ -32543,6 +32564,8 @@ async def gemini_native_search_reply(
             status_slot["native_failed"] = (
                 status, ai_native_error_summary(status, err_text or ""),
                 (err_text or "")[:2000])
+            if status == 400:
+                status_slot["ai_400_abort"] = True
 
     # 🎯 雙 Key：可用組先打，429 記 (model, key) 冷卻後換另一組
     # 重試同台；兩組都 429 才 _mark_failed 交呼叫端換下一台。
@@ -32553,10 +32576,12 @@ async def gemini_native_search_reply(
         try:
             status, text = await _native_stream_once(body, _kval)
             if status == 400:
-                # 模型不接受 thinkingConfig（如舊款只吃 thinkingBudget）
-                # → 拿掉重試一次（串流格式不變）；503 不重打同台
-                body["generationConfig"].pop("thinkingConfig", None)
-                status, text = await _native_stream_once(body, _kval)
+                # OSLF 2026-12-31：400 直接 Suck，不拿掉
+                # thinkingConfig 重試、不換下一台（呼叫端看
+                # native_failed 的 400 中止 cascade）。
+                logger.warning(
+                    "[ai-400] model=%s status=400 body=%s",
+                    model_id, " ".join(str(text or "").split())[:600])
         except Exception as e:
             logger.warning(
                 "[Gemini native] %s %s", model_id,
@@ -34464,6 +34489,8 @@ async def on_message(message: discord.Message):
                     # （tools 全關）的回合，維持 Phase 3 的優先序不變。
                     need_native = (not use_tools) and bool(image_urls)
                     for model_name in gemini_models:
+                        if ai_status.get("ai_400_abort"):
+                            break
                         try:
                             if need_native and not ai_reply:
                                 sys_txt = ""
@@ -34613,7 +34640,7 @@ async def on_message(message: discord.Message):
                 # 才輪到 Gemini（Connecting Fail 卡住的真因）。
                 # Nemotron 失敗照 cascade 往下：step list 記 Fail、
                 # 下一台 Gemini native 重新 Connecting，不卡住。
-                if ai_model_override is None and (nvidia_client is not None) and not ai_reply \
+                if ai_model_override is None and not ai_status.get("ai_400_abort") and (nvidia_client is not None) and not ai_reply \
                         and not (image_urls and _vision_messages is None):
                     nvidia_models = []
                     env_m = (os.getenv("NVIDIA_MODEL") or "").strip()
@@ -34663,6 +34690,8 @@ async def on_message(message: discord.Message):
                     # 🎯 總預算放到 180：讓每台模型都照順序輪到（不再被預算用完直接進下一防線）
                     nv_deadline = time.monotonic() + 180
                     for model_name in nvidia_models:
+                        if ai_status.get("ai_400_abort"):
+                            break
                         if (
                             _is_cn_sensitive_model(model_name)
                             and is_political_topic(clean_content)
@@ -34750,7 +34779,7 @@ async def on_message(message: discord.Message):
 
                 # ───【Gemini 段（NIM 後，OSLF 2026-12-24 改回）：
                 # Helium → Hydrogen → 3.8 → 3.6 → 2.5 → 3.5FL → 3.1FL】───
-                if ai_model_override is None and ai_gemini_available() and not ai_reply:
+                if ai_model_override is None and not ai_status.get("ai_400_abort") and ai_gemini_available() and not ai_reply:
                     await _run_gemini_segment([
                         "gemini-helium",
                         "gemini-4-hydrogen",
@@ -34762,7 +34791,7 @@ async def on_message(message: discord.Message):
                     ])
 
                 # ───【Agent 失敗 → NVIDIA 輕量】───
-                if ai_model_override is None and is_agent and (nvidia_client is not None) and not ai_reply:  # 去掉 not image_url
+                if ai_model_override is None and not ai_status.get("ai_400_abort") and is_agent and (nvidia_client is not None) and not ai_reply:  # 去掉 not image_url
                     nv_deadline = time.monotonic() + 90
                     _agent_nv, _agent_skipped = ai_nim_ordered_models([
                         "nvidia/nemotron-3.5-super-vl-120b-a12b",
@@ -34778,6 +34807,8 @@ async def on_message(message: discord.Message):
                             f"[cooldown] agent fallback 冷卻中降尾: "
                             f"{_agent_cooling}，順序: {_agent_nv}")
                     for model_name in _agent_nv:
+                        if ai_status.get("ai_400_abort"):
+                            break
                         if (
                             _is_cn_sensitive_model(model_name)
                             and is_political_topic(clean_content)
@@ -34840,13 +34871,13 @@ async def on_message(message: discord.Message):
                 # 🎯 圖片回合整段跳過（2026-12-21）：Llama/GPT-OSS
                 # 非 vision，丟 image parts 只會炸或假裝看過圖；
                 # vision 全失敗就回一般錯誤，不給沒看圖的答案。
-                if ai_model_override is None and not ai_reply \
+                if ai_model_override is None and not ai_status.get("ai_400_abort") and not ai_reply \
                         and not image_urls:
                     for _groq_model in (
                         "llama-3.3-70b-versatile",
                         "openai/gpt-oss-120b",
                     ):
-                        if ai_reply:
+                        if ai_reply or ai_status.get("ai_400_abort"):
                             break
                         think_secs = None
                         try:
@@ -34899,7 +34930,7 @@ async def on_message(message: discord.Message):
                 # run_agent_completion 內 variants 降級），串流開啟，
                 # 首進度 45s。
                 # 🎯 圖片回合跳過 Lightning（非 vision，同 Groq 段）
-                if (ai_model_override is None and not ai_reply
+                if (ai_model_override is None and not ai_status.get("ai_400_abort") and not ai_reply
                         and nvidia_client is not None
                         and not image_urls):
                     think_secs = None

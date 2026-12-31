@@ -70,3 +70,20 @@ class SanitizeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DirectSuckTest(unittest.TestCase):
+    def test_400_aborts_without_variant_downgrade(self):
+        self.assertIn("raise AiProviderBadRequest(", SRC)
+        self.assertIn('status_slot["ai_400_abort"] = True', SRC)
+        self.assertIn("if extra and status == 422:", SRC)
+        self.assertNotIn("if extra and status in (400, 422):", SRC)
+        # cascade 各段都看 abort 旗標，不換下一台
+        self.assertGreaterEqual(SRC.count('ai_status.get("ai_400_abort")'), 8)
+
+    def test_override_failure_is_suck_not_cascade(self):
+        # m. override 段後所有 cascade 段都以 override is None 為前提，
+        # 失敗 ai_reply=None 落到 AI_ERROR_TEXT
+        self.assertIn('AI_ERROR_TEXT = "❌ 67+AI suck. Try again later."', SRC)
+        self.assertGreaterEqual(
+            SRC.count("ai_model_override is None and not ai_status"), 5)
