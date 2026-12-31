@@ -6338,10 +6338,16 @@ async def _ai_answer_message_edit(interaction, view, allowed_mentions):
     await interaction.response.defer()
     msg = getattr(interaction, "message", None)
     if msg is not None:
-        await msg.edit(view=view, allowed_mentions=allowed_mentions)
-    else:
-        await interaction.edit_original_response(
-            view=view, allowed_mentions=allowed_mentions)
+        try:
+            await msg.edit(view=view, allowed_mentions=allowed_mentions)
+            return
+        except discord.Forbidden:
+            # /ai user-install／外部頻道：bot 不在頻道內，bot token
+            # edit 回 403 Missing Access；改走這次按鈕的
+            # interaction webhook edit（同則訊息）。
+            pass
+    await interaction.edit_original_response(
+        view=view, allowed_mentions=allowed_mentions)
 
 class _AIAnswerInfoButton(ui.Button):
     def __init__(self, state: dict, render, segment_idx: int):
@@ -11393,6 +11399,32 @@ async def _ai_progress_loop(send, ai_status: dict, holder: dict):
         return
     except Exception:
         holder["msg"] = None
+
+
+class _SafeChannelTyping:
+    """typing 指示只是裝飾：403 Missing Access（bot 無頻道
+    存取權）時略過，不讓整輪 AI 失敗。/ai 合成訊息的 channel
+    代理自帶同款保護，這裡給一般 @ 路徑用。"""
+
+    def __init__(self, channel):
+        self._channel = channel
+        self._ctx = None
+
+    async def __aenter__(self):
+        try:
+            self._ctx = self._channel.typing()
+            await self._ctx.__aenter__()
+        except Exception:
+            self._ctx = None
+        return self
+
+    async def __aexit__(self, *exc):
+        if self._ctx is not None:
+            try:
+                await self._ctx.__aexit__(*exc)
+            except Exception:
+                pass
+        return False
 
 
 async def _stop_ai_progress(task, holder: dict):
@@ -23636,14 +23668,92 @@ def set_ai_channel(guild_id, channel_id: str | None):
 # m.search 開關語法照舊。
 # =================================================================
 
+async def _ai_cmd_edit(wait_msg, interaction, state, kwargs):
+    """編輯 /ai 的 Wait 訊息：bot 在頻道內照舊 message.edit；
+    user-install／DM／外部頻道 bot 不在頻道，bot token edit 回
+    403 Missing Access（50001），改走 interaction webhook
+    edit_original_response 編輯同一則。403 後記住，後續進度
+    edit 直接走 interaction，不每 0.25s 重試必失敗的路。"""
+    if interaction is None or not state.get("interaction_only"):
+        try:
+            return await wait_msg.edit(**kwargs)
+        except discord.Forbidden:
+            if interaction is None:
+                raise
+            state["interaction_only"] = True
+    return await interaction.edit_original_response(**kwargs)
+
+
+class _AICommandChannel:
+    """/ai 頻道代理：send/typing 在 bot 無頻道存取權（403
+    Missing Access）時改走 interaction followup／直接略過
+    typing，其餘屬性委派原頻道（history/fetch/permissions
+    等呼叫端已有例外保護）。"""
+
+    def __init__(self, channel, interaction, state):
+        object.__setattr__(self, "_channel", channel)
+        object.__setattr__(self, "_interaction", interaction)
+        object.__setattr__(self, "_state", state)
+
+    def __getattr__(self, name):
+        channel = object.__getattribute__(self, "_channel")
+        if channel is None:
+            raise AttributeError(name)
+        return getattr(channel, name)
+
+    async def send(self, *args, **kwargs):
+        kwargs.pop("mention_author", None)
+        if not self._state.get("interaction_only") \
+                and self._channel is not None:
+            try:
+                return await self._channel.send(*args, **kwargs)
+            except discord.Forbidden:
+                self._state["interaction_only"] = True
+        return await self._interaction.followup.send(
+            *args, wait=True, **kwargs)
+
+    def typing(self):
+        channel = self._channel
+        state = self._state
+
+        class _SafeTyping:
+            async def __aenter__(self):
+                self._ctx = None
+                if channel is not None \
+                        and not state.get("interaction_only"):
+                    try:
+                        self._ctx = channel.typing()
+                        await self._ctx.__aenter__()
+                    except Exception:
+                        # typing 只是裝飾：403 Missing Access
+                        # 不該讓整輪 AI 直接失敗（2026-12-31 實測）
+                        self._ctx = None
+                        state["interaction_only"] = True
+                return self
+
+            async def __aexit__(self, *exc):
+                if self._ctx is not None:
+                    try:
+                        await self._ctx.__aexit__(*exc)
+                    except Exception:
+                        pass
+                return False
+
+        return _SafeTyping()
+
+
 class _AICommandSentMessage:
     """Wait 訊息的代理：進度清理的 delete() 必須 no-op，
     否則 _stop_ai_progress 會把承載最終答案的 Wait 刪掉。"""
 
-    def __init__(self, wait_msg):
+    def __init__(self, wait_msg, interaction=None, state=None):
         self._wait = wait_msg
+        self._interaction = interaction
+        self._state = state if state is not None else {}
         self.id = wait_msg.id
-        self.channel = wait_msg.channel
+        self.channel = _AICommandChannel(
+            wait_msg.channel, interaction, self._state) \
+            if interaction is not None else wait_msg.channel
         self.author = wait_msg.author
         self.guild = getattr(wait_msg, "guild", None)
         self.content = ""
@@ -23653,13 +23763,24 @@ class _AICommandSentMessage:
         if "files" in kwargs:
             kwargs["attachments"] = kwargs.pop("files")
         kwargs.pop("mention_author", None)
-        return await self._wait.edit(**kwargs)
+        return await _ai_cmd_edit(
+            self._wait, self._interaction, self._state, kwargs)
 
     async def delete(self, *args, **kwargs):
         return None
 
     async def reply(self, *args, **kwargs):
-        return await self._wait.reply(*args, **kwargs)
+        kwargs.pop("mention_author", None)
+        if self._interaction is None \
+                or not self._state.get("interaction_only"):
+            try:
+                return await self._wait.reply(*args, **kwargs)
+            except discord.Forbidden:
+                if self._interaction is None:
+                    raise
+                self._state["interaction_only"] = True
+        return await self._interaction.followup.send(
+            *args, wait=True, **kwargs)
 
 
 class _AICommandMessage:
@@ -23667,14 +23788,21 @@ class _AICommandMessage:
 
     reply() 編輯 Wait 訊息並回代理物件：進度狀態、錯誤回覆、最終
     答案都落在同一則公開訊息上。edit 不會 ping 提問者（reply 的
-    replied_user 提及在這條路不存在），其餘流程與 @ 提問一致。"""
+    replied_user 提及在這條路不存在），其餘流程與 @ 提問一致。
+    bot 無頻道存取權時（user-install／外部頻道）編輯改走
+    interaction webhook，見 _ai_cmd_edit。"""
 
-    def __init__(self, wait_msg, author, guild, channel, content, attachments):
+    def __init__(self, wait_msg, author, guild, channel, content,
+                 attachments, interaction=None):
         self._wait = wait_msg
+        self._interaction = interaction
+        self._state = {}
         self.id = wait_msg.id
         self.author = author
         self.guild = guild
-        self.channel = channel
+        self.channel = _AICommandChannel(
+            channel, interaction, self._state) \
+            if interaction is not None else channel
         self.content = content or ""
         self.attachments = list(attachments or [])
         self.embeds = []
@@ -23689,11 +23817,15 @@ class _AICommandMessage:
             kwargs["attachments"] = kwargs.pop("files")
         if "view" in kwargs:
             # Components V2 不能帶 content
-            await self._wait.edit(content=None, **kwargs)
+            kwargs["content"] = None
         else:
             # 純文字/embeds 回覆（冷卻、錯誤等）：清掉 Wait container
-            await self._wait.edit(content=content, view=None, **kwargs)
-        return _AICommandSentMessage(self._wait)
+            kwargs["content"] = content
+            kwargs.setdefault("view", None)
+        await _ai_cmd_edit(
+            self._wait, self._interaction, self._state, kwargs)
+        return _AICommandSentMessage(
+            self._wait, self._interaction, self._state)
 
 
 def _ai_attachment_is_image(attachment) -> bool:
@@ -23801,6 +23933,7 @@ async def ai_cmd(interaction: discord.Interaction, prompt: str,
         interaction.channel,
         prompt,
         [image] if image is not None else [],
+        interaction=interaction,
     )
     _AI_COMMAND_IDS.add(wait_msg.id)
     try:
@@ -33587,7 +33720,7 @@ async def on_message(message: discord.Message):
                 _ai_progress_loop(message.reply, ai_status, progress_holder)
             )
 
-            async with message.channel.typing():
+            async with _SafeChannelTyping(message.channel):
 
                 # -----------------------------------------------------------
                 # 🧠 回覆鏈（最多 10）+ V2 正文還原 + 頻道近 10 則線索
@@ -35045,7 +35178,11 @@ async def on_message(message: discord.Message):
                 except Exception as e:
                     logger.error(f"[Agent 回覆發送失敗]: {e}")
         except Exception as e:
-            logger.error(f"❌ AI 處理過程發生錯誤: {e}")
+            logger.error(
+                f"❌ AI 處理過程發生錯誤: {e} "
+                f"guild={getattr(message.guild, 'id', None)} "
+                f"channel={getattr(message.channel, 'id', None)} "
+                f"author={message.author.id} ai_cmd={_is_ai_cmd}")
             try:
                 await message.reply(AI_ERROR_TEXT, allowed_mentions=SAFE_MENTIONS)
             except Exception:

@@ -28,7 +28,9 @@ except Exception:  # 本機無 discord.py 時只跑 source 斷言，CI 有裝
 
 def _extract_classes(names, extra_globals):
     nodes = [n for n in TREE.body
-             if isinstance(n, ast.ClassDef) and n.name in names]
+             if isinstance(n, (ast.ClassDef, ast.FunctionDef,
+                               ast.AsyncFunctionDef))
+             and n.name in names]
     assert len(nodes) == len(names), names
     g = dict(extra_globals)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(MAIN), "exec"), g)
@@ -218,7 +220,8 @@ class RuntimeTest(unittest.TestCase):
 
     def test_synthetic_reply_edits_wait(self):
         g = _extract_classes(
-            {"_AICommandSentMessage", "_AICommandMessage"},
+            {"_ai_cmd_edit", "_AICommandChannel",
+             "_AICommandSentMessage", "_AICommandMessage"},
             {"discord": discord, "ui": ui})
         edits = []
 
@@ -257,6 +260,87 @@ class RuntimeTest(unittest.TestCase):
             self.assertIsNone(edits[-1]["view"])
 
         asyncio.run(run())
+
+
+
+    def test_synthetic_403_falls_back_to_interaction(self):
+        # user-install／外部頻道：bot token edit/send/typing 全
+        # 403 Missing Access，改走 interaction webhook 同則編輯，
+        # typing 略過不炸整輪（2026-12-31 實測）
+        g = _extract_classes(
+            {"_ai_cmd_edit", "_AICommandChannel",
+             "_AICommandSentMessage", "_AICommandMessage"},
+            {"discord": discord, "ui": ui})
+        resp = types.SimpleNamespace(status=403, reason="Forbidden")
+        forbidden = discord.Forbidden(resp, "Missing Access")
+        calls = {"wait_edit": 0, "interaction_edit": [],
+                 "followup": []}
+
+        class FakeChannel:
+            id = 555
+
+            async def send(self, *a, **k):
+                raise forbidden
+
+            def typing(self):
+                class Ctx:
+                    async def __aenter__(self):
+                        raise forbidden
+
+                    async def __aexit__(self, *exc):
+                        return False
+                return Ctx()
+
+        class FakeWait:
+            id = 4242
+            channel = FakeChannel()
+            author = object()
+            guild = None
+            created_at = None
+
+            async def edit(self, **kwargs):
+                calls["wait_edit"] += 1
+                raise forbidden
+
+            async def reply(self, *a, **k):
+                raise forbidden
+
+        wait = FakeWait()
+
+        async def edit_original_response(**kwargs):
+            calls["interaction_edit"].append(kwargs)
+            return wait
+
+        async def followup_send(*args, **kwargs):
+            calls["followup"].append((args, kwargs))
+            return wait
+
+        interaction = types.SimpleNamespace(
+            edit_original_response=edit_original_response,
+            followup=types.SimpleNamespace(send=followup_send))
+        msg = g["_AICommandMessage"](
+            wait, author=object(), guild=None,
+            channel=wait.channel, content="hi", attachments=[],
+            interaction=interaction)
+
+        async def run():
+            view = ui.LayoutView(timeout=None)
+            view.add_item(ui.TextDisplay("answer"))
+            sent = await msg.reply(view=view, mention_author=True)
+            # 第二次編輯直接走 interaction，不再試 bot token
+            await sent.edit(view=view)
+            async with msg.channel.typing():
+                pass
+            await msg.channel.send(view=view)
+            await sent.reply(content="Quick follow-ups:")
+
+        asyncio.run(run())
+        self.assertEqual(calls["wait_edit"], 1)
+        self.assertEqual(len(calls["interaction_edit"]), 2)
+        self.assertIsNone(calls["interaction_edit"][0]["content"])
+        self.assertEqual(len(calls["followup"]), 2)
+        self.assertTrue(
+            all(k.get("wait") for _a, k in calls["followup"]))
 
 
 if __name__ == "__main__":
