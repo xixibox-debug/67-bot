@@ -23,7 +23,8 @@ TREE = ast.parse(SRC)
 
 WANT_ASSIGN = {
     # search_web 工具（run_agent_completion 執行分支會查）
-    "AI_SEARCH_WEB_TOOL_NAME", "AI_SEARCH_SUMMARY_MAX_CHARS",
+    "AI_SEARCH_WEB_TOOL_NAME", "AI_FETCH_WEBPAGE_TOOL_NAME",
+    "FETCH_WEBPAGE_TOOL", "AI_FETCH_MAX_PER_TURN", "AI_SEARCH_SUMMARY_MAX_CHARS",
     "AI_SEARCH_MAX_CITATIONS", "AI_SEARCH_DEFAULT_RESULTS",
     "AI_SEARCH_MAX_RESULTS", "AI_SEARCH_TIMEOUT_SEC",
     "AI_SEARCH_TIME_RANGES", "AI_SEARCH_PROMPT", "SEARCH_WEB_TOOL",
@@ -63,7 +64,7 @@ WANT_FUNC = {
     "_ai_search_result", "_format_search_web_data",
     "_tavily_search_raw", "_ddg_unwrap_url",
     "_parse_duckduckgo_html", "_duckduckgo_search_raw",
-    "execute_search_web_tool",
+    "execute_search_web_tool", "execute_fetch_webpage_tool",
     "_ai_file_note", "ai_answer_summary", "sanitize_ai_filename",
     "make_ai_answer_file", "validate_send_as_file_args",
     "_ai_tool_label", "_ai_step_detail_text", "_ai_step_done_line", "_ai_step_complete",
