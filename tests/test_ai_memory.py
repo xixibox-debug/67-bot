@@ -536,9 +536,15 @@ class AllowlistFlowTest(unittest.IsolatedAsyncioTestCase):
 
 class SourceAuditTest(unittest.TestCase):
     def test_integration_points(self):
-        # 主流程 6 個 provider 呼叫點（尾段 Lightning 新增一處） + follow-up 都開記憶工具
-        self.assertEqual(SRC.count("allow_memory_tools=not image_urls"), 6)
-        self.assertIn("allow_memory_tools=True", SRC)
+        # 主流程 6 個 provider 呼叫點（尾段 Lightning 新增一處）
+        # + DS 重模型位 + follow-up 都開記憶工具；
+        # new_conversation 時一律關（OSLF 2027-01-01）
+        self.assertEqual(
+            SRC.count("allow_memory_tools=not image_urls "
+                      "and not _new_conversation"), 6)
+        self.assertEqual(
+            SRC.count("allow_memory_tools=not _new_conversation"), 1)
+        self.assertIn("allow_memory_tools=not _fu_new_conversation", SRC)
         # 記憶 prompt 進主流程與 follow-up；注入只在兩處組裝
         self.assertGreaterEqual(SRC.count("AI_MEMORY_PROMPT"), 3)
         self.assertEqual(SRC.count("ai_memory_prompt_block("), 3)
@@ -546,8 +552,7 @@ class SourceAuditTest(unittest.TestCase):
         self.assertIn("_memory_block", SRC)
         # ban 先於記憶注入（主流程與 follow-up）
         self.assertLess(SRC.index("ai_ban_is_banned(message.author.id)"),
-                        SRC.index("ai_memory_prompt_block(\n"
-                                  "                    message.author.id"))
+                        SRC.index("\n                _memory_block = ("))
         self.assertLess(SRC.index("ai_ban_is_banned(author.id)"),
                         SRC.index("_fu_memory_block ="))
         # 記憶不進持久歷史：append_turn 呼叫不帶 memory block

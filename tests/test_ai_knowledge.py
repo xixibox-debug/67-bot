@@ -812,7 +812,7 @@ class SourceTest(unittest.TestCase):
         self.assertIn("`/ai-memory view switch:` — View 67+AI "
             "memory (personal or server)", SRC)
         self.assertNotIn("Turn on/off 67+AI personal memory", SRC)
-        self.assertIn("`/ai prompt: [image:]` — Ask 67+AI", SRC)
+        self.assertIn("`/ai prompt: [image:] [new_conversation:]` — Ask 67+AI", SRC)
         # help 同步移除 knowledge 列（原列註解保留）；
         # switch:server 暫緩提示（繁體）存在
         self.assertIn('# "`/ai-knowledge-submit`', SRC)
@@ -874,7 +874,12 @@ class RuntimeRegistrationTest(unittest.TestCase):
         # decorator 註解停用、不進註冊表
         self.assertEqual(set(payloads), {"ai", "ai-memory"})
         self.assertEqual(payloads["ai"]["description"], "Ask 67+AI")
-        prompt_opt, image_opt = payloads["ai"]["options"]
+        prompt_opt = payloads["ai"]["options"][0]
+        image_opt = payloads["ai"]["options"][1]
+        self.assertEqual(
+            [o["name"] for o in payloads["ai"]["options"]],
+            ["prompt", "image", "image2", "image3", "image4",
+             "new_conversation"])
         self.assertEqual(
             (prompt_opt["name"], prompt_opt["required"]),
             ("prompt", True))

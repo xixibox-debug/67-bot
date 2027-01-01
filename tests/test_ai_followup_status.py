@@ -127,6 +127,9 @@ def _build_namespace(events, *, banned=False, run_impl=None):
         "ai_conv_append_turn": lambda *a, **k: events.append(
             ("conv_append", a, k)),
         "ai_conv_assistant_text": lambda text, **k: text,
+        # new_conversation 上下文 stub：一般追問回 None
+        "_ai_new_conv_context": lambda msg_id, uid: None,
+        "_ai_new_conv_remember": lambda *a, **k: None,
         # Phase 5 個人記憶 stub：記錄注入查詢，ban 時不應被呼叫
         "ai_memory_prompt_block": lambda uid, query="": (
             events.append(("memory_load", (uid,), {})), "")[1],

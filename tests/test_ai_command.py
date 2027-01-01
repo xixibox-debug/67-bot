@@ -1,6 +1,8 @@
 """/ai 參數式指令（OSLF 2026-12-22 更正，取代表單）：
-/ai prompt:必填 image:選填（只能傳圖片，非圖片回公開紅
-Container）；Wait container verbatim 沿用、改由 interaction
+/ai prompt:必填 image/image2/image3/image4:選填圖片（只能
+傳圖片，非圖片回公開紅 Container）、new_conversation:選填
+布林（新對話不套個人記憶，OSLF 2027-01-01）；prompt 說明
+不透露隱藏指令。Wait container verbatim 沿用、改由 interaction
 公開回應送出（有「使用了 /ai」提示），之後編輯同一則訊息
 進既有 on_message 67+AI 流程。/ai-memory 為 Group，子指令
 view 參數 switch:personal|server（OSLF 2026-12-22 更正）。
@@ -44,12 +46,19 @@ class SourceTest(unittest.TestCase):
         self.assertNotIn('name="ai-ask"', SRC)
         self.assertIn('"Ask 67+AI"', SRC)
         self.assertIn('**{"zh-TW": "問問67+AI", "zh-CN": "問問67+AI"}', SRC)
-        # prompt/image describe locale_str，zh-CN 鏡射繁體
+        # prompt/image describe locale_str，zh-CN 鏡射繁體；
+        # prompt 說明不透露隱藏指令（OSLF 2027-01-01）
         self.assertIn('"選填圖片（只能上傳圖片）"', SRC)
-        self.assertIn('"提示詞（m.{model} 指定模型、m.search 搜尋開關照舊可用）"', SRC)
+        self.assertIn('"開始新對話，不套用你的個人記憶"', SRC)
+        seg = SRC[SRC.index('@bot.tree.command(\n    name="ai",'):]
+        seg = seg[:seg.index("async def ai_cmd")]
+        self.assertNotIn("m.", seg)
+        self.assertIn('"Your prompt"', seg)
 
     def test_help_lists_ai(self):
-        self.assertIn("`/ai prompt: [image:]` — Ask 67+AI", SRC)
+        self.assertIn(
+            "`/ai prompt: [image:] [new_conversation:]` — Ask 67+AI",
+            SRC)
         self.assertIn("`/ai-memory view switch:` — View 67+AI memory "
             "(personal or server)", SRC)
 
@@ -57,10 +66,24 @@ class SourceTest(unittest.TestCase):
         # 表單與五分鐘逾時語意已移除
         self.assertNotIn("FormModal", SRC)
         self.assertNotIn("AI_FORM_TIMEOUT_SEC", SRC)
-        # prompt 必填、image 選填 attachment
+        # prompt 必填、image~image4 選填 attachment、
+        # new_conversation 選填布林
         self.assertIn(
             "async def ai_cmd(interaction: discord.Interaction, prompt: str,\n"
-            "        image: discord.Attachment | None = None):", SRC)
+            "        image: discord.Attachment | None = None,\n"
+            "        image2: discord.Attachment | None = None,\n"
+            "        image3: discord.Attachment | None = None,\n"
+            "        image4: discord.Attachment | None = None,\n"
+            "        new_conversation: bool = False):", SRC)
+        # new_conversation：不注入記憶/不掛工具/不載歷史/不寫回
+        self.assertIn("_new_conversation = bool(", SRC)
+        self.assertIn(
+            '"" if _new_conversation else ai_memory_prompt_block(', SRC)
+        self.assertIn(
+            "allow_memory_tools=not image_urls and not _new_conversation,",
+            SRC)
+        self.assertIn("if _new_conversation:\n"
+                      "                    _persistent_history = []", SRC)
         # Wait verbatim、interaction 公開回應（非 channel.send）
         self.assertIn(
             '"**<:67_plus_AI:1553035960961466368> Wait for response**"', SRC)
@@ -71,7 +94,7 @@ class SourceTest(unittest.TestCase):
         self.assertNotIn("channel.send", seg)
         self.assertNotIn("send_modal", seg)
         # 非圖片公開紅 Container 標準模板
-        self.assertIn("image 只能上傳圖片", SRC)
+        self.assertIn("{label} 只能上傳圖片", SRC)
         self.assertIn("accent_colour=0xF44F4F", SRC)
 
     def test_synthetic_skips_message_flows(self):
@@ -122,19 +145,27 @@ class RuntimeTest(unittest.TestCase):
         return tree, g
 
     def test_command_registration(self):
-        # 真 discord.py 註冊 payload：/ai prompt 必填/image 選填
-        # attachment；/ai-memory Group + view 子指令 +
+        # 真 discord.py 註冊 payload：/ai prompt 必填、
+        # image~image4 選填 attachment、new_conversation 選填
+        # boolean；/ai-memory Group + view 子指令 +
         # switch:personal|server choice 必填
         tree, _g = self._exec_segment()
         payloads = {c.name: c.to_dict(tree) for c in tree.get_commands()}
         self.assertEqual(set(payloads), {"ai", "ai-memory"})
-        prompt_opt, image_opt = payloads["ai"]["options"]
-        self.assertEqual(prompt_opt["name"], "prompt")
+        opts = payloads["ai"]["options"]
+        self.assertEqual(
+            [o["name"] for o in opts],
+            ["prompt", "image", "image2", "image3", "image4",
+             "new_conversation"])
+        prompt_opt = opts[0]
         self.assertEqual(prompt_opt["type"], 3)  # string
         self.assertTrue(prompt_opt["required"])
-        self.assertEqual(image_opt["name"], "image")
-        self.assertEqual(image_opt["type"], 11)  # attachment
-        self.assertFalse(image_opt["required"])
+        self.assertNotIn("m.", prompt_opt["description"])
+        for image_opt in opts[1:5]:
+            self.assertEqual(image_opt["type"], 11)  # attachment
+            self.assertFalse(image_opt["required"])
+        self.assertEqual(opts[5]["type"], 5)  # boolean
+        self.assertFalse(opts[5]["required"])
         group_opts = payloads["ai-memory"]["options"]
         self.assertEqual(len(group_opts), 1)
         view_opt = group_opts[0]
@@ -177,8 +208,11 @@ class RuntimeTest(unittest.TestCase):
         interaction, sent, wait = self._ai_interaction()
         image = types.SimpleNamespace(
             content_type="image/png", filename="x.png")
-        asyncio.run(callback(interaction, prompt="hi m.search_on",
-                             image=image))
+        image3 = types.SimpleNamespace(
+            content_type="image/jpeg", filename="y.jpg")
+        asyncio.run(callback(interaction, prompt="hi",
+                             image=image, image3=image3,
+                             new_conversation=True))
         # Wait 為 interaction 公開回應：V2 不帶 content、不 ephemeral
         self.assertEqual(sent["args"], ())
         self.assertNotIn("content", sent["kwargs"])
@@ -188,11 +222,13 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(
             payload[0]["components"][0]["content"],
             "**<:67_plus_AI:1553035960961466368> Wait for response**")
-        # 合成訊息進 on_message：prompt 原樣、image 附件帶入
+        # 合成訊息進 on_message：prompt 原樣、多圖依序帶入
+        # （跳過未填的 image2）、new_conversation 旗標帶入
         self.assertEqual(len(self.on_message_calls), 1)
         msg = self.on_message_calls[0]
-        self.assertEqual(msg.content, "hi m.search_on")
-        self.assertEqual(msg.attachments, [image])
+        self.assertEqual(msg.content, "hi")
+        self.assertEqual(msg.attachments, [image, image3])
+        self.assertTrue(msg.new_conversation)
         self.assertEqual(msg.id, wait.id)
 
     def test_ai_cmd_non_image_public_red_container(self):
@@ -201,7 +237,7 @@ class RuntimeTest(unittest.TestCase):
         interaction, sent, _wait = self._ai_interaction()
         bad = types.SimpleNamespace(
             content_type="application/pdf", filename="x.pdf")
-        asyncio.run(callback(interaction, prompt="hi", image=bad))
+        asyncio.run(callback(interaction, prompt="hi", image2=bad))
         # 公開紅 Container：單 TextDisplay、no_red、0xF44F4F、
         # 不 ephemeral、V2 不帶 content；不進 on_message
         self.assertEqual(sent["args"], ())
@@ -215,7 +251,7 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(len(children), 1)
         self.assertEqual(children[0]["type"], 10)  # TextDisplay
         self.assertIn("<:no_red:1573271076811841667>", children[0]["content"])
-        self.assertIn("image 只能上傳圖片", children[0]["content"])
+        self.assertIn("image2 只能上傳圖片", children[0]["content"])
         self.assertEqual(self.on_message_calls, [])
 
     def test_synthetic_reply_edits_wait(self):
@@ -341,6 +377,23 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(len(calls["followup"]), 2)
         self.assertTrue(
             all(k.get("wait") for _a, k in calls["followup"]))
+
+
+class NewConversationContextTest(unittest.TestCase):
+    def test_context_bound_to_owner_and_expires(self):
+        import time as _time
+        g = _extract_classes(
+            {"_ai_new_conv_remember", "_ai_new_conv_context"},
+            {"time": _time, "_AI_NEW_CONV_CONTEXT": {},
+             "_AI_NEW_CONV_TTL_SEC": 3600})
+        msg = types.SimpleNamespace(id=777)
+        g["_ai_new_conv_remember"](msg, 123, "q", "a")
+        ctx = g["_ai_new_conv_context"](777, 123)
+        self.assertEqual([m["content"] for m in ctx], ["q", "a"])
+        # 不是提問者拿不到；過期拿不到
+        self.assertIsNone(g["_ai_new_conv_context"](777, 999))
+        g["_AI_NEW_CONV_CONTEXT"][777]["ts"] -= 3601
+        self.assertIsNone(g["_ai_new_conv_context"](777, 123))
 
 
 if __name__ == "__main__":

@@ -6645,6 +6645,7 @@ def build_ai_reply_views(
     think_text: str = "",
     followup_labels: list | None = None,
     followup_owner_id: int | None = None,
+    followup_new_conversation: bool = False,
     think_secs=None,
     search_failed: bool = False,
     progress_text: str = "",
@@ -6764,6 +6765,8 @@ def build_ai_reply_views(
         packed.append(cur)
 
     state = _ai_answer_state()
+    if followup_new_conversation:
+        state["new_conversation"] = True
 
     def render_segment(idx: int):
         msg_items = packed[idx]
@@ -6806,6 +6809,8 @@ def build_ai_reply_views(
                 _fu_row = ui.ActionRow()
                 for _i, _lab in enumerate(followup_labels[:3]):
                     _btn = AIFollowupButton(_lab, _i)
+                    _btn.new_conversation = bool(
+                        followup_new_conversation)
                     _btn.emoji = discord.PartialEmoji(name="go", id=1549253771576746044)
                     _btn.custom_id = "n " + "".join(
                         random.choices(
@@ -13659,6 +13664,45 @@ _AI_DEFAULT_RERUN_IDS: set = set()
 # 不進 auto-ban/數數/plane/XP/streaks 等訊息流程。
 _AI_COMMAND_IDS: set = set()
 
+# new_conversation 追問上下文：只放記憶體（不進持久歷史/個人
+# 記憶），綁提問者、1 小時過期、上限 200 則；Quick Follow-up
+# 點下去時只帶這一輪新對話，不載回個人記憶。
+_AI_NEW_CONV_CONTEXT: dict = {}
+_AI_NEW_CONV_TTL_SEC = 3600
+
+async def _empty_async_iter():
+    if False:
+        yield None
+
+def _ai_new_conv_remember(msg, owner_id, user_text, assistant_text):
+    msg_id = getattr(msg, "id", msg)
+    if not msg_id:
+        return
+    now = time.monotonic()
+    for _k in [k for k, v in _AI_NEW_CONV_CONTEXT.items()
+               if now - v.get("ts", 0) > _AI_NEW_CONV_TTL_SEC]:
+        _AI_NEW_CONV_CONTEXT.pop(_k, None)
+    _AI_NEW_CONV_CONTEXT[int(msg_id)] = {
+        "owner_id": int(owner_id),
+        "ts": now,
+        "messages": [
+            {"role": "user", "content": str(user_text or "")[:4000]},
+            {"role": "assistant",
+             "content": str(assistant_text or "")[:8000]},
+        ],
+    }
+    while len(_AI_NEW_CONV_CONTEXT) > 200:
+        _AI_NEW_CONV_CONTEXT.pop(next(iter(_AI_NEW_CONV_CONTEXT)))
+
+def _ai_new_conv_context(msg_id, owner_id):
+    entry = _AI_NEW_CONV_CONTEXT.get(int(msg_id or 0))
+    if not entry or entry.get("owner_id") != int(owner_id):
+        return None
+    if time.monotonic() - entry.get("ts", 0) > _AI_NEW_CONV_TTL_SEC:
+        _AI_NEW_CONV_CONTEXT.pop(int(msg_id), None)
+        return None
+    return list(entry.get("messages") or [])
+
 def _has_visible_text(raw: str) -> bool:
     """去掉已閉合與尚未閉合的思考區塊後，還有沒有實際正文。
     <thought> 是 Gemini OpenAI 相容端點 include_thoughts 的思考
@@ -19574,15 +19618,19 @@ async def _edit_ai_followup_clicked_message(
 class AIFollowupView(ui.View):
     """AI 追問按鈕：只有原提問者能按。"""
 
-    def __init__(self, owner_id: int, labels: list[str], source_message_id: int):
+    def __init__(self, owner_id: int, labels: list[str], source_message_id: int,
+                 new_conversation: bool = False):
         super().__init__(timeout=300)
         self.owner_id = int(owner_id)
         self.source_message_id = int(source_message_id)
+        self.new_conversation = bool(new_conversation)
         # 交付端送出後綁定；discord.py 不會自動綁 view.message，
         # 沒綁 on_timeout 就無法把按鈕 edit 成 disabled 灰色。
         self.message = None
         for i, lab in enumerate(labels[:3]):
-            self.add_item(AIFollowupButton(lab, i))
+            _btn = AIFollowupButton(lab, i)
+            _btn.new_conversation = self.new_conversation
+            self.add_item(_btn)
 
     async def on_timeout(self):
         # 5 分鐘逾期：全部 follow-up 按鈕 disabled（變灰按不下去）
@@ -19618,6 +19666,7 @@ class AIFollowupButton(ui.Button):
         )
         self.follow_label = label
         self.follow_index = index
+        self.new_conversation = False
 
     async def callback(self, interaction: discord.Interaction):
         view = self.view  # AIFollowupView（tool 分支）或 AIAnswerLayoutView（general 分支）
@@ -19706,12 +19755,26 @@ class AIFollowupButton(ui.Button):
                     )
                 return
 
+            # new_conversation 追問：只帶這一輪新對話上下文，
+            # 不載持久歷史/個人記憶、不掛 memory 工具、不寫回。
+            _fu_new_context = _ai_new_conv_context(
+                getattr(view, "source_message_id", None), author.id)
+            _fu_new_conversation = bool(
+                getattr(self, "new_conversation", False)
+                or getattr(view, "new_conversation", False)
+                or (getattr(view, "answer_state", None) or {}).get(
+                    "new_conversation")
+                or _fu_new_context is not None)
             # 💾 持久歷史（ban 已在上面先擋）：system（語言/開發者規則）
             # 之後、追問標籤之前；原回答本來就在歷史裡，不另外重複塞。
-            _fu_history = ai_conv_build_prompt_messages(
-                guild.id if guild else 0, author.id)
+            _fu_history = (
+                list(_fu_new_context or []) if _fu_new_conversation
+                else ai_conv_build_prompt_messages(
+                    guild.id if guild else 0, author.id))
             # 🧠 個人長期記憶：只注入點擊者自己的（ban 已在上面先擋）
-            _fu_memory_block = ai_memory_prompt_block(author.id, query=label)
+            _fu_memory_block = (
+                "" if _fu_new_conversation
+                else ai_memory_prompt_block(author.id, query=label))
             _fu_emoji_guide = (
                 lookup_emojis_for_prompt(guild.id, label, limit=6)
                 if guild else "")
@@ -19732,20 +19795,21 @@ class AIFollowupButton(ui.Button):
                         "You may also use the read-only Discord tools "
                         "(read_channel, read_message, search_message, get_user, "
                         "list_channels) limited to what the asker can see, and the "
-                        "personal memory tools (memory_save, memory_search, "
-                        "memory_delete) for the asker's own long-term memory only, "
+                        + ("" if _fu_new_conversation else
+                           "personal memory tools (memory_save, memory_search, "
+                           "memory_delete) for the asker's own long-term memory only, ")
+                        + "search_bot_docs for this bot's own commands/settings, "
                         # ⏸️ KNOWLEDGE-SUSPENDED (OSLF 2026-12-21 暫緩)：
                         # "guild_knowledge_search for this server's shared knowledge "
                         # "and search_bot_docs for this bot's own commands/settings "
                         # "(read-only here; no knowledge writing in follow-ups), "
-                        "search_bot_docs for this bot's own commands/settings, "
                         "search_web for live web search, fetch_webpage to open "
                         "a specific page and read its content, and "
                         "run_code to execute code in an external sandbox, and "
                         "generate_image to generate an image when explicitly asked; "
                         "you have NO moderation/economy tools. "
                         + AI_READ_TOOLS_PROMPT
-                        + AI_MEMORY_PROMPT
+                        + ("" if _fu_new_conversation else AI_MEMORY_PROMPT)
                         # ⏸️ KNOWLEDGE-SUSPENDED：原 + AI_KNOWLEDGE_PROMPT
                         + AI_BOT_DOCS_PROMPT
                         + AI_SEARCH_PROMPT
@@ -19845,7 +19909,7 @@ class AIFollowupButton(ui.Button):
                         use_tools=False,
                         channel=channel,
                         allow_read_tools=True,
-                        allow_memory_tools=True,
+                        allow_memory_tools=not _fu_new_conversation,
                         allow_knowledge_tools=True,
                         allow_knowledge_write=False,
                         allow_search_tool=True,
@@ -20000,14 +20064,20 @@ class AIFollowupButton(ui.Button):
                         _ai_bind_answer_view(
                             _sv, await channel.send(**kw))
                 _cache_bot_message(sent, _full, source="ai")
+                if _fu_new_conversation:
+                    _ai_new_conv_remember(
+                        sent, author.id,
+                        MentionResolver.resolve(label, guild), _full)
                 # 💾 成功交付才存這一輪（檔案回答只存摘要+註記）
-                ai_conv_append_turn(
-                    guild.id if guild else 0, author.id,
-                    MentionResolver.resolve(label, guild),
-                    ai_conv_assistant_text(_full, file_attached=bool(_ai_files)),
-                    user_source_id=f"followup:{interaction.id}",
-                    assistant_source_id=sent.id,
-                )
+                if not _fu_new_conversation:
+                    ai_conv_append_turn(
+                        guild.id if guild else 0, author.id,
+                        MentionResolver.resolve(label, guild),
+                        ai_conv_assistant_text(
+                            _full, file_attached=bool(_ai_files)),
+                        user_source_id=f"followup:{interaction.id}",
+                        assistant_source_id=sent.id,
+                    )
             finally:
                 await _stop_ai_progress(progress_task, progress_holder)
         except Exception as e:
@@ -26577,8 +26647,10 @@ def set_ai_channel(guild_id, channel_id: str | None):
 
 # =================================================================
 # 🤖 /ai — 參數式提問（OSLF 2026-12-22 更正，取代表單）：
-# /ai prompt:必填 image:選填（只能傳圖片，非圖片回公開紅
-# Container 錯誤）。Wait container verbatim 沿用，改由
+# /ai prompt:必填 image/image2/image3/image4:選填圖片（只能
+# 傳圖片，非圖片回公開紅 Container 錯誤）、
+# new_conversation:選填布林（新對話不套個人記憶）。Wait
+# container verbatim 沿用，改由
 # interaction 公開回應送出（故有「×××使用了 /ai」提示），
 # 之後把 prompt/image 包成合成訊息餵進既有 on_message
 # 67+AI 流程：合成訊息的 reply() 一律編輯那則 Wait 訊息
@@ -26713,7 +26785,7 @@ class _AICommandMessage:
     interaction webhook，見 _ai_cmd_edit。"""
 
     def __init__(self, wait_msg, author, guild, channel, content,
-                 attachments, interaction=None):
+                 attachments, interaction=None, new_conversation=False):
         self._wait = wait_msg
         self._interaction = interaction
         self._state = {}
@@ -26725,6 +26797,9 @@ class _AICommandMessage:
             if interaction is not None else channel
         self.content = content or ""
         self.attachments = list(attachments or [])
+        # new_conversation：不套個人記憶/持久歷史/頻道線索，
+        # 也不把這一輪寫回持久歷史（on_message 讀這個旗標）
+        self.new_conversation = bool(new_conversation)
         self.embeds = []
         self.reference = None
         self.mention_everyone = False
@@ -26757,13 +26832,13 @@ def _ai_attachment_is_image(attachment) -> bool:
         or name.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp")))
 
 
-def _ai_image_error_view(zh: bool) -> ui.LayoutView:
+def _ai_image_error_view(zh: bool, label: str = "image") -> ui.LayoutView:
     """非圖片附件錯誤：公開紅 Container 標準模板（單
     TextDisplay、no_red、accent 0xF44F4F，V2 不帶 content）。"""
     body = (
-        "**<:no_red:1573271076811841667> image 只能上傳圖片**"
+        f"**<:no_red:1573271076811841667> {label} 只能上傳圖片**"
         if zh else
-        "**<:no_red:1573271076811841667> image must be an image file**"
+        f"**<:no_red:1573271076811841667> {label} must be an image file**"
     )
     view = ui.LayoutView()
     view.add_item(ui.Container(ui.TextDisplay(body), accent_colour=0xF44F4F))
@@ -26771,7 +26846,9 @@ def _ai_image_error_view(zh: bool) -> ui.LayoutView:
 
 
 # /ai 扁平指令（OSLF 2026-12-21）參數式（OSLF 2026-12-22）：
-# prompt 必填、image 選填只收圖片；其餘功能 /ai-memory view
+# prompt 必填、image/image2/image3/image4 選填只收圖片
+# （最多 4 張，OSLF 2027-01-01）、new_conversation 選填
+# 布林（新對話不套個人記憶）；其餘功能 /ai-memory view
 # 子指令，不要群組包 /ai（/67+AI 與 /ai ask 都不要）。
 # ⏸️ KNOWLEDGE-SUSPENDED (OSLF 2026-12-21 暫緩)：
 # /ai-knowledge-* 註冊已註解停用（函式保留，恢復時取消
@@ -26785,26 +26862,55 @@ def _ai_image_error_view(zh: bool) -> ui.LayoutView:
 )
 @app_commands.describe(
     prompt=app_commands.locale_str(
-        "Your prompt (m.{model} and m.search switches still work)",
-        **{"zh-TW": "提示詞（m.{model} 指定模型、m.search 搜尋開關照舊可用）",
-            "zh-CN": "提示詞（m.{model} 指定模型、m.search 搜尋開關照舊可用）"},
+        "Your prompt",
+        **{"zh-TW": "提示詞", "zh-CN": "提示詞"},
     ),
     image=app_commands.locale_str(
         "Optional image (image files only)",
         **{"zh-TW": "選填圖片（只能上傳圖片）",
             "zh-CN": "選填圖片（只能上傳圖片）"},
     ),
+    image2=app_commands.locale_str(
+        "Optional image 2 (image files only)",
+        **{"zh-TW": "選填圖片 2（只能上傳圖片）",
+            "zh-CN": "選填圖片 2（只能上傳圖片）"},
+    ),
+    image3=app_commands.locale_str(
+        "Optional image 3 (image files only)",
+        **{"zh-TW": "選填圖片 3（只能上傳圖片）",
+            "zh-CN": "選填圖片 3（只能上傳圖片）"},
+    ),
+    image4=app_commands.locale_str(
+        "Optional image 4 (image files only)",
+        **{"zh-TW": "選填圖片 4（只能上傳圖片）",
+            "zh-CN": "選填圖片 4（只能上傳圖片）"},
+    ),
+    new_conversation=app_commands.locale_str(
+        "Start a new conversation without your personal memory",
+        **{"zh-TW": "開始新對話，不套用你的個人記憶",
+            "zh-CN": "開始新對話，不套用你的個人記憶"},
+    ),
 )
 @app_commands.allowed_installs(guilds=True, users=True)
 @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
 async def ai_cmd(interaction: discord.Interaction, prompt: str,
-        image: discord.Attachment | None = None):
+        image: discord.Attachment | None = None,
+        image2: discord.Attachment | None = None,
+        image3: discord.Attachment | None = None,
+        image4: discord.Attachment | None = None,
+        new_conversation: bool = False):
     zh = _is_zh_locale(interaction)
-    if image is not None and not _ai_attachment_is_image(image):
+    _images = [(label, att) for label, att in (
+        ("image", image), ("image2", image2),
+        ("image3", image3), ("image4", image4)) if att is not None]
+    _bad_image = next(
+        (label for label, att in _images
+         if not _ai_attachment_is_image(att)), None)
+    if _bad_image is not None:
         # 非圖片：公開紅 Container（不 ephemeral、V2 不帶 content）
         try:
             await interaction.response.send_message(
-                view=_ai_image_error_view(zh),
+                view=_ai_image_error_view(zh, _bad_image),
                 allowed_mentions=SAFE_MENTIONS)
         except Exception:
             logger.exception(
@@ -26852,8 +26958,9 @@ async def ai_cmd(interaction: discord.Interaction, prompt: str,
         interaction.guild,
         interaction.channel,
         prompt,
-        [image] if image is not None else [],
+        [att for _label, att in _images],
         interaction=interaction,
+        new_conversation=new_conversation,
     )
     _AI_COMMAND_IDS.add(wait_msg.id)
     try:
@@ -27626,7 +27733,7 @@ async def help_cmd(interaction: discord.Interaction):
     embed.add_field(
         name="67+AI Commands",
         value=(
-            "`/ai prompt: [image:]` — Ask 67+AI\n"
+            "`/ai prompt: [image:] [new_conversation:]` — Ask 67+AI\n"
             "`/ai-memory view switch:` — View 67+AI memory (personal or server)"
             # ⏸️ KNOWLEDGE-SUSPENDED (OSLF 2026-12-21 暫緩)：help
             # 同步移除 knowledge 指令列（原列註解保留，恢復時
@@ -36176,6 +36283,11 @@ async def on_message(message: discord.Message):
         return
     # /ai 合成訊息：只跑 67+AI 段，其餘訊息流程全部跳過
     _is_ai_cmd = message.id in _AI_COMMAND_IDS
+    # new_conversation（/ai 選填，OSLF 2027-01-01）：新對話
+    # 完全不套個人記憶——不注入個人長期記憶、不掛 memory
+    # 工具、不載持久歷史/頻道線索、這一輪不寫回持久歷史。
+    _new_conversation = bool(
+        getattr(message, "new_conversation", False))
     # 🚫 Auto-ban：唯一 trap 頻道內非 MOD 立刻 ban（數數 / AI 之前）
     if message.guild is not None and not _is_ai_cmd and isinstance(message.author, discord.Member):
         try:
@@ -36779,27 +36891,33 @@ async def on_message(message: discord.Message):
                 # 💾 持久歷史（同 guild+user，DM 用 0）：排在回覆鏈之前當
                 # 跨頻道/跨天背景；回覆鏈裡已有的訊息以 ID 去重不重複進。
                 # 有回覆鏈時預算較小，總 prompt 大小有界。
-                _persistent_history = ai_conv_build_prompt_messages(
-                    message.guild.id if message.guild else 0,
-                    message.author.id,
-                    exclude_source_ids=_reply_chain_ids | {message.id},
-                    token_budget=(
-                        AI_CONV_PROMPT_TOKEN_BUDGET_WITH_CHAIN
-                        if _reply_chain_history
-                        else AI_CONV_PROMPT_TOKEN_BUDGET
-                    ),
-                )
-                _persistent_source_ids = ai_conv_source_ids(
-                    message.guild.id if message.guild else 0,
-                    message.author.id,
-                )
+                if _new_conversation:
+                    _persistent_history = []
+                    _persistent_source_ids = set()
+                else:
+                    _persistent_history = ai_conv_build_prompt_messages(
+                        message.guild.id if message.guild else 0,
+                        message.author.id,
+                        exclude_source_ids=_reply_chain_ids | {message.id},
+                        token_budget=(
+                            AI_CONV_PROMPT_TOKEN_BUDGET_WITH_CHAIN
+                            if _reply_chain_history
+                            else AI_CONV_PROMPT_TOKEN_BUDGET
+                        ),
+                    )
+                    _persistent_source_ids = ai_conv_source_ids(
+                        message.guild.id if message.guild else 0,
+                        message.author.id,
+                    )
 
                 # 往前 10 則「不管是誰」— 當線索，不全部當正式 history。
                 # 已在持久歷史/回覆鏈裡的訊息濾掉，只剩其他人的近訊當線索，
                 # 同一則話不以兩種身分重複進 prompt。
                 channel_clues = []
                 try:
-                    async for msg in message.channel.history(limit=26, before=message):
+                    async for msg in (
+                            message.channel.history(limit=26, before=message)
+                            if not _new_conversation else _empty_async_iter()):
                         if msg.id == message.id or msg.id in _reply_chain_ids \
                                 or str(msg.id) in _persistent_source_ids:
                             continue
@@ -36939,8 +37057,9 @@ async def on_message(message: discord.Message):
                 # 🧠 個人長期記憶：只注入提問者自己的（ban 已在流程
                 # 開頭先擋）；不進 persona/歷史/搜尋 query。有圖回合
                 # 工具全關，但注入照常（只是不能寫入）。
-                _memory_block = ai_memory_prompt_block(
-                    message.author.id, query=clean_content)
+                _memory_block = (
+                    "" if _new_conversation else ai_memory_prompt_block(
+                        message.author.id, query=clean_content))
 
                 # ⏸️ KNOWLEDGE-SUSPENDED (OSLF 2026-12-21 暫緩)：
                 # 全服知識注入停用（原呼叫註解保留，恢復時取消註解）：
@@ -36958,7 +37077,11 @@ async def on_message(message: discord.Message):
                             "You may occasionally say '67' (playful both-hands up-down open-palm meme; NOT doot-doot); do not spam it. "
                             "Be helpful and concrete; short answers are fine when the question is short.\n\n"
                             + ai_language_prompt(message.author.id) + "\n"
-                            "Answer completely; do not truncate your answer to fit a length limit — "
+                            + ("This is a brand-new conversation: no personal "
+                               "memory or earlier conversation context applies. "
+                               "Do not claim to remember the asker or earlier "
+                               "chats.\n" if _new_conversation else "")
+                            + "Answer completely; do not truncate your answer to fit a length limit — "
                             "long answers are automatically split into multiple messages. "
                             "Only use send_as_file when the user explicitly asks for a file, "
                             "then reply with a short summary only.\n"
@@ -36978,7 +37101,9 @@ async def on_message(message: discord.Message):
                                 "- economy/level: set_balance, set_level, set_streaks\n"
                                 "- delivery: send_as_file (long answers as a file attachment), ask_user\n"
                                 "- read-only Discord: read_channel, read_message, search_message, get_user, list_channels\n"
-                                "- personal memory: memory_save, memory_search, memory_delete (only the asker's own long-term memory)\n"
+                                + ("" if _new_conversation else
+                                   "- personal memory: memory_save, memory_search, memory_delete (only the asker's own long-term memory)\n")
+                                +
                                 # ⏸️ KNOWLEDGE-SUSPENDED (OSLF 2026-12-21 暫緩)：
                                 # "- server knowledge: guild_knowledge_search (read), guild_knowledge_save / guild_knowledge_delete (moderate/admin askers only), guild_knowledge_submit (propose for moderator review)\n"
                                 "- bot docs: search_bot_docs (this bot's own commands/settings; check before answering usage/config questions)\n"
@@ -37003,12 +37128,18 @@ async def on_message(message: discord.Message):
                                 if use_tools
                                 else
                                 (
-                                    "READ-ONLY + FILE + MEMORY + SEARCH TOOLS ONLY for this turn. Callable tools: "
+                                    ("READ-ONLY + FILE + SEARCH TOOLS ONLY for this turn. Callable tools: "
+                                     if _new_conversation else
+                                     "READ-ONLY + FILE + MEMORY + SEARCH TOOLS ONLY for this turn. Callable tools: ")
+                                    +
                                     "read_channel, read_message, search_message, get_user, "
                                     "list_channels (read-only Discord lookups limited to what "
-                                    "the asker can see), memory_save, memory_search, "
-                                    "memory_delete (only the asker's own personal long-term "
-                                    "memory), search_web for live web search, "
+                                    "the asker can see), "
+                                    + ("" if _new_conversation else
+                                       "memory_save, memory_search, "
+                                       "memory_delete (only the asker's own personal long-term "
+                                       "memory), ")
+                                    + "search_web for live web search, "
                                     "fetch_webpage to open a specific page and read its content, "
                                     "github_lookup for GitHub links/search via the official API, "
                                     "youtube_lookup/reddit_lookup/wikipedia_lookup/steam_lookup for those sites via official/public APIs, "
@@ -37022,13 +37153,14 @@ async def on_message(message: discord.Message):
                                     "asks for a file (long answers are split into multiple "
                                     "messages automatically; never truncate). "
                                     "You have NO moderation/economy/role/balance "
-                                    "tools; the only thing you can change is the asker's own "
-                                    "personal long-term memory via the memory tools. "
+                                    + ("tools. " if _new_conversation else
+                                       "tools; the only thing you can change is the asker's own "
+                                       "personal long-term memory via the memory tools. ")
+                                    + "Answer in normal chat otherwise. "
                                     # ⏸️ KNOWLEDGE-SUSPENDED 原句：
                                     # "tools; the only things you can change are the asker's own "
                                     # "personal long-term memory via the memory tools and, for "
                                     # "moderate/admin askers, the server shared knowledge. "
-                                    "Answer in normal chat otherwise. "
                                     "NEVER output <tool_call>, </tool_call>, <function=...>, </function>, "
                                     "<parameter=...>, tool XML, or pretend to call search/APIs/moderation. "
                                     "For live web facts, call the search_web tool — do not invent a search.\n\n"
@@ -37047,7 +37179,9 @@ async def on_message(message: discord.Message):
                                 )
                             )
                             + (AI_READ_TOOLS_PROMPT + "\n\n" if not image_urls else "")
-                            + (AI_MEMORY_PROMPT + "\n\n" if not image_urls else "")
+                            + (AI_MEMORY_PROMPT + "\n\n"
+                               if not image_urls and not _new_conversation
+                               else "")
                             # ⏸️ KNOWLEDGE-SUSPENDED：原 AI_KNOWLEDGE_PROMPT
                             + (AI_BOT_DOCS_PROMPT + "\n\n" if not image_urls else "")
                             + ((AI_SEARCH_PROMPT + "\n\n") if not image_urls else "")
@@ -37252,7 +37386,7 @@ async def on_message(message: discord.Message):
                                 channel=message.channel,
                                 allow_file_tool=not image_urls,
                             allow_read_tools=not image_urls,
-                            allow_memory_tools=not image_urls,
+                            allow_memory_tools=not image_urls and not _new_conversation,
                             allow_knowledge_tools=not image_urls,
                             allow_search_tool=_ai_allow_search,
                             search_directive=_search_directive,
@@ -37414,7 +37548,7 @@ async def on_message(message: discord.Message):
                                 channel=message.channel,
                                 allow_file_tool=not image_urls,
                                 allow_read_tools=not image_urls,
-                                allow_memory_tools=not image_urls,
+                                allow_memory_tools=not image_urls and not _new_conversation,
                                 allow_knowledge_tools=not image_urls,
                                 allow_search_tool=_ai_allow_search,
                                 search_directive=_search_directive,
@@ -37496,7 +37630,7 @@ async def on_message(message: discord.Message):
                                 channel=message.channel,
                                 allow_file_tool=True,
                                 allow_read_tools=True,
-                                allow_memory_tools=True,
+                                allow_memory_tools=not _new_conversation,
                                 allow_knowledge_tools=True,
                                 allow_search_tool=_ai_allow_search,
                                 search_directive=_search_directive,
@@ -37634,7 +37768,7 @@ async def on_message(message: discord.Message):
                                 channel=message.channel,
                                 allow_file_tool=not image_urls,
                                 allow_read_tools=not image_urls,
-                                allow_memory_tools=not image_urls,
+                                allow_memory_tools=not image_urls and not _new_conversation,
                                 allow_knowledge_tools=not image_urls,
                                 allow_search_tool=_ai_allow_search,
                                 search_directive=_search_directive,
@@ -37738,7 +37872,7 @@ async def on_message(message: discord.Message):
                                 channel=message.channel,
                                 allow_file_tool=not image_urls,
                                 allow_read_tools=not image_urls,
-                                allow_memory_tools=not image_urls,
+                                allow_memory_tools=not image_urls and not _new_conversation,
                                 allow_knowledge_tools=not image_urls,
                                 allow_search_tool=_ai_allow_search,
                                 search_directive=_search_directive,
@@ -37796,7 +37930,7 @@ async def on_message(message: discord.Message):
                                 channel=message.channel,
                                 allow_file_tool=not image_urls,
                                 allow_read_tools=not image_urls,
-                                allow_memory_tools=not image_urls,
+                                allow_memory_tools=not image_urls and not _new_conversation,
                                 allow_knowledge_tools=not image_urls,
                                 allow_search_tool=_ai_allow_search,
                                 search_directive=_search_directive,
@@ -37852,7 +37986,7 @@ async def on_message(message: discord.Message):
                             channel=message.channel,
                             allow_file_tool=not image_urls,
                             allow_read_tools=not image_urls,
-                            allow_memory_tools=not image_urls,
+                            allow_memory_tools=not image_urls and not _new_conversation,
                             allow_knowledge_tools=not image_urls,
                             allow_search_tool=_ai_allow_search,
                             search_directive=_search_directive,
@@ -37922,7 +38056,18 @@ async def on_message(message: discord.Message):
                 _display_reply = _strip_leading_thought_lines(
                     _display_reply)
 
-                def _store_ai_turn(sent_msg):
+                def _store_ai_turn(sent_msg, last_msg=None):
+                    if _new_conversation:
+                        # 新對話不寫回持久歷史，免得下一輪一般對話
+                        # 又把這輪當背景載回來
+                        _ai_new_conv_remember(
+                            sent_msg, message.author.id,
+                            clean_for_model, _full_reply)
+                        if last_msg is not None:
+                            _ai_new_conv_remember(
+                                last_msg, message.author.id,
+                                clean_for_model, _full_reply)
+                        return
                     # 💾 成功交付才存一輪：圖片只存註記不存 URL，檔案回答
                     # 只存摘要，工具卡只存有界文字註記（不存參數/原始結果）；
                     # Phase 3 唯讀工具原始結果同樣不進持久歷史。
@@ -38018,13 +38163,14 @@ async def on_message(message: discord.Message):
                                 _last_sent = await message.channel.send(**_send_kw)
                             _ai_bind_answer_view(view, _last_sent)
                         _cache_bot_message(sent, _full_reply, source="ai")
-                        _store_ai_turn(sent)
+                        _store_ai_turn(sent, _last_sent)
                         if followup_labels:
                             try:
                                 fu_view = AIFollowupView(
                                     message.author.id,
                                     followup_labels,
                                     _last_sent.id,
+                                    new_conversation=_new_conversation,
                                 )
                                 fu_view.message = await _last_sent.reply(
                                     content="Quick follow-ups:",
@@ -38086,13 +38232,14 @@ async def on_message(message: discord.Message):
                                     _send_kw["files"] = _ai_files
                                 _last_sent = await message.channel.send(**_send_kw)
                         _cache_bot_message(sent, _full_reply, source="ai")
-                        _store_ai_turn(sent)
+                        _store_ai_turn(sent, _last_sent)
                         if followup_labels:
                             try:
                                 fu_view = AIFollowupView(
                                     message.author.id,
                                     followup_labels,
                                     _last_sent.id,
+                                    new_conversation=_new_conversation,
                                 )
                                 fu_view.message = await _last_sent.reply(
                                     content="Quick follow-ups:",
@@ -38118,6 +38265,7 @@ async def on_message(message: discord.Message):
                             think_text=_fmt_thought_secs(_worked_secs),
                             followup_labels=followup_labels,
                             followup_owner_id=message.author.id,
+                            followup_new_conversation=_new_conversation,
                             think_secs=_worked_secs,
                             search_failed=_search_failed,
                             progress_text=_progress_text,
@@ -38158,7 +38306,7 @@ async def on_message(message: discord.Message):
                             _full_reply or "",
                             source="ai",
                         )
-                        _store_ai_turn(sent)
+                        _store_ai_turn(sent, _last_sent)
                         if followup_labels:
                             # 追問按鈕已併入回答本體的 LayoutView（同則訊息）；
                             # 補上來源訊息 id 供按鈕 callback 取用。

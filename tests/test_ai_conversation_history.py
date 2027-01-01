@@ -278,7 +278,7 @@ class IntegrationOrderingTest(unittest.TestCase):
 
     def test_followup_ordering_and_storage(self):
         ban = SRC.index("if ai_ban_is_banned(author.id):")
-        history = SRC.index("_fu_history = ai_conv_build_prompt_messages(")
+        history = SRC.index("_fu_history = (")
         label = SRC.index(
             '{"role": "user", "content": MentionResolver.resolve(label, guild)}')
         self.assertLess(ban, history)
@@ -292,7 +292,7 @@ class IntegrationOrderingTest(unittest.TestCase):
         self.assertIn("ai_developer_context(author.id)", SRC[system:fu])
 
     def test_store_only_after_delivery_three_branches(self):
-        self.assertEqual(SRC.count("_store_ai_turn(sent)"), 3)
+        self.assertEqual(SRC.count("_store_ai_turn(sent, _last_sent)"), 3)
         self.assertIn("[image attached]", SRC)
         self.assertIn("ai_conv_tool_result_note(", SRC)
 
