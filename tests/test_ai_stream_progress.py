@@ -16,7 +16,8 @@ TREE = ast.parse(SRC)
 
 WANT_ASSIGN = {
     "AI_NO_PING_MENTIONS", "AI_LOADING_EMOJI", "AI_PROGRESS_LABEL",
-    "AI_EMOJI_SEARCH", "AI_EMOJI_TOOL", "AI_EMOJI_ASK",
+    "AI_EMOJI_SEARCH", "AI_EMOJI_TOOL", "AI_EMOJI_CONNECTOR",
+    "AI_CONNECTOR_STEP_LABELS", "AI_EMOJI_ASK",
     "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL", "AI_MODEL_DISPLAY_NAMES",
 }
 WANT_FUNC = {
@@ -125,6 +126,49 @@ class CumulativeProgressTest(unittest.TestCase):
         final = ns["_ai_progress_final_text"](slot)
         self.assertNotIn("Connected to model", final)
         self.assertEqual(final.count("Connected to Gemini 2.5 Flash"), 1)
+
+    def test_connector_step_emoji_and_label(self):
+        # 🔌 Connector 步驟（OSLF 2026-12-31）：Connector emoji＋
+        # 「{站名} Connector: `{url/query}`」，不用 Tool/Use tool；
+        # 失敗換 Fail。串流佔位（只有工具名）先顯示標籤無參數，
+        # 執行時補 url/query 不重結算。
+        ns, slot = self.ns, self.slot
+        cases = [
+            ("github_lookup", "https://github.com/x/y",
+             "GitHub connector"),
+            ("youtube_lookup", "lofi beats", "YouTube Connector"),
+            ("reddit_lookup", "https://reddit.com/r/x",
+             "Reddit Connector"),
+            ("wikipedia_lookup", "台灣", "Wikipedia Connector"),
+            ("steam_lookup", "Hades", "Steam Connector"),
+        ]
+        for tool, arg, label in cases:
+            slot.clear(); slot.update(
+                {"phase": "connecting", "t0": time.monotonic(),
+                 "chars": 0, "tool": "", "steps": []})
+            ns["_ai_step_start"](slot, "tool", tool)
+            cur = ns["_ai_current_step_line"](slot)
+            self.assertIn(
+                f"<:Connector:1588195632223625286> {label}", cur)
+            self.assertNotIn("Use tool", cur)
+            ns["_ai_step_start"](slot, "tool", arg, tool=tool)
+            cur = ns["_ai_current_step_line"](slot)
+            self.assertIn(f"{label}: `{arg}`", cur)
+            ns["_ai_step_start"](slot, "thinking")
+            done = slot["steps"][-1]
+            self.assertIn(
+                f"-# <:Connector:1588195632223625286> "
+                f"{label}: `{arg}`", done)
+        # 失敗：Fail emoji，文字仍 Connector
+        slot.clear(); slot.update(
+            {"phase": "tool", "t0": time.monotonic(),
+             "chars": 0, "tool": "", "steps": []})
+        ns["_ai_step_start"](slot, "tool", "q", tool="github_lookup")
+        slot["tool_failed"] = True
+        ns["_ai_step_start"](slot, "thinking")
+        self.assertIn(
+            "-# <:Fail:1583667741666312394> GitHub connector: `q`",
+            slot["steps"][-1])
 
     def test_asking_step_success_and_fail(self):
         ns, slot = self.ns, self.slot

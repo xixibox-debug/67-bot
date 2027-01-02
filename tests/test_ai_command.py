@@ -6,7 +6,7 @@
 公開回應送出（有「使用了 /ai」提示），之後編輯同一則訊息
 進既有 on_message 67+AI 流程。/ai-memory 為 Group，子指令
 view 參數 switch:personal|server（OSLF 2026-12-22 更正）。
-指令說明 EN「Ask 67+AI」、中文「問問67+AI」（zh-TW/zh-CN
+指令說明 EN「Ask 67+AI」、中文「問問 67+AI」（zh-TW/zh-CN
 皆繁體）。runtime 以真 discord.py 建構並 to_dict。
 """
 import ast
@@ -45,7 +45,7 @@ class SourceTest(unittest.TestCase):
         self.assertIn('name="ai-memory"', SRC)
         self.assertNotIn('name="ai-ask"', SRC)
         self.assertIn('"Ask 67+AI"', SRC)
-        self.assertIn('**{"zh-TW": "問問67+AI", "zh-CN": "問問67+AI"}', SRC)
+        self.assertIn('**{"zh-TW": "問問 67+AI", "zh-CN": "問問 67+AI"}', SRC)
         # prompt/image describe locale_str，zh-CN 鏡射繁體；
         # prompt 說明不透露隱藏指令（OSLF 2027-01-01）
         self.assertIn('"選填圖片（只能上傳圖片）"', SRC)

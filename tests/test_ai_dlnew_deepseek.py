@@ -1,10 +1,10 @@
 """dl.new DeepSeek（OSLF 2026-12-31）測試。
 
-不進一般 cascade 輪巡（AI_MODEL_ROSTER 無它），在
-AI_OVERRIDE_ONLY_MODELS，m.deepseek／m.大肥魚 等別名可指定；
-另有重模型位：Decision heavy＋NIM 重模型大塞車＋非政治時
-換 DS 先打。政治加嚴判斷（Kimi 關鍵字＋代號／領導人／主權
-／Decision sensitive）只套自動重模型位，命中不送 DS；
+預設擺第一（AI_MODEL_ROSTER 首位，OSLF 2026-12-31）：
+非圖片、非政治、週額度未鎖先打，政治自動換別人，額度
+用完鎖到週一 00:00 UTC 重置不打；m.deepseek／m.大肥魚
+等別名可指定。政治加嚴判斷（Kimi 關鍵字＋代號／領導人
+／主權／Decision sensitive）只套自動路徑，命中不送 DS；
 手動 m. 強打大肥魚不過濾（OSLF 2026-12-31）。DL_API_KEY 缺 key 時
 dl_client=None，兩條路都跳過。AST 抽取，不 import 整支 bot。
 """
@@ -26,6 +26,7 @@ WANT_ASSIGN = {
     "DS_STRICT_POLITICAL_KEYWORDS", "_DS_STRICT_PATTERNS",
     "DS_SENSITIVE_THRESHOLD", "DECISION_HEAVY_THRESHOLD",
     "AI_HEAVY_NIM_MODELS", "NIMSTATS_STALE_SEC",
+    "_DL_QUOTA_MARKERS",
 }
 WANT_FUNC = {
     "parse_ai_model_override", "_ai_model_roster",
@@ -33,11 +34,14 @@ WANT_FUNC = {
     "ai_max_tokens_for_model", "is_political_topic",
     "ds_political_block_reason", "_nimstats_fresh",
     "ai_nim_heavy_jammed", "decision_heavy_ds_should",
+    "dl_next_monday_utc_epoch", "dl_quota_exhausted_error",
+    "dl_default_ds_should",
 }
 
 
 def build_ns():
-    ns = {"re": re, "os": os, "time": time}
+    import datetime as _dt
+    ns = {"re": re, "os": os, "time": time, "datetime": _dt}
     nodes = []
     for node in TREE.body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 \
@@ -56,17 +60,18 @@ class DlNewDeepSeekTest(unittest.TestCase):
     def setUpClass(cls):
         cls.ns = build_ns()
 
-    def test_override_only_not_in_cascade_roster(self):
+    def test_default_first_in_cascade_roster(self):
+        # 大肥魚預設擺第一（OSLF 2026-12-31）
         roster = self.ns["AI_MODEL_ROSTER"]
+        self.assertEqual(
+            roster[0],
+            ("dlnew", "deepseek/deepseek-v4.1-flash-1214"))
         models = [m for _, m in roster]
-        self.assertNotIn("deepseek/deepseek-v4.1-flash-1214", models)
         self.assertEqual(
             models[-3:],
             ["llama-3.3-70b-versatile", "openai/gpt-oss-120b",
              "nvidia/nemotron-3.5-lightning-30b-a3b"])
-        self.assertEqual(
-            self.ns["AI_OVERRIDE_ONLY_MODELS"],
-            (("dlnew", "deepseek/deepseek-v4.1-flash-1214"),))
+        self.assertEqual(self.ns["AI_OVERRIDE_ONLY_MODELS"], ())
         self.assertEqual(self.ns["DL_MODEL_ID"],
                          "deepseek/deepseek-v4.1-flash-1214")
 
@@ -84,7 +89,7 @@ class DlNewDeepSeekTest(unittest.TestCase):
         self.assertEqual(
             self.ns["ai_model_display_name"](
                 "deepseek/deepseek-v4.1-flash-1214"),
-            "DeepSeek V4.1 Flash")
+            "DeepSeek V4.1 Flash 1214")
         # 浮水印一樣 (3 PRVW Patch 7)（OSLF 2026-12-31）
         self.assertEqual(
             self.ns["ai_watermark_version"](
@@ -102,12 +107,50 @@ class DlNewDeepSeekTest(unittest.TestCase):
         # override 缺 key 跳過（client 為 None 不呼叫）
         self.assertIn('"dlnew": dl_client', SRC)
 
-    def test_no_general_cascade_segment(self):
-        # 不進一般 cascade 輪巡：Groq 後直接 Lightning 最後手段；
-        # DS 只有 m. override 分派＋重模型位兩處呼叫
+    def test_default_first_segment_and_quota_lock_wiring(self):
         self.assertIn('"dlnew": dl_client', SRC)
-        self.assertIn("重模型位換大肥魚", SRC)
-        self.assertIn("decision_heavy_ds_should", SRC)
+        self.assertIn("大肥魚預設第一", SRC)
+        self.assertIn("dl_default_ds_should(", SRC)
+        self.assertIn("dl_quota_locked_until()", SRC)
+        self.assertIn("dl_quota_lock_record(ds_err)", SRC)
+        # follow-up 同步 DS 第一
+        self.assertIn("_fu_candidates.append((dl_client, DL_MODEL_ID))",
+                      SRC)
+
+    def test_default_ds_should_and_quota_lock(self):
+        should = self.ns["dl_default_ds_should"]
+        now = 1_800_000_000.0
+        self.assertTrue(should(True, False, None, 0.0, now))
+        self.assertFalse(should(False, False, None, 0.0, now))
+        self.assertFalse(should(True, True, None, 0.0, now))
+        # 政治自動換別人
+        self.assertFalse(should(True, False, "keyword", 0.0, now))
+        # 額度鎖中不打、到期恢復
+        self.assertFalse(should(True, False, None, now + 60, now))
+        self.assertTrue(should(True, False, None, now - 60, now))
+        # 下週一 00:00 UTC：2026-12-31 週四 -> 2027-01-04 週一
+        import datetime as _dt
+        thu = _dt.datetime(2026, 12, 31, 14, 0,
+                           tzinfo=_dt.timezone.utc).timestamp()
+        nxt = self.ns["dl_next_monday_utc_epoch"](thu)
+        self.assertEqual(
+            _dt.datetime.fromtimestamp(nxt, _dt.timezone.utc),
+            _dt.datetime(2027, 1, 4, tzinfo=_dt.timezone.utc))
+        # 恰週一 00:00 鎖到下週一
+        mon = _dt.datetime(2027, 1, 4,
+                           tzinfo=_dt.timezone.utc).timestamp()
+        self.assertEqual(
+            self.ns["dl_next_monday_utc_epoch"](mon),
+            mon + 7 * 86400)
+        # 額度錯誤偵測：quota/402 算，一般 429 不誤鎖
+        f = self.ns["dl_quota_exhausted_error"]
+        self.assertTrue(f(RuntimeError("weekly quota exceeded")))
+        self.assertTrue(f(RuntimeError("insufficient balance")))
+        e402 = RuntimeError("payment required")
+        e402.status_code = 402
+        self.assertTrue(f(e402))
+        self.assertFalse(f(RuntimeError("429 rate limit")))
+        self.assertFalse(f(None))
 
     def test_ds_political_strict_block(self):
         f = self.ns["ds_political_block_reason"]
@@ -167,9 +210,9 @@ class DlNewDeepSeekTest(unittest.TestCase):
 
     def test_manual_override_not_political_filtered(self):
         # 手動強打大肥魚不用被政治過濾：ds_political_block_reason
-        # 只剩自動重模型位一處呼叫，override 分派不再攔截
+        # 只剩自動路徑（主流程＋follow-up）呼叫，override 不攔截
         self.assertEqual(
-            SRC.count("ds_political_block_reason("), 2)  # def＋自動位
+            SRC.count("ds_political_block_reason("), 3)
         self.assertIn("手動強打大肥魚不用被政治過濾", SRC)
         self.assertNotIn("不送 DeepSeek", SRC)
 

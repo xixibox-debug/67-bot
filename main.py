@@ -4897,11 +4897,11 @@ groq_client = AsyncOpenAI(
     base_url="https://api.groq.com/openai/v1"
 )
 
-# dl.new DeepSeek（OSLF 2026-12-31）：OpenAI 相容端點，手動
-# m. override（m.deepseek／m.大肥魚）＋重模型位（Decision 判
-# 需要重模型且 NIM 重模型大塞車時換它，政治題自動略過）；
-# 不進一般 cascade 輪巡。DL_API_KEY 由 OSLF 自己建、自己放
-# 主機環境變數；沒 key 時 dl_client=None，兩條路都優雅跳過。
+# dl.new DeepSeek（OSLF 2026-12-31）：OpenAI 相容端點，
+# 預設擺第一（非圖片、非政治、週額度未鎖先打，政治自動
+# 換別人、額度用完鎖到週一重置）；手動 m. override
+# （m.deepseek／m.大肥魚）不過濾。DL_API_KEY 由 OSLF 自己
+# 建、自己放主機環境變數；沒 key 時 dl_client=None 跳過。
 DL_MODEL_ID = "deepseek/deepseek-v4.1-flash-1214"
 dl_client = None
 if os.getenv("DL_API_KEY"):
@@ -5531,7 +5531,7 @@ def is_political_topic(text: str) -> bool:
 # Kimi／GLM 等中國系模型的 POLITICAL_KEYWORDS 同理套到 DS，
 # 再加嚴——代號寫法（8964）、領導人／政黨全名、主權領土、
 # 審查與運動詞彙都算，另加 Decision sensitive 分數語意判斷。
-# 只套自動重模型位（OSLF 2026-12-31：手動強打大肥魚不用
+# 只套自動預設路徑（OSLF 2026-12-31：手動強打大肥魚不用
 # 被政治過濾）；自動命中就不呼叫 DS、改走 cascade 其他台
 # （中國系 NIM 一併跳過）。
 DS_STRICT_POLITICAL_KEYWORDS = [
@@ -6177,12 +6177,14 @@ AI_SEARCH_FAILED_LINE = (
 # 第一行是 Decision。全部認，開頭連續步驟行一律剝掉，本文不動。
 _AI_STEP_LINE_RE = re.compile(
     r"^\s*(?:-#\s*)?"
-    r"(?:<(?:a)?:(?:Successful|Fail|Tool|Search|Ask|"
+    r"(?:<(?:a)?:(?:Successful|Fail|Tool|Connector|Search|Ask|"
     r"67_plus_ai_loading_\d+):\d+>"
-    r"|:(?:Successful|Fail|Tool|Search|Ask):)\s*"
+    r"|:(?:Successful|Fail|Tool|Connector|Search|Ask):)\s*"
     r"(?:Decision\b|Connected to [^\n]*|Connecting to [^\n]*"
     r"|Thinking\s*[｜|]|Generating\s*[｜|]"
-    r"|Search\b|Use tool\b|Asking\b)[^\n]*$",
+    r"|Search\b|Use tool\b|Asking\b"
+    r"|(?:GitHub|YouTube|Reddit|Wikipedia|Steam) [Cc]onnector\b)"
+    r"[^\n]*$",
     re.I,
 )
 _SEARCH_FAILED_LINE_RE = re.compile(
@@ -6458,12 +6460,12 @@ def split_ai_reply_chunks(text: str, limit: int) -> list[str]:
 
 # 🎯 最終答案 Thought 資料按鈕（OSLF 2026-12-19）：Thought 行旁
 # info 按鈕點開看累積步驟清單（展開後 emoji 換 up、清單下方
-# large Separator），再按收合；只有提問者能按；5 分鐘逾期鎖住
+# large Separator），再按收合；1 小時逾期鎖住（OSLF 2026-12-31）
 # （disabled）。狀態放共用 state dict，展開/收合/逾期都以
 # render(segment_idx) 重建該段 view 後 edit 原訊息。
 AI_INFO_EMOJI_ID = 1583735143724613755
 AI_UP_EMOJI_ID = 1583737390172995656
-AI_ANSWER_BUTTON_TTL = 300  # 秒；逾期鎖住 info 與 follow-up 按鈕
+AI_ANSWER_BUTTON_TTL = 3600  # 秒（1 小時，OSLF 2026-12-31）；逾期鎖住 info 與 follow-up 按鈕
 
 
 def _ai_answer_state() -> dict:
@@ -6516,7 +6518,7 @@ class _AIAnswerInfoButton(ui.Button):
 
     async def callback(self, interaction: discord.Interaction):
         # 逾期以 state deadline 為準（discord.py 互動會刷新 view
-        # timeout，on_timeout 可能晚於 5 分鐘才觸發）：到期就鎖。
+        # timeout，on_timeout 可能晚於到期才觸發）：到期就鎖。
         if self._state.get("expired") or \
                 time.monotonic() >= self._state.get("deadline", 0):
             self._state["expired"] = True
@@ -6534,7 +6536,7 @@ class _AIAnswerInfoButton(ui.Button):
         await _ai_answer_message_edit(
             interaction, new_view,
             _ai_edit_mentions(getattr(old_view, "owner_id", 0)))
-        # 新 view 綁回原訊息，5 分鐘 on_timeout 才 edit 得到
+        # 新 view 綁回原訊息，1 小時 on_timeout 才 edit 得到
         # disabled 版（discord.py 不會自動綁 view.message）。
         _ai_bind_answer_view(new_view, interaction.message)
         if old_view is not None:
@@ -12311,6 +12313,11 @@ _NV_FAMILY_KEYS = (
 # NVIDIA_MODEL 環境變數若有設定，預設流程會把它排在 NVIDIA 清單最前面，
 # override 對照時也一併認得（見 _ai_model_roster）。
 AI_MODEL_ROSTER = (
+    # 🐟 大肥魚預設擺第一（OSLF 2026-12-31）：dl.new DeepSeek
+    # 非圖片、非政治、週額度未鎖時預設先打；政治自動換別人
+    # （中國系 NIM 一併嚴格跳過），額度用完鎖到週一 00:00 UTC
+    # 重置不打。失敗（非 400）照常往下 cascade。
+    ("dlnew", "deepseek/deepseek-v4.1-flash-1214"),
     # 🎯 NIM 先、Gemini 後（OSLF 2026-12-24 改回：Gemini 要等
     # 200 沒那麼穩）。NIM 段照智力（AA v5.0.x 同表讀值，nimstats 動態分流照舊）：
     # MiniMax M3.1 Flash 29.1 → Step 5 Preview 28.5 →
@@ -12346,13 +12353,9 @@ AI_MODEL_ROSTER = (
     ("nvidia", "nvidia/nemotron-3.5-lightning-30b-a3b"),
 )
 
-# 🎯 不進預設輪巡（cascade 清單）的模型：dl.new DeepSeek
-# （OSLF 2026-12-31）免費週額度不進一般 cascade 消耗，只打
-# m.deepseek／m.deepseek-v4.1-flash／m.大肥魚 手動指定，
-# 以及重模型位（Decision heavy＋NIM 重模型大塞車、非政治）。
-AI_OVERRIDE_ONLY_MODELS = (
-    ("dlnew", "deepseek/deepseek-v4.1-flash-1214"),
-)
+# 🎯 不進預設輪巡的模型：目前無（大肥魚 2026-12-31 起
+# 預設第一，見 roster 首位）。保留空 tuple 供既有抽取/對照。
+AI_OVERRIDE_ONLY_MODELS = ()
 
 # 🎯 Gemini 4 系（Hydrogen/Helium）思考調回模型預設（OSLF
 # 2026-12-19）：不送 reasoning_effort / thinkingConfig，強度
@@ -12473,7 +12476,8 @@ AI_MODEL_DISPLAY_NAMES = {
     "gemini-3.1-flash-lite": "Gemini 3.1 Flash-Lite",
     "llama-3.3-70b-versatile": "Llama 3.3 70B",
     "openai/gpt-oss-120b": "GPT-OSS 120B",
-    "deepseek/deepseek-v4.1-flash-1214": "DeepSeek V4.1 Flash",
+    # 串流結果模型名稱要有 1214（OSLF 2026-12-31）
+    "deepseek/deepseek-v4.1-flash-1214": "DeepSeek V4.1 Flash 1214",
     "nvidia/nemotron-3.5-lightning-30b-a3b": "Nemotron 3.5 Lightning",
     "gemini-4-hydrogen": "Gemini Hydrogen",
     "gemini-helium": "Gemini Helium",
@@ -12656,8 +12660,8 @@ DECISION_SHADOW_TIMEOUT_SEC = 2.0
 DECISION_SHADOW_INPUT_MAX_CHARS = 1500
 DECISION_SHADOW_AGREE_THRESHOLD = 0.5
 DECISION_PRESEARCH_THRESHOLD = 0.8
-# 重模型門檻（OSLF 2026-12-31）：heavy >= 0.5 且 NIM 重模型
-# 大塞車時，重模型位由 Step 5／M3.1 Flash 換大肥魚（DS）
+# 重模型門檻（OSLF 2026-12-31）：Decision heavy 記錄用；
+# 大肥魚同日改預設第一，不再等 heavy＋塞車才換。
 DECISION_HEAVY_THRESHOLD = 0.5
 
 
@@ -13342,11 +13346,13 @@ def ai_nim_ordered_models(models, cache=None, now_epoch=None):
     return ordered, skipped
 
 
-# 🎯 重模型位（OSLF 2026-12-31）：NIM 重模型是 M3.1 Flash＋
-# Step 5 Preview 兩台。Decision 判需要重模型、且這兩台大塞車
-# （兩台都不 Healthy、至少一台 Jammed）時，重模型位換大肥魚
-# （dl.new DeepSeek）先打；政治題自動略過 DS（加嚴判斷），
-# DS 失敗照常回 cascade 輪巡。DS 其餘時間仍只手動 m.。
+# 🐟 大肥魚預設第一（OSLF 2026-12-31，取代同日重模型位）：
+# 非圖片、非政治（加嚴判斷，命中自動換別人＋中國系 NIM
+# 一併跳過）、週額度未鎖時預設先打 DS；失敗照常回 cascade
+# 輪巡（400 照規則直接 Suck）。額度用完自己鎖住不打，
+# 直到週一 00:00 UTC 重置（dl.new 週額度重置點）。
+# 手動 m.大肥魚 不受政治過濾、也不受額度鎖（明選照打，
+# 失敗若是額度用完一樣更新鎖）。
 AI_HEAVY_NIM_MODELS = (
     "minimaxai/minimax-m3.1-flash",
     "stepfun-ai/step-5-preview",
@@ -13382,6 +13388,117 @@ def decision_heavy_ds_should(result, heavy_jammed: bool,
         return float(result.get("heavy")) >= DECISION_HEAVY_THRESHOLD
     except (TypeError, ValueError):
         return False
+
+
+# 🐟 dl.new 週額度鎖（OSLF 2026-12-31）：額度用完鎖到下一個
+# 週一 00:00 UTC，期間自動路徑不打 DS、直接換別人。鎖存
+# sqlite（重啟不遺失）＋記憶體 cache；讀寫失敗只影響鎖、
+# 不炸回合（退回記憶體值）。
+_DL_QUOTA_LOCK_UNTIL = 0.0
+_DL_QUOTA_LOCK_LOADED = False
+_DL_QUOTA_MARKERS = (
+    "quota", "insufficient", "balance", "credits exhausted",
+    "credit exhausted", "weekly limit", "week limit",
+    "usage limit", "free limit", "額度", "餘額不足",
+)
+
+
+def dl_next_monday_utc_epoch(now_epoch=None) -> float:
+    """下一個週一 00:00 UTC 的 epoch（dl.new 週額度重置點）。
+    恰好週一 00:00 視為已重置，鎖到下週一。"""
+    now = time.time() if now_epoch is None else now_epoch
+    utc = datetime.datetime.fromtimestamp(
+        now, datetime.timezone.utc)
+    days = (7 - utc.weekday()) % 7 or 7
+    nxt = (utc + datetime.timedelta(days=days)).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    return nxt.timestamp()
+
+
+def dl_quota_exhausted_error(exc) -> bool:
+    """DS 失敗是否額度用完（402 或 quota/insufficient/weekly
+    limit 等字樣）。一般 429 rate limit 不算，避免誤鎖一週。"""
+    if exc is None:
+        return False
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None),
+                         "status_code", None)
+    try:
+        if int(status) == 402:
+            return True
+    except (TypeError, ValueError):
+        pass
+    text = f"{exc!r} {exc}".lower()
+    return any(k in text for k in _DL_QUOTA_MARKERS)
+
+
+def dl_quota_locked_until(now_epoch=None) -> float:
+    """目前額度鎖到期 epoch；未鎖/已到期回 0。首次讀 sqlite。"""
+    global _DL_QUOTA_LOCK_UNTIL, _DL_QUOTA_LOCK_LOADED
+    now = time.time() if now_epoch is None else now_epoch
+    if not _DL_QUOTA_LOCK_LOADED:
+        _DL_QUOTA_LOCK_LOADED = True
+        try:
+            conn = sqlite3.connect(DB_PATH, timeout=2)
+            try:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS ai_dl_quota_lock "
+                    "(id INTEGER PRIMARY KEY, locked_until REAL)")
+                row = conn.execute(
+                    "SELECT locked_until FROM ai_dl_quota_lock "
+                    "WHERE id = 1").fetchone()
+                if row and row[0]:
+                    _DL_QUOTA_LOCK_UNTIL = max(
+                        _DL_QUOTA_LOCK_UNTIL, float(row[0]))
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            pass
+    return _DL_QUOTA_LOCK_UNTIL if _DL_QUOTA_LOCK_UNTIL > now else 0.0
+
+
+def dl_quota_lock_record(exc=None, now_epoch=None) -> float:
+    """額度用完：鎖到下週一 00:00 UTC 並持久化。回到期 epoch。"""
+    global _DL_QUOTA_LOCK_UNTIL, _DL_QUOTA_LOCK_LOADED
+    now = time.time() if now_epoch is None else now_epoch
+    until = dl_next_monday_utc_epoch(now)
+    _DL_QUOTA_LOCK_UNTIL = max(_DL_QUOTA_LOCK_UNTIL, until)
+    _DL_QUOTA_LOCK_LOADED = True
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=2)
+        try:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS ai_dl_quota_lock "
+                "(id INTEGER PRIMARY KEY, locked_until REAL)")
+            conn.execute(
+                "INSERT INTO ai_dl_quota_lock (id, locked_until) "
+                "VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET "
+                "locked_until = MAX(locked_until, excluded.locked_until)",
+                (_DL_QUOTA_LOCK_UNTIL,))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    logger.info(
+        "[dl-quota] 大肥魚額度用完，鎖到 %s UTC（週一重置）",
+        datetime.datetime.fromtimestamp(
+            _DL_QUOTA_LOCK_UNTIL,
+            datetime.timezone.utc).strftime("%Y-%m-%d %H:%M"))
+    return _DL_QUOTA_LOCK_UNTIL
+
+
+def dl_default_ds_should(dl_available: bool, has_image: bool,
+                         political_reason, locked_until: float = 0.0,
+                         now_epoch=None) -> bool:
+    """大肥魚預設第一的純判斷（供測試）：有 key＋非圖片＋
+    非政治＋額度未鎖。"""
+    if not dl_available or has_image or political_reason:
+        return False
+    now = time.time() if now_epoch is None else now_epoch
+    return not (locked_until and locked_until > now)
 
 
 # 🎯 本地失敗冷卻＋429 學習（OSLF 2026-12-19 追加）：cascade
@@ -13752,6 +13869,18 @@ AI_PROGRESS_LABEL = {
 # 完成後依結果換 Successful/Fail 併入上方 -# 小字清單。
 AI_EMOJI_SEARCH = "<:Search:1583667746980499536>"
 AI_EMOJI_TOOL = "<:Tool:1583667744115662879>"
+AI_EMOJI_CONNECTOR = "<:Connector:1588195632223625286>"
+# 🔌 Connector 步驟顯示（OSLF 2026-12-31）：連接器類工具不用
+# Tool emoji／Use tool 文字，改 Connector emoji＋
+# 「{站名} Connector: `{url或query}`」；GitHub 的 connector
+# 小寫照 OSLF 原文。Steam 同屬連接器一併套用。
+AI_CONNECTOR_STEP_LABELS = {
+    "github_lookup": "GitHub connector",
+    "youtube_lookup": "YouTube Connector",
+    "reddit_lookup": "Reddit Connector",
+    "wikipedia_lookup": "Wikipedia Connector",
+    "steam_lookup": "Steam Connector",
+}
 AI_EMOJI_ASK = "<:Ask:1583735147813937222>"
 AI_EMOJI_SUCCESS = "<:Successful:1583667738428051608>"
 AI_EMOJI_FAIL = "<:Fail:1583667741666312394>"
@@ -13860,6 +13989,13 @@ def _ai_step_done_line(cur: dict, ok: bool, dur: float) -> str:
         emoji = AI_EMOJI_SUCCESS if ok else AI_EMOJI_FAIL
         return f"-# {emoji} Search `{detail}`" if detail else f"-# {emoji} Search"
     if kind == "tool":
+        tool_name = cur.get("tool") or detail
+        label = AI_CONNECTOR_STEP_LABELS.get(tool_name)
+        if label:
+            emoji = AI_EMOJI_CONNECTOR if ok else AI_EMOJI_FAIL
+            arg = detail if detail and detail != tool_name else ""
+            return (f"-# {emoji} {label}: `{arg}`" if arg
+                    else f"-# {emoji} {label}")
         emoji = AI_EMOJI_TOOL if ok else AI_EMOJI_FAIL
         return f"-# {emoji} Use tool `{detail}`" if detail else f"-# {emoji} Use tool"
     if kind == "ask":
@@ -13891,29 +14027,40 @@ def _ai_step_complete(slot: dict | None, ok: bool = True):
         slot["steps"].append(f"-# {_ps_emoji} Search with prompt")
 
 
-def _ai_step_start(slot: dict | None, kind: str, detail: str = ""):
+def _ai_step_start(slot: dict | None, kind: str, detail: str = "",
+                   tool: str = ""):
     """開始新步驟：前一步驟先以成功結算（失敗路徑會先 _ai_step_fail）。
-    同 kind+detail 重複呼叫（串流片段反覆切 phase）不重置計時。"""
+    同 kind+detail 重複呼叫（串流片段反覆切 phase）不重置計時。
+    tool 給定時 detail 是顯示參數（Connector 的 url/query），
+    工具名另存 cur["tool"] 供渲染判 Connector/Tool。"""
     if slot is None:
         return
     cur = slot.get("_cur_step")
     if cur and cur.get("kind") == kind and (cur.get("detail") or "") == (detail or ""):
+        if tool and not cur.get("tool"):
+            cur["tool"] = tool
         return
-    if cur and cur.get("kind") == kind and not cur.get("detail") and detail:
-        # 串流先切 Search/Tool、執行時才知道 query/名稱：補 detail 不重結算
+    if cur and cur.get("kind") == kind and detail and (
+            not cur.get("detail")
+            or (kind == "tool" and tool
+                and (cur.get("tool") or cur.get("detail")) == tool)):
+        # 串流先切 Search/Tool、執行時才知道 query/名稱：補 detail 不重結算；
+        # Connector 串流先以工具名佔位、執行時換 url/query，同理更新
         cur["detail"] = detail
         if kind == "tool":
-            slot["tool"] = detail
+            cur["tool"] = tool or cur.get("tool") or detail
+            slot["tool"] = cur["tool"]
         elif kind == "ask":
             slot["tool"] = "ask_user"
         return
     _ai_step_complete(slot, ok=True)
     slot["_cur_step"] = {"kind": kind, "detail": detail or "",
+                         "tool": tool or (detail if kind == "tool" else ""),
                          "start": time.monotonic()}
     slot["phase"] = {"connecting": "connecting", "thinking": "thinking",
                      "writing": "writing"}.get(kind, "tool")
     if kind == "tool":
-        slot["tool"] = detail or ""
+        slot["tool"] = tool or detail or ""
     elif kind == "search":
         slot["tool"] = "search_web"
     elif kind == "ask":
@@ -13996,6 +14143,12 @@ def _ai_current_step_line(slot: dict) -> str:
     if kind == "search":
         return f"{AI_EMOJI_SEARCH} Search `{detail}`" if detail else f"{AI_EMOJI_SEARCH} Search"
     if kind == "tool":
+        tool_name = cur.get("tool") or detail
+        label = AI_CONNECTOR_STEP_LABELS.get(tool_name)
+        if label:
+            arg = detail if detail and detail != tool_name else ""
+            return (f"{AI_EMOJI_CONNECTOR} {label}: `{arg}`" if arg
+                    else f"{AI_EMOJI_CONNECTOR} {label}")
         # OSLF 範例：進行中 Use tool 行 emoji 後無空格
         return f"{AI_EMOJI_TOOL}Use tool `{detail}`" if detail else f"{AI_EMOJI_TOOL}Use tool"
     if kind == "ask":
@@ -15145,6 +15298,14 @@ async def run_agent_completion(
                     elif c["name"] == "ask_user":
                         _ai_step_start(status_slot, "ask",
                                        str(args.get("question") or ""))
+                    elif c["name"] in AI_CONNECTOR_STEP_LABELS:
+                        # 🔌 Connector 步驟顯示 url/query（OSLF
+                        # 2026-12-31「GitHub connector: `{}`」）
+                        _ai_step_start(
+                            status_slot, "tool",
+                            str(args.get("url") or args.get("query")
+                                or ""),
+                            tool=c["name"])
                     else:
                         _ai_step_start(status_slot, "tool", c["name"])
                     status_slot["tool_failed"] = False
@@ -19620,7 +19781,7 @@ class AIFollowupView(ui.View):
 
     def __init__(self, owner_id: int, labels: list[str], source_message_id: int,
                  new_conversation: bool = False):
-        super().__init__(timeout=300)
+        super().__init__(timeout=AI_ANSWER_BUTTON_TTL)
         self.owner_id = int(owner_id)
         self.source_message_id = int(source_message_id)
         self.new_conversation = bool(new_conversation)
@@ -19633,7 +19794,7 @@ class AIFollowupView(ui.View):
             self.add_item(_btn)
 
     async def on_timeout(self):
-        # 5 分鐘逾期：全部 follow-up 按鈕 disabled（變灰按不下去）
+        # 1 小時逾期：全部 follow-up 按鈕 disabled（變灰按不下去）
         for item in self.children:
             if isinstance(item, ui.Button):
                 item.disabled = True
@@ -19834,10 +19995,15 @@ class AIFollowupButton(ui.Button):
                 {"role": "user", "content": MentionResolver.resolve(label, guild)},
             ]
             ai_reply, tool_embeds, tool_views = None, [], []
-            # 🎯 follow-up 同主 cascade（OSLF 2026-12-24 改回
-            # NIM 先）：nimstats 調節後前兩台 NIM 先行，失敗再
-            # Gemini Helium → Hydrogen。
+            # 🐟 follow-up 同主流程大肥魚預設第一（OSLF
+            # 2026-12-31）：非政治、週額度未鎖時 DS 先行，
+            # 失敗再 NIM 前兩台 → Gemini Helium → Hydrogen。
             _fu_candidates = []
+            if dl_default_ds_should(
+                    dl_client is not None, False,
+                    ds_political_block_reason(label),
+                    dl_quota_locked_until()):
+                _fu_candidates.append((dl_client, DL_MODEL_ID))
             if nvidia_client is not None:
                 _fu_nv = []
                 _fu_env = (os.getenv("NVIDIA_MODEL") or "").strip()
@@ -19917,12 +20083,16 @@ class AIFollowupButton(ui.Button):
                         allow_generate_image_tool=True,
                         file_slot=ai_file_slot,
                         max_tokens=ai_max_tokens_for_model(model),
-                        first_token_timeout=ai_first_token_timeout(
-                            "gemini" if (model or "").lower().startswith("gemini")
-                            else "nvidia", followup=True),
-                        stall_timeout=ai_stall_timeout(
-                            "gemini" if (model or "").lower().startswith("gemini")
-                            else "nvidia", followup=True),
+                        first_token_timeout=(
+                            60 if model == DL_MODEL_ID else
+                            ai_first_token_timeout(
+                                "gemini" if (model or "").lower().startswith("gemini")
+                                else "nvidia", followup=True)),
+                        stall_timeout=(
+                            90 if model == DL_MODEL_ID else
+                            ai_stall_timeout(
+                                "gemini" if (model or "").lower().startswith("gemini")
+                                else "nvidia", followup=True)),
                         # 🎯 follow-up 若落在 Gemini，思考規則同主流程
                         # （4 系預設、其他 high）
                         reasoning_effort=ai_gemini_reasoning_effort(model),
@@ -19933,6 +20103,9 @@ class AIFollowupButton(ui.Button):
                         break
                     ai_cooldown_record(model, kind="empty")
                   except Exception as _fu_err:
+                      if (model == DL_MODEL_ID
+                              and dl_quota_exhausted_error(_fu_err)):
+                          dl_quota_lock_record(_fu_err)
                       ai_cooldown_record(model, _fu_err)
                       ai_reply = None
                       if isinstance(_fu_err, AiProviderBadRequest):
@@ -19953,6 +20126,7 @@ class AIFollowupButton(ui.Button):
                 # 🎯 follow-up 浮水印照實際模型顯示（OSLF 2026-12-21）：
                 # 同主回合 ai_watermark_version 規則，不寫 (follow-up)。
                 _fu_provider = (
+                    "dlnew" if model == DL_MODEL_ID else
                     "gemini" if (model or "").lower().startswith("gemini")
                     else "nvidia")
                 _fu_ver = ai_watermark_version(_fu_provider, model or "")
@@ -20096,7 +20270,7 @@ class AIModelNotFoundView(ui.LayoutView):
     """
 
     def __init__(self, owner_id: int, typed_model: str, source_message):
-        super().__init__(timeout=300)
+        super().__init__(timeout=AI_ANSWER_BUTTON_TTL)
         self.owner_id = int(owner_id)
         self.source_message = source_message
         self._used = False
@@ -20158,10 +20332,10 @@ class AIFollowupLayoutView(ui.LayoutView):
     """有追問時的 AI 回答 LayoutView：承載 owner 檢查與來源訊息 id，
     讓併入本 view 的 AIFollowupButton 沿用既有 callback 邏輯
     （callback 透過 self.view.source_message_id 找原回答訊息）。
-    timeout 比照 AIFollowupView 的 300 秒。"""
+    timeout 比照 AIFollowupView 的 1 小時。"""
 
     def __init__(self, owner_id: int):
-        super().__init__(timeout=300)
+        super().__init__(timeout=AI_ANSWER_BUTTON_TTL)
         self.owner_id = int(owner_id)
         self.source_message_id: int | None = None
 
@@ -26857,7 +27031,7 @@ def _ai_image_error_view(zh: bool, label: str = "image") -> ui.LayoutView:
     name="ai",
     description=app_commands.locale_str(
         "Ask 67+AI",
-        **{"zh-TW": "問問67+AI", "zh-CN": "問問67+AI"},
+        **{"zh-TW": "問問 67+AI", "zh-CN": "問問 67+AI"},
     ),
 )
 @app_commands.describe(
@@ -37352,7 +37526,7 @@ async def on_message(message: discord.Message):
                     }.get(_ov_provider)
                     # 🐟 手動強打大肥魚不用被政治過濾（OSLF
                     # 2026-12-31）：m. 指定 DS 照打，政治加嚴只套
-                    # 自動重模型位。
+                    # 自動預設路徑。
                     if image_urls and not ai_model_supports_vision(
                             _ov_provider, _ov_model):
                         logger.warning(
@@ -37416,6 +37590,9 @@ async def on_message(message: discord.Message):
                             else:
                                 ai_reply = None
                         except Exception as ov_err:
+                            if (_ov_provider == "dlnew"
+                                    and dl_quota_exhausted_error(ov_err)):
+                                dl_quota_lock_record(ov_err)
                             logger.warning(
                                 f"⚠️ m. override ({_ov_model}) 失敗: "
                                 f"{ai_provider_error_summary(ov_err)} "
@@ -37588,14 +37765,14 @@ async def on_message(message: discord.Message):
                             )
 
 
-                # ───【重模型位換大肥魚（OSLF 2026-12-31）】───
-                # Decision 判需要重模型＋NIM 重模型（M3.1 Flash／
-                # Step 5）大塞車時，重模型位換 DS 先打；政治題
-                # 自動略過 DS（加嚴判斷，中國系 NIM 一併跳過）。
-                # DS 失敗照常回下面 cascade 輪巡（400 照新規則
-                # 直接 Suck 中止）。其餘時間 DS 仍只手動 m.。
+                # ───【大肥魚預設第一（OSLF 2026-12-31）】───
+                # 非圖片、非政治、週額度未鎖時 DS 預設先打；
+                # 政治題自動換別人（加嚴判斷，中國系 NIM 一併
+                # 跳過）。DS 失敗照常回下面 cascade 輪巡（400
+                # 照規則直接 Suck 中止）；額度用完鎖到週一
+                # 00:00 UTC 重置，期間不打。
                 if (ai_model_override is None and not ai_reply
-                        and not image_urls and dl_client is not None
+                        and not image_urls
                         and not ai_status.get("ai_400_abort")):
                     await decision_shadow_await(_decision_state)
                     _dec_result = (_decision_state or {}).get("result")
@@ -37604,17 +37781,20 @@ async def on_message(message: discord.Message):
                         (_dec_result or {}).get("sensitive"))
                     if _ds_pol_reason:
                         ai_status["cn_political_strict"] = True
-                    if decision_heavy_ds_should(
-                            _dec_result, ai_nim_heavy_jammed(),
+                        logger.info(
+                            "🐟 [DS] 政治題（%s），自動換別人",
+                            _ds_pol_reason)
+                    _dl_locked = dl_quota_locked_until()
+                    if _dl_locked and not _ds_pol_reason:
+                        logger.info(
+                            "🐟 [DS] 週額度鎖中，跳過大肥魚換別人")
+                    if dl_default_ds_should(
                             dl_client is not None, bool(image_urls),
-                            _ds_pol_reason):
+                            _ds_pol_reason, _dl_locked):
                         think_secs = None
                         try:
                             logger.info(
-                                "🐟 [heavy/DS] Decision heavy=%.2f＋"
-                                "NIM 重模型大塞車，重模型位換大肥魚 "
-                                "(%s)...",
-                                (_dec_result or {}).get("heavy") or 0.0,
+                                "🐟 [DS] 大肥魚預設第一 (%s)...",
                                 DL_MODEL_ID)
                             ai_reply, tool_embeds, tool_views, think_secs = await run_agent_completion(
                                 dl_client,
@@ -37645,7 +37825,7 @@ async def on_message(message: discord.Message):
                                 ai_reply, re.I
                             ):
                                 logger.info(
-                                    "✨ 大肥魚重模型位成功")
+                                    "✨ 大肥魚成功")
                                 used_provider = "dlnew"
                                 used_model = DL_MODEL_ID
                             else:
@@ -37657,8 +37837,10 @@ async def on_message(message: discord.Message):
                         except Exception as ds_err:
                             ai_reply = None
                             think_secs = None
+                            if dl_quota_exhausted_error(ds_err):
+                                dl_quota_lock_record(ds_err)
                             logger.warning(
-                                "⚠️ 大肥魚重模型位失敗: "
+                                "⚠️ 大肥魚失敗: "
                                 f"{ai_provider_error_summary(ds_err)}，"
                                 "回 cascade 輪巡")
 

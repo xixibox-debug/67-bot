@@ -1,7 +1,7 @@
 """67+AI 七項修復（OSLF 2026-12-19 實測截圖）測試。
 
 1. 爭議/質疑/型號存在性必搜 prompt；2. info 按鈕 edit 保留
-reply 提及；3. 5 分鐘逾期 disabled；4. Thought 最小 1s；
+reply 提及；3. 1 小時逾期 disabled（OSLF 2026-12-31）；4. Thought 最小 1s；
 5. Nemotron 開思考 variants；6. Connected 不寫 model；
 7. 即時計時器未滿 5 秒不顯示。
 """
@@ -19,7 +19,8 @@ TREE = ast.parse(SRC)
 
 WANT_ASSIGN = {
     "AI_NO_PING_MENTIONS", "AI_PING_MENTIONS", "AI_LOADING_EMOJI",
-    "AI_EMOJI_SEARCH", "AI_EMOJI_TOOL", "AI_EMOJI_ASK",
+    "AI_EMOJI_SEARCH", "AI_EMOJI_TOOL", "AI_EMOJI_CONNECTOR",
+    "AI_CONNECTOR_STEP_LABELS", "AI_EMOJI_ASK",
     "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL", "AI_MODEL_DISPLAY_NAMES",
     "AI_INFO_EMOJI_ID", "AI_UP_EMOJI_ID", "AI_ANSWER_BUTTON_TTL",
     "AI_SEARCH_PROMPT", "SEARCH_WEB_TOOL",
@@ -171,6 +172,11 @@ class SevenFixesTest(unittest.TestCase):
         # 新 view 已綁訊息，on_timeout edit 得到
         self.assertIs(edits[0]["view"].message, Interaction.message)
         self.assertTrue(state["expanded"])
+
+    def test_button_ttl_one_hour(self):
+        # 按鈕逾時一小時（OSLF 2026-12-31）
+        self.assertEqual(self.ns["AI_ANSWER_BUTTON_TTL"], 3600)
+        self.assertIn("timeout=AI_ANSWER_BUTTON_TTL", SRC)
 
     def test_expired_info_click_locks_disabled(self):
         ns = self.ns

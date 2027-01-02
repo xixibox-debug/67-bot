@@ -72,7 +72,9 @@ class ParserTest(unittest.TestCase):
     def test_roster_swapped_no_mistral(self):
         ids = [m for _, m in self.roster]
         # 2026-12-23 Gemini 提前：第一台 Helium 55
-        self.assertEqual(ids[0], "minimaxai/minimax-m3.1-flash")
+        # 大肥魚預設第一（OSLF 2026-12-31），其後 NIM
+        self.assertEqual(ids[0], "deepseek/deepseek-v4.1-flash-1214")
+        self.assertEqual(ids[1], "minimaxai/minimax-m3.1-flash")
         self.assertNotIn("mistralai/mistral-large-4-1t-a52b", ids)
         self.assertNotIn("mistral-large-4", SRC)
 
@@ -87,7 +89,8 @@ class ContainerTest(unittest.TestCase):
             calls.append(msg)
 
         g = _extract(
-            {"AIModelNotFoundView", "_AIModelDefaultButton", "_AI_DEFAULT_RERUN_IDS"},
+            {"AIModelNotFoundView", "_AIModelDefaultButton", "_AI_DEFAULT_RERUN_IDS",
+             "AI_ANSWER_BUTTON_TTL"},
             {"discord": discord, "ui": ui, "asyncio": asyncio,
              "_edit_ai_followup_clicked_message": AsyncMock(),
              "_AICommandMessage": type("_AICommandMessage", (), {}),
@@ -97,6 +100,7 @@ class ContainerTest(unittest.TestCase):
         src_msg = MagicMock()
         src_msg.id = 424242
         view = g["AIModelNotFoundView"](111, "nope-9000", src_msg)
+        self.assertEqual(view.timeout, 3600)
         comps = view.to_components()
         self.assertEqual(len(comps), 1)
         cont = comps[0]

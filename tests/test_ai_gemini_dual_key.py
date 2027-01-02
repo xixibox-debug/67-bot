@@ -82,7 +82,9 @@ class DualKeyTest(unittest.TestCase):
     def test_roster_gemini_front(self):
         # 2026-12-24 改回 NIM 先、Gemini 後
         ids = [m for _, m in self.ns["AI_MODEL_ROSTER"]]
-        self.assertEqual(ids[0], "minimaxai/minimax-m3.1-flash")
+        # 大肥魚預設第一（OSLF 2026-12-31），其後 NIM
+        self.assertEqual(ids[0], "deepseek/deepseek-v4.1-flash-1214")
+        self.assertEqual(ids[1], "minimaxai/minimax-m3.1-flash")
         self.assertLess(ids.index("poolside/laguna-xs-2.1"),
                         ids.index("gemini-helium"))
         self.assertLess(ids.index("gemini-helium"),
