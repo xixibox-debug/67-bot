@@ -1,7 +1,7 @@
 """67+AI LaTeX 公式（OSLF 2027-01-02「做轉圖」）測試。
 
 display $$...$$ / \\[...\\] 用 Pillow 自排版渲染 PNG（生表格
-那套字體，DejaVuSans 優先、GoogleSans 備援）放 MediaGallery；
+DejaVu Serif 專用，沒放字體檔退文字）放 MediaGallery；
 inline $...$ / \\(...\\) 轉 Unicode；金額不誤傷、code 內不轉；
 缺字/不支援環境退 Unicode 文字；每則最多 4 張。
 """
@@ -37,8 +37,10 @@ WANT_CLASS = {"_LatexParser", "AIAnswerLayoutView", "_AIAnswerInfoButton"}
 
 # 本機測試字體（主機 /home/container/fonts/ 同名檔；CI 無字體時
 # 渲染測試 skip，Unicode 轉換測試照跑）
-_LOCAL_FONT = pathlib.Path.home() / "workspace/fonts/GoogleSans-Regular.ttf"
-_LOCAL_FONT_BOLD = pathlib.Path.home() / "workspace/fonts/GoogleSans-Bold.ttf"
+_LOCAL_FONT = pathlib.Path(
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf")
+_LOCAL_FONT_BOLD = pathlib.Path(
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf")
 
 
 def _stub_discord():
@@ -127,13 +129,8 @@ def build_ns():
         elif isinstance(node, ast.ClassDef) and node.name in WANT_CLASS:
             nodes.append(node)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "main.py", "exec"), ns)
-    # 強制走 GoogleSans 路徑（缺字行為可測）；主機有 DejaVu 時
-    # 正式環境自動全覆蓋
-    ns["AI_LATEX_FONT"] = "/nonexistent/DejaVuSans.ttf"
     if _LOCAL_FONT.exists():
-        ns["AI_TABLE_FONT_LATIN"] = str(_LOCAL_FONT)
-    if _LOCAL_FONT_BOLD.exists():
-        ns["AI_TABLE_FONT_LATIN_BOLD"] = str(_LOCAL_FONT_BOLD)
+        ns["AI_LATEX_FONT"] = str(_LOCAL_FONT)
     return ns
 
 
@@ -197,8 +194,8 @@ class LatexRenderTest(unittest.TestCase):
         except ImportError:
             self.skipTest("Pillow not installed")
         if not _LOCAL_FONT.exists() and not os.path.exists(
-                "/home/container/fonts/GoogleSans-Regular.ttf"):
-            self.skipTest("no formula font available")
+                "/home/container/fonts/DejaVuSerif.ttf"):
+            self.skipTest("no DejaVuSerif font available")
         self.ns = build_ns()
 
     def test_render_png_magic_and_sizes(self):
@@ -220,9 +217,16 @@ class LatexRenderTest(unittest.TestCase):
         _png_size(render(r"\begin{cases} x & a \\ y & b \end{cases}"))
 
     def test_missing_glyph_raises_for_fallback(self):
-        # GoogleSans 缺 ∈：渲染 raise，呼叫端退 Unicode
+        # DejaVu Serif 缺 ∅：渲染 raise，呼叫端退 Unicode
         with self.assertRaises(Exception):
-            self.ns["render_latex_png"](r"x \in A")
+            self.ns["render_latex_png"](r"A = \emptyset")
+        # ∈ Serif 有字，正常渲染
+        _png_size(self.ns["render_latex_png"](r"x \in A"))
+        # 字體檔不存在（OSLF 還沒放）→ raise 退文字，不報錯到回答
+        self.ns["AI_LATEX_FONT"] = "/nonexistent/DejaVuSerif.ttf"
+        self.ns["_LATEX_GLYPH_CACHE"].clear()
+        with self.assertRaises(Exception):
+            self.ns["render_latex_png"](r"x^2")
 
     def test_prepare_cap_four_and_fallback_none(self):
         text = " ".join(f"$${c}^2$$" for c in "abcdef")
@@ -232,7 +236,7 @@ class LatexRenderTest(unittest.TestCase):
         self.assertEqual(pngs[4:], [None, None])
         # 缺字公式 → None（退文字），不整批失敗
         pngs = asyncio.run(self.ns["prepare_latex_pngs"](
-            r"$$x \in A$$ $$y^2$$"))
+            r"$$A = \emptyset$$ $$y^2$$"))
         self.assertIsNone(pngs[0])
         self.assertTrue(pngs[1][:4] == b"\x89PNG")
         # 無 display 公式 → []，不渲染

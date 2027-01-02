@@ -19900,10 +19900,14 @@ def render_latex_inline(text: str) -> str:
 
 _LATEX_RENDER_LOCK = None
 _LATEX_GLYPH_CACHE: dict = {}
-# 公式字體：DejaVuSans（全覆蓋）優先，沒有用表格圖同套
-# GoogleSans；CJK 用 NotoSans。缺字 → 整條退 Unicode 文字。
+# 公式字體（OSLF 2027-01-02 定案）：數學式專用 DejaVu Serif，
+# 僅限公式渲染，其他頁面/表格/等級卡字體不動。主機
+# /home/container/fonts/DejaVuSerif.ttf（OSLF 放，Bold 同目錄
+# 供 \mathbf）→ repo fonts/；沒放檔或缺字（∅≪≫∴∵）整條
+# 公式退 Unicode 文字不報錯。\text{CJK} 用 NotoSans。無
+# Italic 檔，變數正體 Serif，不合成斜體。
 AI_LATEX_FONT = os.getenv(
-    "AI_LATEX_FONT", "/home/container/fonts/DejaVuSans.ttf")
+    "AI_LATEX_FONT", "/home/container/fonts/DejaVuSerif.ttf")
 
 
 def _latex_font_path(bold: bool = False, cjk: bool = False):
@@ -19911,11 +19915,11 @@ def _latex_font_path(bold: bool = False, cjk: bool = False):
         cands = [AI_TABLE_FONT_CJK_BOLD if bold else AI_TABLE_FONT_CJK,
                  AI_TABLE_FONT]
     elif bold:
-        cands = ["/home/container/fonts/DejaVuSans-Bold.ttf",
-                 AI_TABLE_FONT_LATIN_BOLD, AI_TABLE_FONT_LATIN]
+        cands = ["/home/container/fonts/DejaVuSerif-Bold.ttf",
+                 "fonts/DejaVuSerif-Bold.ttf",
+                 AI_LATEX_FONT, "fonts/DejaVuSerif.ttf"]
     else:
-        cands = [AI_LATEX_FONT, AI_TABLE_FONT_LATIN,
-                 "fonts/GoogleSans-Regular.ttf"]
+        cands = [AI_LATEX_FONT, "fonts/DejaVuSerif.ttf"]
     for p in cands:
         if p and os.path.exists(p):
             return p
