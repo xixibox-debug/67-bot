@@ -29,15 +29,42 @@ from openai import AsyncOpenAI
 # =================================================================
 # ⚙️ 1. GLOBAL BOT CONFIGURATIONS (全局設定)
 # =================================================================
-WATCHING_STATUSES = [
-    "67",
-    "/settings is outdated",
-    "Your server is burning down?",
-    "Someone need a auto mute",
-    "Devs are delaying 67+AI (3) again",
-    "Lonely afking...",
-    "Why there is Never Gonna Give u Up again?"
+# 🤖 Bot presence 輪播（OSLF 2027-01-02）：idle 黃點 + 13 條狀態
+# 每 10 秒依序循環。{server} = 伺服器數、{ping} = 延遲 ms，
+# 顯示時動態代入（見 _presence_text）。
+BOT_PRESENCES = [
+    (discord.ActivityType.watching, "67"),
+    (discord.ActivityType.competing, "New year, new victims"),
+    (discord.ActivityType.competing, "/eco rob"),
+    (discord.ActivityType.listening, "Strange sounds from your server"),
+    (discord.ActivityType.watching, "{server} servers"),
+    (discord.ActivityType.competing, "{ping}, fast enough?"),
+    (discord.ActivityType.listening, "afking"),
+    (discord.ActivityType.watching, "Still no 67+AI (3) 🥀"),
+    (discord.ActivityType.watching, "NO MORE /settings"),
+    (discord.ActivityType.watching, "67.bot.cd"),
+    (discord.ActivityType.listening, "/nggyu"),
+    (discord.ActivityType.watching, "Your server burning down?"),
+    (discord.ActivityType.competing, "67-days streaks"),
 ]
+
+
+def _presence_text(template: str, guild_count: int, latency) -> str:
+    """presence 文字動態代入：{server} 伺服器數、{ping} 延遲
+    （顯示為 67ms 這種格式）。latency 還沒量到（inf/nan/None）
+    時顯示 ?ms，不要噴錯。"""
+    text = template.replace("{server}", str(int(guild_count)))
+    if "{ping}" in text:
+        try:
+            lat = float(latency)
+        except (TypeError, ValueError):
+            lat = float("inf")
+        if lat != lat or lat in (float("inf"), float("-inf")) or lat < 0:
+            ping = "?ms"
+        else:
+            ping = f"{int(round(lat * 1000))}ms"
+        text = text.replace("{ping}", ping)
+    return text
 
 DB_PATH = os.getenv("DATABASE_PATH", "data/bot.db")
 if os.path.dirname(DB_PATH):
@@ -24516,7 +24543,7 @@ class KuanleeCheckinView(ui.View):
 class SixSevenBot(commands.Bot):
     def __init__(self):
         super().__init__(command_prefix="!", intents=discord.Intents.all(), tree_cls=SixSevenTree)
-        self.status_index = 0
+        self.status_index = -1  # rotate 第一次 tick 先 +1 → 從清單第一條開始
         self.invites = {}
         self.last_announced_minute = ""
 
@@ -24598,12 +24625,14 @@ class SixSevenBot(commands.Bot):
     @tasks.loop(seconds=10)
     async def rotate_status(self):
         await self.wait_until_ready()
-        self.status_index = (self.status_index + 1) % len(WATCHING_STATUSES)
+        self.status_index = (self.status_index + 1) % len(BOT_PRESENCES)
+        _type, _template = BOT_PRESENCES[self.status_index]
         await self.change_presence(
+            status=discord.Status.idle,
             activity=discord.Activity(
-                type=discord.ActivityType.watching,
-                name=WATCHING_STATUSES[self.status_index],
-            )
+                type=_type,
+                name=_presence_text(_template, len(self.guilds), self.latency),
+            ),
         )
 
     @tasks.loop(seconds=180)
