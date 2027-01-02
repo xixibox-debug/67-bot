@@ -155,8 +155,9 @@ class FakeUser:
 
 
 class FakeGuild:
-    def __init__(self, gid=1, members=None, channels=None):
+    def __init__(self, gid=1, members=None, channels=None, member_count=None):
         self.id = gid
+        self.member_count = member_count
         self.me = types.SimpleNamespace(id=999)
         self._members = dict(members or {})
         self._channels = dict(channels or {})
@@ -246,11 +247,31 @@ def _load_fake_namespace(db_path=":memory:"):
             self.kwargs = kwargs
             self.value = ""
 
+    class _StubTextDisplay:
+        def __init__(self, content):
+            self.content = content
+
+    class _StubContainer:
+        def __init__(self, *items, accent_colour=None, accent_color=None):
+            self.items = items
+            self.accent_colour = accent_colour if accent_colour is not None else accent_color
+
+    class _StubLayoutView:
+        def __init__(self, timeout=None):
+            self.timeout = timeout
+            self.items = []
+
+        def add_item(self, item):
+            self.items.append(item)
+
     class _FakeUI:
         Modal = _StubModal
         Label = _StubLabel
         UserSelect = _StubUserSelect
         TextInput = _StubTextInput
+        LayoutView = _StubLayoutView
+        Container = _StubContainer
+        TextDisplay = _StubTextDisplay
 
     class _FakeBot:
         def __init__(self):
@@ -265,6 +286,7 @@ def _load_fake_namespace(db_path=":memory:"):
         "FAKE_WEBHOOK_NAME",
         "FAKE_WEBHOOK_MAX_PER_CHANNEL",
         "FAKE_MAX_MESSAGE_LEN",
+        "FAKE_MEMBER_LIMIT",
         "_FAKE_COOLDOWNS",
     }
     target_funcs = {
@@ -273,6 +295,8 @@ def _load_fake_namespace(db_path=":memory:"):
         "_fake_parse_id_list",
         "_fake_parse_cooldown_sec",
         "_fake_load_settings",
+        "_fake_member_gate_blocked",
+        "_fake_gate_view",
         "_fake_check_rules",
         "_fake_sanitize_username",
         "_fake_resolve_channel",
@@ -454,6 +478,7 @@ class FakeTests(unittest.TestCase):
         invoker = FakeUser(7, display_name="Mod", name="mod")
         guild = FakeGuild(1, members={42: target})
         self.bot.guilds[1] = guild
+        self._set_cfg("1", enabled=1, cooldown="0")
         ch = FakeChannel()
         inter = FakeInteraction(guild=guild, channel=ch, invoker=invoker, mention_everyone=True, is_mod=True, locale="zh-TW")
 
@@ -636,6 +661,47 @@ class FakeTests(unittest.TestCase):
         asyncio.run(self.fake(inter))
         self.assertIsNone(inter.response.modal)
         self.assertIn("disabled", inter.response.messages[0][0].lower())
+
+    def test_default_disabled_when_unset(self):
+        self.assertFalse(self.ns["_fake_load_settings"]("1")["enabled"])
+        invoker = FakeUser(7, display_name="Invoker", name="inv")
+        guild = FakeGuild(1, members={}, member_count=100)
+        self.bot.guilds[1] = guild
+        inter = FakeInteraction(guild=guild, channel=FakeChannel(), invoker=invoker)
+        asyncio.run(self.fake(inter))
+        self.assertIsNone(inter.response.modal)
+        self.assertIn("disabled", inter.response.messages[0][0].lower())
+
+    def test_member_gate_blocks_2000_plus_public_red_card(self):
+        invoker = FakeUser(7, display_name="Invoker", name="inv")
+        target = FakeUser(42, display_name="Alice")
+        for count in (2000, 5000):
+            guild = FakeGuild(1, members={42: target}, member_count=count)
+            self.bot.guilds[1] = guild
+            self._set_cfg("1", enabled=1, cooldown="0")
+            inter = FakeInteraction(guild=guild, channel=FakeChannel(), invoker=invoker)
+            asyncio.run(self.fake(inter))
+            self.assertIsNone(inter.response.modal)
+            content, kwargs = inter.response.messages[0]
+            self.assertIsNone(content)
+            self.assertNotIn("ephemeral", kwargs)  # public, not ephemeral
+            container = kwargs["view"].items[0]
+            self.assertEqual(container.accent_colour, 0xF44F4F)
+            self.assertIn("fewer than 2,000 members", container.items[0].content)
+            # submit path re-checks too
+            inter2 = FakeInteraction(guild=guild, channel=FakeChannel(), invoker=invoker)
+            asyncio.run(self.execute(inter2, target, "hi"))
+            self.assertIn("view", inter2.response.messages[0][1])
+
+    def test_member_gate_allows_1999_and_unknown_count(self):
+        invoker = FakeUser(7, display_name="Invoker", name="inv")
+        for count in (1999, None):
+            guild = FakeGuild(1, members={}, member_count=count)
+            self.bot.guilds[1] = guild
+            self._set_cfg("1", enabled=1, cooldown="0")
+            inter = FakeInteraction(guild=guild, channel=FakeChannel(), invoker=invoker)
+            asyncio.run(self.fake(inter))
+            self.assertIsNotNone(inter.response.modal, f"member_count={count}")
 
     def test_ast_contract(self):
         fn = next(

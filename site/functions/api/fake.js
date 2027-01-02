@@ -13,6 +13,10 @@ import {
 const ACCESS_MODES = new Set(["everyone", "roles", "moderators"]);
 const CHANNEL_MODES = new Set(["all", "blacklist", "whitelist"]);
 const MAX_IDS = 50;
+// OSLF 2027-01-02：Fake 預設關閉，只有小於 2000 人的伺服器才能開
+const FAKE_MEMBER_LIMIT = 2000;
+const FAKE_GATE_MESSAGE =
+  "Fake is only available in servers with fewer than 2,000 members.";
 
 async function requireSession(request, env) {
   const raw = getCookie(request, "session");
@@ -113,7 +117,7 @@ function normalizeCooldown(raw) {
 
 function normalize(raw, { strict = false } = {}) {
   const o = raw && typeof raw === "object" ? raw : {};
-  let enabled = 1;
+  let enabled = 0;
   if (o.enabled === false || o.enabled === 0 || o.enabled === "0") enabled = 0;
   else if (o.enabled === true || o.enabled === 1 || o.enabled === "1") enabled = 1;
 
@@ -156,9 +160,38 @@ function rowObj(columns, row) {
   return o;
 }
 
+async function fetchMemberCount(env, guildId, session) {
+  // bot token 優先、使用者 token 備援；拿不到回 null（開啟時 fail-closed）
+  const botToken = (env.DISCORD_BOT_TOKEN || env.BOT_TOKEN || "").trim();
+  const headers = [];
+  if (botToken) headers.push(`Bot ${botToken}`);
+  if (session && session.access_token) headers.push(`Bearer ${session.access_token}`);
+  for (const auth of headers) {
+    try {
+      const res = await fetch(
+        `https://discord.com/api/v10/guilds/${encodeURIComponent(guildId)}?with_counts=true`,
+        { headers: { Authorization: auth } }
+      );
+      if (!res.ok) continue;
+      const data = await res.json().catch(() => null);
+      const count = data && data.approximate_member_count;
+      if (typeof count === "number" && Number.isFinite(count)) return count;
+    } catch (_) {}
+  }
+  return null;
+}
+
+function gateFields(memberCount) {
+  return {
+    member_count: memberCount,
+    member_limit: FAKE_MEMBER_LIMIT,
+    fake_available: memberCount == null ? null : memberCount < FAKE_MEMBER_LIMIT,
+  };
+}
+
 async function loadGuild(env, guildId) {
   await ensureFakeSchema(env);
-  const enabled = await readFeatureToggle(env, guildId, "fake", 1);
+  const enabled = await readFeatureToggle(env, guildId, "fake", 0);
   const r = await tursoExecute(
     env,
     "SELECT access_mode, allowed_roles, channel_mode, channels, cooldown, protected_roles, log_channel_id " +
@@ -230,6 +263,8 @@ export async function onRequestGet(context) {
   const deny = await requireManage(session, guildId);
   if (deny) return deny;
 
+  const memberCount = await fetchMemberCount(env, guildId, session);
+
   if (!tursoConfigured(env)) {
     return json({
       ok: true,
@@ -237,12 +272,19 @@ export async function onRequestGet(context) {
       fake: normalize({}),
       warning: "no_turso",
       source: "empty",
+      ...gateFields(memberCount),
     });
   }
 
   try {
     const fake = await loadGuild(env, guildId);
-    return json({ ok: true, guild_id: guildId, fake, source: "turso" });
+    return json({
+      ok: true,
+      guild_id: guildId,
+      fake,
+      source: "turso",
+      ...gateFields(memberCount),
+    });
   } catch (_) {
     return json({ error: "turso_read_failed" }, 500);
   }
@@ -283,6 +325,25 @@ export async function onRequestPost(context) {
   const normalized = normalize(payload, { strict: true });
   if (normalized.error) {
     return json({ error: "invalid_cooldown", message: normalized.error }, 400);
+  }
+
+  if (normalized.enabled === 1) {
+    const memberCount = await fetchMemberCount(env, guildId, session);
+    if (memberCount == null) {
+      return json(
+        {
+          error: "member_count_unavailable",
+          message: "Could not verify server member count — retry in a moment.",
+        },
+        502
+      );
+    }
+    if (memberCount >= FAKE_MEMBER_LIMIT) {
+      return json(
+        { error: "fake_member_limit", message: FAKE_GATE_MESSAGE },
+        403
+      );
+    }
   }
 
   const channelIds = [

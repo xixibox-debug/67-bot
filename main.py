@@ -29118,6 +29118,8 @@ async def manualmsg(interaction: discord.Interaction, fake_ai: bool = False):
 FAKE_WEBHOOK_NAME = "67 Fake"
 FAKE_WEBHOOK_MAX_PER_CHANNEL = 15
 FAKE_MAX_MESSAGE_LEN = 2000
+# OSLF 2027-01-02：Fake 預設關閉，且只有小於 2000 人的伺服器才能開
+FAKE_MEMBER_LIMIT = 2000
 _FAKE_COOLDOWNS = {}
 
 
@@ -29153,7 +29155,7 @@ def _fake_parse_cooldown_sec(cooldown_str) -> int:
 
 def _fake_load_settings(guild_id) -> dict:
     defaults = {
-        "enabled": True,
+        "enabled": False,
         "access_mode": "everyone",
         "allowed_roles": [],
         "channel_mode": "blacklist",
@@ -29205,6 +29207,24 @@ def _fake_load_settings(guild_id) -> dict:
     return defaults
 
 
+def _fake_member_gate_blocked(guild) -> bool:
+    """人數 gate：member_count >= 2000 擋下；None/未知不誤擋。"""
+    mc = getattr(guild, "member_count", None)
+    return isinstance(mc, int) and not isinstance(mc, bool) and mc >= FAKE_MEMBER_LIMIT
+
+
+def _fake_gate_view(zh: bool) -> ui.LayoutView:
+    """人數 gate 的公開紅 Container（disabled-function 樣式）。"""
+    body = (
+        "<:no_red:1573271076811841667> **Fake 只能在小於 2,000 人的伺服器開啟。**"
+        if zh
+        else "<:no_red:1573271076811841667> **Fake is only available in servers with fewer than 2,000 members.**"
+    )
+    view = ui.LayoutView(timeout=None)
+    view.add_item(ui.Container(ui.TextDisplay(body), accent_colour=0xF44F4F))
+    return view
+
+
 def _fake_check_rules(
     interaction,
     target,
@@ -29216,7 +29236,15 @@ def _fake_check_rules(
     now: float | None = None,
 ) -> tuple[bool, str | None, int]:
     """Validate dashboard fake rules. Returns (allowed, err_msg, cooldown_sec)."""
-    if not cfg.get("enabled", True):
+    if _fake_member_gate_blocked(getattr(interaction, "guild", None)):
+        return (
+            False,
+            "❌ Fake 只能在小於 2,000 人的伺服器開啟。"
+            if zh
+            else "❌ Fake is only available in servers with fewer than 2,000 members.",
+            0,
+        )
+    if not cfg.get("enabled", False):
         return (
             False,
             "❌ 此伺服器的 Fake 功能已停用。"
@@ -29394,6 +29422,11 @@ async def _fake_execute(interaction, user, message: str):
             if zh
             else "❌ This command can only be used in a server where the bot is installed.",
             ephemeral=True,
+        )
+    if _fake_member_gate_blocked(interaction.guild):
+        return await interaction.response.send_message(
+            view=_fake_gate_view(zh),
+            allowed_mentions=discord.AllowedMentions.none(),
         )
 
     if not message or not message.strip():
@@ -29588,6 +29621,11 @@ async def fake(interaction: discord.Interaction):
             if zh
             else "❌ This command can only be used in a server where the bot is installed.",
             ephemeral=True,
+        )
+    if _fake_member_gate_blocked(interaction.guild):
+        return await interaction.response.send_message(
+            view=_fake_gate_view(zh),
+            allowed_mentions=discord.AllowedMentions.none(),
         )
     webhook_channel, send_thread = _fake_resolve_channel(interaction.channel)
     if webhook_channel is None:

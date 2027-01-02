@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" class="scroll-smooth">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -8,548 +8,135 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <link rel="icon" href="/67-logo.png" type="image/png" />
   <link href="https://api.fontshare.com/v2/css?f[]=chillax@400,500,600,700&display=swap" rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&family=Ubuntu+Mono:wght@400;700&family=Ubuntu:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&family=Ubuntu+Mono:wght@400;700&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" rel="stylesheet" />
   <link rel="stylesheet" href="/shared-nav.css" />
   <link rel="stylesheet" href="/tap-reset.css" />
   <style>
-    /* Matches Stitch prototype + site/guild-counting.html tokens (CSP-safe, no external JS CDN) */
-    :root {
-      --primary: #BEC2FF;
-      --primary-container: #5865F2;
-      --secondary: #F7B0B8;
-      --status-online: #23A55A;
-      --error: #FFB4AB;
-      --surface: #0A0204;
-      --surface-lowest: #120407;
-      --surface-low: #1D080D;
-      --surface-container: #260C12;
-      --surface-high: #321219;
-      --surface-highest: #3F1922;
-      --text: #FFFFFF;
-      --muted: #E5CDD2;
-      --outline: #A37A84;
-      --outline-variant: #4A212B;
-      --discord-bg: #313338;
-      --discord-surface: #2B2D31;
-      --discord-text: #DBDEE1;
-      --discord-muted: #949BA4;
-      --nav: #F7B0B8;
+    /* Fake settings, restyled to Counting (guild-counting.html) specs
+       (OSLF 2027-01-02): same tokens, header (title row + subtitle, no
+       icon tile), card 20px radius / 24px padding, inner surfaces
+       16/12/8px concentric, opacity-only load fade, switch + unsaved
+       bar curves. Preview card removed. */
+    :root{
+      --nav:#f7b0b8;--secondary:#f7b0b8;--bg0:#1a0508;
+      --surface:#0a0204;--surface-lowest:#120407;--surface-low:#1d080d;
+      --surface-container:#260c12;--surface-high:#321219;--surface-highest:#3f1922;
+      --text:#fff;--muted:#e5cdd2;--outline:#4a212b;--outline-strong:#a37a84;
+      --status-online:#23a55a;--error:#ffb4ab;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body {
-      min-height: 100%;
-      min-height: 100dvh;
-      font-family: Ubuntu, system-ui, sans-serif;
-      color: var(--text);
-      background: radial-gradient(120% 90% at 50% 20%, #3A1018 0%, #1A0508 55%, #0A0204 100%);
-      background-attachment: fixed;
-      background-color: #0A0204;
-      -webkit-font-smoothing: antialiased;
-    }
-    .material-symbols-outlined {
-      font-family: "Material Symbols Outlined";
-      display: inline-block;
-      width: 1em;
-      height: 1em;
-      line-height: 1;
-      font-weight: normal;
-      font-style: normal;
-      overflow: hidden;
-      white-space: nowrap;
-      direction: ltr;
-      vertical-align: middle;
-      -webkit-font-smoothing: antialiased;
-    }
-    .font-display { font-family: "Chillax", "Outfit", sans-serif; }
-    .font-mono { font-family: "Ubuntu Mono", ui-monospace, monospace; }
-    .wrap { max-width: 768px; margin: 0 auto; padding: 48px 32px 128px; }
-
-    /* Header */
-    .page-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 24px;
-      margin-bottom: 32px;
-    }
-    .head-left { display: flex; align-items: center; gap: 16px; min-width: 0; }
-    .head-icon {
-      width: 48px;
-      height: 48px;
-      border-radius: 16px;
-      background: var(--surface-high);
-      border: 1px solid var(--outline-variant);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: var(--text);
-      flex-shrink: 0;
-    }
-    .head-icon .material-symbols-outlined { font-size: 24px; }
-    .head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-    h1 {
-      font-family: "Chillax", "Outfit", sans-serif;
-      font-size: 28px;
-      line-height: 36px;
-      letter-spacing: -0.3px;
-      font-weight: 600;
-      color: var(--text);
-    }
-    .sub { font-size: 13px; line-height: 20px; color: var(--muted); }
-
-    /* Master switch */
-    .sys-switch { position: relative; width: 48px; height: 28px; flex-shrink: 0; cursor: pointer; display: inline-flex; }
-    .sys-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
-    .sys-switch .track {
-      width: 48px;
-      height: 28px;
-      border-radius: 9999px;
-      background: var(--surface-highest);
-      transition: background 120ms ease-out;
-    }
-    .sys-switch .thumb {
-      position: absolute;
-      left: 2px;
-      top: 2px;
-      width: 24px;
-      height: 24px;
-      border-radius: 9999px;
-      background: #fff;
-      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .sys-switch input:checked + .track { background: var(--status-online); }
-    .sys-switch input:checked ~ .thumb { transform: translateX(20px); }
-    .sys-switch input:focus-visible + .track { outline: 2px solid var(--secondary); outline-offset: 2px; }
-
-    /* Loading */
-    .loading-box {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 12px;
-      padding: 48px 16px;
-      color: var(--muted);
-      text-align: center;
-      font-size: 14px;
-    }
-    .spinner {
-      width: 28px;
-      height: 28px;
-      border: 3px solid var(--surface-high);
-      border-top-color: var(--secondary);
-      border-radius: 50%;
-      animation: spin 0.7s linear infinite;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    .retry-btn {
-      border: 1px solid var(--outline-variant);
-      background: var(--surface-high);
-      color: #fff;
-      border-radius: 12px;
-      padding: 8px 16px;
-      font: inherit;
-      font-size: 13px;
-      font-weight: 500;
-      cursor: pointer;
-    }
-
-    /* Main stack */
-    #mainContent { display: flex; flex-direction: column; gap: 16px; animation: cf-fade-in 0.45s ease backwards; }
-    .sys-switch.load-fade { animation: cf-fade-in 0.45s ease backwards; }
-    @keyframes cf-fade-in { from { opacity: 0; } to { opacity: 1; } }
-    #mainContent.is-disabled .setting-card {
-      opacity: 0.45;
-      filter: grayscale(0.8);
-      pointer-events: none;
-      user-select: none;
-    }
-
-    .setting-card {
-      padding: 24px;
-      border-radius: 16px;
-      background: var(--surface-low);
-      border: 1px solid var(--outline-variant);
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-      transition: opacity 220ms cubic-bezier(0.2, 0, 0, 1), filter 220ms ease;
-    }
-    .section-sep {
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--outline-variant);
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .section-last { display: flex; flex-direction: column; gap: 6px; }
-    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .label { font-size: 13px; line-height: 18px; font-weight: 500; color: var(--text); }
-    .hint-accent { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--secondary); }
-    .hint { font-size: 13px; line-height: 20px; color: var(--muted); }
-    .hint code {
-      font-family: "Ubuntu Mono", ui-monospace, monospace;
-      font-size: 13px;
-      color: var(--text);
-      background: var(--surface-high);
-      padding: 2px 6px;
-      border-radius: 6px;
-    }
-
-    /* Access 3-tile selector */
-    .access-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-    .access-tile {
-      min-height: 96px;
-      padding: 16px;
-      border-radius: 12px;
-      border: 1px solid var(--outline-variant);
-      background: var(--surface);
-      color: var(--muted);
-      font: inherit;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      cursor: pointer;
-      transition: border-color 120ms ease-out, background 120ms ease-out, color 120ms ease-out;
-    }
-    .access-tile:hover { border-color: var(--outline); }
-    .access-tile .material-symbols-outlined { font-size: 24px; }
-    .access-tile span:last-child { font-size: 12px; font-weight: 500; color: var(--muted); }
-    .access-tile[aria-pressed="true"] {
-      border: 2px solid var(--secondary);
-      background: var(--surface-high);
-      color: var(--text);
-    }
-    .access-tile[aria-pressed="true"] span:last-child { color: var(--text); }
-
-    /* Segmented channel mode */
-    .seg-bar {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 4px;
-      padding: 4px;
-      border-radius: 8px;
-      background: var(--surface);
-      border: 1px solid var(--outline-variant);
-    }
-    .chmode-btn {
-      padding: 8px 12px;
-      border: none;
-      border-radius: 6px;
-      background: transparent;
-      color: var(--muted);
-      font: inherit;
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background 120ms ease-out, color 120ms ease-out;
-    }
-    .chmode-btn:hover { color: var(--text); }
-    .chmode-btn[aria-pressed="true"] {
-      background: var(--primary-container);
-      color: #fff;
-    }
-
-    /* Picker button & chips */
-    .picker-btn {
-      width: 100%;
-      padding: 10px 14px;
-      border-radius: 8px;
-      background: var(--surface);
-      border: 1px solid var(--outline-variant);
-      color: var(--text);
-      font: inherit;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      text-align: left;
-      cursor: pointer;
-      transition: border-color 120ms ease-out;
-    }
-    .picker-btn:hover { border-color: var(--outline); }
-    .picker-btn .val { font-size: 13px; color: var(--text); }
-    .picker-btn .val.empty { color: var(--muted); }
-    .picker-btn .val.mono { font-family: "Ubuntu Mono", ui-monospace, monospace; }
-    .picker-btn .material-symbols-outlined { font-size: 18px; color: var(--muted); flex-shrink: 0; }
-
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-    .chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 9999px;
-      background: var(--surface-high);
-      border: 1px solid var(--outline-variant);
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--text);
-    }
-    .chip-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-    .chip button {
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      padding: 0;
-    }
-    .chip button:hover { color: var(--text); }
-    .chip button .material-symbols-outlined { font-size: 14px; }
-
-    /* Inputs */
-    input[type="text"], input[type="search"] {
-      width: 100%;
-      padding: 10px 14px;
-      border-radius: 8px;
-      background: var(--surface);
-      border: 1px solid var(--outline-variant);
-      color: var(--text);
-      font: inherit;
-      font-size: 13px;
-      outline: none;
-      transition: border-color 120ms ease-out;
-    }
-    input.mono-in { font-family: "Ubuntu Mono", ui-monospace, monospace; }
-    input:focus { border-color: var(--primary); }
-
-    /* Preview card */
-    .perm-pill {
-      padding: 4px 12px;
-      border-radius: 9999px;
-      border: 1px solid var(--outline-variant);
-      background: var(--surface-container);
-      color: var(--muted);
-      font: inherit;
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
-    }
-    .perm-pill:hover { border-color: var(--outline); }
-    .perm-pill[aria-pressed="true"] {
-      background: var(--primary-container);
-      border-color: var(--primary-container);
-      color: #fff;
-    }
-    .discord-box {
-      padding: 16px;
-      border-radius: 12px;
-      background: var(--discord-bg);
-      border: 1px solid var(--outline-variant);
-      display: flex;
-      align-items: flex-start;
-      gap: 16px;
-    }
-    .discord-avatar {
-      width: 40px;
-      height: 40px;
-      border-radius: 50%;
-      background: var(--primary-container);
-      color: #fff;
-      font-family: "Chillax", "Outfit", sans-serif;
-      font-weight: 700;
-      font-size: 16px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-    }
-    .discord-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-    .discord-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .discord-name { font-size: 15px; font-weight: 500; color: #fff; }
-    .app-tag {
-      padding: 2px 6px;
-      border-radius: 6px;
-      background: var(--primary-container);
-      color: #fff;
-      font-size: 11px;
-      font-weight: 600;
-      line-height: 1.1;
-    }
-    .discord-time { font-size: 12px; color: var(--discord-muted); font-variant-numeric: tabular-nums; }
-    .discord-msg { font-size: 15px; line-height: 23px; color: var(--discord-text); overflow-wrap: anywhere; }
-    .mention-ping { padding: 0 4px; border-radius: 4px; background: rgba(88, 101, 242, 0.3); color: var(--primary); font-weight: 500; }
-    .mention-safe { padding: 0 4px; border-radius: 4px; background: var(--surface-highest); color: var(--muted); }
-    .preview-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-
-    /* Picker modal */
-    .picker-sheet {
-      position: fixed;
-      inset: 0;
-      z-index: 80;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-      background: rgba(10, 2, 4, 0.8);
-    }
-    .picker-panel {
-      width: 100%;
-      max-width: 448px;
-      border-radius: 16px;
-      background: var(--surface-low);
-      border: 1px solid var(--outline-variant);
-      padding: 24px;
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
-    }
-    .picker-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .picker-head h3 { font-size: 16px; font-weight: 700; color: #fff; }
-    .picker-close {
-      width: 32px;
-      height: 32px;
-      border: none;
-      border-radius: 8px;
-      background: var(--surface-container);
-      color: var(--muted);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-    }
-    .picker-close:hover { background: var(--surface-high); color: #fff; }
-    .picker-list { max-height: 256px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
-    .picker-item {
-      width: 100%;
-      padding: 8px 12px;
-      border: none;
-      border-radius: 8px;
-      background: transparent;
-      color: var(--text);
-      font: inherit;
-      font-size: 13px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      text-align: left;
-      cursor: pointer;
-      transition: background 120ms ease-out;
-    }
-    .picker-item:hover { background: var(--surface-container); }
-    .picker-item.active { background: var(--surface-high); color: var(--primary); }
-    .picker-item-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-    .picker-item-left.mono { font-family: "Ubuntu Mono", ui-monospace, monospace; }
-    .picker-item .check { font-size: 18px; color: var(--primary); flex-shrink: 0; }
-
-    /* Unsaved bar */
-    .unsaved-bar {
-      position: fixed;
-      bottom: 24px;
-      left: 50%;
-      transform: translateX(-50%) translateY(16px);
-      width: min(576px, calc(100% - 24px));
-      padding: 12px 16px;
-      border-radius: 16px;
-      background: var(--discord-surface);
-      border: 1px solid var(--outline-variant);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      z-index: 50;
-      opacity: 0;
-      visibility: hidden;
-      pointer-events: none;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease, visibility 200ms ease;
-    }
-    .unsaved-bar.show {
-      transform: translateX(-50%) translateY(0);
-      opacity: 1;
-      visibility: visible;
-      pointer-events: auto;
-    }
-    .unsaved-msg { font-size: 13px; font-weight: 500; color: #fff; }
-    .unsaved-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-    .btn-reset {
-      border: none;
-      background: transparent;
-      color: var(--primary);
-      padding: 6px 12px;
-      border-radius: 8px;
-      font: inherit;
-      font-size: 13px;
-      font-weight: 500;
-      cursor: pointer;
-    }
-    .btn-reset:hover { background: var(--surface-container); }
-    .btn-save {
-      border: none;
-      background: var(--status-online);
-      color: #fff;
-      padding: 6px 16px;
-      border-radius: 9999px;
-      font: inherit;
-      font-size: 13px;
-      font-weight: 500;
-      cursor: pointer;
-    }
-    .btn-save:disabled { opacity: 0.6; cursor: default; }
-
-    /* Toast */
-    .toast {
-      position: fixed;
-      bottom: 92px;
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 90;
-      padding: 8px 16px;
-      border-radius: 8px;
-      background: var(--surface-high);
-      border: 1px solid var(--outline-variant);
-      color: #fff;
-      font-size: 13px;
-      font-weight: 500;
-      max-width: 90%;
-      text-align: center;
-    }
-    .toast.err { border-color: #7c2d37; color: var(--error); }
-
-    [hidden] { display: none !important; }
-    @media (prefers-reduced-motion: reduce) {
-      #mainContent, .sys-switch.load-fade { animation: none; }
-      .sys-switch .thumb, .unsaved-bar { transition: none; }
-    }
-    @media (max-width: 640px) {
-      .wrap { padding: 24px 18px 128px; }
-      .page-head { margin-bottom: 24px; }
-      .setting-card { padding: 16px; }
-      .access-grid { gap: 8px; }
-      .access-tile { min-height: 82px; padding: 12px 8px; }
-      .preview-inputs { grid-template-columns: 1fr; }
-      .picker-sheet { align-items: flex-end; padding: 0; }
-      .picker-panel { max-width: 100%; border-radius: 20px 20px 0 0; padding: 16px 16px 24px; }
+    *{box-sizing:border-box;margin:0;padding:0}
+    html,body{min-height:100%;min-height:100dvh;font-family:Ubuntu,system-ui,sans-serif;color:var(--text);background:radial-gradient(120% 90% at 50% 15%,#3a1018 0%,var(--bg0) 50%,#0a0204 100%);background-attachment:fixed;background-color:#0a0204}
+    h1{font-family:Chillax,system-ui,sans-serif;font-size:1.45rem;font-weight:700;line-height:1.15;letter-spacing:-.01em;color:#fff}
+    .material-symbols-outlined{font-family:"Material Symbols Outlined";font-weight:normal;font-style:normal;line-height:1;letter-spacing:normal;text-transform:none;display:inline-block;white-space:nowrap;direction:ltr;-webkit-font-smoothing:antialiased;overflow:hidden}
+    .wrap{max-width:768px;margin:0 auto;padding:24px 18px 140px}
+    .page-head{margin-bottom:24px}
+    .title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+    .sub{color:var(--muted);font-size:.9rem;margin-top:4px}
+    .gate-note{color:var(--secondary);font-size:13px;line-height:20px;margin-top:8px}
+    .sys-switch{position:relative;width:48px;height:28px;flex-shrink:0}
+    .sys-switch input{opacity:0;width:0;height:0;position:absolute}
+    .sys-switch .track{position:absolute;inset:0;background:#3a3d46;border-radius:999px;transition:background .25s ease;cursor:pointer}
+    .sys-switch .track::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .25s ease}
+    .sys-switch input:checked + .track{background:#248046}
+    .sys-switch input:checked + .track::after{transform:translateX(20px)}
+    .sys-switch input:disabled + .track{opacity:.45;cursor:default}
+    .sys-switch input:focus-visible + .track{outline:2px solid var(--secondary);outline-offset:2px}
+    #mainContent{animation:fake-fade-in .55s ease backwards}
+    .sys-switch.load-fade{animation:fake-fade-in .55s ease backwards}
+    @keyframes fake-fade-in{from{opacity:0}to{opacity:1}}
+    @media(prefers-reduced-motion:reduce){#mainContent,.sys-switch.load-fade{animation:none}.sys-switch .track,.sys-switch .track::after,.unsaved-bar,.access-tile,.picker-panel{transition:none}}
+    .card{background:var(--surface-low);border:1px solid var(--outline);border-radius:20px;padding:24px;margin-bottom:16px;transition:opacity .38s ease,filter .38s ease}
+    #mainContent.is-disabled .card{opacity:.45;filter:grayscale(.85);pointer-events:none;user-select:none}
+    .field-label{font-size:15px;font-weight:500;color:#fff;display:block}
+    .hint{font-size:13px;line-height:20px;color:var(--muted)}
+    .hint code{font-family:"Ubuntu Mono",monospace;font-size:13px;color:#fff;background:var(--surface-high);padding:2px 6px;border-radius:6px}
+    .dir-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+    .dir-hint{font-size:13px;font-weight:500;color:var(--secondary);font-family:Chillax,Ubuntu,sans-serif}
+    .access-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+    .access-tile{min-height:96px;padding:16px;border-radius:16px;border:1px solid var(--outline);background:var(--surface-container);color:var(--muted);font:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;opacity:.7;transition:border-color .15s,background .15s,color .15s,opacity .15s,box-shadow .15s}
+    .access-tile .material-symbols-outlined{font-size:34px}
+    .access-tile span:last-child{font-size:13px;font-weight:500}
+    .access-tile:hover{border-color:var(--outline-strong);opacity:1}
+    .access-tile[aria-pressed="true"]{border:2px solid var(--secondary);background:var(--surface-high);color:#fff;opacity:1}
+    .access-tile:focus-visible{outline:2px solid var(--secondary);outline-offset:2px}
+    .section{padding-bottom:24px;border-bottom:1px solid var(--outline);margin-bottom:24px}
+    .field{display:flex;flex-direction:column;gap:6px}
+    .field + .field{margin-top:24px;padding-top:24px;border-top:1px solid var(--outline)}
+    .seg-bar{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:4px;border-radius:12px;background:var(--surface);border:1px solid var(--outline)}
+    .chmode-btn{padding:8px 12px;border:none;border-radius:7px;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:background .15s,color .15s,box-shadow .15s}
+    .chmode-btn:hover{color:#fff}
+    .chmode-btn[aria-pressed="true"]{background:var(--surface-high);color:#fff;box-shadow:inset 0 0 0 1px var(--secondary)}
+    .chmode-btn:focus-visible{outline:2px solid var(--secondary);outline-offset:2px}
+    .picker-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--surface);border:1px solid var(--outline);border-radius:12px;color:#fff;padding:10px 14px;font:inherit;cursor:pointer;text-align:left;min-height:44px;transition:border-color .15s,background .15s}
+    .picker-btn:hover{border-color:var(--outline-strong)}
+    .picker-btn .val{font-size:13px}
+    .picker-btn .val.empty{color:var(--muted)}
+    .picker-btn .val.mono{font-family:"Ubuntu Mono",monospace;font-size:13px}
+    .picker-btn .material-symbols-outlined{color:var(--muted);font-size:20px;flex-shrink:0}
+    .chips{display:flex;flex-wrap:wrap;gap:6px}
+    .chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--surface-high);border:1px solid var(--outline);font-size:12px;font-weight:500;color:#fff}
+    .chip-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+    .chip button{border:none;background:transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;padding:0}
+    .chip button:hover{color:#fff}
+    .chip button .material-symbols-outlined{font-size:14px}
+    input[type=text],input[type=search]{width:100%;background:var(--surface-lowest);border:1px solid var(--outline);border-radius:8px;color:#fff;padding:10px 14px;font:inherit;font-size:15px;outline:none}
+    input[type=text]{font-family:"Ubuntu Mono",monospace;font-size:13px}
+    input:focus{border-color:var(--secondary)}
+    .loading-box{display:flex;flex-direction:column;align-items:center;gap:12px;padding:48px 16px;color:var(--muted);text-align:center}
+    .spinner{width:28px;height:28px;border:3px solid var(--surface-high);border-top-color:#f7b0b8;border-radius:50%;animation:spin .7s linear infinite}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    .retry-btn{border:1px solid var(--outline);background:var(--surface-high);color:#fff;border-radius:12px;padding:8px 16px;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+    [hidden]{display:none!important}
+    .picker-sheet{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:16px}
+    .picker-backdrop{position:absolute;inset:0;background:rgba(10,2,4,.58)}
+    .picker-panel{position:relative;width:min(448px,100%);max-height:min(85dvh,640px);background:var(--surface);border:1px solid var(--outline);border-radius:20px;padding:24px;display:flex;flex-direction:column;gap:16px;box-shadow:0 16px 48px rgba(0,0,0,.5);animation:picker-in .24s cubic-bezier(.2,.8,.2,1)}
+    @keyframes picker-in{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:none}}
+    .picker-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+    .picker-head h3{font-size:16px;font-weight:700;color:#fff}
+    .picker-close{width:32px;height:32px;border-radius:12px;background:var(--surface-high);border:1px solid var(--outline);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+    .picker-list{overflow:auto;display:flex;flex-direction:column;gap:4px;min-height:0}
+    .picker-item{width:100%;text-align:left;border:none;background:transparent;color:var(--muted);padding:8px 12px;border-radius:12px;cursor:pointer;font:inherit;font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:8px;transition:background .15s,color .15s}
+    .picker-item:hover{background:var(--surface-container);color:#fff}
+    .picker-item.active{background:var(--surface-high);color:#fff}
+    .picker-item-left{display:inline-flex;align-items:center;gap:8px;min-width:0}
+    .picker-item-left.mono{font-family:"Ubuntu Mono",monospace;font-size:13px}
+    .picker-item .check{font-size:18px;color:var(--secondary);flex-shrink:0}
+    .unsaved-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(12px);width:min(672px,calc(100% - 24px));display:flex;align-items:center;justify-content:space-between;gap:24px;padding:12px 24px;background:var(--surface);border:1px solid var(--outline);border-radius:20px;box-shadow:0 8px 24px rgba(0,0,0,.45);z-index:50;font-size:13px;font-weight:500;color:#fff;opacity:0;visibility:hidden;pointer-events:none;transition:.22s}
+    .unsaved-bar.show{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
+    .unsaved-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+    .unsaved-reset{border:none;background:transparent;color:var(--secondary);font:inherit;font-size:13px;font-weight:500;cursor:pointer;padding:8px}
+    .unsaved-save{border:none;border-radius:12px;padding:8px 16px;background:var(--status-online);color:#fff;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+    .unsaved-save:disabled{opacity:.6;cursor:default}
+    .toast{position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid var(--status-online);color:var(--status-online);padding:10px 16px;border-radius:12px;font-size:13px;font-weight:500;z-index:90;max-width:90%;text-align:center}
+    .toast.err{border-color:#5a3038;color:var(--error)}
+    @media(max-width:640px){
+      .wrap{padding:24px 18px 140px}
+      .card{padding:16px}
+      .access-grid{gap:8px}
+      .access-tile{min-height:80px;padding:12px 8px}
+      .access-tile .material-symbols-outlined{font-size:26px}
+      .section{padding-bottom:16px;margin-bottom:16px}
+      .field + .field{margin-top:16px;padding-top:16px}
+      .picker-sheet{align-items:flex-end;padding:0}
+      .picker-panel{width:100%;max-height:min(70dvh,520px);border-radius:20px 20px 0 0;padding:16px 16px 20px}
+      .unsaved-bar{width:calc(100% - 24px);padding:12px 16px;gap:16px}
     }
   </style>
 </head>
 <body class="is-logged-in">
   <div id="nav-root"></div>
-
-  <main class="wrap">
+  <div class="wrap">
     <div class="page-head">
-      <div class="head-left">
-        <div class="head-icon">
-          <span class="material-symbols-outlined" aria-hidden="true">masks</span>
-        </div>
-        <div class="head-text">
-          <h1 class="font-display">Fake</h1>
-          <p class="sub" id="guildLabel">Loading…</p>
-        </div>
+      <div class="title-row">
+        <h1>Fake</h1>
+        <label class="sys-switch" id="sysSwitchWrap" title="Enable fake" aria-label="Enable fake" hidden>
+          <input type="checkbox" id="sysEnabled" />
+          <span class="track"></span>
+        </label>
       </div>
-
-      <label class="sys-switch" id="sysSwitchWrap" title="Enable fake" aria-label="Enable fake" hidden>
-        <input id="sysEnabled" type="checkbox" checked />
-        <span class="track"></span>
-        <span class="thumb"></span>
-      </label>
+      <p class="sub" id="guildLabel">Loading…</p>
+      <p class="gate-note" id="gateNote" hidden></p>
     </div>
 
     <div id="loadingBox" class="loading-box">
@@ -559,12 +146,11 @@
     </div>
 
     <div id="mainContent" hidden>
-      <div class="setting-card">
-        <!-- Access -->
-        <div class="section-sep">
-          <div class="row-between">
-            <span class="label">Access</span>
-            <span id="accessHint" class="hint-accent">Everyone</span>
+      <div class="card">
+        <div class="section">
+          <div class="dir-head">
+            <span class="field-label">Access</span>
+            <span class="dir-hint" id="accessHint">Everyone</span>
           </div>
           <div class="access-grid">
             <button type="button" data-access="everyone" aria-pressed="true" class="access-tile">
@@ -580,7 +166,7 @@
               <span>Moderators</span>
             </button>
           </div>
-          <div id="allowedRolesWrap" hidden style="padding-top:4px;display:flex;flex-direction:column;gap:8px">
+          <div id="allowedRolesWrap" hidden style="padding-top:8px;display:flex;flex-direction:column;gap:8px">
             <button id="btnPickAllowedRoles" type="button" class="picker-btn">
               <span id="allowedRolesLabel" class="val empty">Select roles…</span>
               <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
@@ -589,9 +175,8 @@
           </div>
         </div>
 
-        <!-- Channels -->
-        <div class="section-sep">
-          <span class="label">Channels</span>
+        <div class="field">
+          <span class="field-label">Channels</span>
           <div class="seg-bar">
             <button type="button" data-chmode="all" aria-pressed="false" class="chmode-btn">All</button>
             <button type="button" data-chmode="blacklist" aria-pressed="true" class="chmode-btn">Blacklist</button>
@@ -607,16 +192,14 @@
           <p class="hint">Safe mention follows <code>/manualmsg</code> permissions.</p>
         </div>
 
-        <!-- Cooldown -->
-        <div class="section-sep">
-          <label for="f-cooldown" class="label">Cooldown</label>
-          <input id="f-cooldown" class="mono-in" type="text" maxlength="20" value="10s" placeholder="10s" />
+        <div class="field">
+          <label class="field-label" for="f-cooldown">Cooldown</label>
+          <input id="f-cooldown" type="text" maxlength="20" value="10s" placeholder="10s" />
           <p class="hint">Examples: <code>10s</code>, <code>1m</code>, <code>0</code> / <code>none</code> to disable.</p>
         </div>
 
-        <!-- Protected roles -->
-        <div class="section-sep">
-          <span class="label">Protected roles</span>
+        <div class="field">
+          <span class="field-label">Protected roles</span>
           <button id="btnPickProtectedRoles" type="button" class="picker-btn">
             <span id="protectedRolesLabel" class="val empty">Select roles…</span>
             <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
@@ -625,9 +208,8 @@
           <p class="hint">Members with these roles cannot be impersonated.</p>
         </div>
 
-        <!-- Log channel -->
-        <div class="section-last">
-          <span class="label">Log channel</span>
+        <div class="field">
+          <span class="field-label">Log channel</span>
           <button id="btnPickLogChannel" type="button" class="picker-btn">
             <span id="logChannelLabel" class="val empty">None (disabled)</span>
             <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
@@ -635,34 +217,11 @@
           <p class="hint">Records real sender. None disables logging.</p>
         </div>
       </div>
-
-      <!-- Preview -->
-      <div class="setting-card">
-        <div class="row-between">
-          <span class="label">Preview</span>
-          <button id="btnTogglePerm" type="button" aria-pressed="false" class="perm-pill">Mention Everyone: Off</button>
-        </div>
-        <div class="discord-box">
-          <div id="previewAvatar" class="discord-avatar">D</div>
-          <div class="discord-body">
-            <div class="discord-head">
-              <span id="previewNameOut" class="discord-name">Discord User</span>
-              <span class="app-tag">APP</span>
-              <span class="discord-time">Today at 1:57 AM</span>
-            </div>
-            <p id="previewMsgOut" class="discord-msg"></p>
-          </div>
-        </div>
-        <div class="preview-inputs">
-          <input id="previewNameIn" type="text" value="Discord User" maxlength="80" placeholder="Target display name" aria-label="Target display name" />
-          <input id="previewMsgIn" type="text" value="@everyone check general" maxlength="200" placeholder="Message content" aria-label="Message content" />
-        </div>
-      </div>
     </div>
-  </main>
+  </div>
 
-  <!-- Picker modal -->
-  <div id="pickerSheet" class="picker-sheet" hidden>
+  <div class="picker-sheet" id="pickerSheet" hidden>
+    <div class="picker-backdrop" id="pickerBackdrop"></div>
     <div class="picker-panel" role="dialog" aria-modal="true" aria-labelledby="pickerTitle">
       <div class="picker-head">
         <h3 id="pickerTitle">Select</h3>
@@ -675,16 +234,14 @@
     </div>
   </div>
 
-  <!-- Unsaved bar -->
-  <div id="unsavedBar" class="unsaved-bar">
-    <span class="unsaved-msg">Careful – you have unsaved changes!</span>
+  <div class="unsaved-bar" id="unsavedBar">
+    <span>Careful – you have unsaved changes!</span>
     <div class="unsaved-actions">
-      <button id="btnReset" type="button" class="btn-reset">Reset</button>
-      <button id="btnSave" type="button" class="btn-save">Save Changes</button>
+      <button id="btnReset" type="button" class="unsaved-reset">Reset</button>
+      <button id="btnSave" type="button" class="unsaved-save">Save Changes</button>
     </div>
   </div>
-
-  <div id="toast" class="toast" hidden></div>
+  <div class="toast" id="toast" hidden></div>
 
   <script src="/shared-nav.js"></script>
   <script>
@@ -698,7 +255,7 @@
       let channels = [];
       let resourcesOk = false;
       let cf = {
-        enabled: 1,
+        enabled: 0,
         access: "everyone",
         allowed_roles: [],
         channel_mode: "blacklist",
@@ -708,7 +265,7 @@
         log_channel_id: "",
       };
       let saved = null;
-      let mentionEveryone = false;
+      let fakeAvailable = null; // true <2000 可開 / false >=2000 / null 人數未知
       let activePicker = null;
       let toastTimer = null;
 
@@ -774,22 +331,18 @@
         });
       }
 
-      function renderPreview() {
-        const name = document.getElementById("previewNameIn").value.trim() || "Discord User";
-        const msg = document.getElementById("previewMsgIn").value || "";
-        document.getElementById("previewAvatar").textContent = name.charAt(0).toUpperCase();
-        document.getElementById("previewNameOut").textContent = name;
-        const cls = mentionEveryone ? "mention-ping" : "mention-safe";
-        document.getElementById("previewMsgOut").innerHTML = esc(msg).replace(
-          /(@everyone|@here)/g,
-          '<span class="' + cls + '">$1</span>'
-        );
-      }
-
       function syncUI() {
-        const on = !!cf.enabled;
-        document.getElementById("sysEnabled").checked = on;
-        document.getElementById("mainContent").classList.toggle("is-disabled", !on);
+        const gated = fakeAvailable === false;
+        const unknown = fakeAvailable === null;
+        const sw = document.getElementById("sysEnabled");
+        sw.checked = gated ? false : !!cf.enabled;
+        // >=2000 不可開；人數未知時未開的也不可開（API fail-closed），已開的可關
+        sw.disabled = gated || (unknown && !cf.enabled);
+        document.getElementById("gateNote").hidden = !(gated || unknown);
+        document.getElementById("gateNote").textContent = gated
+          ? "Fake is only available in servers with fewer than 2,000 members."
+          : "Could not verify server member count — Fake cannot be enabled right now.";
+        document.getElementById("mainContent").classList.toggle("is-disabled", gated || !cf.enabled);
 
         const accessHints = { everyone: "Everyone", roles: "Selected roles", moderators: "Moderators only" };
         document.getElementById("accessHint").textContent = accessHints[cf.access] || "Everyone";
@@ -834,7 +387,6 @@
         lLbl.classList.toggle("empty", !cf.log_channel_id);
         lLbl.classList.toggle("mono", !!cf.log_channel_id);
 
-        renderPreview();
       }
 
       function renderPickerList(query) {
@@ -906,6 +458,13 @@
       }
 
       document.getElementById("sysEnabled").addEventListener("change", function (e) {
+        if (e.target.checked && fakeAvailable !== true) {
+          toast(fakeAvailable === false
+            ? "Fake is only available in servers with fewer than 2,000 members."
+            : "Could not verify server member count — retry in a moment.", true);
+          syncUI();
+          return;
+        }
         cf.enabled = e.target.checked ? 1 : 0;
         syncUI(); updateUnsaved();
       });
@@ -943,19 +502,17 @@
       document.getElementById("pickerClose").addEventListener("click", function () {
         document.getElementById("pickerSheet").hidden = true;
       });
-      document.getElementById("pickerSheet").addEventListener("click", function (e) {
-        if (e.target.id === "pickerSheet") e.target.hidden = true;
+      document.getElementById("pickerBackdrop").addEventListener("click", function () {
+        document.getElementById("pickerSheet").hidden = true;
       });
-      document.getElementById("btnTogglePerm").addEventListener("click", function (e) {
-        mentionEveryone = !mentionEveryone;
-        const btn = e.currentTarget;
-        btn.setAttribute("aria-pressed", mentionEveryone ? "true" : "false");
-        btn.textContent = "Mention Everyone: " + (mentionEveryone ? "On" : "Off");
-        renderPreview();
-      });
-      document.getElementById("previewNameIn").addEventListener("input", renderPreview);
-      document.getElementById("previewMsgIn").addEventListener("input", renderPreview);
 
+      document.getElementById("mainContent").addEventListener("animationend", function () {
+        this.style.animation = "none";
+      });
+      document.getElementById("sysSwitchWrap").addEventListener("animationend", function () {
+        this.classList.remove("load-fade");
+        this.style.animation = "none";
+      });
       document.getElementById("btnReset").addEventListener("click", function () {
         if (saved === null) return;
         cf = JSON.parse(saved);
@@ -1029,7 +586,7 @@
 
           const src = data.fake || {};
           cf = {
-            enabled: src.enabled === undefined || src.enabled === null ? 1 : src.enabled,
+            enabled: src.enabled === undefined || src.enabled === null ? 0 : src.enabled,
             access: src.access || "everyone",
             allowed_roles: Array.isArray(src.allowed_roles) ? src.allowed_roles.map(String) : [],
             channel_mode: src.channel_mode || "blacklist",
@@ -1038,6 +595,8 @@
             protected_roles: Array.isArray(src.protected_roles) ? src.protected_roles.map(String) : [],
             log_channel_id: src.log_channel_id || "",
           };
+          fakeAvailable = data.fake_available === undefined ? null : data.fake_available;
+          if (fakeAvailable === false) cf.enabled = 0;
           saved = snap();
           syncUI();
           updateUnsaved();
@@ -1057,6 +616,6 @@
         }
       })();
     })();
-  </script>
+    </script>
 </body>
 </html>

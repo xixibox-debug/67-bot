@@ -19,7 +19,7 @@ async function makeCookie(id = "42", access_token = "user-tok") {
   return `session=${sealed}`;
 }
 
-function mockFetch({ manageOk = true, guildChannels = [], guildRoles = [], tursoRows = {} } = {}) {
+function mockFetch({ manageOk = true, guildChannels = [], guildRoles = [], tursoRows = {}, memberCount = 100 } = {}) {
   const calls = [];
   globalThis.fetch = async (url, init = {}) => {
     const u = String(url);
@@ -29,6 +29,13 @@ function mockFetch({ manageOk = true, guildChannels = [], guildRoles = [], turso
         JSON.stringify([
           { id: "1234567890", permissions: manageOk ? "32" : "0", owner: false },
         ]),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("/guilds/1234567890?with_counts=true")) {
+      if (memberCount == null) return new Response("{}", { status: 403 });
+      return new Response(
+        JSON.stringify({ id: "1234567890", approximate_member_count: memberCount }),
         { status: 200, headers: { "content-type": "application/json" } }
       );
     }
@@ -137,7 +144,9 @@ await test("GET returns defaults when row missing", async () => {
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.equal(data.ok, true);
-  assert.equal(data.fake.enabled, 1);
+  assert.equal(data.fake.enabled, 0);
+  assert.equal(data.member_count, 100);
+  assert.equal(data.fake_available, true);
   assert.equal(data.fake.access, "everyone");
   assert.equal(data.fake.channel_mode, "blacklist");
   assert.equal(data.fake.cooldown, "10s");
@@ -237,6 +246,81 @@ await test("POST saves settings and touches sync_meta fake", async () => {
   assert.ok(tursoBodies.includes("fake_settings"));
   assert.ok(tursoBodies.includes("sync_meta"));
   assert.ok(tursoBodies.includes("fake"));
+});
+
+await test("POST rejects enabling at 2000 members", async () => {
+  mockFetch({ memberCount: 2000 });
+  const cookie = await makeCookie("42", "tok-gate-2000");
+  const res = await fakeApi.onRequestPost({
+    request: new Request("https://67.bot.cd/api/fake", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ guild_id: "1234567890", fake: { enabled: 1, cooldown: "10s" } }),
+    }),
+    env: makeEnv(),
+  });
+  assert.equal(res.status, 403);
+  const data = await res.json();
+  assert.equal(data.error, "fake_member_limit");
+  assert.match(data.message, /fewer than 2,000 members/);
+});
+
+await test("POST allows enabling at 1999 members", async () => {
+  mockFetch({ memberCount: 1999 });
+  const cookie = await makeCookie("42", "tok-gate-1999");
+  const res = await fakeApi.onRequestPost({
+    request: new Request("https://67.bot.cd/api/fake", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ guild_id: "1234567890", fake: { enabled: 1, cooldown: "10s" } }),
+    }),
+    env: makeEnv(),
+  });
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.fake.enabled, 1);
+});
+
+await test("POST enabling fails closed when member count unknown, disabling still saves", async () => {
+  mockFetch({ memberCount: null });
+  const cookie = await makeCookie("42", "tok-gate-unknown");
+  const res = await fakeApi.onRequestPost({
+    request: new Request("https://67.bot.cd/api/fake", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ guild_id: "1234567890", fake: { enabled: 1, cooldown: "10s" } }),
+    }),
+    env: makeEnv(),
+  });
+  assert.equal(res.status, 502);
+  assert.equal((await res.json()).error, "member_count_unavailable");
+
+  mockFetch({ memberCount: null });
+  const res2 = await fakeApi.onRequestPost({
+    request: new Request("https://67.bot.cd/api/fake", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ guild_id: "1234567890", fake: { enabled: 0, cooldown: "10s" } }),
+    }),
+    env: makeEnv(),
+  });
+  assert.equal(res2.status, 200);
+  assert.equal((await res2.json()).fake.enabled, 0);
+});
+
+await test("GET reports fake unavailable at 2000+ members", async () => {
+  mockFetch({ memberCount: 2500, tursoRows: { toggle: 1 } });
+  const cookie = await makeCookie("42", "tok-gate-get");
+  const res = await fakeApi.onRequestGet({
+    request: new Request("https://67.bot.cd/api/fake?guild_id=1234567890", {
+      headers: { cookie },
+    }),
+    env: makeEnv(),
+  });
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.member_count, 2500);
+  assert.equal(data.fake_available, false);
 });
 
 console.log(`ALL PASS (${passed} tests)`);
