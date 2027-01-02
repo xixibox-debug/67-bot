@@ -6760,7 +6760,7 @@ def build_ai_reply_views(
                 f = discord.File(_io.BytesIO(png), filename=fname)
                 items.append(("gallery", fname, 20, f))
             else:
-                fb = latex_to_unicode(payload)
+                fb = _latex_text_code(payload)
                 for piece in split_ai_reply_chunks(fb, body_budget):
                     items.append(("text", piece, len(piece), None))
         else:
@@ -15889,13 +15889,15 @@ AI_LANGUAGE_PROMPT = (
     "any reference material."
 )
 
-# 🧮 公式格式（OSLF 2027-01-02）：display LaTeX 會自動轉圖，
-# inline 用 Unicode 純文字（嵌不了圖）。主流程+follow-up 共用。
+# 🧮 公式格式（OSLF 2027-01-02 修正）：只有單獨一段的大
+# 公式轉圖，句中公式轉 Unicode 文字配 backtick。主流程+
+# follow-up 共用。
 AI_LATEX_PROMPT = (
-    "【Math formulas】For display math, write LaTeX between $$...$$ "
-    "(it is rendered as an image automatically). For inline math "
-    "inside a sentence, use plain Unicode text (e.g. x², √x, α, ≤, "
-    "∫₀^∞) instead of $...$ LaTeX. "
+    "【Math formulas】For a large standalone formula, put LaTeX "
+    "between $$...$$ on its own paragraph (blank lines around it; "
+    "it is rendered as an image automatically). For formulas "
+    "inside a sentence, use plain Unicode text (e.g. x², √x, α, "
+    "≤, ∫₀^∞) instead of $...$ LaTeX. "
 )
 
 # 🤫 來源不透漏（OSLF 2026-12-25）：persona 是特調的，模型曾在回答
@@ -19566,12 +19568,15 @@ def render_unsupported_markdown(text: str) -> str:
     return "".join(parts)
 
 
-# 🧮 LaTeX 公式（OSLF 2027-01-02「做轉圖」）：display 公式
-# $$...$$ / \[...\] 用 Pillow 自排版渲染 PNG（白字透明底，
-# 生表格那套字體）以 MediaGallery 放進本文；inline $...$ /
-# \(...\) 無法嵌圖，轉 Unicode。渲染失敗/缺字/超過 4 張退
-# Unicode 文字，不留 $$ 原文。渲染在 thread 跑不卡 event
-# loop。歷史存 LaTeX 原文，交付端轉換不回寫。
+# 🧮 LaTeX 公式（OSLF 2027-01-02「做轉圖」，同日修正）：
+# 只有單獨一段的大公式（$$...$$ / \[...\] 自成一段且含
+# \frac/\sqrt/\sum/\int 等結構或原文 >= 24 字）才用 Pillow
+# 自排版渲染 PNG（白字透明底，生表格那套字體）以
+# MediaGallery 放進本文；寫在文字中間的公式（inline
+# $...$ / \(...\)、句中 display、單獨一段的小公式）一律
+# 轉 Unicode 配 backtick。渲染失敗/缺字/超過 4 張退
+# Unicode 文字配 backtick，不留 $$ 原文。渲染在 thread
+# 跑不卡 event loop。歷史存 LaTeX 原文，交付端不回寫。
 _LATEX_DISPLAY_RE = re.compile(
     r"\$\$(.+?)\$\$|\\\[(.+?)\\\]", re.S)
 _LATEX_INLINE_RE = re.compile(
@@ -19621,6 +19626,11 @@ _LATEX_SYMBOL_MAP = {
     "langle": "⟨", "rangle": "⟩", "lfloor": "⌊", "rfloor": "⌋",
     "lceil": "⌈", "rceil": "⌉", "mid": "∣", "nmid": "∤",
     "ast": "∗", "star": "⋆", "dagger": "†", "S": "§",
+}
+# \mathbb 黑板粗體（DejaVu Serif 覆蓋已查：ℝℕℤℚℂℙℍ）
+_LATEX_BLACKBOARD = {
+    "R": "ℝ", "N": "ℕ", "Z": "ℤ", "Q": "ℚ", "C": "ℂ",
+    "P": "ℙ", "H": "ℍ",
 }
 _LATEX_FUNCTIONS = {
     "sin", "cos", "tan", "sec", "csc", "cot", "arcsin", "arccos",
@@ -19762,6 +19772,12 @@ def latex_to_unicode(s: str) -> str:
                 out.append(sign + _latex_wrap_complex(
                     latex_to_unicode(body)))
                 continue
+            if cmd == "mathbb":
+                body, i = _latex_read_group(s, i)
+                out.append("".join(
+                    _LATEX_BLACKBOARD.get(c, c)
+                    for c in latex_to_unicode(body)))
+                continue
             if cmd in _LATEX_UNWRAP:
                 if cmd == "color":
                     _c, i = _latex_read_group(s, i)
@@ -19830,10 +19846,37 @@ def _split_code_spans(text: str):
     return parts
 
 
+_LATEX_BIG_STRUCT_RE = re.compile(
+    r"\\(?:d?frac|tfrac|sqrt|sum|int|prod|lim|begin)(?![a-zA-Z])")
+
+
+def _latex_is_big(formula: str) -> bool:
+    """大公式判準：含結構指令（分數/根號/求和/積分/矩陣
+    等）或原文 >= 24 字；小公式走文字不轉圖。"""
+    f = (formula or "").strip()
+    return len(f) >= 24 or bool(_LATEX_BIG_STRUCT_RE.search(f))
+
+
+def _latex_text_code(formula: str) -> str:
+    """公式 → Unicode 文字配 backtick（句中/小公式用）。"""
+    uni = " ".join(latex_to_unicode(formula).split())
+    return f"`{uni.replace('`', chr(39))}`" if uni else ""
+
+
 def _latex_display_parts(text: str):
-    """非 code 文字拆成 [("text", str)/("latex", 公式), ...]。"""
+    """拆成 [("text", str)/("latex", 公式), ...]。
+
+    只有自成一段（前後空行/文首/文末、段內無其他文字）
+    的大 display 公式才是 "latex"（轉圖）；句中 display 與
+    單獨一段的小公式直接轉 Unicode 配 backtick 併入 text。
+    code 內原樣保留。prepare_latex_pngs 與 build 共用此
+    分類，公式圖順序對齊。"""
+    text = text or ""
     parts = []
-    for is_code, seg in _split_code_spans(text or ""):
+    offset = 0
+    for is_code, seg in _split_code_spans(text):
+        seg_start = offset
+        offset += len(seg)
         if is_code:
             parts.append(("text", seg))
             continue
@@ -19841,8 +19884,20 @@ def _latex_display_parts(text: str):
         for m in _LATEX_DISPLAY_RE.finditer(seg):
             if m.start() > pos:
                 parts.append(("text", seg[pos:m.start()]))
-            parts.append(("latex", (m.group(1) or m.group(2) or "")
-                          .strip()))
+            formula = (m.group(1) or m.group(2) or "").strip()
+            abs_start = seg_start + m.start()
+            abs_end = seg_start + m.end()
+            para_start = 0
+            for bm in re.finditer(r"\n[ \t]*\n", text[:abs_start]):
+                para_start = bm.end()
+            nxt = re.search(r"\n[ \t]*\n", text[abs_end:])
+            para_end = abs_end + nxt.start() if nxt else len(text)
+            standalone = text[para_start:para_end].strip() == \
+                m.group(0).strip()
+            if standalone and formula and _latex_is_big(formula):
+                parts.append(("latex", formula))
+            elif formula:
+                parts.append(("text", _latex_text_code(formula)))
             pos = m.end()
         if pos < len(seg):
             parts.append(("text", seg[pos:]))
@@ -19872,18 +19927,20 @@ def _latex_inline_is_math(content: str) -> bool:
 
 
 def render_latex_inline(text: str) -> str:
-    """inline 公式 $...$ / \\(...\\) → Unicode；display 公式與
-    code 內原樣保留（display 交給轉圖/退回邏輯）。"""
-    if not text or ("$" not in text and "\\(" not in text):
+    """句中公式 → Unicode 配 backtick：inline $...$ / \\(...\\)
+    與句中/小 display 都轉文字；只有單獨一段的大 display
+    保留 $$...$$ 交給轉圖。code 內原樣保留。"""
+    if not text or ("$" not in text and "\\(" not in text
+                    and "\\[" not in text):
         return text or ""
 
     def _sub(m):
         if m.group(1) is not None:
-            return latex_to_unicode(m.group(1))
+            return _latex_text_code(m.group(1))
         content = m.group(2) or ""
         if not _latex_inline_is_math(content):
             return m.group(0)
-        return latex_to_unicode(content)
+        return _latex_text_code(content)
 
     out = []
     for kind, seg in _latex_display_parts(text):
@@ -20309,6 +20366,10 @@ class _LatexParser:
         if cmd in ("text", "textrm", "textbf", "textit"):
             raw = self._raw_group()
             return _lx_text_box(raw, size, bold=(cmd == "textbf"))
+        if cmd == "mathbb":
+            raw = self._raw_group()
+            return _lx_text_box("".join(
+                _LATEX_BLACKBOARD.get(c, c) for c in raw.strip()), size)
         if cmd in _LATEX_UNWRAP:
             if cmd == "color":
                 self._raw_group()
