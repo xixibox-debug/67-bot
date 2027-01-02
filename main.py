@@ -6184,7 +6184,12 @@ _AI_STEP_LINE_RE = re.compile(
     r"|Thinking\s*[｜|]|Generating\s*[｜|]"
     r"|Search\b|Use tool\b|Asking\b"
     r"|(?:GitHub|YouTube|Reddit|Wikipedia|Steam) [Cc]onnector\b)"
-    # 💭 思考摘要小字行（-# · 標籤）被複誦時一併剝掉
+    # 💭 思考標籤結算行（-# Successful/Fail 標籤｜秒數，OSLF
+    # 2027-01-02 設計：標籤取代 Thinking 字樣）被複誦時一併
+    # 剝掉；要求 -#＋結果 emoji＋｜秒數結尾，正文正常提及
+    # 標籤（無此形狀）不誤剝。舊 -# · 標籤副標行保留相容。
+    r"|-#\s*(?:<(?:a)?:(?:Successful|Fail):\d+>"
+    r"|:(?:Successful|Fail):)\s*[^\n]*[｜|]\s*\d+(?:m\d+)?s\s*"
     r"|-#\s*·\s+[^\n]*)"
     r"[^\n]*$",
     re.I,
@@ -13976,12 +13981,15 @@ def _ai_step_detail_text(detail: str, limit: int = 60) -> str:
     return text
 
 
-# 💭 串流思考摘要（OSLF 2027-01-02 試作）：Thinking 期間在下方
-# 顯示「正在想什麼」的短標籤（如「分析計算過程」），完成後併入
-# 步驟清單。只萃取 reasoning 裡的標題式短句（**標題** / # 標題），
-# 沒有標題就依關鍵字給活動標籤；原始思考鏈不外洩、不進歷史/
-# 記憶、不寫 log。含系統/ persona /記憶來源等敏感字眼的標題
-# 直接丟棄（67+AI 來源保密規則同理）。
+# 💭 串流思考摘要（OSLF 2027-01-02 設計）：思考標籤（如
+# 「分析計算過程」）直接取代 Thinking 字樣——即時行顯示
+# loading emoji＋標籤＋計時，結算行 -# Successful 標籤｜秒數；
+# 同一段 Thinking 換真標題時前一標籤段先結算成一行、各自
+# 秒數，無標籤維持 Thinking。只萃取 reasoning 裡的標題式
+# 短句（**標題** / # 標題），沒有標題就依關鍵字給活動標籤
+# （真標題到了直接換字、不切段）；原始思考鏈不外洩、不進
+# 歷史/記憶、不寫 log。含系統/ persona /記憶來源等敏感
+# 字眼的標題直接丟棄（67+AI 來源保密規則同理）。
 _AI_THINKING_SUMMARY_BLOCK = (
     "system prompt", "system instruction", "persona", "custom instruction",
     "developer instruction", "api key", "apikey", "token",
@@ -14020,12 +14028,17 @@ def _ai_thinking_summary_clean(raw: str) -> str:
 
 
 def _ai_thinking_feed(slot: dict | None, chunk: str):
-    """把一段 reasoning 串流餵進思考摘要萃取（試作）。
+    """把一段 reasoning 串流餵進思考摘要萃取。
 
-    buffer 只留尾段 4000 字、只存在 status_slot 記憶體；萃取到
-    的標籤存進目前 Thinking 步驟的 summaries（上限 4、去重），
-    即時顯示用 slot["_thinking_current"]。目前步驟不是 Thinking
-    時不收（工具/生成期間的片段不算思考摘要）。"""
+    buffer 只留尾段 4000 字、只存在 status_slot 記憶體；標籤段
+    存進目前 Thinking 步驟的 summary_segments（每段 Thinking
+    最多 4 段、去重），即時顯示用 slot["_thinking_current"]，
+    標籤直接取代 Thinking 字樣（OSLF 2027-01-02 設計）。
+    第一段起算時間是 Thinking 步驟起點；同段內出現新的真標題
+    時，前一標籤段先結算成一行進累積清單（各自秒數），新標籤
+    起新段。關鍵字 fallback 標籤被真標題取代時不切段、直接
+    換字保留起算時間。目前步驟不是 Thinking 時不收（工具/
+    生成期間的片段不算思考摘要）。"""
     if slot is None or not chunk:
         return
     cur = slot.get("_cur_step") or {}
@@ -14034,22 +14047,53 @@ def _ai_thinking_feed(slot: dict | None, chunk: str):
     buf = (slot.get("_thinking_buf") or "") + str(chunk)
     slot["_thinking_buf"] = buf[-4000:]
     buf = slot["_thinking_buf"]
-    summaries = cur.setdefault("summaries", [])
+    segments = cur.setdefault("summary_segments", [])
+    seen = cur.setdefault("_summary_seen", set())
     candidates = []
     candidates += re.findall(r"\*\*([^*\n]{2,60})\*\*", buf)
     candidates += re.findall(r"(?m)^#{1,4}\s+(.{2,60})$", buf)
+    now = time.monotonic()
     for raw in candidates:
         label = _ai_thinking_summary_clean(raw)
-        if label and label not in summaries and len(summaries) < 4:
-            if cur.pop("_summary_fallback", False) and summaries:
-                summaries.pop(0)  # 真標題到了，拿掉關鍵字猜的標籤
-            summaries.append(label)
+        if not label:
+            continue
+        if segments and segments[-1].get("fallback") \
+                and label == segments[-1]["label"]:
+            # 真標題剛好等於 fallback 猜的標籤：轉正，之後換
+            # 標題照常切段
+            segments[-1]["fallback"] = False
+            seen.add(label)
+            continue
+        if label in seen:
+            continue
+        if segments and segments[-1].get("fallback"):
+            # 真標題到了：換掉關鍵字猜的標籤，不切段、保留
+            # 原起算時間
+            seen.add(label)
+            segments[-1]["label"] = label
+            segments[-1]["fallback"] = False
             slot["_thinking_current"] = label
-    if summaries:
-        slot["_thinking_current"] = summaries[-1]
+            continue
+        if len(segments) >= 4:
+            continue
+        if segments:
+            prev = segments[-1]
+            dur = max(0.0, now - prev.get("start", now))
+            slot.setdefault("steps", []).append(
+                f"-# {AI_EMOJI_SUCCESS} {prev['label']}"
+                f"｜{_fmt_actual_secs(dur)}")
+        segments.append({
+            "label": label,
+            "start": cur.get("start", now) if not segments else now,
+            "fallback": False,
+        })
+        seen.add(label)
+        slot["_thinking_current"] = label
+    if segments:
+        slot["_thinking_current"] = segments[-1]["label"]
         return
     # 無標題：reasoning 累積夠長才依關鍵字給一次活動標籤，
-    # 之後不跳動（等真標題出現才換）。
+    # 之後不跳動（等真標題出現才換字）。
     if len(buf) >= 80 and not slot.get("_thinking_current"):
         low = buf.lower()
         label = "分析問題"
@@ -14057,8 +14101,12 @@ def _ai_thinking_feed(slot: dict | None, chunk: str):
             if any(k in low for k in keys):
                 label = activity
                 break
-        summaries.append(label)
-        cur["_summary_fallback"] = True
+        segments.append({
+            "label": label,
+            "start": cur.get("start", now),
+            "fallback": True,
+        })
+        seen.add(label)
         slot["_thinking_current"] = label
 
 
@@ -14066,7 +14114,8 @@ def _ai_step_done_line(cur: dict, ok: bool, dur: float) -> str:
     """完成步驟 → 上方累積清單一行（-# 小字＋結果 emoji）。
     Use tool 成功保留 Tool emoji（OSLF 範例），失敗換 Fail；
     Search/Asking 成功 Successful、失敗 Fail（detail 為 query/問題）；
-    Thinking/Generating 附實際秒數。"""
+    Thinking/Generating 附實際秒數，有思考標籤時標籤取代
+    Thinking 字樣（dur 為該標籤段秒數，_ai_step_complete 傳入）。"""
     kind = cur.get("kind") or "thinking"
     detail = _ai_step_detail_text(cur.get("detail") or "")
     if kind == "connecting":
@@ -14089,7 +14138,11 @@ def _ai_step_done_line(cur: dict, ok: bool, dur: float) -> str:
     if kind == "ask":
         emoji = AI_EMOJI_SUCCESS if ok else AI_EMOJI_FAIL
         return f"-# {emoji} Asking `{detail}`" if detail else f"-# {emoji} Asking"
-    label = "Generating" if kind == "writing" else "Thinking"
+    if kind == "writing":
+        label = "Generating"
+    else:
+        segments = cur.get("summary_segments") or []
+        label = segments[-1]["label"] if segments else "Thinking"
     emoji = AI_EMOJI_SUCCESS if ok else AI_EMOJI_FAIL
     return f"-# {emoji} {label}｜{_fmt_actual_secs(dur)}"
 
@@ -14103,14 +14156,17 @@ def _ai_step_complete(slot: dict | None, ok: bool = True):
         return
     if cur.get("kind") in ("search", "tool", "ask") and slot.pop("tool_failed", False):
         ok = False
-    dur = max(0.0, time.monotonic() - cur.get("start", time.monotonic()))
+    now = time.monotonic()
+    dur = max(0.0, now - cur.get("start", now))
+    if cur.get("kind") == "thinking":
+        segments = cur.get("summary_segments") or []
+        if segments:
+            # 💭 最後一個標籤段以自己起算時間結算（前面的段
+            # 已在換標題時逐段結算進清單）；失敗同理換 Fail
+            dur = max(0.0, now - segments[-1].get("start", now))
     slot.setdefault("steps", []).append(_ai_step_done_line(cur, ok, dur))
     if cur.get("kind") == "thinking":
-        # 💭 思考摘要標籤跟在 Thinking 行下方（試作，上限已在
-        # _ai_thinking_feed 卡 4）；結算後清即時狀態，下一個
-        # Thinking 步驟重新萃取。
-        for _label in (cur.get("summaries") or [])[:4]:
-            slot["steps"].append(f"-# · {_label}")
+        # 結算後清即時狀態，下一個 Thinking 步驟重新萃取
         slot.pop("_thinking_buf", None)
         slot.pop("_thinking_current", None)
     if cur.get("kind") == "connecting" and ok \
@@ -14255,10 +14311,11 @@ def _ai_current_step_line(slot: dict) -> str:
         return (f"{AI_LOADING_EMOJI['writing']} Generating"
                 f"{_ai_timer_suffix(el)}"
                 f"\n-# ↑ First token in {_ft}")
-    # 💭 即時思考摘要標籤（試作）：Thinking 下方一行小字
-    _summary = slot.get("_thinking_current") or ""
-    _line = f"{AI_LOADING_EMOJI['thinking']} Thinking{_ai_timer_suffix(el)}"
-    return f"{_line}\n-# · {_summary}" if _summary else _line
+    # 💭 即時思考標籤直接取代 Thinking 字樣（OSLF 2027-01-02
+    # 設計），計時後綴照舊；無標籤維持 Thinking
+    _label = slot.get("_thinking_current") or "Thinking"
+    return (f"{AI_LOADING_EMOJI['thinking']} {_label}"
+            f"{_ai_timer_suffix(el)}")
 
 
 def _ai_progress_view(phase: str = "", tool: str = "",
