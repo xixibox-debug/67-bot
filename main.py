@@ -29,21 +29,24 @@ from openai import AsyncOpenAI
 # =================================================================
 # ⚙️ 1. GLOBAL BOT CONFIGURATIONS (全局設定)
 # =================================================================
-# 🤖 Bot presence 輪播（OSLF 2027-01-02）：idle 黃點 + 13 條狀態
+# 🤖 Bot presence 輪播（OSLF 2027-01-02）：online + VR 眼鏡圖示
+# （identify properties 見下方 patch）+ 15 條狀態
 # 每 10 秒依序循環。{server} = 伺服器數、{ping} = 延遲 ms，
 # 顯示時動態代入（見 _presence_text）。
 BOT_PRESENCES = [
-    (discord.ActivityType.watching, "67"),
+    (discord.ActivityType.playing, "67"),
     (discord.ActivityType.competing, "New year, new victims"),
     (discord.ActivityType.competing, "/eco rob"),
     (discord.ActivityType.listening, "Strange sounds from your server"),
     (discord.ActivityType.watching, "{server} servers"),
     (discord.ActivityType.competing, "{ping}, fast enough?"),
     (discord.ActivityType.listening, "afking"),
+    (discord.ActivityType.playing, "/eco daily"),
     (discord.ActivityType.watching, "Still no 67+AI (3) 🥀"),
     (discord.ActivityType.watching, "NO MORE /settings"),
     (discord.ActivityType.watching, "67.bot.cd"),
     (discord.ActivityType.listening, "/nggyu"),
+    (discord.ActivityType.watching, "@everyone"),
     (discord.ActivityType.watching, "Your server burning down?"),
     (discord.ActivityType.competing, "67-days streaks"),
 ]
@@ -65,6 +68,61 @@ def _presence_text(template: str, guild_count: int, latency) -> str:
             ping = f"{int(round(lat * 1000))}ms"
         text = text.replace("{ping}", ping)
     return text
+
+
+# 🥽 VR 眼鏡裝置圖示（OSLF 2027-01-02，Yee bot 先例）：Discord 依
+# Gateway IDENTIFY 的 properties 判斷裝置圖示，browser/device 填
+# 'Discord VR' 會顯示綠色 VR 眼鏡。discord.py 寫死 properties
+# {os: sys.platform, browser: 'discord.py', device: 'discord.py'}，
+# 故攔截 DiscordWebSocket.send_as_json，只改 op=2（IDENTIFY）的
+# properties 三欄；resume（op=6）與其他 payload 原樣，不影響
+# voice gateway（不同 class）。這是非官方欄位，Discord 改版可能
+# 失效；patch 任何失敗都 fallback 原 identify，不讓 bot 起不來。
+# 圖示只在 Online 顯示，idle/dnd 會蓋掉形狀，故 presence 用 online。
+_VR_IDENTIFY_PROPERTIES = {
+    "os": "android",
+    "browser": "Discord VR",
+    "device": "Discord VR",
+}
+
+
+def _apply_vr_identify_properties(data):
+    """op=2 且含 properties 時覆寫三欄，其餘原樣回傳。"""
+    try:
+        if isinstance(data, dict) and data.get("op") == 2:
+            props = (data.get("d") or {}).get("properties")
+            if isinstance(props, dict):
+                props.update(_VR_IDENTIFY_PROPERTIES)
+    except Exception:
+        pass
+    return data
+
+
+def _install_vr_presence_patch() -> bool:
+    """連線前安裝 identify patch；失敗回 False 走原 identify。"""
+    try:
+        from discord.gateway import DiscordWebSocket
+        if getattr(DiscordWebSocket, "_vr_presence_patched", False):
+            return True
+        _orig_send_as_json = DiscordWebSocket.send_as_json
+
+        async def _send_as_json_vr(self, data):
+            try:
+                data = _apply_vr_identify_properties(data)
+            except Exception:
+                pass
+            return await _orig_send_as_json(self, data)
+
+        DiscordWebSocket.send_as_json = _send_as_json_vr
+        DiscordWebSocket._vr_presence_patched = True
+        return True
+    except Exception as e:
+        try:
+            logger.warning(f"[presence] VR identify patch 失敗，走原 identify: {e}")
+        except Exception:
+            pass
+        return False
+
 
 DB_PATH = os.getenv("DATABASE_PATH", "data/bot.db")
 if os.path.dirname(DB_PATH):
@@ -24628,7 +24686,7 @@ class SixSevenBot(commands.Bot):
         self.status_index = (self.status_index + 1) % len(BOT_PRESENCES)
         _type, _template = BOT_PRESENCES[self.status_index]
         await self.change_presence(
-            status=discord.Status.idle,
+            status=discord.Status.online,
             activity=discord.Activity(
                 type=_type,
                 name=_presence_text(_template, len(self.guilds), self.latency),
@@ -41163,6 +41221,7 @@ async def ping_cmd(interaction: discord.Interaction):
 # =================================================================
 # 🔑 8. RUN BOT
 # =================================================================
+_install_vr_presence_patch()  # 🥽 VR 眼鏡圖示：連線前 patch identify
 bot.run(os.getenv("DISCORD_TOKEN"))
 
 
