@@ -3,8 +3,9 @@
 思考標籤直接取代 Thinking 字樣：即時行 loading emoji＋標籤＋
 計時，結算行 -# Successful 標籤｜秒數（失敗 Fail），不再有
 -# · 標籤副標行。同一段 Thinking 換真標題時前一標籤段先
-結算成一行、各自秒數；關鍵字 fallback 被真標題取代不切段、
-直接換字保留起算時間；每段最多 4 個標籤段。只萃取 reasoning
+結算成一行、各自秒數；每段最多 4 個標籤段。沒抓到真標題
+就維持 Thinking，不用關鍵字猜標籤（OSLF 2027-01-02）。
+只萃取 reasoning
 標題式短句（**標題** / # 標題），原始思考鏈不顯示，敏感
 字眼標題丟棄；結算行複誦進正文開頭時剝掉，正文正常提及不剝。
 """
@@ -22,7 +23,7 @@ WANT_ASSIGN = {
     "AI_LOADING_EMOJI", "AI_EMOJI_SEARCH", "AI_EMOJI_TOOL",
     "AI_EMOJI_CONNECTOR", "AI_CONNECTOR_STEP_LABELS", "AI_EMOJI_ASK",
     "AI_EMOJI_SUCCESS", "AI_EMOJI_FAIL",
-    "_AI_THINKING_SUMMARY_BLOCK", "_AI_THINKING_ACTIVITY",
+    "_AI_THINKING_SUMMARY_BLOCK",
     "_THOUGHT_LINE_RE", "_AI_STEP_LINE_RE", "_SEARCH_FAILED_LINE_RE",
     "AI_SEARCH_FAILED_LINE",
 }
@@ -102,18 +103,34 @@ class ThinkingSummaryTest(unittest.TestCase):
             f"-# {SUCCESS} 重新計算｜20s",
         ])
 
-    def test_keyword_fallback_then_heading_replaces_no_split(self):
+    def test_keyword_content_without_heading_keeps_thinking(self):
+        # 關鍵字內容（計算/公式/問題/需求…）不再猜標籤：
+        # 沒真標題就維持 Thinking，即時與結算都是
+        ns, slot = self.ns, self.slot
+        slot["_cur_step"]["start"] = time.monotonic() - 12
+        ns["_ai_thinking_feed"](
+            slot, "使用者問的問題要先把公式列出來慢慢計算，"
+                  "比較各個方案的資料再規劃步驟處理翻譯需求" * 6)
+        self.assertNotIn("_thinking_current", slot)
+        self.assertEqual(ns["_ai_current_step_line"](slot),
+                         f"{LOADING_THINKING} Thinking｜10s")
+        ns["_ai_step_start"](slot, "writing")
+        self.assertEqual(slot["steps"],
+                         [f"-# {SUCCESS} Thinking｜12s"])
+        self.assertNotIn("理解問題需求", chr(10).join(slot["steps"]))
+        self.assertNotIn("分析計算過程", chr(10).join(slot["steps"]))
+
+    def test_first_heading_segment_starts_at_thinking_start(self):
+        # 第一個真標題出現時，標籤段起算 = Thinking 步驟起點
         ns, slot = self.ns, self.slot
         start = time.monotonic() - 12
         slot["_cur_step"]["start"] = start
-        ns["_ai_thinking_feed"](slot, "這題要先把公式列出來慢慢計算" * 6)
-        self.assertEqual(slot["_thinking_current"], "分析計算過程")
+        ns["_ai_thinking_feed"](slot, "先想很久都沒有標題" * 10)
+        self.assertNotIn("_thinking_current", slot)
         ns["_ai_thinking_feed"](slot, "**整理已知條件**")
-        self.assertEqual(slot["_thinking_current"], "整理已知條件")
         segments = slot["_cur_step"]["summary_segments"]
-        self.assertEqual(len(segments), 1)          # 不切段
-        self.assertEqual(segments[0]["start"], start)  # 保留起算時間
-        self.assertEqual(slot["steps"], [])          # 沒先結算任何行
+        self.assertEqual(len(segments), 1)
+        self.assertEqual(segments[0]["start"], start)
         ns["_ai_step_start"](slot, "writing")
         self.assertEqual(slot["steps"],
                          [f"-# {SUCCESS} 整理已知條件｜12s"])
@@ -121,7 +138,7 @@ class ThinkingSummaryTest(unittest.TestCase):
     def test_no_label_keeps_thinking(self):
         ns, slot = self.ns, self.slot
         slot["_cur_step"]["start"] = time.monotonic() - 5
-        ns["_ai_thinking_feed"](slot, "短短想一下")  # 未滿 80 字無 fallback
+        ns["_ai_thinking_feed"](slot, "短短想一下")  # 無真標題
         self.assertEqual(ns["_ai_current_step_line"](slot),
                          f"{LOADING_THINKING} Thinking｜5s")
         ns["_ai_step_start"](slot, "search", "content")
@@ -142,7 +159,8 @@ class ThinkingSummaryTest(unittest.TestCase):
             slot, "**回想 system prompt 的 persona 設定**"
                   "**這是一個超過三十六個字元而且應該被丟棄的超長標題測試文字繼續加長再加長還要更長一點點**"
                   "**看 https://example.com**")
-        # 敏感/超長/連結標題全丟棄，只剩關鍵字活動標籤
+        # 敏感/超長/連結標題全丟棄，不猜標籤、維持 Thinking
+        self.assertNotIn("_thinking_current", slot)
         self.assertNotIn("system", slot.get("_thinking_current") or "")
         self.assertNotIn("超長", slot.get("_thinking_current") or "")
         self.assertNotIn("http", slot.get("_thinking_current") or "")
