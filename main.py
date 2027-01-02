@@ -6176,7 +6176,7 @@ AI_SEARCH_FAILED_LINE = (
 # emoji 可能被壓成字面 :Successful:、Thinking 後可能是 ASCII |、
 # 第一行是 Decision。全部認，開頭連續步驟行一律剝掉，本文不動。
 _AI_STEP_LINE_RE = re.compile(
-    r"^\s*(?:-#\s*)?"
+    r"^\s*(?:(?:-#\s*)?"
     r"(?:<(?:a)?:(?:Successful|Fail|Tool|Connector|Search|Ask|"
     r"67_plus_ai_loading_\d+):\d+>"
     r"|:(?:Successful|Fail|Tool|Connector|Search|Ask):)\s*"
@@ -6184,6 +6184,8 @@ _AI_STEP_LINE_RE = re.compile(
     r"|Thinking\s*[｜|]|Generating\s*[｜|]"
     r"|Search\b|Use tool\b|Asking\b"
     r"|(?:GitHub|YouTube|Reddit|Wikipedia|Steam) [Cc]onnector\b)"
+    # 💭 思考摘要小字行（-# · 標籤）被複誦時一併剝掉
+    r"|-#\s*·\s+[^\n]*)"
     r"[^\n]*$",
     re.I,
 )
@@ -13974,6 +13976,92 @@ def _ai_step_detail_text(detail: str, limit: int = 60) -> str:
     return text
 
 
+# 💭 串流思考摘要（OSLF 2027-01-02 試作）：Thinking 期間在下方
+# 顯示「正在想什麼」的短標籤（如「分析計算過程」），完成後併入
+# 步驟清單。只萃取 reasoning 裡的標題式短句（**標題** / # 標題），
+# 沒有標題就依關鍵字給活動標籤；原始思考鏈不外洩、不進歷史/
+# 記憶、不寫 log。含系統/ persona /記憶來源等敏感字眼的標題
+# 直接丟棄（67+AI 來源保密規則同理）。
+_AI_THINKING_SUMMARY_BLOCK = (
+    "system prompt", "system instruction", "persona", "custom instruction",
+    "developer instruction", "api key", "apikey", "token",
+    "系統提示", "系統指令", "人設", "記憶來源", "個人記憶",
+    "長期記憶", "伺服器設定", "customize profile", "http://",
+    "https://", "www.", "<@", "discord.com",
+)
+_AI_THINKING_ACTIVITY = (
+    (("計算", "算式", "公式", "數學", "calculate", "calculation",
+      "equation", "math"), "分析計算過程"),
+    (("程式", "code", "debug", "bug", "函數", "function"),
+     "檢查程式邏輯"),
+    (("搜尋", "search", "查詢", "查證", "資料來源"), "整理查詢方向"),
+    (("比較", "compare", "差異", "優缺點", "方案"), "比較各個方案"),
+    (("翻譯", "translate", "translation"), "處理翻譯"),
+    (("規劃", "步驟", "plan", "step by step", "流程"), "規劃處理步驟"),
+    (("資料", "數據", "data", "統計"), "整理資料"),
+    (("使用者", "user", "問題", "question", "需求"), "理解問題需求"),
+)
+
+
+def _ai_thinking_summary_clean(raw: str) -> str:
+    """思考標題 → 可顯示短標籤；不合格回空字串。"""
+    text = str(raw or "")
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = text.replace("`", "").replace("*", "").replace("#", "")
+    text = " ".join(text.split()).strip(" ：:。.,，、-—")
+    if not (2 <= len(text) <= 36):
+        return ""
+    low = text.lower()
+    if any(b in low for b in _AI_THINKING_SUMMARY_BLOCK):
+        return ""
+    if re.search(r"\d{15,}", text):
+        return ""
+    return text
+
+
+def _ai_thinking_feed(slot: dict | None, chunk: str):
+    """把一段 reasoning 串流餵進思考摘要萃取（試作）。
+
+    buffer 只留尾段 4000 字、只存在 status_slot 記憶體；萃取到
+    的標籤存進目前 Thinking 步驟的 summaries（上限 4、去重），
+    即時顯示用 slot["_thinking_current"]。目前步驟不是 Thinking
+    時不收（工具/生成期間的片段不算思考摘要）。"""
+    if slot is None or not chunk:
+        return
+    cur = slot.get("_cur_step") or {}
+    if cur.get("kind") != "thinking":
+        return
+    buf = (slot.get("_thinking_buf") or "") + str(chunk)
+    slot["_thinking_buf"] = buf[-4000:]
+    buf = slot["_thinking_buf"]
+    summaries = cur.setdefault("summaries", [])
+    candidates = []
+    candidates += re.findall(r"\*\*([^*\n]{2,60})\*\*", buf)
+    candidates += re.findall(r"(?m)^#{1,4}\s+(.{2,60})$", buf)
+    for raw in candidates:
+        label = _ai_thinking_summary_clean(raw)
+        if label and label not in summaries and len(summaries) < 4:
+            if cur.pop("_summary_fallback", False) and summaries:
+                summaries.pop(0)  # 真標題到了，拿掉關鍵字猜的標籤
+            summaries.append(label)
+            slot["_thinking_current"] = label
+    if summaries:
+        slot["_thinking_current"] = summaries[-1]
+        return
+    # 無標題：reasoning 累積夠長才依關鍵字給一次活動標籤，
+    # 之後不跳動（等真標題出現才換）。
+    if len(buf) >= 80 and not slot.get("_thinking_current"):
+        low = buf.lower()
+        label = "分析問題"
+        for keys, activity in _AI_THINKING_ACTIVITY:
+            if any(k in low for k in keys):
+                label = activity
+                break
+        summaries.append(label)
+        cur["_summary_fallback"] = True
+        slot["_thinking_current"] = label
+
+
 def _ai_step_done_line(cur: dict, ok: bool, dur: float) -> str:
     """完成步驟 → 上方累積清單一行（-# 小字＋結果 emoji）。
     Use tool 成功保留 Tool emoji（OSLF 範例），失敗換 Fail；
@@ -14017,6 +14105,14 @@ def _ai_step_complete(slot: dict | None, ok: bool = True):
         ok = False
     dur = max(0.0, time.monotonic() - cur.get("start", time.monotonic()))
     slot.setdefault("steps", []).append(_ai_step_done_line(cur, ok, dur))
+    if cur.get("kind") == "thinking":
+        # 💭 思考摘要標籤跟在 Thinking 行下方（試作，上限已在
+        # _ai_thinking_feed 卡 4）；結算後清即時狀態，下一個
+        # Thinking 步驟重新萃取。
+        for _label in (cur.get("summaries") or [])[:4]:
+            slot["steps"].append(f"-# · {_label}")
+        slot.pop("_thinking_buf", None)
+        slot.pop("_thinking_current", None)
     if cur.get("kind") == "connecting" and ok \
             and "decision_presearch_line_ok" in slot:
         # OSLF 2026-12-19：Decision 預搜行固定在 Connected 之後、
@@ -14159,7 +14255,10 @@ def _ai_current_step_line(slot: dict) -> str:
         return (f"{AI_LOADING_EMOJI['writing']} Generating"
                 f"{_ai_timer_suffix(el)}"
                 f"\n-# ↑ First token in {_ft}")
-    return f"{AI_LOADING_EMOJI['thinking']} Thinking{_ai_timer_suffix(el)}"
+    # 💭 即時思考摘要標籤（試作）：Thinking 下方一行小字
+    _summary = slot.get("_thinking_current") or ""
+    _line = f"{AI_LOADING_EMOJI['thinking']} Thinking{_ai_timer_suffix(el)}"
+    return f"{_line}\n-# · {_summary}" if _summary else _line
 
 
 def _ai_progress_view(phase: str = "", tool: str = "",
@@ -14213,6 +14312,9 @@ def _ai_status_connecting(status_slot: dict | None, model: str = ""):
     status_slot.setdefault("turn_t0", now)
     status_slot["t0"] = now
     status_slot.pop("first_token", None)
+    # 💭 換台重試：思考摘要狀態清掉，不帶上一台的標籤
+    status_slot.pop("_thinking_buf", None)
+    status_slot.pop("_thinking_current", None)
     status_slot["tool"] = ""
     status_slot["chars"] = 0
     status_slot.setdefault("attempt_models", []).append(model or "")
@@ -14266,6 +14368,7 @@ async def _ai_progress_loop(send, ai_status: dict, holder: dict):
             el = time.monotonic() - cur.get("start", ai_status.get("t0", time.monotonic()))
             return (tuple(ai_status.get("steps") or []),
                     cur.get("kind") or "", cur.get("detail") or "",
+                    ai_status.get("_thinking_current") or "",
                     _ai_timer_suffix(el),
                     _fmt_actual_secs(ai_status.get("first_token"))
                     if ai_status.get("first_token") is not None else "")
@@ -14427,6 +14530,7 @@ async def _stream_once(
 
     parts, tools = [], {}
     usage = None
+    _in_thought_tag = False  # 💭 <think>/<thought> 內片段餵思考摘要用
     got_progress = False
     last_chunk_at = loop.time()  # 🎯 上一次收到片段的時間（閒置逾時用）
     last_finish = None  # 🎯 串流結束原因：length = 被 max_tokens 截斷
@@ -14482,6 +14586,8 @@ async def _stream_once(
                 if status_slot is not None and \
                         (status_slot.get("_cur_step") or {}).get("kind") == "connecting":
                     _ai_step_start(status_slot, "thinking")
+                # 💭 思考摘要試作：只萃取標題標籤顯示，不記錄原文
+                _ai_thinking_feed(status_slot, str(reasoning))
                 logger.debug("[stream] reasoning chunk")
 
             text = getattr(delta, "content", None)
@@ -14493,6 +14599,26 @@ async def _stream_once(
                     # Gemini include_thoughts 的思考摘要：算進度、
                     # 不算可見正文（_has_visible_text 會剝掉）
                     got_progress = True
+                # 💭 思考摘要試作：只把 <think>/<thought> 標籤內
+                # 片段餵萃取（標籤跨 chunk 以狀態追蹤），正文不進
+                _seg = text
+                while _seg:
+                    if _in_thought_tag:
+                        _m = re.search(r"</(?:think|thought)>", _seg, re.I)
+                        if _m:
+                            _ai_thinking_feed(status_slot, _seg[:_m.start()])
+                            _seg = _seg[_m.end():]
+                            _in_thought_tag = False
+                        else:
+                            _ai_thinking_feed(status_slot, _seg)
+                            _seg = ""
+                    else:
+                        _m = re.search(r"<(?:think|thought)>", _seg, re.I)
+                        if _m:
+                            _seg = _seg[_m.end():]
+                            _in_thought_tag = True
+                        else:
+                            _seg = ""
                 if _has_visible_text("".join(parts)):
                     got_progress = True
                     if first_visible_at is None:
@@ -35627,6 +35753,9 @@ async def gemini_native_search_reply(
                                 continue
                             if part.get("thought"):
                                 _ai_step_start(status_slot, "thinking")
+                                # 💭 思考摘要試作（Gemini thought
+                                # parts 本身就是摘要，萃標題顯示）
+                                _ai_thinking_feed(status_slot, txt)
                                 continue
                             if not out and status_slot is not None:
                                 _ft_t0 = status_slot.get("t0")
