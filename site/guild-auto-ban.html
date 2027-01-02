@@ -317,7 +317,7 @@
         showLoadError("Missing server id");
         return;
       }
-      document.getElementById("guildLabel").textContent = guildName + " · loading";
+      document.getElementById("guildLabel").textContent = guildName;
 
       try {
         const [resSettings, chData] = await Promise.all([
@@ -364,7 +364,6 @@
         document.getElementById("mainContent").hidden = false;
         document.getElementById("guildLabel").textContent =
           guildName +
-          " · loaded" +
           (data.warning ? " · " + data.warning : "") +
           (!chData._ok ? " · channels unavailable" : "");
         render();

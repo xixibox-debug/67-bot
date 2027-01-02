@@ -461,7 +461,7 @@ async function doSave(){
   }catch(e){me=null;}
   if(me&&me.loggedIn===false){location.href="/api/me?go=login";return;}
   if(!me||me.loggedIn!==true){showLoadError("Could not check your login — check your connection and retry.");return;}
-  document.getElementById("guildLabel").textContent=guildName+" · loading";
+  document.getElementById("guildLabel").textContent=guildName;
   try{
     /* /api/log is essential; guild-resources only supplies channel names /
        the picker, so its failure degrades to #channel-id instead of

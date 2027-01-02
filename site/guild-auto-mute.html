@@ -486,7 +486,7 @@ input::placeholder{color:#7d838c}
           "<span>Missing server id</span>";
         return;
       }
-      document.getElementById("guildLabel").textContent = guildName + " · loading";
+      document.getElementById("guildLabel").textContent = guildName;
 
       try {
         const res = await fetch(
@@ -507,7 +507,7 @@ input::placeholder{color:#7d838c}
         document.getElementById("loadingBox").hidden = true;
         document.getElementById("mainContent").hidden = false;
         document.getElementById("guildLabel").textContent =
-          guildName + " · loaded" + (data.warning ? " · " + data.warning : "");
+          guildName + (data.warning ? " · " + data.warning : "");
         render();
         document.getElementById("sysSwitch").hidden = false;
       } catch (e) {

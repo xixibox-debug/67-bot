@@ -589,7 +589,7 @@
 
     (async function init() {
       // Identity first: guild name from URL shows immediately, spinner below.
-      document.getElementById("guildLabel").textContent = guildName + " · Channel & mute rules";
+      document.getElementById("guildLabel").textContent = guildName;
       let me = {};
       try {
         if (window.Nav67 && Nav67.mount) {
@@ -647,7 +647,7 @@
         switchWrap.hidden = false;
         switchWrap.classList.add("load-fade");
         if (ct.warning) document.getElementById("guildLabel").textContent =
-          guildName + " · Channel & mute rules · " + ct.warning;
+          guildName + " · " + ct.warning;
         if (!channelsOk) toast("Channels unavailable — settings loaded without the channel list", true);
       } catch (e) {
         showLoadError(e && e.name === "AbortError"

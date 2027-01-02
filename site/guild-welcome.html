@@ -452,7 +452,7 @@
           "<span>Missing server id</span>";
         return;
       }
-      document.getElementById("guildLabel").textContent = guildName + " · loading";
+      document.getElementById("guildLabel").textContent = guildName;
 
       try {
         const [wRes, grRes] = await Promise.all([
@@ -490,7 +490,7 @@
         document.getElementById("loadingBox").hidden = true;
         document.getElementById("mainContent").hidden = false;
         document.getElementById("guildLabel").textContent =
-          guildName + " · loaded" + (w.warning ? " · " + w.warning : "");
+          guildName + (w.warning ? " · " + w.warning : "");
         syncForm();
       } catch (e) {
         document.getElementById("loadingBox").innerHTML =

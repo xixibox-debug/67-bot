@@ -569,7 +569,7 @@ document.getElementById("btnSave").addEventListener("click", async function () {
     document.getElementById("loadingBox").innerHTML = "<span>Missing server id</span>";
     return;
   }
-  document.getElementById("guildLabel").textContent = guildName + " · loading";
+  document.getElementById("guildLabel").textContent = guildName;
   try {
     const res = await fetch("/api/economy?guild_id=" + encodeURIComponent(guildId), {
       credentials: "include",
@@ -586,7 +586,7 @@ document.getElementById("btnSave").addEventListener("click", async function () {
     document.getElementById("loadingBox").hidden = true;
     document.getElementById("mainContent").hidden = false;
     document.getElementById("guildLabel").textContent =
-      guildName + " · loaded" + (data.warning ? " · " + data.warning : "");
+      guildName + (data.warning ? " · " + data.warning : "");
     renderLists();
     updateBar();
   } catch (e) {

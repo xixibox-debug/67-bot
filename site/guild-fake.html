@@ -546,7 +546,7 @@
       });
 
       (async function init() {
-        document.getElementById("guildLabel").textContent = guildName + " · Impersonation & mention rules";
+        document.getElementById("guildLabel").textContent = guildName;
         let me = {};
         try {
           if (window.Nav67 && Nav67.mount) {
@@ -605,7 +605,7 @@
           sw.hidden = false;
           sw.classList.add("load-fade");
           if (data.warning) {
-            document.getElementById("guildLabel").textContent = guildName + " · Impersonation & mention rules · " + data.warning;
+            document.getElementById("guildLabel").textContent = guildName + " · " + data.warning;
           }
           if (!resourcesOk) {
             toast("Channels/roles unavailable — settings loaded without pickers", true);

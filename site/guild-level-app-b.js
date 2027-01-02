@@ -270,7 +270,7 @@ document.getElementById("btnSave").onclick = async function () {
       "<span>Missing server id</span>";
     return;
   }
-  document.getElementById("guildLabel").textContent = guildName + " · loading";
+  document.getElementById("guildLabel").textContent = guildName;
   try {
     const lvRes = await fetch(
       "/api/level?guild_id=" + encodeURIComponent(guildId),
@@ -325,7 +325,7 @@ document.getElementById("btnSave").onclick = async function () {
     saved = snap();
     document.getElementById("loadingBox").hidden = true;
     document.getElementById("mainContent").hidden = false;
-    document.getElementById("guildLabel").textContent = guildName + " · loaded";
+    document.getElementById("guildLabel").textContent = guildName;
     syncFormFromState();
   } catch (e) {
     document.getElementById("loadingBox").innerHTML =
